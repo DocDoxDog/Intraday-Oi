@@ -55,7 +55,7 @@ function ActionStateCard({ label, setup, tone }: { label: string; setup: any; to
 
 function AuctionPanel({ auction }: { auction: any }) {
   return (
-    <section className="panel">
+    <section className="panel" id="auction">
       <div className="panel-head"><div><span className="eyebrow">AUCTION / PROFILE</span><h2>Auction</h2></div><span className="source-tag">{auction?.mode ?? "—"}</span></div>
       <div className="metric-list">
         <div><span>POC</span><strong>{price(auction?.poc)}</strong></div>
@@ -75,7 +75,7 @@ function MacroPanel({ macro }: { macro: any }) {
   const series = macro?.series ?? {};
   const item = (key: string) => series[key] ?? {};
   return (
-    <section className="panel">
+    <section className="panel" id="macro">
       <div className="panel-head"><div><span className="eyebrow">GOLD MACRO STATE</span><h2>{macro?.macro_bias ?? "—"}</h2></div><span className="source-tag">FRED</span></div>
       <div className="metric-list">
         <div><span>Real 10Y</span><strong>{price(item("real_10y").value)} · {item("real_10y").direction ?? "—"}</strong></div>
@@ -471,7 +471,7 @@ export default function Dashboard() {
         <div className="no-trade">State ยังไม่ผ่าน หรือ Risk gate ไม่ผ่าน → <b>NO TRADE</b></div>
       </section>
 
-      <section className="two-col">
+      <section className="two-col" id="reasoning">
         <section className="panel">
           <div className="panel-head"><div><span className="eyebrow">FLOW / TECHNICAL</span><h2>Market Read</h2></div></div>
           <p className="read-text">{regime.overview || regime.what || "ยังไม่มี market narrative ที่ยืนยันได้"}</p>
