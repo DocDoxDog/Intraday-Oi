@@ -382,6 +382,16 @@ export default function Dashboard() {
   const trade = data.trade ?? {};
   const gamma = data.gamma ?? {};
   const isBear = String(regime.bias).toUpperCase().includes("SELL") || String(regime.bias).toUpperCase().includes("BEAR");
+  const atmIv = (() => {
+    const rows = Array.isArray(gamma.primary) ? gamma.primary : [];
+    const current = Number(gamma.currentPrice ?? market.cfd ?? market.futures);
+    if (!Number.isFinite(current) || !rows.length) return null;
+    const row = [...rows].sort((a: any, b: any) =>
+      Math.abs(Number(a.strike ?? 0) - current) - Math.abs(Number(b.strike ?? 0) - current)
+    )[0];
+    const vals = [Number(row?.call_iv), Number(row?.put_iv)].filter(Number.isFinite);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  })();
   const updated = data.observedAt
     ? new Date(data.observedAt).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "short" })
     : "—";
@@ -392,6 +402,16 @@ export default function Dashboard() {
         <div><div className="brand"><span className="brand-dot" /> GOLD MARKET INTELLIGENCE</div><div className="subbrand">CME • OI • GAMMA • ORDER FLOW • MARKET STRUCTURE</div></div>
         <button className="refresh" onClick={load} aria-label="Refresh">↻</button>
       </header>
+
+      <section className="market-tape" aria-label="Live market tape">
+        <div className="tape-main"><span className="live-dot" /> LIVE <b>XAUUSD</b></div>
+        <div><span>SPOT</span><strong>{price(market.spot)}</strong></div>
+        <div><span>FUTURES</span><strong>{price(market.futures)}</strong></div>
+        <div><span>BASIS</span><strong className={Number(market.basis) >= 0 ? "up" : "down"}>{market.basis != null ? (market.basis >= 0 ? "+" : "") + price(market.basis) : "—"}</strong></div>
+        <div><span>ATM IV</span><strong>{atmIv != null ? atmIv.toFixed(2) + "%" : "—"}</strong></div>
+        <div><span>DTE</span><strong>{market.dte != null ? Number(market.dte).toFixed(1) : "—"}</strong></div>
+        <div className="tape-updated"><span>UPDATED</span><strong>{updated} ICT</strong></div>
+      </section>
 
       <section className="hero">
         <div className="hero-main">
