@@ -56,7 +56,7 @@ function ActionStateCard({ label, setup, tone }: { label: string; setup: any; to
 function AuctionPanel({ auction }: { auction: any }) {
   return (
     <section className="panel">
-      <div className="panel-head"><div><span className="eyebrow">AUCTION / PROFILE</span><h2>Auction</h2></div><span className="source-tag">{auction?.mode ?? "UNKNOWN"}</span></div>
+      <div className="panel-head"><div><span className="eyebrow">AUCTION / PROFILE</span><h2>Auction</h2></div><span className="source-tag">{auction?.mode ?? "—"}</span></div>
       <div className="metric-list">
         <div><span>POC</span><strong>{price(auction?.poc)}</strong></div>
         <div><span>VAH</span><strong>{price(auction?.vah)}</strong></div>
@@ -76,7 +76,7 @@ function MacroPanel({ macro }: { macro: any }) {
   const item = (key: string) => series[key] ?? {};
   return (
     <section className="panel">
-      <div className="panel-head"><div><span className="eyebrow">GOLD MACRO STATE</span><h2>{macro?.macro_bias ?? "UNKNOWN"}</h2></div><span className="source-tag">FRED</span></div>
+      <div className="panel-head"><div><span className="eyebrow">GOLD MACRO STATE</span><h2>{macro?.macro_bias ?? "—"}</h2></div><span className="source-tag">FRED</span></div>
       <div className="metric-list">
         <div><span>Real 10Y</span><strong>{price(item("real_10y").value)} · {item("real_10y").direction ?? "—"}</strong></div>
         <div><span>Nominal 10Y</span><strong>{price(item("nominal_10y").value)} · {item("nominal_10y").direction ?? "—"}</strong></div>
@@ -107,7 +107,7 @@ function DataClockPanel({ clock }: { clock: any }) {
 
 function PlanCard({ title, tone, setup }: { title: string; tone: "long" | "short"; setup: any }) {
   if (!setup) return null;
-  const state = setup.state ?? "UNKNOWN";
+  const state = setup.state ?? "DATA_INSUFFICIENT";
   const targets = Array.isArray(setup.targets) ? setup.targets : [];
   const action = setup.action ?? (
     tone === "long"
@@ -261,9 +261,9 @@ function Panel({ eyebrow, title, right, children }: { eyebrow: string; title: st
 }
 
 function TechnicalPanelFull({ technical }: { technical: any }) {
-  return <Panel eyebrow="MULTI-TIMEFRAME TECHNICAL" title="Technical Confirmation" right={<StatePill value={technical?.confirmation?.bias ?? technical?.htf}/>}>
-    <div className="metric-list"><div><span>HTF</span><strong>{String(technical?.htf ?? "UNKNOWN")}</strong></div><div><span>M15</span><strong>{technical?.m15?.trend ?? "—"}</strong></div><div><span>M5</span><strong>{technical?.m5?.trend ?? "—"}</strong></div></div>
-    <details className="system-details"><summary>Full technical / confirmation evidence</summary><pre className="json-block">{JSON.stringify(technical ?? {},null,2)}</pre></details>
+  return <Panel eyebrow="MULTI-TIMEFRAME TECHNICAL" title="Technical Evidence" right={<StatePill value={technical?.confirmation?.bias ?? technical?.htf}/>}>
+    <div className="metric-list"><div><span>HTF</span><strong>{String(technical?.htf ?? "—")}</strong></div><div><span>M15</span><strong>{technical?.m15?.trend ?? "—"}</strong></div><div><span>M5</span><strong>{technical?.m5?.trend ?? "—"}</strong></div></div>
+    <details className="system-details"><summary>Full technical evidence</summary><pre className="json-block">{JSON.stringify(technical ?? {},null,2)}</pre></details>
   </Panel>;
 }
 function OiIntelligencePanel({ oi }: { oi: any }) {
@@ -290,10 +290,10 @@ function NewsEvidencePanel({ news, intelligence }: { news: any[]; intelligence: 
       <span className="eyebrow">TOP MARKET-RELEVANT STORY</span>
       <strong>{top.headline ?? "Untitled"}</strong>
       <small>
-        Score {top.news_score ?? "—"} · {top.gold_bias ?? "UNKNOWN"} ·
+        Score {top.news_score ?? "—"} · {top.gold_bias ?? "—"} ·
         {top.cross_source_confirmed ? " cross-source confirmed" : " single-source"}
       </small>
-      <small>{top.why_it_matters ?? "Headline is context; wait for market confirmation."}</small>
+      <small>{top.why_it_matters ?? "Headline is context; wait for price/flow response."}</small>
     </div>}
     <div className="news-list">
       {ranked.slice(0, 12).map((x:any,i:number) => <article className="news-item" key={x.url ?? x.external_id ?? i}>
@@ -309,7 +309,7 @@ function NewsEvidencePanel({ news, intelligence }: { news: any[]; intelligence: 
 }
 function HistoricalEvidencePanel({ memory, comparison }: { memory: any; comparison: any }) {
   const horizons=memory?.horizons??{};
-  return <section className="panel" id="history"><div className="panel-head"><div><span className="eyebrow">HISTORICAL MEMORY</span><h2>Multi-Timeframe Context</h2></div><span className="source-tag">{memory?.status??"UNKNOWN"}</span></div><div className="metric-grid four">{Object.entries(horizons).map(([k,v]:any)=><div className="metric" key={k}><span>{k}</span><strong>{v?.bars??0} bars</strong></div>)}</div><div className="metric-grid four"><div className="metric"><span>Today Price Δ</span><strong>{price(comparison?.today_price_change)}</strong></div><div className="metric"><span>Today OI Δ</span><strong>{compact(comparison?.today_oi_change)}</strong></div><div className="metric"><span>Today GEX Δ</span><strong>{compact(comparison?.today_gex_change)}</strong></div><div className="metric"><span>Yesterday Price Δ</span><strong>{price(comparison?.yesterday_price_change)}</strong></div></div><details className="system-details"><summary>Historical memory detail</summary><pre className="json-block">{JSON.stringify(memory??{},null,2)}</pre></details></section>;
+  return <section className="panel" id="history"><div className="panel-head"><div><span className="eyebrow">HISTORICAL MEMORY</span><h2>Multi-Timeframe Context</h2></div><span className="source-tag">{memory?.status??"—"}</span></div><div className="metric-grid four">{Object.entries(horizons).map(([k,v]:any)=><div className="metric" key={k}><span>{k}</span><strong>{v?.bars??0} bars</strong></div>)}</div><div className="metric-grid four"><div className="metric"><span>Today Price Δ</span><strong>{price(comparison?.today_price_change)}</strong></div><div className="metric"><span>Today OI Δ</span><strong>{compact(comparison?.today_oi_change)}</strong></div><div className="metric"><span>Today GEX Δ</span><strong>{compact(comparison?.today_gex_change)}</strong></div><div className="metric"><span>Yesterday Price Δ</span><strong>{price(comparison?.yesterday_price_change)}</strong></div></div><details className="system-details"><summary>Historical memory detail</summary><pre className="json-block">{JSON.stringify(memory??{},null,2)}</pre></details></section>;
 }
 function MediaEvidencePanel({ media }: { media: any }) {
   const items=[["Compact Gamma",media?.gammaTableUrl],["Full Gamma",media?.gammaTableFullUrl]];
@@ -328,7 +328,7 @@ function MultiDomainPanel({ data }: { data: any }) {
 }
 function MarketFlowPanel({ data }: { data: any }) {
   const f=data?.marketFlow??{}; const nodes=Array.isArray(f.nodes)?f.nodes:[]; const path=f.path??{};
-  return <section className="panel" id="market-flow"><div className="panel-head"><div><span className="eyebrow">MARKET FLOW ENGINE</span><h2>Structural Path</h2></div><span className="source-tag">{f.status??"UNKNOWN"}</span></div>
+  return <section className="panel" id="market-flow"><div className="panel-head"><div><span className="eyebrow">MARKET FLOW ENGINE</span><h2>Structural Path</h2></div><span className="source-tag">{f.status??"—"}</span></div>
     <div className="metric-grid four"><div className="metric"><span>Market Read</span><strong>{f.market_read??"—"}</strong></div><div className="metric"><span>Flow Read</span><strong>{f.flow_read??"—"}</strong></div><div className="metric"><span>Nodes</span><strong>{nodes.length}</strong></div><div className="metric"><span>Transitions</span><strong>{path.transitions?.length??path.transition_count??"—"}</strong></div></div>
     {nodes.length>0&&<div className="flow-timeline">{nodes.slice(0,16).map((n:any,i:number)=><div className="flow-node" key={n.id??i}><span>{i+1}</span><div><b>{n.type??n.kind??"NODE"}</b><strong>{n.label??n.name??"—"}</strong><small>{n.price!=null?price(n.price):""} {n.state??""}</small></div></div>)}</div>}
     <details className="system-details"><summary>Structural path / price memory</summary><pre className="json-block">{JSON.stringify({path,price_memory:data.priceMemory},null,2)}</pre></details>
@@ -422,7 +422,7 @@ export default function Dashboard() {
           <div className="hero-sub"><span>Futures {price(market.futures)}</span><span>Spot {price(market.spot)}</span><span>Basis {market.basis != null ? (market.basis >= 0 ? "+" : "") + price(market.basis) : "—"}</span></div>
         </div>
         <div className={"regime-card " + (isBear ? "bear" : "bull")}>
-          <span className="eyebrow">MARKET REGIME</span><strong>{regime.bias ?? "WAIT"}</strong><StatePill value={trade.status ?? regime.status}/><small>{regime.marketRegime ?? "UNKNOWN"}</small>
+          <span className="eyebrow">MARKET REGIME</span><strong>{regime.bias ?? "WAIT"}</strong><StatePill value={trade.status ?? regime.status}/><small>{regime.marketRegime ?? "—"}</small>
         </div>
       </section>
 
@@ -476,10 +476,10 @@ export default function Dashboard() {
           <div className="panel-head"><div><span className="eyebrow">FLOW / TECHNICAL</span><h2>Market Read</h2></div></div>
           <p className="read-text">{regime.overview || regime.what || "ยังไม่มี market narrative ที่ยืนยันได้"}</p>
           <div className="metric-list">
-            <div><span>HTF</span><strong>{String(data.technical?.htf ?? "UNKNOWN").toUpperCase()}</strong></div>
+            <div><span>HTF</span><strong>{String(data.technical?.htf ?? "—").toUpperCase()}</strong></div>
             <div><span>M15</span><strong>{data.technical?.m15?.trend ?? "—"}</strong></div>
             <div><span>M5</span><strong>{data.technical?.m5?.trend ?? "—"}</strong></div>
-            <div><span>Location</span><strong>{levels.location ?? "UNKNOWN"}</strong></div>
+            <div><span>Location</span><strong>{levels.location ?? "—"}</strong></div>
           </div>
         </section>
         <section className="panel">
@@ -503,7 +503,7 @@ export default function Dashboard() {
       <EvidenceRegistryPanel data={data}/>
       <section className="two-col">
         <section className="panel">
-          <div className="panel-head"><div><span className="eyebrow">ORDER FLOW</span><h2>Flow State</h2></div><span className="source-tag">{data.flow?.status ?? "UNKNOWN"}</span></div>
+          <div className="panel-head"><div><span className="eyebrow">ORDER FLOW</span><h2>Flow State</h2></div><span className="source-tag">{data.flow?.status ?? "—"}</span></div>
           <div className="metric-list">
             <div><span>Buy Aggression</span><strong>{compact(data.flow?.aggression?.buy)}</strong></div>
             <div><span>Sell Aggression</span><strong>{compact(data.flow?.aggression?.sell)}</strong></div>
