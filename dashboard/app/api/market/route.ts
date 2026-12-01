@@ -136,6 +136,33 @@ async function load() {
     return NextResponse.json({ status: "NO_DATA" }, { status: 200 });
   }
 
+  // Historical price canvas: read-only OHLCV from the canonical market_bars store.
+  // Keep this separate from the options snapshot so the UI can show price context
+  // without asking the browser to query Supabase directly.
+  const barsQuery = await supabase
+    .from("market_bars")
+    .select("bar_time,open,high,low,close,volume,spread,session,is_final")
+    .eq("instrument", "XAU/USD")
+    .eq("timeframe", "m5")
+    .order("bar_time", { ascending: false })
+    .limit(144);
+
+  const marketBars = (barsQuery.data ?? [])
+    .slice()
+    .reverse()
+    .map((b: Record<string, any>) => ({
+      time: b.bar_time,
+      open: num(b.open),
+      high: num(b.high),
+      low: num(b.low),
+      close: num(b.close),
+      volume: num(b.volume),
+      spread: num(b.spread),
+      session: b.session ?? null,
+      is_final: b.is_final ?? null,
+    }))
+    .filter((b: any) => b.open !== null && b.high !== null && b.low !== null && b.close !== null);
+
   const raw = parseJson(row.raw_series);
   const ai = parseJson(row.ai_summary);
   const technical = parseJson(row.technical_context);
@@ -263,6 +290,8 @@ async function load() {
       basis: num(row.basis_diff),
       cfd: num(row.cfd_price),
     },
+    marketBars,
+    marketBarsAsOf: marketBars.length ? marketBars[marketBars.length - 1].time : null,
     regime: {
       bias: ai.bias ?? tradePlan.direction ?? "WAIT",
       status: ai.analysis_status ?? tradePlan.status ?? "UNKNOWN",

@@ -21,11 +21,11 @@ function compact(v: unknown) {
 }
 
 function stateLabel(v: unknown) {
-  const s = String(v ?? "UNKNOWN").toUpperCase();
+  const s = String(v ?? "DATA_INSUFFICIENT").toUpperCase();
   return ({
     CONFIRMED: "ยืนยันแล้ว",
-    TRIGGERED: "เข้าโซน • รอยืนยัน",
-    TRIGGERED_WAIT_CONFIRMATION: "เข้าโซน • รอยืนยัน",
+    TRIGGERED: "เข้าโซน • รอ Action",
+    TRIGGERED_WAIT_CONFIRMATION: "เข้าโซน • รอ Action",
     ARMED: "รอจังหวะ",
     APPROACHING: "กำลังเข้าโซน",
     IN_ZONE: "อยู่ในโซน • รอ Action",
@@ -34,7 +34,7 @@ function stateLabel(v: unknown) {
     DATA_INSUFFICIENT: "ข้อมูลไม่พอ",
     INVALIDATED: "หลุดเงื่อนไข",
     NO_TRADE: "NO TRADE",
-  } as Record<string, string>)[s] ?? s;
+  } as Record<string, string>)[s] ?? (s === "UNKNOWN" ? "DATA INSUFFICIENT" : s);
 }
 
 function StatePill({ value }: { value: unknown }) {
@@ -55,8 +55,8 @@ function ActionStateCard({ label, setup, tone }: { label: string; setup: any; to
 
 function AuctionPanel({ auction }: { auction: any }) {
   return (
-    <section className="panel">
-      <div className="panel-head"><div><span className="eyebrow">AUCTION / PROFILE</span><h2>Auction</h2></div><span className="source-tag">{auction?.mode ?? "UNKNOWN"}</span></div>
+    <section className="panel" id="auction">
+      <div className="panel-head"><div><span className="eyebrow">AUCTION / PROFILE</span><h2>Auction</h2></div><span className="source-tag">{auction?.mode ?? "—"}</span></div>
       <div className="metric-list">
         <div><span>POC</span><strong>{price(auction?.poc)}</strong></div>
         <div><span>VAH</span><strong>{price(auction?.vah)}</strong></div>
@@ -75,8 +75,8 @@ function MacroPanel({ macro }: { macro: any }) {
   const series = macro?.series ?? {};
   const item = (key: string) => series[key] ?? {};
   return (
-    <section className="panel">
-      <div className="panel-head"><div><span className="eyebrow">GOLD MACRO STATE</span><h2>{macro?.macro_bias ?? "UNKNOWN"}</h2></div><span className="source-tag">FRED</span></div>
+    <section className="panel" id="macro">
+      <div className="panel-head"><div><span className="eyebrow">GOLD MACRO STATE</span><h2>{macro?.macro_bias ?? "—"}</h2></div><span className="source-tag">FRED</span></div>
       <div className="metric-list">
         <div><span>Real 10Y</span><strong>{price(item("real_10y").value)} · {item("real_10y").direction ?? "—"}</strong></div>
         <div><span>Nominal 10Y</span><strong>{price(item("nominal_10y").value)} · {item("nominal_10y").direction ?? "—"}</strong></div>
@@ -107,7 +107,7 @@ function DataClockPanel({ clock }: { clock: any }) {
 
 function PlanCard({ title, tone, setup }: { title: string; tone: "long" | "short"; setup: any }) {
   if (!setup) return null;
-  const state = setup.state ?? "UNKNOWN";
+  const state = setup.state ?? "DATA_INSUFFICIENT";
   const targets = Array.isArray(setup.targets) ? setup.targets : [];
   const action = setup.action ?? (
     tone === "long"
@@ -153,7 +153,7 @@ function PlanCard({ title, tone, setup }: { title: string; tone: "long" | "short
 
       {riskBlocked && <div className="risk-warn">Risk gate: {risk.reason ? String(risk.reason).replaceAll("_", " ") : "ยังไม่ผ่าน"} → ไม่ฝืนเข้า</div>}
       {Array.isArray(setup.confirmation) && setup.confirmation.length > 0 && (
-        <div className="confirm-line">ต้องรอ: {setup.event_required ?? "confirmation"} </div>
+        <div className="confirm-line">เงื่อนไข: {setup.event_required ?? "Action"}</div>
       )}
     </article>
   );
@@ -261,9 +261,9 @@ function Panel({ eyebrow, title, right, children }: { eyebrow: string; title: st
 }
 
 function TechnicalPanelFull({ technical }: { technical: any }) {
-  return <Panel eyebrow="MULTI-TIMEFRAME TECHNICAL" title="Technical Confirmation" right={<StatePill value={technical?.confirmation?.bias ?? technical?.htf}/>}>
-    <div className="metric-list"><div><span>HTF</span><strong>{String(technical?.htf ?? "UNKNOWN")}</strong></div><div><span>M15</span><strong>{technical?.m15?.trend ?? "—"}</strong></div><div><span>M5</span><strong>{technical?.m5?.trend ?? "—"}</strong></div></div>
-    <details className="system-details"><summary>Full technical / confirmation evidence</summary><pre className="json-block">{JSON.stringify(technical ?? {},null,2)}</pre></details>
+  return <Panel eyebrow="MULTI-TIMEFRAME TECHNICAL" title="Technical Evidence" right={<StatePill value={technical?.confirmation?.bias ?? technical?.htf}/>}>
+    <div className="metric-list"><div><span>HTF</span><strong>{String(technical?.htf ?? "—")}</strong></div><div><span>M15</span><strong>{technical?.m15?.trend ?? "—"}</strong></div><div><span>M5</span><strong>{technical?.m5?.trend ?? "—"}</strong></div></div>
+    <details className="system-details"><summary>Full technical evidence</summary><pre className="json-block">{JSON.stringify(technical ?? {},null,2)}</pre></details>
   </Panel>;
 }
 function OiIntelligencePanel({ oi }: { oi: any }) {
@@ -290,10 +290,10 @@ function NewsEvidencePanel({ news, intelligence }: { news: any[]; intelligence: 
       <span className="eyebrow">TOP MARKET-RELEVANT STORY</span>
       <strong>{top.headline ?? "Untitled"}</strong>
       <small>
-        Score {top.news_score ?? "—"} · {top.gold_bias ?? "UNKNOWN"} ·
+        Score {top.news_score ?? "—"} · {top.gold_bias ?? "—"} ·
         {top.cross_source_confirmed ? " cross-source confirmed" : " single-source"}
       </small>
-      <small>{top.why_it_matters ?? "Headline is context; wait for market confirmation."}</small>
+      <small>{top.why_it_matters ?? "Headline is context; wait for price/flow response."}</small>
     </div>}
     <div className="news-list">
       {ranked.slice(0, 12).map((x:any,i:number) => <article className="news-item" key={x.url ?? x.external_id ?? i}>
@@ -309,7 +309,7 @@ function NewsEvidencePanel({ news, intelligence }: { news: any[]; intelligence: 
 }
 function HistoricalEvidencePanel({ memory, comparison }: { memory: any; comparison: any }) {
   const horizons=memory?.horizons??{};
-  return <section className="panel" id="history"><div className="panel-head"><div><span className="eyebrow">HISTORICAL MEMORY</span><h2>Multi-Timeframe Context</h2></div><span className="source-tag">{memory?.status??"UNKNOWN"}</span></div><div className="metric-grid four">{Object.entries(horizons).map(([k,v]:any)=><div className="metric" key={k}><span>{k}</span><strong>{v?.bars??0} bars</strong></div>)}</div><div className="metric-grid four"><div className="metric"><span>Today Price Δ</span><strong>{price(comparison?.today_price_change)}</strong></div><div className="metric"><span>Today OI Δ</span><strong>{compact(comparison?.today_oi_change)}</strong></div><div className="metric"><span>Today GEX Δ</span><strong>{compact(comparison?.today_gex_change)}</strong></div><div className="metric"><span>Yesterday Price Δ</span><strong>{price(comparison?.yesterday_price_change)}</strong></div></div><details className="system-details"><summary>Historical memory detail</summary><pre className="json-block">{JSON.stringify(memory??{},null,2)}</pre></details></section>;
+  return <section className="panel" id="history"><div className="panel-head"><div><span className="eyebrow">HISTORICAL MEMORY</span><h2>Multi-Timeframe Context</h2></div><span className="source-tag">{memory?.status??"—"}</span></div><div className="metric-grid four">{Object.entries(horizons).map(([k,v]:any)=><div className="metric" key={k}><span>{k}</span><strong>{v?.bars??0} bars</strong></div>)}</div><div className="metric-grid four"><div className="metric"><span>Today Price Δ</span><strong>{price(comparison?.today_price_change)}</strong></div><div className="metric"><span>Today OI Δ</span><strong>{compact(comparison?.today_oi_change)}</strong></div><div className="metric"><span>Today GEX Δ</span><strong>{compact(comparison?.today_gex_change)}</strong></div><div className="metric"><span>Yesterday Price Δ</span><strong>{price(comparison?.yesterday_price_change)}</strong></div></div><details className="system-details"><summary>Historical memory detail</summary><pre className="json-block">{JSON.stringify(memory??{},null,2)}</pre></details></section>;
 }
 function MediaEvidencePanel({ media }: { media: any }) {
   const items=[["Compact Gamma",media?.gammaTableUrl],["Full Gamma",media?.gammaTableFullUrl]];
@@ -328,7 +328,7 @@ function MultiDomainPanel({ data }: { data: any }) {
 }
 function MarketFlowPanel({ data }: { data: any }) {
   const f=data?.marketFlow??{}; const nodes=Array.isArray(f.nodes)?f.nodes:[]; const path=f.path??{};
-  return <section className="panel" id="market-flow"><div className="panel-head"><div><span className="eyebrow">MARKET FLOW ENGINE</span><h2>Structural Path</h2></div><span className="source-tag">{f.status??"UNKNOWN"}</span></div>
+  return <section className="panel" id="market-flow"><div className="panel-head"><div><span className="eyebrow">MARKET FLOW ENGINE</span><h2>Structural Path</h2></div><span className="source-tag">{f.status??"—"}</span></div>
     <div className="metric-grid four"><div className="metric"><span>Market Read</span><strong>{f.market_read??"—"}</strong></div><div className="metric"><span>Flow Read</span><strong>{f.flow_read??"—"}</strong></div><div className="metric"><span>Nodes</span><strong>{nodes.length}</strong></div><div className="metric"><span>Transitions</span><strong>{path.transitions?.length??path.transition_count??"—"}</strong></div></div>
     {nodes.length>0&&<div className="flow-timeline">{nodes.slice(0,16).map((n:any,i:number)=><div className="flow-node" key={n.id??i}><span>{i+1}</span><div><b>{n.type??n.kind??"NODE"}</b><strong>{n.label??n.name??"—"}</strong><small>{n.price!=null?price(n.price):""} {n.state??""}</small></div></div>)}</div>}
     <details className="system-details"><summary>Structural path / price memory</summary><pre className="json-block">{JSON.stringify({path,price_memory:data.priceMemory},null,2)}</pre></details>
@@ -344,6 +344,185 @@ function EvidenceRegistryPanel({ data }: { data: any }) {
   const raw=data?.rawSeries??{}; const keys=Object.keys(raw);
   return <section className="panel" id="evidence"><div className="panel-head"><div><span className="eyebrow">EVIDENCE REGISTRY</span><h2>Everything in Snapshot</h2></div><span className="source-tag">{keys.length} data blocks</span></div>
     <div className="evidence-key-grid">{keys.map(k=><details className="evidence-key" key={k}><summary>{k}</summary><pre className="json-block">{JSON.stringify(raw[k],null,2)}</pre></details>)}</div>
+  </section>;
+}
+
+
+function MarketCanvas({ data }: { data: any }) {
+  const bars = Array.isArray(data?.marketBars) ? data.marketBars : [];
+  const market = data?.market ?? {};
+  const cme = data?.cme ?? {};
+  const levels = data?.levels ?? {};
+  const gamma = data?.gamma ?? {};
+  const W = 980, H = 410, L = 54, R = 18, T = 24, B = 42;
+  const closes = bars.map((b:any) => Number(b.close)).filter(Number.isFinite);
+  const highs = bars.map((b:any) => Number(b.high)).filter(Number.isFinite);
+  const lows = bars.map((b:any) => Number(b.low)).filter(Number.isFinite);
+  const fallback = Number(market.cfd ?? market.spot ?? market.futures);
+  const ref = Number.isFinite(fallback) ? fallback : (closes.at(-1) ?? 0);
+  const sdBands = (cme.expected ?? []).filter((b:any) => Number.isFinite(Number(b.lowerCfd ?? b.lower)) && Number.isFinite(Number(b.upperCfd ?? b.upper)));
+  const outer = [...sdBands].sort((a:any,b:any)=>(Number(b.upperCfd??b.upper)-Number(b.lowerCfd??b.lower))-(Number(a.upperCfd??a.upper)-Number(a.lowerCfd??a.lower)))[0];
+  const outerLo = Number(outer?.lowerCfd ?? outer?.lower);
+  const outerHi = Number(outer?.upperCfd ?? outer?.upper);
+  const pad = Number.isFinite(outerLo) && Number.isFinite(outerHi) ? Math.max((outerHi-outerLo)*0.06, 1) : Math.max(ref*0.012, 8);
+  const lo = Math.min(lows.length ? Math.min(...lows) : ref-pad, Number.isFinite(outerLo) ? outerLo-pad : ref-pad);
+  const hi = Math.max(highs.length ? Math.max(...highs) : ref+pad, Number.isFinite(outerHi) ? outerHi+pad : ref+pad);
+  const x = (i:number) => L + (bars.length <= 1 ? 0 : i/(bars.length-1))*(W-L-R);
+  const y = (v:number) => T + (hi-v)/(hi-lo)*(H-T-B);
+  const bodyW = Math.max(2, Math.min(7, (W-L-R)/Math.max(bars.length,1)*0.68));
+  const last = bars.at(-1);
+  const lastPrice = Number(last?.close ?? ref);
+  const wall = (v:any) => Number(v);
+  const lines = [
+    {label:"CALL WALL", value:wall(levels.callWall), cls:"canvas-call"},
+    {label:"PUT WALL", value:wall(levels.putWall), cls:"canvas-put"},
+    {label:"MEAN", value:wall(levels.pivot), cls:"canvas-mean"},
+  ].filter((z:any)=>Number.isFinite(z.value) && z.value>=lo && z.value<=hi);
+  const grid = [0.25,0.5,0.75].map(q=>lo+(hi-lo)*q);
+  const timeLabel=(v:any)=>v?new Date(v).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"}):"";
+  if (!bars.length) return <section className="terminal-canvas panel"><div className="panel-head"><div><span className="eyebrow">MARKET CANVAS</span><h2>Price Structure</h2></div><span className="source-tag">NO M5 BARS</span></div><div className="canvas-empty">ยังไม่มี M5 OHLCV สำหรับ Market Canvas</div></section>;
+  return (
+    <section className="terminal-canvas panel" id="market-canvas">
+      <div className="panel-head">
+        <div><span className="eyebrow">MARKET CANVAS · M5</span><h2>Price Structure / Liquidity Map</h2></div>
+        <span className="source-tag">{bars.length} bars · {data.marketBarsAsOf ? new Date(data.marketBarsAsOf).toLocaleString("th-TH",{timeZone:"Asia/Bangkok",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short"})+" ICT" : "—"}</span>
+      </div>
+      <div className="canvas-headline">
+        <div><span>LAST</span><strong>{price(lastPrice)}</strong></div>
+        <div><span>RANGE</span><strong>{price(Math.max(...highs)-Math.min(...lows))}</strong></div>
+        <div><span>1D EXPECTED</span><strong>{sdBands.find((b:any)=>String(b.title).startsWith("1")) ? price(Number(sdBands.find((b:any)=>String(b.title).startsWith("1"))?.lowerCfd ?? sdBands.find((b:any)=>String(b.title).startsWith("1"))?.lower))+" — "+price(Number(sdBands.find((b:any)=>String(b.title).startsWith("1"))?.upperCfd ?? sdBands.find((b:any)=>String(b.title).startsWith("1"))?.upper)) : "—"}</strong></div>
+        <div><span>GAMMA</span><strong className={Number(gamma?.zones?.net_gex ?? data.cme?.gamma?.net)<0?"down":"up"}>{compact(data.cme?.gamma?.net ?? data.oi?.gex?.net_gex)}</strong></div>
+      </div>
+      <div className="canvas-scroll">
+        <svg className="market-svg" viewBox={"0 0 "+W+" "+H} role="img" aria-label="XAUUSD M5 price structure with expected range and gamma walls">
+          {grid.map((v,i)=><g key={"g"+i}><line className="canvas-grid" x1={L} x2={W-R} y1={y(v)} y2={y(v)}/><text className="canvas-axis" x={L-8} y={y(v)+3} textAnchor="end">{price(v)}</text></g>)}
+          {sdBands.map((b:any,i:number)=>{
+            const a=Number(b.lowerCfd ?? b.lower), z=Number(b.upperCfd ?? b.upper);
+            if(!Number.isFinite(a)||!Number.isFinite(z)||a<lo||z>hi) return null;
+            return <g key={"sd"+i}><rect className={"canvas-sd sd-"+i} x={L} y={y(z)} width={W-L-R} height={Math.max(1,y(a)-y(z))}/><text className="canvas-band-label" x={W-R-4} y={y(z)+12} textAnchor="end">{b.title ?? (i+1)+" SD"}</text></g>;
+          })}
+          {lines.map((l:any)=><g key={l.label}><line className={"canvas-level "+l.cls} x1={L} x2={W-R} y1={y(l.value)} y2={y(l.value)}/><text className="canvas-level-label" x={W-R-5} y={y(l.value)-5} textAnchor="end">{l.label} {price(l.value)}</text></g>)}
+          {bars.map((b:any,i:number)=>{
+            const o=Number(b.open),h=Number(b.high),l=Number(b.low),cl=Number(b.close);
+            const up=cl>=o, cx=x(i), top=y(Math.max(o,cl)), bot=y(Math.min(o,cl));
+            return <g key={String(b.time)+i}><line className={up?"candle-wick up":"candle-wick down"} x1={cx} x2={cx} y1={y(h)} y2={y(l)}/><rect className={up?"candle-body up":"candle-body down"} x={cx-bodyW/2} y={top} width={bodyW} height={Math.max(1,bot-top)} rx="1"/></g>;
+          })}
+          {Number.isFinite(lastPrice)&&<><line className="canvas-last" x1={L} x2={W-R} y1={y(lastPrice)} y2={y(lastPrice)}/><rect className="canvas-last-tag" x={W-R-78} y={y(lastPrice)-10} width="74" height="18" rx="4"/><text className="canvas-last-text" x={W-R-41} y={y(lastPrice)+3} textAnchor="middle">{price(lastPrice)}</text></>}
+          {[0,Math.floor((bars.length-1)/2),bars.length-1].map((i)=><text className="canvas-axis" key={"t"+i} x={x(i)} y={H-12} textAnchor={i===0?"start":i===bars.length-1?"end":"middle"}>{timeLabel(bars[i]?.time)}</text>)}
+        </svg>
+      </div>
+      <div className="canvas-legend"><span><i className="legend-candle up"/> Up</span><span><i className="legend-candle down"/> Down</span><span><i className="legend-line call"/> Call Wall</span><span><i className="legend-line put"/> Put Wall</span><span><i className="legend-line mean"/> Mean</span><span>SD = expected envelope, not support/resistance</span></div>
+    </section>
+  );
+}
+
+function ExpiryIntelligence({ data }: { data: any }) {
+  const c = data?.cme ?? {};
+  const term = Array.isArray(c.ivTerm) ? c.ivTerm.filter((x:any) => Number.isFinite(Number(x?.iv))) : [];
+  const maxPain = Number(c.maxPain);
+  const concentration = c.concentration ?? {};
+  const calls = Array.isArray(c.walls?.calls) ? c.walls.calls.slice(0,3) : [];
+  const puts = Array.isArray(c.walls?.puts) ? c.walls.puts.slice(0,3) : [];
+  return <section className="panel expiry-panel" id="expiry">
+    <div className="panel-head">
+      <div><span className="eyebrow">EXPIRY / OPTIONS TERM STRUCTURE</span><h2>Expiry Intelligence</h2></div>
+      <span className="source-tag">{term.length ? term.length + " expiries" : "NO TERM SOURCE"}</span>
+    </div>
+    <div className="expiry-grid">
+      <div className="expiry-summary">
+        <span>MAX PAIN · CURRENT CHAIN</span>
+        <strong>{Number.isFinite(maxPain) ? price(maxPain) : "—"}</strong>
+        <small>single-chain calculation · not a directional target</small>
+      </div>
+      <div className="expiry-summary">
+        <span>OI INSIDE WEEKLY ±1σ</span>
+        <strong>{Number.isFinite(Number(concentration.pct)) ? Number(concentration.pct).toFixed(1)+"%" : "—"}</strong>
+        <small>{Number.isFinite(Number(concentration.low)) && Number.isFinite(Number(concentration.high)) ? price(concentration.low)+" — "+price(concentration.high) : "No range source"}</small>
+      </div>
+      <div className="expiry-summary">
+        <span>CALL OI WALLS</span>
+        <strong>{calls.length ? calls.map((x:any)=>price(x.strike)).join(" · ") : "—"}</strong>
+        <small>ranked by current-chain OI</small>
+      </div>
+      <div className="expiry-summary">
+        <span>PUT OI WALLS</span>
+        <strong>{puts.length ? puts.map((x:any)=>price(x.strike)).join(" · ") : "—"}</strong>
+        <small>ranked by current-chain OI</small>
+      </div>
+    </div>
+    <div className="term-table">
+      <div className="term-head"><span>EXPIRY</span><span>DTE</span><span>IV</span><span>STATE</span></div>
+      {term.slice(0,8).map((x:any,i:number) => {
+        const iv=Number(x.iv), prev=i>0?Number(term[i-1].iv):NaN;
+        const slope=Number.isFinite(prev)?iv-prev:NaN;
+        return <div className="term-row" key={x.code ?? i}>
+          <strong>{x.code ?? "EXPIRY "+(i+1)}</strong>
+          <span>{Number.isFinite(Number(x.dte)) ? Number(x.dte).toFixed(1) : "—"}</span>
+          <span>{iv.toFixed(2)}%</span>
+          <b className={Number.isFinite(slope) ? (slope>=0 ? "up" : "down") : ""}>{Number.isFinite(slope) ? (slope>=0?"+":"")+slope.toFixed(2)+" vol" : "BASE"}</b>
+        </div>;
+      })}
+    </div>
+    <div className="context-line">Max Pain / OI concentration ใช้เป็น positioning context เท่านั้น; ไม่ใช้เป็น directional signal โดยลำพัง</div>
+  </section>;
+}
+
+function ActionableSignalCard({ data }: { data: any }) {
+  const regime=data?.regime??{}, trade=data?.trade??{}, gamma=data?.cme?.gamma??{}, levels=data?.levels??{};
+  const flow=data?.flow??{}, technical=data?.technical??{};
+  const bias=String(regime.bias??"WAIT").toUpperCase();
+  const tone=bias.includes("SELL")||bias.includes("BEAR")?"short":bias.includes("BUY")||bias.includes("BULL")?"long":"neutral";
+  const setup=trade.preferredSetup ?? "WAIT";
+  const state=trade.status ?? regime.status ?? "DATA_INSUFFICIENT";
+  const gammaValue=Number(gamma.net);
+  const gammaState=Number.isFinite(gammaValue)?(gammaValue<0?"NEGATIVE":"POSITIVE"):"DATA INSUFFICIENT";
+  const current=Number(data?.market?.cfd ?? data?.market?.futures);
+  const callWall=Number(gamma.callWall);
+  const putWall=Number(gamma.putWall);
+  const nextWall=Number.isFinite(current)
+    ? [callWall,putWall].filter((v:number)=>Number.isFinite(v)&&v!==current).sort((a:number,b:number)=>Math.abs(a-current)-Math.abs(b-current))[0]
+    : NaN;
+  const evidence=[
+    ["HTF",technical.htf],
+    ["Gamma",gammaState],
+    ["Flow",flow.status],
+    ["Location",levels.location],
+  ].filter((x:any)=>x[1]!==null&&x[1]!==undefined&&x[1]!=="—");
+  return <section className={"signal-card panel "+tone} id="signal">
+    <div className="signal-main">
+      <div className="signal-title"><span className="eyebrow">ACTIONABLE MARKET STATE</span><h2>{setup}</h2><StatePill value={state}/></div>
+      <div className="signal-bias">{bias}</div>
+      <p>{regime.overview || regime.what || "ยังไม่มี market narrative ที่เพียงพอ"}</p>
+    </div>
+    <div className="signal-evidence">
+      <div className="signal-evidence-head"><span>LIVE EVIDENCE</span><strong>{evidence.length}/4</strong></div>
+      {evidence.map((x:any)=><div className="signal-evidence-row" key={x[0]}><span>{x[0]}</span><strong>{String(x[1])}</strong></div>)}
+      <div className="signal-note">นี่คือ market state ไม่ใช่ probability ของการชนะเทรด</div>
+    </div>
+    <div className="signal-plan">
+      <span className="eyebrow">TACTICAL MAP</span>
+      <div><span>BUY</span><strong>{price(levels.localActionSupport)}</strong><small>support action</small></div>
+      <div><span>SELL</span><strong>{price(levels.localActionResistance)}</strong><small>resistance action</small></div>
+      <div><span>NEXT WALL</span><strong>{price(nextWall)}</strong><small>nearest visible Gamma wall</small></div>
+    </div>
+  </section>;
+}
+
+function VolatilityLab({ data }: { data: any }) {
+  const c=data?.cme??{}, expected=Array.isArray(c.expected)?c.expected:[], iv=c.iv?.atm, rv=c.realized?.rv, vrp=c.realized?.vrp;
+  const rows=expected.map((b:any,i:number)=>({
+    label:b.title??(i+1)+" SD",
+    low:Number(b.lowerCfd??b.lower),
+    high:Number(b.upperCfd??b.upper),
+    width:Number(b.upperCfd??b.upper)-Number(b.lowerCfd??b.lower),
+  })).filter((r:any)=>Number.isFinite(r.low)&&Number.isFinite(r.high));
+  return <section className="panel volatility-lab" id="volatility-lab">
+    <div className="panel-head"><div><span className="eyebrow">VOLATILITY / DISTRIBUTION</span><h2>Expected Move Lab</h2></div><span className="source-tag">{c.expectedSource==="source"?"SOURCE RANGE":"MODEL RANGE"}</span></div>
+    <div className="vol-kpis"><div><span>ATM IV</span><strong>{Number.isFinite(Number(iv))?Number(iv).toFixed(2)+"%":"—"}</strong></div><div><span>REALIZED</span><strong>{Number.isFinite(Number(rv))?Number(rv).toFixed(2)+"%":"—"}</strong></div><div><span>IV − RV</span><strong>{Number.isFinite(Number(vrp))?(Number(vrp)>=0?"+":"")+Number(vrp).toFixed(2):"—"}</strong></div><div><span>SKEW 25Δ</span><strong>{Number.isFinite(Number(c.iv?.skew25))?(Number(c.iv.skew25)>=0?"+":"")+Number(c.iv.skew25).toFixed(2):"—"}</strong></div></div>
+    <div className="distribution-rail">
+      {rows.map((r:any,i:number)=><div className="distribution-row" key={r.label}><span>{r.label}</span><div className="distribution-track"><i style={{left:"0%",right:"0%"}}/><b style={{left:"50%",width:"100%"}}/></div><strong>{price(r.low)} — {price(r.high)}</strong></div>)}
+    </div>
+    <div className="context-line">SD เป็น expected-price envelope จาก IV/expiry หรือ source range — ไม่ตีความเป็น support/resistance และไม่มีการสร้าง touch/finish probability โดยไม่มี distribution source</div>
   </section>;
 }
 
@@ -368,7 +547,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     load();
-    const id = window.setInterval(load, 60_000);
+    const id = window.setInterval(load, 30_000);
     return () => window.clearInterval(id);
   }, [load]);
 
@@ -382,6 +561,18 @@ export default function Dashboard() {
   const trade = data.trade ?? {};
   const gamma = data.gamma ?? {};
   const isBear = String(regime.bias).toUpperCase().includes("SELL") || String(regime.bias).toUpperCase().includes("BEAR");
+  const atmIv = (() => {
+    const direct = Number(data.cme?.iv?.atm);
+    if (Number.isFinite(direct)) return direct;
+    const rows = Array.isArray(gamma.primary) ? gamma.primary : [];
+    const current = Number(gamma.currentPrice ?? market.cfd ?? market.futures);
+    if (!Number.isFinite(current) || !rows.length) return null;
+    const row = [...rows].sort((a: any, b: any) =>
+      Math.abs(Number(a.strike ?? 0) - current) - Math.abs(Number(b.strike ?? 0) - current)
+    )[0];
+    const vals = [Number(row?.call_iv), Number(row?.put_iv)].filter(Number.isFinite);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  })();
   const updated = data.observedAt
     ? new Date(data.observedAt).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "short" })
     : "—";
@@ -389,9 +580,19 @@ export default function Dashboard() {
   return (
     <main className="shell">
       <header className="topbar">
-        <div><div className="brand"><span className="brand-dot" /> GOLD MARKET INTELLIGENCE</div><div className="subbrand">CME • OI • GAMMA • ORDER FLOW • MARKET STRUCTURE</div></div>
+        <div><div className="brand"><span className="brand-dot" /> GOLD MARKET INTELLIGENCE</div><div className="subbrand">CME • OI • GAMMA • ORDER FLOW • MARKET STRUCTURE {data.stale ? "• STALE SNAPSHOT" : ""}</div></div>
         <button className="refresh" onClick={load} aria-label="Refresh">↻</button>
       </header>
+
+      <section className="market-tape" aria-label="Live market tape">
+        <div className="tape-main"><span className="live-dot" /> LIVE <b>XAUUSD</b></div>
+        <div><span>SPOT</span><strong>{price(market.spot)}</strong></div>
+        <div><span>FUTURES</span><strong>{price(market.futures)}</strong></div>
+        <div><span>BASIS</span><strong className={Number(market.basis) >= 0 ? "up" : "down"}>{market.basis != null ? (market.basis >= 0 ? "+" : "") + price(market.basis) : "—"}</strong></div>
+        <div><span>ATM IV</span><strong>{atmIv != null ? atmIv.toFixed(2) + "%" : "—"}</strong></div>
+        <div><span>DTE</span><strong>{market.dte != null ? Number(market.dte).toFixed(1) : "—"}</strong></div>
+        <div className="tape-updated"><span>UPDATED</span><strong>{updated} ICT</strong></div>
+      </section>
 
       <section className="hero">
         <div className="hero-main">
@@ -400,13 +601,18 @@ export default function Dashboard() {
           <div className="hero-sub"><span>Futures {price(market.futures)}</span><span>Spot {price(market.spot)}</span><span>Basis {market.basis != null ? (market.basis >= 0 ? "+" : "") + price(market.basis) : "—"}</span></div>
         </div>
         <div className={"regime-card " + (isBear ? "bear" : "bull")}>
-          <span className="eyebrow">MARKET REGIME</span><strong>{regime.bias ?? "WAIT"}</strong><StatePill value={trade.status ?? regime.status}/><small>{regime.marketRegime ?? "UNKNOWN"}</small>
+          <span className="eyebrow">MARKET REGIME</span><strong>{regime.bias ?? "WAIT"}</strong><StatePill value={trade.status ?? regime.status}/><small>{regime.marketRegime ?? "—"}</small>
         </div>
       </section>
 
-      <nav className="quick-nav"><a href="#reasoning">Reasoning</a><a href="#action">Action</a><a href="#oi">OI</a><a href="#gamma">Gamma</a><a href="#technical">Technical</a><a href="#levels">Levels</a><a href="#plan">Trade</a><a href="#market-flow">Flow Engine</a><a href="#multi-domain">Multi-Domain</a><a href="#macro">Macro</a><a href="#auction">Auction</a><a href="#history">History</a><a href="#news">News</a><a href="#state">State</a><a href="#evidence">Evidence</a></nav>
+      <nav className="quick-nav"><a href="#market-canvas">Canvas</a><a href="#signal">Signal</a><a href="#action">Action</a><a href="#volatility-lab">Vol</a><a href="#oi">OI</a><a href="#gamma">Gamma</a><a href="#technical">Technical</a><a href="#levels">Levels</a><a href="#plan">Trade</a><a href="#market-flow">Flow</a><a href="#multi-domain">Multi-Domain</a><a href="#macro">Macro</a><a href="#auction">Auction</a><a href="#history">History</a><a href="#news">News</a><a href="#state">State</a><a href="#evidence">Evidence</a></nav>
 
-      <CmeLive data={data}/>
+      <div className="terminal-top-grid">
+        <MarketCanvas data={data}/>
+        <ActionableSignalCard data={data}/>
+      </div>
+      <VolatilityLab data={data}/>
+      <CmeLive data={data}/>\n      <ExpiryIntelligence data={data}/>
 
       <section className="panel action-panel" id="action">
         <div className="panel-head"><div><span className="eyebrow">DECISION LAYER</span><h2>Nearby Action</h2></div><span className="source-tag">{levels.localDistanceMode === "ATR" ? `ATR × ${levels.localMaxAtr ?? "—"}` : "Fallback distance"} • ไม่ไล่ราคา</span></div>
@@ -446,18 +652,18 @@ export default function Dashboard() {
           <PlanCard title="SELL 1 — ต้านไม่ผ่าน" tone="short" setup={trade.sellRejection}/>
           <PlanCard title="SELL 2 — หลุดแนวรับ" tone="short" setup={trade.sellBreakdown}/>
         </div>
-        <div className="no-trade">ไม่มี Confirmation หรือ Risk/Reward ไม่ผ่าน → <b>NO TRADE</b></div>
+        <div className="no-trade">State ยังไม่ผ่าน หรือ Risk gate ไม่ผ่าน → <b>NO TRADE</b></div>
       </section>
 
-      <section className="two-col">
+      <section className="two-col" id="reasoning">
         <section className="panel">
           <div className="panel-head"><div><span className="eyebrow">FLOW / TECHNICAL</span><h2>Market Read</h2></div></div>
           <p className="read-text">{regime.overview || regime.what || "ยังไม่มี market narrative ที่ยืนยันได้"}</p>
           <div className="metric-list">
-            <div><span>HTF</span><strong>{String(data.technical?.htf ?? "UNKNOWN").toUpperCase()}</strong></div>
+            <div><span>HTF</span><strong>{String(data.technical?.htf ?? "—").toUpperCase()}</strong></div>
             <div><span>M15</span><strong>{data.technical?.m15?.trend ?? "—"}</strong></div>
             <div><span>M5</span><strong>{data.technical?.m5?.trend ?? "—"}</strong></div>
-            <div><span>Location</span><strong>{levels.location ?? "UNKNOWN"}</strong></div>
+            <div><span>Location</span><strong>{levels.location ?? "—"}</strong></div>
           </div>
         </section>
         <section className="panel">
@@ -481,7 +687,7 @@ export default function Dashboard() {
       <EvidenceRegistryPanel data={data}/>
       <section className="two-col">
         <section className="panel">
-          <div className="panel-head"><div><span className="eyebrow">ORDER FLOW</span><h2>Flow State</h2></div><span className="source-tag">{data.flow?.status ?? "UNKNOWN"}</span></div>
+          <div className="panel-head"><div><span className="eyebrow">ORDER FLOW</span><h2>Flow State</h2></div><span className="source-tag">{data.flow?.status ?? "—"}</span></div>
           <div className="metric-list">
             <div><span>Buy Aggression</span><strong>{compact(data.flow?.aggression?.buy)}</strong></div>
             <div><span>Sell Aggression</span><strong>{compact(data.flow?.aggression?.sell)}</strong></div>
