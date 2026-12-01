@@ -347,6 +347,126 @@ function EvidenceRegistryPanel({ data }: { data: any }) {
   </section>;
 }
 
+
+function MarketCanvas({ data }: { data: any }) {
+  const bars = Array.isArray(data?.marketBars) ? data.marketBars : [];
+  const market = data?.market ?? {};
+  const cme = data?.cme ?? {};
+  const levels = data?.levels ?? {};
+  const gamma = data?.gamma ?? {};
+  const W = 980, H = 410, L = 54, R = 18, T = 24, B = 42;
+  const closes = bars.map((b:any) => Number(b.close)).filter(Number.isFinite);
+  const highs = bars.map((b:any) => Number(b.high)).filter(Number.isFinite);
+  const lows = bars.map((b:any) => Number(b.low)).filter(Number.isFinite);
+  const fallback = Number(market.cfd ?? market.spot ?? market.futures);
+  const ref = Number.isFinite(fallback) ? fallback : (closes.at(-1) ?? 0);
+  const sdBands = (cme.expected ?? []).filter((b:any) => Number.isFinite(Number(b.lowerCfd ?? b.lower)) && Number.isFinite(Number(b.upperCfd ?? b.upper)));
+  const outer = sdBands.at(-1);
+  const outerLo = Number(outer?.lowerCfd ?? outer?.lower);
+  const outerHi = Number(outer?.upperCfd ?? outer?.upper);
+  const pad = Number.isFinite(outerLo) && Number.isFinite(outerHi) ? Math.max((outerHi-outerLo)*0.06, 1) : Math.max(ref*0.012, 8);
+  const lo = Math.min(lows.length ? Math.min(...lows) : ref-pad, Number.isFinite(outerLo) ? outerLo-pad : ref-pad);
+  const hi = Math.max(highs.length ? Math.max(...highs) : ref+pad, Number.isFinite(outerHi) ? outerHi+pad : ref+pad);
+  const x = (i:number) => L + (bars.length <= 1 ? 0 : i/(bars.length-1))*(W-L-R);
+  const y = (v:number) => T + (hi-v)/(hi-lo)*(H-T-B);
+  const bodyW = Math.max(2, Math.min(7, (W-L-R)/Math.max(bars.length,1)*0.68));
+  const last = bars.at(-1);
+  const lastPrice = Number(last?.close ?? ref);
+  const wall = (v:any) => Number(v);
+  const lines = [
+    {label:"CALL WALL", value:wall(levels.callWall), cls:"canvas-call"},
+    {label:"PUT WALL", value:wall(levels.putWall), cls:"canvas-put"},
+    {label:"MEAN", value:wall(levels.pivot), cls:"canvas-mean"},
+  ].filter((z:any)=>Number.isFinite(z.value) && z.value>=lo && z.value<=hi);
+  const grid = [0.25,0.5,0.75].map(q=>lo+(hi-lo)*q);
+  const timeLabel=(v:any)=>v?new Date(v).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"}):"";
+  if (!bars.length) return <section className="terminal-canvas panel"><div className="panel-head"><div><span className="eyebrow">MARKET CANVAS</span><h2>Price Structure</h2></div><span className="source-tag">NO M5 BARS</span></div><div className="canvas-empty">ยังไม่มี M5 OHLCV สำหรับ Market Canvas</div></section>;
+  return (
+    <section className="terminal-canvas panel" id="market-canvas">
+      <div className="panel-head">
+        <div><span className="eyebrow">MARKET CANVAS · M5</span><h2>Price Structure / Liquidity Map</h2></div>
+        <span className="source-tag">{bars.length} bars · {data.marketBarsAsOf ? new Date(data.marketBarsAsOf).toLocaleString("th-TH",{timeZone:"Asia/Bangkok",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short"})+" ICT" : "—"}</span>
+      </div>
+      <div className="canvas-headline">
+        <div><span>LAST</span><strong>{price(lastPrice)}</strong></div>
+        <div><span>RANGE</span><strong>{price(Math.max(...highs)-Math.min(...lows))}</strong></div>
+        <div><span>1D EXPECTED</span><strong>{sdBands.find((b:any)=>String(b.title).startsWith("1")) ? price(Number(sdBands.find((b:any)=>String(b.title).startsWith("1"))?.lowerCfd ?? sdBands.find((b:any)=>String(b.title).startsWith("1"))?.lower))+" — "+price(Number(sdBands.find((b:any)=>String(b.title).startsWith("1"))?.upperCfd ?? sdBands.find((b:any)=>String(b.title).startsWith("1"))?.upper)) : "—"}</strong></div>
+        <div><span>GAMMA</span><strong className={Number(gamma?.zones?.net_gex ?? data.cme?.gamma?.net)<0?"down":"up"}>{compact(data.cme?.gamma?.net ?? data.oi?.gex?.net_gex)}</strong></div>
+      </div>
+      <div className="canvas-scroll">
+        <svg className="market-svg" viewBox={"0 0 "+W+" "+H} role="img" aria-label="XAUUSD M5 price structure with expected range and gamma walls">
+          {grid.map((v,i)=><g key={"g"+i}><line className="canvas-grid" x1={L} x2={W-R} y1={y(v)} y2={y(v)}/><text className="canvas-axis" x={L-8} y={y(v)+3} textAnchor="end">{price(v)}</text></g>)}
+          {sdBands.map((b:any,i:number)=>{
+            const a=Number(b.lowerCfd ?? b.lower), z=Number(b.upperCfd ?? b.upper);
+            if(!Number.isFinite(a)||!Number.isFinite(z)||a<lo||z>hi) return null;
+            return <g key={"sd"+i}><rect className={"canvas-sd sd-"+i} x={L} y={y(z)} width={W-L-R} height={Math.max(1,y(a)-y(z))}/><text className="canvas-band-label" x={W-R-4} y={y(z)+12} textAnchor="end">{b.title ?? (i+1)+" SD"}</text></g>;
+          })}
+          {lines.map((l:any)=><g key={l.label}><line className={"canvas-level "+l.cls} x1={L} x2={W-R} y1={y(l.value)} y2={y(l.value)}/><text className="canvas-level-label" x={W-R-5} y={y(l.value)-5} textAnchor="end">{l.label} {price(l.value)}</text></g>)}
+          {bars.map((b:any,i:number)=>{
+            const o=Number(b.open),h=Number(b.high),l=Number(b.low),cl=Number(b.close);
+            const up=cl>=o, cx=x(i), top=y(Math.max(o,cl)), bot=y(Math.min(o,cl));
+            return <g key={String(b.time)+i}><line className={up?"candle-wick up":"candle-wick down"} x1={cx} x2={cx} y1={y(h)} y2={y(l)}/><rect className={up?"candle-body up":"candle-body down"} x={cx-bodyW/2} y={top} width={bodyW} height={Math.max(1,bot-top)} rx="1"/></g>;
+          })}
+          {Number.isFinite(lastPrice)&&<><line className="canvas-last" x1={L} x2={W-R} y1={y(lastPrice)} y2={y(lastPrice)}/><rect className="canvas-last-tag" x={W-R-78} y={y(lastPrice)-10} width="74" height="18" rx="4"/><text className="canvas-last-text" x={W-R-41} y={y(lastPrice)+3} textAnchor="middle">{price(lastPrice)}</text></>}
+          {[0,Math.floor((bars.length-1)/2),bars.length-1].map((i)=><text className="canvas-axis" key={"t"+i} x={x(i)} y={H-12} textAnchor={i===0?"start":i===bars.length-1?"end":"middle"}>{timeLabel(bars[i]?.time)}</text>)}
+        </svg>
+      </div>
+      <div className="canvas-legend"><span><i className="legend-candle up"/> Up</span><span><i className="legend-candle down"/> Down</span><span><i className="legend-line call"/> Call Wall</span><span><i className="legend-line put"/> Put Wall</span><span><i className="legend-line mean"/> Mean</span><span>SD = expected envelope, not support/resistance</span></div>
+    </section>
+  );
+}
+
+function ActionableSignalCard({ data }: { data: any }) {
+  const regime=data?.regime??{}, trade=data?.trade??{}, gamma=data?.cme?.gamma??{}, levels=data?.levels??{};
+  const flow=data?.flow??{}, technical=data?.technical??{};
+  const bias=String(regime.bias??"WAIT").toUpperCase();
+  const tone=bias.includes("SELL")||bias.includes("BEAR")?"short":bias.includes("BUY")||bias.includes("BULL")?"long":"neutral";
+  const setup=trade.preferredSetup ?? "WAIT";
+  const state=trade.status ?? regime.status ?? "DATA_INSUFFICIENT";
+  const evidence=[
+    ["HTF",technical.htf],
+    ["Gamma",Number(gamma.net)<0?"NEGATIVE":"POSITIVE"],
+    ["Flow",flow.status],
+    ["Location",levels.location],
+  ].filter((x:any)=>x[1]!==null&&x[1]!==undefined&&x[1]!=="—");
+  return <section className={"signal-card panel "+tone} id="signal">
+    <div className="signal-main">
+      <div className="signal-title"><span className="eyebrow">ACTIONABLE MARKET STATE</span><h2>{setup}</h2><StatePill value={state}/></div>
+      <div className="signal-bias">{bias}</div>
+      <p>{regime.overview || regime.what || "ยังไม่มี market narrative ที่เพียงพอ"}</p>
+    </div>
+    <div className="signal-evidence">
+      <div className="signal-evidence-head"><span>LIVE EVIDENCE</span><strong>{evidence.length}/4</strong></div>
+      {evidence.map((x:any)=><div className="signal-evidence-row" key={x[0]}><span>{x[0]}</span><strong>{String(x[1])}</strong></div>)}
+      <div className="signal-note">นี่คือ market state ไม่ใช่ probability ของการชนะเทรด</div>
+    </div>
+    <div className="signal-plan">
+      <span className="eyebrow">TACTICAL MAP</span>
+      <div><span>BUY</span><strong>{price(levels.localActionSupport)}</strong><small>support action</small></div>
+      <div><span>SELL</span><strong>{price(levels.localActionResistance)}</strong><small>resistance action</small></div>
+      <div><span>NEXT</span><strong>{price(Number(gamma.callWall)>Number(data.market?.cfd)?gamma.callWall:gamma.putWall)}</strong><small>nearest visible wall</small></div>
+    </div>
+  </section>;
+}
+
+function VolatilityLab({ data }: { data: any }) {
+  const c=data?.cme??{}, expected=Array.isArray(c.expected)?c.expected:[], iv=c.iv?.atm, rv=c.realized?.rv, vrp=c.realized?.vrp;
+  const rows=expected.map((b:any,i:number)=>({
+    label:b.title??(i+1)+" SD",
+    low:Number(b.lowerCfd??b.lower),
+    high:Number(b.upperCfd??b.upper),
+    width:Number(b.upperCfd??b.upper)-Number(b.lowerCfd??b.lower),
+  })).filter((r:any)=>Number.isFinite(r.low)&&Number.isFinite(r.high));
+  return <section className="panel volatility-lab" id="volatility-lab">
+    <div className="panel-head"><div><span className="eyebrow">VOLATILITY / DISTRIBUTION</span><h2>Expected Move Lab</h2></div><span className="source-tag">{c.expectedSource==="source"?"SOURCE RANGE":"MODEL RANGE"}</span></div>
+    <div className="vol-kpis"><div><span>ATM IV</span><strong>{Number.isFinite(Number(iv))?Number(iv).toFixed(2)+"%":"—"}</strong></div><div><span>REALIZED</span><strong>{Number.isFinite(Number(rv))?Number(rv).toFixed(2)+"%":"—"}</strong></div><div><span>IV − RV</span><strong>{Number.isFinite(Number(vrp))?(Number(vrp)>=0?"+":"")+Number(vrp).toFixed(2):"—"}</strong></div><div><span>SKEW 25Δ</span><strong>{Number.isFinite(Number(c.iv?.skew25))?(Number(c.iv.skew25)>=0?"+":"")+Number(c.iv.skew25).toFixed(2):"—"}</strong></div></div>
+    <div className="distribution-rail">
+      {rows.map((r:any,i:number)=><div className="distribution-row" key={r.label}><span>{r.label}</span><div className="distribution-track"><i style={{left:"0%",right:"0%"}}/><b style={{left:"50%",width:"100%"}}/></div><strong>{price(r.low)} — {price(r.high)}</strong></div>)}
+    </div>
+    <div className="context-line">SD เป็น expected-price envelope จาก IV/expiry หรือ source range — ไม่ตีความเป็น support/resistance และไม่มีการสร้าง touch/finish probability โดยไม่มี distribution source</div>
+  </section>;
+}
+
 export default function Dashboard() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
@@ -426,8 +546,13 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <nav className="quick-nav"><a href="#reasoning">Reasoning</a><a href="#action">Action</a><a href="#oi">OI</a><a href="#gamma">Gamma</a><a href="#technical">Technical</a><a href="#levels">Levels</a><a href="#plan">Trade</a><a href="#market-flow">Flow Engine</a><a href="#multi-domain">Multi-Domain</a><a href="#macro">Macro</a><a href="#auction">Auction</a><a href="#history">History</a><a href="#news">News</a><a href="#state">State</a><a href="#evidence">Evidence</a></nav>
+      <nav className="quick-nav"><a href="#market-canvas">Canvas</a><a href="#signal">Signal</a><a href="#action">Action</a><a href="#volatility-lab">Vol</a><a href="#oi">OI</a><a href="#gamma">Gamma</a><a href="#technical">Technical</a><a href="#levels">Levels</a><a href="#plan">Trade</a><a href="#market-flow">Flow</a><a href="#multi-domain">Multi-Domain</a><a href="#macro">Macro</a><a href="#auction">Auction</a><a href="#history">History</a><a href="#news">News</a><a href="#state">State</a><a href="#evidence">Evidence</a></nav>
 
+      <div className="terminal-top-grid">
+        <MarketCanvas data={data}/>
+        <ActionableSignalCard data={data}/>
+      </div>
+      <VolatilityLab data={data}/>
       <CmeLive data={data}/>
 
       <section className="panel action-panel" id="action">
