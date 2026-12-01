@@ -24,7 +24,7 @@ function stateLabel(v: unknown) {
   const s = String(v ?? "DATA_INSUFFICIENT").toUpperCase();
   return ({
     CONFIRMED: "ยืนยันแล้ว",
-    TRIGGERED: "เข้าโซน • รอยืนยัน",
+    TRIGGERED: "เข้าโซน • รอ Action",
     TRIGGERED_WAIT_CONFIRMATION: "เข้าโซน • รอ Action",
     ARMED: "รอจังหวะ",
     APPROACHING: "กำลังเข้าโซน",
@@ -416,6 +416,57 @@ function MarketCanvas({ data }: { data: any }) {
   );
 }
 
+function ExpiryIntelligence({ data }: { data: any }) {
+  const c = data?.cme ?? {};
+  const term = Array.isArray(c.ivTerm) ? c.ivTerm.filter((x:any) => Number.isFinite(Number(x?.iv))) : [];
+  const maxPain = Number(c.maxPain);
+  const concentration = c.concentration ?? {};
+  const calls = Array.isArray(c.walls?.calls) ? c.walls.calls.slice(0,3) : [];
+  const puts = Array.isArray(c.walls?.puts) ? c.walls.puts.slice(0,3) : [];
+  return <section className="panel expiry-panel" id="expiry">
+    <div className="panel-head">
+      <div><span className="eyebrow">EXPIRY / OPTIONS TERM STRUCTURE</span><h2>Expiry Intelligence</h2></div>
+      <span className="source-tag">{term.length ? term.length + " expiries" : "NO TERM SOURCE"}</span>
+    </div>
+    <div className="expiry-grid">
+      <div className="expiry-summary">
+        <span>MAX PAIN · CURRENT CHAIN</span>
+        <strong>{Number.isFinite(maxPain) ? price(maxPain) : "—"}</strong>
+        <small>single-chain calculation · not a directional target</small>
+      </div>
+      <div className="expiry-summary">
+        <span>OI INSIDE WEEKLY ±1σ</span>
+        <strong>{Number.isFinite(Number(concentration.pct)) ? Number(concentration.pct).toFixed(1)+"%" : "—"}</strong>
+        <small>{Number.isFinite(Number(concentration.low)) && Number.isFinite(Number(concentration.high)) ? price(concentration.low)+" — "+price(concentration.high) : "No range source"}</small>
+      </div>
+      <div className="expiry-summary">
+        <span>CALL OI WALLS</span>
+        <strong>{calls.length ? calls.map((x:any)=>price(x.strike)).join(" · ") : "—"}</strong>
+        <small>ranked by current-chain OI</small>
+      </div>
+      <div className="expiry-summary">
+        <span>PUT OI WALLS</span>
+        <strong>{puts.length ? puts.map((x:any)=>price(x.strike)).join(" · ") : "—"}</strong>
+        <small>ranked by current-chain OI</small>
+      </div>
+    </div>
+    <div className="term-table">
+      <div className="term-head"><span>EXPIRY</span><span>DTE</span><span>IV</span><span>STATE</span></div>
+      {term.slice(0,8).map((x:any,i:number) => {
+        const iv=Number(x.iv), prev=i>0?Number(term[i-1].iv):NaN;
+        const slope=Number.isFinite(prev)?iv-prev:NaN;
+        return <div className="term-row" key={x.code ?? i}>
+          <strong>{x.code ?? "EXPIRY "+(i+1)}</strong>
+          <span>{Number.isFinite(Number(x.dte)) ? Number(x.dte).toFixed(1) : "—"}</span>
+          <span>{iv.toFixed(2)}%</span>
+          <b className={Number.isFinite(slope) ? (slope>=0 ? "up" : "down") : ""}>{Number.isFinite(slope) ? (slope>=0?"+":"")+slope.toFixed(2)+" vol" : "BASE"}</b>
+        </div>;
+      })}
+    </div>
+    <div className="context-line">Max Pain / OI concentration ใช้เป็น positioning context เท่านั้น; ไม่ใช้เป็น directional signal โดยลำพัง</div>
+  </section>;
+}
+
 function ActionableSignalCard({ data }: { data: any }) {
   const regime=data?.regime??{}, trade=data?.trade??{}, gamma=data?.cme?.gamma??{}, levels=data?.levels??{};
   const flow=data?.flow??{}, technical=data?.technical??{};
@@ -425,6 +476,12 @@ function ActionableSignalCard({ data }: { data: any }) {
   const state=trade.status ?? regime.status ?? "DATA_INSUFFICIENT";
   const gammaValue=Number(gamma.net);
   const gammaState=Number.isFinite(gammaValue)?(gammaValue<0?"NEGATIVE":"POSITIVE"):"DATA INSUFFICIENT";
+  const current=Number(data?.market?.cfd ?? data?.market?.futures);
+  const callWall=Number(gamma.callWall);
+  const putWall=Number(gamma.putWall);
+  const nextWall=Number.isFinite(current)
+    ? [callWall,putWall].filter((v:number)=>Number.isFinite(v)&&v!==current).sort((a:number,b:number)=>Math.abs(a-current)-Math.abs(b-current))[0]
+    : NaN;
   const evidence=[
     ["HTF",technical.htf],
     ["Gamma",gammaState],
@@ -446,7 +503,7 @@ function ActionableSignalCard({ data }: { data: any }) {
       <span className="eyebrow">TACTICAL MAP</span>
       <div><span>BUY</span><strong>{price(levels.localActionSupport)}</strong><small>support action</small></div>
       <div><span>SELL</span><strong>{price(levels.localActionResistance)}</strong><small>resistance action</small></div>
-      <div><span>NEXT</span><strong>{price(Number(gamma.callWall)>Number(data.market?.cfd)?gamma.callWall:gamma.putWall)}</strong><small>nearest visible wall</small></div>
+      <div><span>NEXT WALL</span><strong>{price(nextWall)}</strong><small>nearest visible Gamma wall</small></div>
     </div>
   </section>;
 }
@@ -555,7 +612,7 @@ export default function Dashboard() {
         <ActionableSignalCard data={data}/>
       </div>
       <VolatilityLab data={data}/>
-      <CmeLive data={data}/>
+      <CmeLive data={data}/>\n      <ExpiryIntelligence data={data}/>
 
       <section className="panel action-panel" id="action">
         <div className="panel-head"><div><span className="eyebrow">DECISION LAYER</span><h2>Nearby Action</h2></div><span className="source-tag">{levels.localDistanceMode === "ATR" ? `ATR × ${levels.localMaxAtr ?? "—"}` : "Fallback distance"} • ไม่ไล่ราคา</span></div>
