@@ -21,11 +21,11 @@ function compact(v: unknown) {
 }
 
 function stateLabel(v: unknown) {
-  const s = String(v ?? "UNKNOWN").toUpperCase();
+  const s = String(v ?? "DATA_INSUFFICIENT").toUpperCase();
   return ({
     CONFIRMED: "ยืนยันแล้ว",
     TRIGGERED: "เข้าโซน • รอยืนยัน",
-    TRIGGERED_WAIT_CONFIRMATION: "เข้าโซน • รอยืนยัน",
+    TRIGGERED_WAIT_CONFIRMATION: "เข้าโซน • รอ Action",
     ARMED: "รอจังหวะ",
     APPROACHING: "กำลังเข้าโซน",
     IN_ZONE: "อยู่ในโซน • รอ Action",
@@ -34,7 +34,7 @@ function stateLabel(v: unknown) {
     DATA_INSUFFICIENT: "ข้อมูลไม่พอ",
     INVALIDATED: "หลุดเงื่อนไข",
     NO_TRADE: "NO TRADE",
-  } as Record<string, string>)[s] ?? s;
+  } as Record<string, string>)[s] ?? (s === "UNKNOWN" ? "DATA INSUFFICIENT" : s);
 }
 
 function StatePill({ value }: { value: unknown }) {
@@ -153,7 +153,7 @@ function PlanCard({ title, tone, setup }: { title: string; tone: "long" | "short
 
       {riskBlocked && <div className="risk-warn">Risk gate: {risk.reason ? String(risk.reason).replaceAll("_", " ") : "ยังไม่ผ่าน"} → ไม่ฝืนเข้า</div>}
       {Array.isArray(setup.confirmation) && setup.confirmation.length > 0 && (
-        <div className="confirm-line">ต้องรอ: {setup.event_required ?? "confirmation"} </div>
+        <div className="confirm-line">เงื่อนไข: {setup.event_required ?? "Action"}</div>
       )}
     </article>
   );
@@ -383,6 +383,8 @@ export default function Dashboard() {
   const gamma = data.gamma ?? {};
   const isBear = String(regime.bias).toUpperCase().includes("SELL") || String(regime.bias).toUpperCase().includes("BEAR");
   const atmIv = (() => {
+    const direct = Number(data.cme?.iv?.atm);
+    if (Number.isFinite(direct)) return direct;
     const rows = Array.isArray(gamma.primary) ? gamma.primary : [];
     const current = Number(gamma.currentPrice ?? market.cfd ?? market.futures);
     if (!Number.isFinite(current) || !rows.length) return null;
@@ -466,7 +468,7 @@ export default function Dashboard() {
           <PlanCard title="SELL 1 — ต้านไม่ผ่าน" tone="short" setup={trade.sellRejection}/>
           <PlanCard title="SELL 2 — หลุดแนวรับ" tone="short" setup={trade.sellBreakdown}/>
         </div>
-        <div className="no-trade">ไม่มี Confirmation หรือ Risk/Reward ไม่ผ่าน → <b>NO TRADE</b></div>
+        <div className="no-trade">State ยังไม่ผ่าน หรือ Risk gate ไม่ผ่าน → <b>NO TRADE</b></div>
       </section>
 
       <section className="two-col">
