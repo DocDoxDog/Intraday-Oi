@@ -361,7 +361,7 @@ function MarketCanvas({ data }: { data: any }) {
   const fallback = Number(market.cfd ?? market.spot ?? market.futures);
   const ref = Number.isFinite(fallback) ? fallback : (closes.at(-1) ?? 0);
   const sdBands = (cme.expected ?? []).filter((b:any) => Number.isFinite(Number(b.lowerCfd ?? b.lower)) && Number.isFinite(Number(b.upperCfd ?? b.upper)));
-  const outer = sdBands.at(-1);
+  const outer = [...sdBands].sort((a:any,b:any)=>(Number(b.upperCfd??b.upper)-Number(b.lowerCfd??b.lower))-(Number(a.upperCfd??a.upper)-Number(a.lowerCfd??a.lower)))[0];
   const outerLo = Number(outer?.lowerCfd ?? outer?.lower);
   const outerHi = Number(outer?.upperCfd ?? outer?.upper);
   const pad = Number.isFinite(outerLo) && Number.isFinite(outerHi) ? Math.max((outerHi-outerLo)*0.06, 1) : Math.max(ref*0.012, 8);
