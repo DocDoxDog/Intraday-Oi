@@ -423,9 +423,11 @@ function ActionableSignalCard({ data }: { data: any }) {
   const tone=bias.includes("SELL")||bias.includes("BEAR")?"short":bias.includes("BUY")||bias.includes("BULL")?"long":"neutral";
   const setup=trade.preferredSetup ?? "WAIT";
   const state=trade.status ?? regime.status ?? "DATA_INSUFFICIENT";
+  const gammaValue=Number(gamma.net);
+  const gammaState=Number.isFinite(gammaValue)?(gammaValue<0?"NEGATIVE":"POSITIVE"):"DATA INSUFFICIENT";
   const evidence=[
     ["HTF",technical.htf],
-    ["Gamma",Number(gamma.net)<0?"NEGATIVE":"POSITIVE"],
+    ["Gamma",gammaState],
     ["Flow",flow.status],
     ["Location",levels.location],
   ].filter((x:any)=>x[1]!==null&&x[1]!==undefined&&x[1]!=="—");
@@ -488,7 +490,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     load();
-    const id = window.setInterval(load, 60_000);
+    const id = window.setInterval(load, 30_000);
     return () => window.clearInterval(id);
   }, [load]);
 
@@ -521,7 +523,7 @@ export default function Dashboard() {
   return (
     <main className="shell">
       <header className="topbar">
-        <div><div className="brand"><span className="brand-dot" /> GOLD MARKET INTELLIGENCE</div><div className="subbrand">CME • OI • GAMMA • ORDER FLOW • MARKET STRUCTURE</div></div>
+        <div><div className="brand"><span className="brand-dot" /> GOLD MARKET INTELLIGENCE</div><div className="subbrand">CME • OI • GAMMA • ORDER FLOW • MARKET STRUCTURE {data.stale ? "• STALE SNAPSHOT" : ""}</div></div>
         <button className="refresh" onClick={load} aria-label="Refresh">↻</button>
       </header>
 
