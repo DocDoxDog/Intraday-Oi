@@ -123,13 +123,37 @@ def _post_push(token: str, to: str, messages: list[dict]) -> None:
         raise RuntimeError(f"LINE group push ล้มเหลว [{response.status_code}]: {response.text}")
 
 
-def send_news(news_text: str) -> None:
+def send_news(
+    news_text: str,
+    *,
+    recipient_ids: list[str] | None = None,
+    public_broadcast: bool = False,
+) -> None:
     token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
     if not token:
         raise RuntimeError("LINE_CHANNEL_ACCESS_TOKEN ไม่ได้ตั้งค่า")
     plain = re.sub(r"<[^>]+>", "", news_text)
-    _post_broadcast(token, [_text_message(plain)])
-    print("✅ ส่ง LINE NEWS ANNOUNCEMENT สำเร็จ")
+    message = [_text_message(plain)]
+
+    if recipient_ids:
+        errors: list[str] = []
+        for recipient_id in sorted({str(x).strip() for x in recipient_ids if str(x).strip()}):
+            try:
+                _post_push(token, recipient_id, message)
+                print(f"✅ ส่ง LINE NEWS PUSH สำเร็จให้ {recipient_id}")
+            except Exception as exc:
+                errors.append(f"{recipient_id}: {exc}")
+                print(f"⚠️ LINE NEWS PUSH ล้มเหลวให้ {recipient_id}: {exc}")
+        if errors:
+            raise RuntimeError("LINE news delivery failed: " + " | ".join(errors))
+        return
+
+    if not public_broadcast:
+        print("⏭️ ข้าม LINE NEWS: ไม่มี authorized recipient และ public broadcast ไม่ได้เปิด")
+        return
+
+    _post_broadcast(token, message)
+    print("✅ ส่ง LINE NEWS public broadcast สำเร็จ")
 
 
 def _is_monthly_limit_error(exc: Exception) -> bool:
