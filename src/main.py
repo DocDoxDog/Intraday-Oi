@@ -739,31 +739,22 @@ def run():
         return
 
     print("[8/9] Sending to Telegram...")
-    # Normal mode is still fail-closed against the Supabase customer registry.
-    # During an explicit Supabase outage/restriction, use the existing
-    # TELEGRAM_CHAT_ID as a controlled delivery fallback so a database outage
-    # cannot suppress the live market alert. Disable with
-    # OI_BOT_ALLOW_SUPABASE_DEGRADED_TELEGRAM=0 if the fallback is not desired.
-    allow_degraded_delivery = os.environ.get(
-        "OI_BOT_ALLOW_SUPABASE_DEGRADED_TELEGRAM", "1"
-    ).strip().lower() in {"1", "true", "yes", "on"}
-    fallback_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-
+    # Customer delivery is authorization-driven. Do not bypass the registry
+    # when Supabase is unavailable: a DB outage must never become an implicit
+    # customer access grant.
     try:
         chat_ids = get_active_chat_ids()
     except Exception as e:
-        print(f"    ⚠️  Telegram authorization registry unavailable: {e}", file=sys.stderr)
+        print(f"    ❌ Telegram authorization registry unavailable: {e}", file=sys.stderr)
         chat_ids = []
 
-    # Empty registry is also a degraded state: never silently drop a live
-    # alert when TELEGRAM_CHAT_ID is explicitly configured.
-    if not chat_ids and allow_degraded_delivery and fallback_chat_id:
-        chat_ids = [fallback_chat_id]
-        print("    🟡 Telegram degraded delivery: using TELEGRAM_CHAT_ID fallback")
-    elif chat_ids:
+    if chat_ids:
         print(f"    ผู้รับ Telegram: {len(chat_ids)} คน")
     else:
-        print("    ❌ ไม่มี Telegram recipient และไม่มี TELEGRAM_CHAT_ID fallback", file=sys.stderr)
+        print(
+            "    ❌ Customer delivery blocked: no authorized Telegram recipients",
+            file=sys.stderr,
+        )
 
     cooldown_minutes = max(0, int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")))
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
