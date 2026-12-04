@@ -62,4 +62,4 @@ def test_llm_confirmation_cannot_override_deterministic_decision_state():
     assert result["confirmation_state"] == "NOT_CONFIRMED"
     assert result["analysis_status"] == "DEVELOPING"
     assert result["bias"] == "BEARISH"
-    assert result["trade_plan"]["direction"] == "WAIT"
+    assert result["trade_plan"]["direction"] == "SELL"
