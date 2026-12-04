@@ -7,6 +7,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from typing import Callable
 
 import requests
 
@@ -448,25 +449,40 @@ def _post_with_retry(url: str, payload: dict, timeout: int = 20) -> None:
     raise RuntimeError("TELEGRAM_SEND_FAILED")
 
 
-def send_news(news_text: str, *, chat_ids: list[str]) -> None:
+def send_news(
+    news_text: str,
+    *,
+    chat_ids: list[str],
+    audit_callback: Callable[[str, str, int, str | None], None] | None = None,
+) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
     errors: list[str] = []
     for cid in [str(x).strip() for x in chat_ids if str(x).strip()]:
+        sent_messages = 0
         try:
             for chunk in _chunk(news_text):
                 _post_with_retry(
                     TELEGRAM_API.format(token=token),
                     {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
                 )
+                sent_messages += 1
+            if audit_callback:
+                audit_callback("SENT", cid, sent_messages, None)
             print(f"✅ Telegram NEWS ANNOUNCEMENT sent to {cid}")
         except Exception as exc:
+            if audit_callback:
+                audit_callback(
+                    "PARTIAL" if sent_messages > 0 else "FAILED",
+                    cid,
+                    sent_messages,
+                    str(exc),
+                )
             errors.append(f"{cid}: {exc}")
             print(f"⚠️ Telegram NEWS ANNOUNCEMENT failed for {cid}: {exc}", flush=True)
     if errors:
         raise RuntimeError("Telegram news delivery failed: " + " | ".join(errors))
-
 
 def _prepare_telegram_photo(image_bytes: bytes) -> tuple[bytes, str, str]:
     """Normalize rendered images to Telegram-safe dimensions/encoding."""
@@ -541,6 +557,7 @@ def send(
     screenshot_bytes: bytes | None = None,
     gamma_table_bytes: bytes | None = None,
     gamma_table_full_bytes: bytes | None = None,
+    audit_callback: Callable[[str, str, int, str | None], None] | None = None,
 ) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
@@ -553,8 +570,8 @@ def send(
 
     errors: list[str] = []
     for cid in chat_ids:
+        sent_messages = 0
         try:
-            # A bad/oversized evidence image must never suppress the text bundle.
             photo_jobs = [
                 (gamma_table_bytes, gamma_table_url, "GOLD GAMMA TABLE — Multi-Expiration"),
                 (gamma_table_full_bytes, gamma_table_full_url, "GOLD GAMMA TABLE — FULL DATA"),
@@ -570,7 +587,6 @@ def send(
                 except Exception as exc:
                     print(f"⚠️ Telegram photo skipped ({caption}) for {cid}: {exc}", flush=True)
 
-            # Telegram is intentionally compact: article + execution-gated plan.
             for message in (
                 _format_analysis_message(parsed, ai_result),
                 _format_trade_plan_message(parsed, ai_result),
@@ -580,10 +596,20 @@ def send(
                         TELEGRAM_API.format(token=token),
                         {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
                     )
+                    sent_messages += 1
                     time.sleep(0.25)
 
+            if audit_callback:
+                audit_callback("SENT", cid, sent_messages, None)
             print(f"✅ Telegram analyst bundle sent to {cid}")
         except Exception as exc:
+            if audit_callback:
+                audit_callback(
+                    "PARTIAL" if sent_messages > 0 else "FAILED",
+                    cid,
+                    sent_messages,
+                    str(exc),
+                )
             errors.append(f"{cid}: {exc}")
             print(f"⚠️ Telegram analyst bundle failed for {cid}: {exc}", flush=True)
 
