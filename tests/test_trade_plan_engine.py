@@ -88,4 +88,4 @@ def test_location_breach_switches_primary_route_even_when_htf_is_bullish():
     plan = build_trade_execution_plan(state)
     assert plan["route_bias"] == "BEARISH_TACTICAL_BREACH"
     assert plan["primary_setup"]["side"] == "SHORT"
-    assert plan["primary_setup"]["route"] == "SHORT_BREAKDOWN"
+    assert plan["primary_setup"]["route"] == "SELL_BREAKDOWN"
