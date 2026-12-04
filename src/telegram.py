@@ -209,8 +209,18 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     primary_trigger = n(primary_setup.get("trigger"))
     primary_stop = n(primary_setup.get("stop"))
     primary_targets = [n(x) for x in (primary_setup.get("targets") or []) if n(x) is not None]
+    primary_execution_ready = bool(primary_setup.get("execution_ready")) and str(
+        ((ai_result.get("trade_plan") or {}).get("execution_plan") or {}).get("trade_permission") or ""
+    ).upper() == "ENTER_CONDITION_SATISFIED"
 
-    if primary_setup and primary_side in {"LONG", "SHORT"} and primary_trigger is not None and primary_stop is not None and primary_targets:
+    if (
+        primary_setup
+        and primary_execution_ready
+        and primary_side in {"LONG", "SHORT"}
+        and primary_trigger is not None
+        and primary_stop is not None
+        and primary_targets
+    ):
         tp1 = primary_targets[0]
         action = "BUY" if primary_side == "LONG" else "SELL"
         gate_text = "พร้อมพิจารณา" if primary_state in {"ARMED", "CONFIRMED", "COUNTERTREND_CONFIRMED"} else "รอจังหวะ"
