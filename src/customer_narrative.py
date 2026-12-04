@@ -118,10 +118,10 @@ def _friendly_bias(value: Any) -> str:
 
 def _oi_read(flow: dict[str, Any]) -> str:
     put_change = _num(flow.get("oi_change_put"))
-    call_change = _num(แรงซื้อขาย.get("oi_change_call"))
-    put_oi = _num(แรงซื้อขาย.get("oi_put"))
-    call_oi = _num(แรงซื้อขาย.get("oi_call"))
-    churn = _num(แรงซื้อขาย.get("source_churn_total"))
+    call_change = _num(flow.get("oi_change_call"))
+    put_oi = _num(flow.get("oi_put"))
+    call_oi = _num(flow.get("oi_call"))
+    churn = _num(flow.get("source_churn_total"))
 
     if put_change is None and call_change is None:
         base = "ตอนนี้ยังไม่มีข้อมูลเปรียบเทียบ OI ที่เพียงพอสำหรับบอกว่าฝั่งไหนกำลังเพิ่มหรือลดสถานะ"
@@ -470,7 +470,7 @@ def _event_context_sentence(parsed: dict[str, Any]) -> str:
 
 def _evidence_snapshot(parsed: dict[str, Any], state: dict[str, Any], current: float | None) -> str:
     """Compact evidence layer for the desk note; never invents missing metrics."""
-    แรงซื้อขาย = state.get("flow") or {}
+    flow = state.get("flow") or {}
     gamma = state.get("gamma") or {}
     vol = state.get("volatility") or {}
     price = state.get("price") or {}
