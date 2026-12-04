@@ -117,6 +117,8 @@ def _rolling_stats(rows: list[dict[str, Any]], lookback: int = 20) -> dict[str, 
     z = None
     if vol not in (None, 0) and len(rets) >= 3:
         z = (last_return - mean(rets)) / vol
+    close_mean = mean(sample)
+    close_std = pstdev(sample) if len(sample) >= 2 else 0.0
     return {
         "status": "VALID",
         "lookback_bars": len(sample),
@@ -124,8 +126,10 @@ def _rolling_stats(rows: list[dict[str, Any]], lookback: int = 20) -> dict[str, 
         "return_mean": mean(rets) if rets else None,
         "return_volatility": vol,
         "return_z": z,
-        "close_mean": mean(sample),
-        "close_std": pstdev(sample) if len(sample) >= 2 else 0.0,
+        "close_mean": close_mean,
+        "close_std": close_std,
+        "three_sigma_lower": close_mean - 3.0 * close_std,
+        "three_sigma_upper": close_mean + 3.0 * close_std,
         "high": max(r["high"] for r in rows[-lookback:] if r.get("high") is not None),
         "low": min(r["low"] for r in rows[-lookback:] if r.get("low") is not None),
     }
@@ -283,6 +287,40 @@ def _news_event_windows(
     return output
 
 
+def _oi_series_summary(points: list[dict[str, Any]]) -> dict[str, Any]:
+    if len(points) < 2:
+        return {"status": "INSUFFICIENT", "points": len(points)}
+    previous = points[-2]
+    latest = points[-1]
+    t0 = _dt(previous.get("event_time"))
+    t1 = _dt(latest.get("event_time"))
+    elapsed_h = (
+        (t1 - t0).total_seconds() / 3600.0
+        if t0 is not None and t1 is not None and t1 > t0
+        else None
+    )
+
+    def delta(field: str) -> float | None:
+        a = _n(latest.get(field))
+        b = _n(previous.get(field))
+        return a - b if a is not None and b is not None else None
+
+    oi_delta = delta("oi_total")
+    gex_delta = delta("net_gex")
+    return {
+        "status": "VALID",
+        "latest_time": latest.get("event_time"),
+        "previous_time": previous.get("event_time"),
+        "elapsed_hours": elapsed_h,
+        "oi_total": latest.get("oi_total"),
+        "oi_delta": oi_delta,
+        "oi_velocity_per_hour": oi_delta / elapsed_h if oi_delta is not None and elapsed_h else None,
+        "net_gex": latest.get("net_gex"),
+        "gex_delta": gex_delta,
+        "gex_velocity_per_hour": gex_delta / elapsed_h if gex_delta is not None and elapsed_h else None,
+    }
+
+
 def _cross_timeframe_alignment(summaries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     directions = {}
     for tf, payload in summaries.items():
@@ -373,7 +411,8 @@ def build_time_series_context(
         "oi_series": {
             "status": "AVAILABLE" if oi_points else "NO_DATA",
             "points": oi_points[-288:],
-            "note": "OI is a snapshot dimension; do not infer trade direction from OI alone.",
+            "summary": _oi_series_summary(oi_points[-288:]),
+            "note": "OI is a snapshot dimension; velocity describes observation change, not buy/sell intent.",
         },
         "quality": {
             "timeframes_available": [tf for tf, row in summaries.items() if row.get("status") == "VALID"],
