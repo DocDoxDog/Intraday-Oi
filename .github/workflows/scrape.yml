@@ -1,8 +1,8 @@
 name: Scrape OI Intraday
 
 on:
-  push:
-    branches: [main]
+  # Live analysis is triggered by the external 15-minute scheduler via
+  # repository_dispatch. Never run the live market pipeline on code pushes.
   workflow_dispatch:
     inputs:
       force_notify:
@@ -32,10 +32,6 @@ on:
   repository_dispatch:
     types: [run-analysis]
 # [run-live] emergency recovery trigger
-  # Safety-net scheduler: cronjob.org remains the preferred heartbeat,
-  # but GitHub can recover the bot if the external scheduler stops.
-  schedule:
-    - cron: '*/15 * * * *'
 
 concurrency:
   group: oi-live-analysis
@@ -47,7 +43,7 @@ concurrency:
 
 jobs:
   scrape:
-    # Every main push is a valid live-recovery trigger; scheduling remains the normal heartbeat.
+    # Production heartbeat comes from cronjob.org -> repository_dispatch; code pushes never run the live market pipeline.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -116,8 +112,8 @@ jobs:
           QUIKSTRIKE_VALIDATE_ENV_URL: "0"
           SUPABOT_LLM_TIMEOUT_SECONDS: "60"
           QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS: "840"
-          # cronjob.org is the preferred scheduler and should call this every 15 minutes.
-          # The GitHub schedule above is a recovery heartbeat, not a second policy.
+          # cronjob.org is the single production heartbeat and should call this every 15 minutes.
+          # Do not add a second automatic scheduler here; repository_dispatch is the external trigger.
           # Every call updates the live state; full OI chain persistence is
           # reserved for the single daily checkpoint selected by the runtime.
           OI_BOT_NOTIFICATION_COOLDOWN_MINUTES: "0"
