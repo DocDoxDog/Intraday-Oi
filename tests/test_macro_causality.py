@@ -1,0 +1,59 @@
+from src.macro_causality import build_macro_event_causality
+
+
+def _action(**extra):
+    row = {
+        "headline": "USD — Nonfarm Payrolls",
+        "event_type": "SCHEDULED_CALENDAR",
+        "actual": "-6K",
+        "forecast": "90K",
+        "previous": "144K",
+        "impact_tier": "CRITICAL",
+    }
+    row.update(extra)
+    return row
+
+
+def test_weak_nfp_creates_dovish_pressure_and_bullish_gold_channel():
+    result = build_macro_event_causality(_action())
+    assert result["event_kind"] == "NFP"
+    assert result["surprise"]["delta"] == -96000
+    assert result["surprise"]["strength"] == "EXTREME"
+    assert result["policy"]["bias"] == "DOVISH_PRESSURE"
+    assert result["gold"]["fundamental_bias"] == "BULLISH"
+
+
+def test_lower_unemployment_can_conflict_with_weak_nfp():
+    result = build_macro_event_causality(
+        _action(unemployment_actual="4.0%", unemployment_forecast="4.1%")
+    )
+    assert result["policy"]["bias"] == "MIXED"
+
+
+def test_strong_nfp_creates_hawkish_pressure_and_bearish_gold_channel():
+    result = build_macro_event_causality(
+        _action(actual="+180K", forecast="+90K")
+    )
+    assert result["policy"]["bias"] == "HAWKISH_PRESSURE"
+    assert result["gold"]["fundamental_bias"] == "BEARISH"
+
+
+def test_time_series_can_detect_reversal():
+    parsed = {
+        "raw_series": {
+            "time_series": {
+                "news_event_windows": [{
+                    "post_5m_return": 0.006,
+                    "post_30m_return": -0.004,
+                }]
+            }
+        }
+    }
+    result = build_macro_event_causality(_action(), parsed)
+    assert result["market_reaction"]["reversal_risk"] == "CONFIRMED"
+
+
+def test_event_engine_does_not_create_trade_signal():
+    result = build_macro_event_causality(_action())
+    assert "entry" not in result
+    assert "trade_plan" not in result
