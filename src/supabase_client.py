@@ -593,21 +593,91 @@ def mark_notified(channel: str) -> None:
 
 
 def get_active_chat_ids() -> list[str]:
-    """Return active authorized Telegram chat IDs from the customer registry.
-    Empty is a valid "nobody authorized" state; registry errors propagate so
-    callers cannot mistake an authorization outage for an empty customer list.
-    """
+    """Return customer delivery recipients after applying explicit entitlements."""
+    from src.customer_access import resolve_telegram_access
+
     try:
         client = get_client()
-        result = (
+        customers = (
             client.table("customers")
-            .select("chat_id")
-            .eq("active", True)
+            .select("id,chat_id,name,active,want_telegram")
             .execute()
+            .data
+            or []
         )
-        return [row["chat_id"] for row in (result.data or []) if row.get("chat_id")]
+        entitlement_rows = (
+            client.table("user_entitlements")
+            .select("customer_id,asset_code,feature,active")
+            .execute()
+            .data
+            or []
+        )
+        audit = resolve_telegram_access(customers, entitlement_rows)
+        legacy = audit["legacy_fallback"]
+        if legacy:
+            print(
+                "    ⚠️ Customer access: {} active user(s) have no explicit GOLD "
+                "entitlement; preserving legacy active access: {}".format(
+                    len(legacy),
+                    ", ".join(str(item.get("customer_id")) for item in legacy),
+                ),
+                flush=True,
+            )
+        blocked = audit["blocked"]
+        if blocked:
+            print(
+                "    🔒 Customer access blocked: {}".format(
+                    ", ".join(
+                        f'{item.get("customer_id")}:{item.get("reason")}'
+                        for item in blocked
+                    )
+                ),
+                flush=True,
+            )
+        return audit["authorized_chat_ids"]
     except Exception as e:
         raise RuntimeError("CUSTOMER_REGISTRY_UNAVAILABLE") from e
+
+def get_active_line_user_ids() -> list[str]:
+    """Return authorized LINE user IDs after applying the same customer gate."""
+    from src.customer_access import resolve_telegram_access
+
+    try:
+        client = get_client()
+        customers = (
+            client.table("customers")
+            .select("id,line_user_id,name,active,want_line")
+            .execute()
+            .data
+            or []
+        )
+        entitlement_rows = (
+            client.table("user_entitlements")
+            .select("customer_id,asset_code,feature,active")
+            .execute()
+            .data
+            or []
+        )
+        # Reuse the same entitlement semantics, then map authorized customers
+        # to non-empty LINE user IDs. A missing LINE identity is not an access
+        # grant; it simply means that recipient has not linked LINE yet.
+        authorized = resolve_telegram_access(
+            [
+                {
+                    "id": row.get("id"),
+                    "chat_id": row.get("line_user_id"),
+                    "name": row.get("name"),
+                    "active": row.get("active"),
+                    "want_telegram": row.get("want_line", True),
+                }
+                for row in customers
+            ],
+            entitlement_rows,
+        )
+        return authorized["authorized_chat_ids"]
+    except Exception as e:
+        raise RuntimeError("CUSTOMER_REGISTRY_UNAVAILABLE") from e
+
 
 def insert_oi_intelligence(parsed: dict, snapshot_id: int | None = None) -> None:
     """Persist structured OI intelligence; service-role only."""

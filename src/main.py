@@ -30,6 +30,7 @@ from src.supabase_client import (
     insert_multi_expiry_options,
     upload_screenshot,
     get_active_chat_ids,
+    get_active_line_user_ids,
     insert_news_announcements,
     can_notify,
     mark_notified,
@@ -739,31 +740,22 @@ def run():
         return
 
     print("[8/9] Sending to Telegram...")
-    # Normal mode is still fail-closed against the Supabase customer registry.
-    # During an explicit Supabase outage/restriction, use the existing
-    # TELEGRAM_CHAT_ID as a controlled delivery fallback so a database outage
-    # cannot suppress the live market alert. Disable with
-    # OI_BOT_ALLOW_SUPABASE_DEGRADED_TELEGRAM=0 if the fallback is not desired.
-    allow_degraded_delivery = os.environ.get(
-        "OI_BOT_ALLOW_SUPABASE_DEGRADED_TELEGRAM", "1"
-    ).strip().lower() in {"1", "true", "yes", "on"}
-    fallback_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-
+    # Customer delivery is authorization-driven. Do not bypass the registry
+    # when Supabase is unavailable: a DB outage must never become an implicit
+    # customer access grant.
     try:
         chat_ids = get_active_chat_ids()
     except Exception as e:
-        print(f"    ⚠️  Telegram authorization registry unavailable: {e}", file=sys.stderr)
+        print(f"    ❌ Telegram authorization registry unavailable: {e}", file=sys.stderr)
         chat_ids = []
 
-    # Empty registry is also a degraded state: never silently drop a live
-    # alert when TELEGRAM_CHAT_ID is explicitly configured.
-    if not chat_ids and allow_degraded_delivery and fallback_chat_id:
-        chat_ids = [fallback_chat_id]
-        print("    🟡 Telegram degraded delivery: using TELEGRAM_CHAT_ID fallback")
-    elif chat_ids:
+    if chat_ids:
         print(f"    ผู้รับ Telegram: {len(chat_ids)} คน")
     else:
-        print("    ❌ ไม่มี Telegram recipient และไม่มี TELEGRAM_CHAT_ID fallback", file=sys.stderr)
+        print(
+            "    ❌ Customer delivery blocked: no authorized Telegram recipients",
+            file=sys.stderr,
+        )
 
     cooldown_minutes = max(0, int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")))
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
@@ -823,7 +815,7 @@ def run():
             except Exception as e:
                 print(f"⚠️  LINE news announcement failed: {e}", file=sys.stderr)
 
-    print("[9/9] Sending to LINE (broadcast to all OA friends)...")
+    print("[9/9] Sending to LINE (authorization-gated push)...")
     if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
         line_allowed = False
         try:
@@ -835,17 +827,33 @@ def run():
 
         if force_notify or line_allowed:
             try:
-                line.send(
-                    parsed,
-                    ai_result,
-                    screenshot_url=screenshot_url,
-                    gamma_table_url=gamma_table_url,
-                    gamma_table_full_url=gamma_table_full_url,
-                )
-                mark_notified("line")
-                print("✅ Sent to LINE")
+                line_user_ids = get_active_line_user_ids()
             except Exception as e:
-                print(f"⚠️  LINE send failed (data still saved to Supabase): {e}", file=sys.stderr)
+                print(f"❌ LINE authorization registry unavailable: {e}", file=sys.stderr)
+                line_user_ids = []
+
+            public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
+            group_broadcast = os.environ.get("OI_LINE_GROUP_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
+            group_id = os.environ.get("LINE_GROUP_ID", "").strip() if group_broadcast else None
+
+            if line_user_ids or (public_broadcast and not line_user_ids):
+                try:
+                    line.send(
+                        parsed,
+                        ai_result,
+                        screenshot_url=screenshot_url,
+                        gamma_table_url=gamma_table_url,
+                        gamma_table_full_url=gamma_table_full_url,
+                        recipient_ids=line_user_ids,
+                        public_broadcast=public_broadcast,
+                        group_id=group_id,
+                    )
+                    mark_notified("line")
+                    print("✅ Sent to LINE")
+                except Exception as e:
+                    print(f"⚠️  LINE send failed (data still saved to Supabase): {e}", file=sys.stderr)
+            else:
+                print("⏭️  LINE delivery blocked: no authorized line_user_id recipients")
         else:
             print(
                 f"⏭️  LINE cooldown active — skip delivery for ~{line_remaining / 60:.1f} min."
