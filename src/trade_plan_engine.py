@@ -124,12 +124,21 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     action_zones = state.get("action_zones") or {}
     setups = action_zones.get("setups") or {}
 
-    htf = str(
-        (state.get("decision") or {}).get("structural_bias")
+    decision = state.get("decision") or {}
+    structural_bias = str(
+        decision.get("structural_bias")
         or (((state.get("decision_framework") or {}).get("steps") or {})
             .get("1_market_state") or {}).get("htf_structure")
         or "mixed"
-    ).lower()
+    ).upper()
+    direction_gate = resolve_execution_bias(
+        structural_bias=structural_bias,
+        current_price=current,
+        structural_support=levels.get("support_current"),
+        structural_resistance=levels.get("resistance_current"),
+    )
+    route_bias = str(direction_gate.get("execution_bias") or "MIXED").upper()
+    htf = structural_bias.lower()
 
     def fallback_confirmation(side: str, trigger: float | None) -> dict[str, Any]:
         return _side_confirmation(state, side, current, trigger)
