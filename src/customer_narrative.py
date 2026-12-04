@@ -198,7 +198,7 @@ def _volatility_read(volatility: dict[str, Any], parsed: dict[str, Any]) -> str:
 def _แรงซื้อขาย_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
-    แรงซื้อขาย = state.get("แรงซื้อขาย") or {}
+    flow = state.get("flow") or {}
     gamma = state.get("gamma") or {}
     volatility = state.get("volatility") or {}
     technical = state.get("technical") or {}
@@ -235,9 +235,9 @@ def _แรงซื้อขาย_statement(parsed: dict[str, Any], ai_result:
     elif oi_activity == "TWO_SIDED_REDUCTION":
         parts.append("สถานะทั้งสองฝั่งกำลังลดลง จึงยังไม่มี directional แรงซื้อขาย ที่ยืนยันได้")
     elif oi_activity == "MIXED_ACTIVITY":
-        parts.append("การเปลี่ยนแปลงสถานะยังผสมกัน และไม่สามารถระบุ aggressor จากข้อมูลนี้ได้")
+        parts.append("การเปลี่ยนแปลงสถานะยังผสมกัน และยังระบุไม่ได้ว่าใครเป็นฝ่ายไล่ซื้อหรือไล่ขาย")
     else:
-        parts.append("ข้อมูลสถานะยังไม่พอสำหรับระบุ directional แรงซื้อขาย")
+        parts.append("ข้อมูลสถานะยังไม่พอสำหรับระบุทิศทางของแรงซื้อขาย")
 
     iv_change = _num(volatility.get("iv_change_1h"))
     if iv_change is not None and iv_change > 0:
@@ -287,7 +287,7 @@ def _why_now(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         parts.append("ยังไม่มีข่าวใหม่ที่ระบบยืนยันว่าเกี่ยวข้องกับจังหวะนี้โดยตรง")
     decision = state.get("decision") or {}
     if str(decision.get("catalyst") or "").upper() == "ACTIVE":
-        parts.append("มี catalyst สด จึงให้น้ำหนักกับ price response ก่อนเพิ่มน้ำหนักทิศทาง")
+        parts.append("มีข่าวหรือเหตุการณ์สด จึงให้น้ำหนักกับการตอบสนองของราคาก่อนเพิ่มน้ำหนักทิศทาง")
     return " ".join(part.strip() for part in parts if part and part.strip())
 
 
@@ -301,7 +301,7 @@ def _confirmation_read(parsed: dict[str, Any]) -> str:
 
     labels = {
         "CONFIRMED": "จังหวะเข้าใช้งานได้",
-        "TRIGGERED_WAIT_CONFIRMATION": "แตะ trigger แล้ว แต่ยังรอ พฤติกรรมราคา ต่อ",
+        "TRIGGERED_WAIT_CONFIRMATION": "แตะระดับแล้ว แต่ยังรอดูการตอบสนองของราคา",
         "NOT_CONFIRMED": "ยังไม่มีจังหวะเข้า",
         "DATA_INSUFFICIENT": "ข้อมูลไม่พอ",
     }
@@ -476,31 +476,31 @@ def _evidence_snapshot(parsed: dict[str, Any], state: dict[str, Any], current: f
             parts_hint.append(f"15m {(r15 * 100):+.2f}%")
         if r1h is not None:
             parts_hint.append(f"1H {(r1h * 100):+.2f}%")
-        parts.append(f"Time Series {ts_alignment}" + (f" | {' / '.join(parts_hint)}" if parts_hint else ""))
+        parts.append(f"กรอบเวลา {ts_alignment}" + (f" | {' / '.join(parts_hint)}" if parts_hint else ""))
 
 
-    oi_put = _num(แรงซื้อขาย.get("oi_change_put"))
-    oi_call = _num(แรงซื้อขาย.get("oi_change_call"))
-    churn_put = _num(แรงซื้อขาย.get("churn_put"))
-    churn_call = _num(แรงซื้อขาย.get("churn_call"))
+    oi_put = _num(flow.get("oi_change_put"))
+    oi_call = _num(flow.get("oi_change_call"))
+    churn_put = _num(flow.get("churn_put"))
+    churn_call = _num(flow.get("churn_call"))
     if oi_put is not None or oi_call is not None:
         parts.append(
-            f"OI แรงซื้อขาย ล่าสุด Put {_show(oi_put, 0)} / Call {_show(oi_call, 0)}"
+            f"OI ล่าสุด Put {_show(oi_put, 0)} / Call {_show(oi_call, 0)}"
             if oi_put is not None and oi_call is not None
-            else f"OI แรงซื้อขาย ที่มีข้อมูล {_show(oi_put if oi_put is not None else oi_call, 0)}"
+            else f"OI ที่มีข้อมูล {_show(oi_put if oi_put is not None else oi_call, 0)}"
         )
         if churn_put is not None or churn_call is not None:
             parts.append(
-                f"Churn Put {_show(churn_put, 2)} / Call {_show(churn_call, 2)}"
+                f"การหมุนสถานะ Put {_show(churn_put, 2)} / Call {_show(churn_call, 2)}"
                 if churn_put is not None and churn_call is not None
-                else f"Churn {_show(churn_put if churn_put is not None else churn_call, 2)}"
+                else f"การหมุนสถานะ {_show(churn_put if churn_put is not None else churn_call, 2)}"
             )
 
     skew = _num(vol.get("skew"))
     iv = _num(vol.get("iv")) or _num(parsed.get("vol"))
     if skew is not None:
         skew_text = "Put IV สูงกว่า Call" if skew > 0 else "Call IV สูงกว่า Put" if skew < 0 else "Put/Call IV ใกล้กัน"
-        parts.append(f"IV {_show(iv, 2)}% | Skew {skew_text}")
+        parts.append(f"IV {_show(iv, 2)}% | ความต่าง IV: {skew_text}")
     elif iv is not None:
         parts.append(f"IV {_show(iv, 2)}%")
 
@@ -541,10 +541,10 @@ def _liquidity_mechanism(state: dict[str, Any], current: float | None) -> str:
         "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
     }.get(preferred)
     if gate == "SWEEP_DETECTED":
-        return f"มี {sweep or 'การกวาดสภาพคล่อง'} ที่ระบบตรวจพบแล้ว จึงให้น้ำหนักกับ price response หลัง sweep มากกว่าการไล่ราคา"
+        return f"มี {sweep or 'การกวาดสภาพคล่อง'} ที่ระบบตรวจพบแล้ว จึงให้น้ำหนักกับ การตอบสนองของราคาหลังการกวาดสภาพคล่อง มากกว่าการไล่ราคา"
     if sweep:
-        return f"Liquidity ตอนนี้เฝ้า {sweep}; event นี้เป็น เงื่อนไขก่อนเข้า ไม่ใช่ตัวบอกทิศทางล่วงหน้า"
-    return "เงื่อนไขสภาพคล่อง ยังไม่มี event ที่ยืนยันได้ จึงยังไม่ใช้ sweep เป็นเหตุผลนำทิศทาง"
+        return f"ตอนนี้เฝ้า {sweep}; event นี้เป็น เงื่อนไขก่อนเข้า ไม่ใช่ตัวบอกทิศทางล่วงหน้า"
+    return "ยังไม่มีเหตุการณ์กวาดสภาพคล่องที่ยืนยันได้ จึงยังไม่ใช้เป็นเหตุผลนำทิศทาง"
 
 
 def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
@@ -661,7 +661,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         if structural == "BEARISH":
             first = (
                 f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว แม้โครงสร้าง H4/H1 หลักยังเป็นขาลง; "
-                "ดังนั้นตอนนี้ต้องแยก โครงสร้างหลัก กับ จังหวะระยะสั้น ออกจากกัน — location ระยะสั้นเปลี่ยนเป็นฝั่งขึ้น"
+                "ดังนั้นตอนนี้ต้องแยก โครงสร้างหลัก กับ จังหวะระยะสั้น ออกจากกัน — จังหวะระยะสั้นเปลี่ยนเป็นฝั่งขึ้น"
             )
         elif structural == "BULLISH":
             first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และโครงสร้างหลักยังสอดคล้องกับฝั่งขึ้น; ตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
