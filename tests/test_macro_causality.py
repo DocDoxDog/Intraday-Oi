@@ -30,6 +30,20 @@ def test_lower_unemployment_can_conflict_with_weak_nfp():
     assert result["policy"]["bias"] == "MIXED"
 
 
+
+def test_related_unemployment_detail_can_make_nfp_policy_read_mixed():
+    result = build_macro_event_causality(
+        _action(),
+        related_events=[{
+            "headline": "USD — Unemployment Rate",
+            "event_type": "SCHEDULED_CALENDAR",
+            "actual": "4.0%",
+            "forecast": "4.1%",
+        }],
+    )
+    assert result["policy"]["bias"] == "MIXED"
+    assert result["related_events"][0]["event_kind"] == "UNEMPLOYMENT"
+
 def test_strong_nfp_creates_hawkish_pressure_and_bearish_gold_channel():
     result = build_macro_event_causality(
         _action(actual="+180K", forecast="+90K")
