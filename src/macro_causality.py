@@ -167,9 +167,16 @@ def _gold_bias(policy_bias: str) -> tuple[str, str]:
     return "UNKNOWN", "The macro transmission is not strong enough to infer a directional gold bias."
 
 
-def _reaction_from_time_series(parsed: dict[str, Any]) -> dict[str, Any]:
+def _reaction_from_time_series(action: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
     ts = (parsed.get("raw_series") or {}).get("time_series") or {}
     windows = ts.get("news_event_windows") or []
+    external_id = str(action.get("external_id") or action.get("news_id") or "")
+    event_time = str(action.get("event_time") or "")
+    for row in reversed(windows):
+        if external_id and str(row.get("external_id") or "") == external_id:
+            return row
+        if event_time and str(row.get("event_time") or "") == event_time:
+            return row
     return windows[-1] if windows else {}
 
 
@@ -195,7 +202,7 @@ def build_macro_event_causality(action: dict[str, Any], parsed: dict[str, Any] |
     secondary = _secondary_fields(action)
     policy_bias, policy_reason = _policy_bias(headline_bias, secondary)
     gold_bias, gold_reason = _gold_bias(policy_bias)
-    reaction = _reaction_from_time_series(parsed)
+    reaction = _reaction_from_time_series(action, parsed)
     post5 = _num(reaction.get("post_5m_return"))
     post30 = _num(reaction.get("post_30m_return"))
     current_reaction = _reaction_label(post5)
