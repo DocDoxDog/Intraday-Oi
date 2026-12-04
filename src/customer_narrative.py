@@ -324,6 +324,25 @@ def _why_now(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     return " ".join(part.strip() for part in parts if part and part.strip())
 
 
+def _customer_decision_label(value: Any) -> str:
+    """Translate internal decision enums at the customer boundary."""
+    key = str(value or "").upper()
+    labels = {
+        "BULLISH": "ขาขึ้น",
+        "BEARISH": "ขาลง",
+        "MIXED": "ผสม",
+        "NEUTRAL": "กลาง",
+        "WAIT": "รอดูจังหวะ",
+        "WAIT_BULLISH": "รอดูจังหวะฝั่งขึ้น",
+        "WAIT_BEARISH": "รอดูจังหวะฝั่งลง",
+        "BULLISH_AGAINST_STRUCTURE": "ฟื้นตัวสวนโครงสร้างหลัก",
+        "BEARISH_AGAINST_STRUCTURE": "อ่อนตัวสวนโครงสร้างหลัก",
+        "NOT_CONFIRMED": "ยังไม่ยืนยัน",
+        "CONFIRMED": "ยืนยันตามเงื่อนไข",
+        "DEVELOPING": "กำลังก่อตัว",
+    }
+    return labels.get(key, "ยังไม่มีข้อสรุป")
+
 def _confirmation_read(parsed: dict[str, Any]) -> str:
     state = (parsed.get("raw_series") or {}).get("market_state") or {}
     decision = state.get("decision") or {}
@@ -351,7 +370,7 @@ def _confirmation_read(parsed: dict[str, Any]) -> str:
     else:
         next_lines = bull[:1] + bear[:1]
 
-    details = f"สถานะ {headline} | โครงสร้าง {_friendly_bias(structural)} | ระยะสั้น {_friendly_bias(tactical)} | การตัดสินใจ {_friendly_decision_state(decision_state)}"
+    details = f"สถานะ {headline} | โครงสร้าง {_customer_decision_label(structural)} | ระยะสั้น {_customer_decision_label(tactical)} | การตัดสินใจ {_customer_decision_label(decision_state)}"
     if next_lines:
         details += " | สิ่งที่ต้องเห็น: " + " และ ".join(str(x) for x in next_lines)
     return _friendly_text(details)
@@ -512,15 +531,15 @@ def _evidence_snapshot(parsed: dict[str, Any], state: dict[str, Any], current: f
         parts.append(f"กรอบเวลา {ts_alignment}" + (f" | {' / '.join(parts_hint)}" if parts_hint else ""))
 
 
-    oi_put = _num(flow.get("oi_change_put"))
-    oi_call = _num(flow.get("oi_change_call"))
-    churn_put = _num(flow.get("churn_put"))
-    churn_call = _num(flow.get("churn_call"))
+    oi_put = _num(flow.get("delta_oi_put"))
+    oi_call = _num(flow.get("delta_oi_call"))
+    churn_put = _num(flow.get("source_churn_put"))
+    churn_call = _num(flow.get("source_churn_call"))
     if oi_put is not None or oi_call is not None:
         parts.append(
-            f"OI ล่าสุด Put {_show(oi_put, 0)} / Call {_show(oi_call, 0)}"
+            f"ΔOI ล่าสุด Put {_show(oi_put, 0)} / Call {_show(oi_call, 0)}"
             if oi_put is not None and oi_call is not None
-            else f"OI ที่มีข้อมูล {_show(oi_put if oi_put is not None else oi_call, 0)}"
+            else f"ΔOI ที่มีข้อมูล {_show(oi_put if oi_put is not None else oi_call, 0)}"
         )
         if churn_put is not None or churn_call is not None:
             parts.append(
