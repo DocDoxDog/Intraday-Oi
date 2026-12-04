@@ -425,6 +425,8 @@ def run():
             baseline = hist_context.get(baseline_key)
             if isinstance(baseline, dict):
                 candidate = baseline.get("news_context")
+                if not isinstance(candidate, list):
+                    candidate = (baseline.get("raw_series") or {}).get("news_context")
                 if isinstance(candidate, list):
                     previous_news.extend(candidate)
         # Keep the closest baseline first and remove exact duplicate headlines.
