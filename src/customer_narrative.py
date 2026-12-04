@@ -464,6 +464,20 @@ def _evidence_snapshot(parsed: dict[str, Any], state: dict[str, Any], current: f
     vol = state.get("volatility") or {}
     price = state.get("price") or {}
     parts: list[str] = []
+    time_series = (parsed.get("raw_series") or {}).get("time_series") or {}
+    ts_alignment = (time_series.get("alignment") or {}).get("state")
+    ts_h1 = (time_series.get("timeframes") or {}).get("h1") or {}
+    ts_m15 = (time_series.get("timeframes") or {}).get("m15") or {}
+    if ts_alignment and ts_alignment != "UNKNOWN":
+        parts_hint = []
+        r15 = ((ts_m15.get("returns") or {}).get("15m"))
+        r1h = ((ts_h1.get("returns") or {}).get("1h"))
+        if r15 is not None:
+            parts_hint.append(f"15m {(r15 * 100):+.2f}%")
+        if r1h is not None:
+            parts_hint.append(f"1H {(r1h * 100):+.2f}%")
+        parts.append(f"Time Series {ts_alignment}" + (f" | {' / '.join(parts_hint)}" if parts_hint else ""))
+
 
     oi_put = _num(flow.get("oi_change_put"))
     oi_call = _num(flow.get("oi_change_call"))
