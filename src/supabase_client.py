@@ -592,6 +592,37 @@ def mark_notified(channel: str) -> None:
     ).execute()
 
 
+def record_delivery_event(
+    *,
+    platform: str,
+    recipient_id: str,
+    ref_id: str,
+    status: str,
+    message_count: int = 0,
+    error: str | None = None,
+    source: str = "analyst",
+) -> None:
+    """Best-effort delivery telemetry; never fail the customer delivery path."""
+    try:
+        client = get_client()
+        safe_error = str(error or "").strip()
+        if len(safe_error) > 500:
+            safe_error = safe_error[:500]
+        client.table("delivery_events").insert(
+            {
+                "source": str(source or "analyst")[:80],
+                "platform": str(platform or "unknown")[:32],
+                "chat_id": str(recipient_id or "")[:128],
+                "ref_id": str(ref_id or "")[:160],
+                "status": "SENT" if str(status).upper() == "SENT" else "FAILED",
+                "message_count": max(0, int(message_count or 0)),
+                "error": safe_error or None,
+            }
+        ).execute()
+    except Exception as exc:
+        print(f"⚠️ Delivery telemetry write skipped: {exc}", flush=True)
+
+
 def get_active_chat_ids() -> list[str]:
     """Return customer delivery recipients after applying explicit entitlements."""
     from src.customer_access import resolve_telegram_access
