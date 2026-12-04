@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-HORIZONS_SECONDS = (300, 900, 1800, 3600)
+HORIZONS_SECONDS = (60, 300, 900, 1800, 3600)
 
 
 def _n(value: Any) -> float | None:
