@@ -59,6 +59,7 @@ from src.news_event import format_news_event_alert
 from src.run_policy import load_run_policy
 from src.runtime_guard import audit_runtime_payload
 from src.agentic_research import build_agentic_research
+from src.time_series_engine import build_time_series_context
 
 
 
@@ -536,6 +537,33 @@ def run():
             parsed["news_context"] = []
         parsed["raw_series"]["news_context"] = parsed.get("news_context") or []
         print(f"⚠️  News collection failed (analysis continues without fresh news): {e}", file=sys.stderr)
+
+    # Build the point-in-time time-series context only after fresh news is
+    # known, so event windows can be aligned to the exact same as-of clock.
+    try:
+        time_series_context = build_time_series_context(
+            parsed.get("technical_context") or {},
+            as_of=detected_at,
+            news_items=parsed.get("news_context") or [],
+            option_snapshots=hist_context.get("option_series") or [],
+        )
+        parsed.setdefault("raw_series", {})["time_series"] = time_series_context
+        print(
+            "    time series: version={} alignment={} "
+            "available={} missing={}".format(
+                time_series_context.get("version"),
+                (time_series_context.get("alignment") or {}).get("state"),
+                len((time_series_context.get("quality") or {}).get("timeframes_available") or []),
+                len((time_series_context.get("quality") or {}).get("missing_timeframes") or []),
+            )
+        )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["time_series"] = {
+            "version": "time-series-v1",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  Time-series engine failed (analysis continues): {e}", file=sys.stderr)
 
     # Slow macro context is optional and fail-open. It is never allowed to
     # block QuikStrike analysis or become an entry trigger.
