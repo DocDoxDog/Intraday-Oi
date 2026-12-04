@@ -41,7 +41,7 @@ LLM ใน repository นี้เป็น downstream adapter เท่าน�
 
 ## Telegram delivery
 
-ในแต่ละรอบ Telegram ส่งแยกเป็นสามข้อความตามลำดับ. ข้อความที่หนึ่งเป็นรูป OI View ซึ่งถูกอัปโหลดและบันทึก path ไว้ใน Supabase Storage. ข้อความที่สองเป็นรายงาน Volatility & Options Flow ที่มี CFD, Futures, Diff, IV, ภาพรวม OI, Key Levels และ Bull/Bear/Sideway Scenario. ข้อความที่สามเป็น Bias และ Trade Plan. ผู้รับ `8622081180` ใช้การ์ด Micro-Scalp ในข้อความที่สาม ส่วนผู้รับทั่วไปใช้แผนภาพใหญ่จาก Gemini.
+ในแต่ละรอบ Telegram ส่งสามชั้นตามลำดับเหมือนเดิม แต่รูปถูกส่งจาก bytes ในหน่วยความจำเป็นค่าเริ่มต้น ไม่ archive ลง Supabase Storage ทุกครั้ง. การเก็บรูปถาวรเปิดเฉพาะเมื่อ `OI_ARCHIVE_IMAGES=1`. ข้อความที่สองเป็นรายงาน Volatility & Options Flow และข้อความที่สามเป็น Bias + Trade Plan. ผู้รับ `8622081180` ใช้การ์ด Micro-Scalp.
 
 ## Open Interest View และข้อจำกัด Free QuikStrike
 
@@ -59,6 +59,70 @@ LLM ใน repository นี้เป็น downstream adapter เท่าน�
 
 CME อาจสร้าง image-map area ซ้ำสำหรับแท่งเดียวกันบนกราฟ บาง snapshot พบ strike ซ้ำ 10 จุด แต่ payload เหมือนกันทุกฟิลด์ parser จึง deduplicate เฉพาะรายการที่ payload เหมือนกันแบบครบถ้วน หากอนาคต payload ต่างกัน parser จะเก็บไว้ทั้งคู่เพื่อไม่ทิ้งข้อมูล
 
+## GOLD OI BOT V3 runtime policy
+
+สถาปัตยกรรมใหม่แยก **Customer Analysis** ออกจาก **OI Data Reconciliation** เพื่อไม่เก็บ full option chain ซ้ำทุกครั้งที่ต้องส่งบทวิเคราะห์.
+
+```text
+External Scheduler (cronjob.org)
+        ↓ repository_dispatch
+GitHub Actions / src.main
+        ↓
+Canonical Market State
+        ↓
+OI + Gamma + IV + Futures/CFD + News + Structure
+        ↓
+Evidence → Scenario → Risk Gate → Narrative
+        ↓
+Telegram / LINE
+```
+
+หลักปฏิบัติสำคัญ:
+- `desk`: รอบส่งบทวิเคราะห์ ไม่เก็บ full option-chain ลง `option_strike_observations` และไม่ archive รูปโดยค่าเริ่มต้น
+- `reconcile`: รอบเก็บ OI แบบ daily checkpoint เก็บ full chain หนึ่งครั้งต่อวัน และไม่ส่งข้อความซ้ำโดยค่าเริ่มต้น
+- `manual`: สำหรับ operator/test run โดย override policy ผ่าน environment ได้
+- OI ถูกปฏิบัติเป็น **daily dimension**; intraday ใช้ price, futures/CFD basis, IV, gamma และ structure เป็นหลักจนกว่าจะมีหลักฐานว่าการเปลี่ยน OI intraday จาก source นั้นน่าเชื่อถือ
+- Supabase ใช้เป็น serving/read model; รูปและ full chain ไม่ถูกเขียนซ้ำทุก analyst run
+
+### Cronjob.org schedule
+
+แนะนำ timezone **Asia/Bangkok** สำหรับรอบที่ส่งลูกค้า:
+
+- `10:00` → desk
+- `14:00` → desk
+- `19:00` → desk
+- `21:00` → desk
+- `22:30` → desk
+- `23:30` → reconcile (daily OI checkpoint, `notify=false`)
+
+ให้ Cron ส่ง `POST` ไปยัง GitHub `repository_dispatch` endpoint ของ repo นี้ โดย payload ตัวอย่าง:
+
+```json
+{
+  "event_type": "run-analysis",
+  "client_payload": {
+    "run_mode": "desk",
+    "slot": "19:00",
+    "notify": true,
+    "persist_chain": false,
+    "archive_images": false
+  }
+}
+```
+
+รอบ `23:30` เปลี่ยนเป็น:
+
+```json
+"client_payload": {
+  "run_mode": "reconcile",
+  "slot": "23:30",
+  "notify": false,
+  "persist_chain": true,
+  "archive_images": false
+}
+```
+
+ใช้ GitHub token ใน header ของ Cron provider เท่านั้น ห้ามใส่ token ใน repository หรือ URL query string.
 ## Setup
 
 ```bash
