@@ -481,7 +481,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "rules": [
             "A structural zone is not an entry price.",
             "Entry becomes actionable only after route confirmation and risk gate pass.",
-            "Primary follows H4/H1 structural bias; alternative is the contingency route.",
+            "Primary follows the shared direction gate (structural bias unless a tactical breach changes execution side); alternative is the contingency route.",
             "TP1-TP5 must come from source-derived structural nodes; missing levels stay UNKNOWN.",
             "No structural target means NO_TRADE rather than a fabricated price ladder.",
             "Risk failure blocks execution and renders WAIT/NO_TRADE.",
