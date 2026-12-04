@@ -216,7 +216,12 @@ def send(
                     errors.append(str(exc))
                 time.sleep(0.5)
             if audit_callback:
-                audit_callback("SENT" if sent_messages > 0 else "FAILED", recipient_id, sent_messages, None if sent_messages > 0 else "NO_MESSAGES_SENT")
+                audit_callback(
+                    "SENT" if sent_messages == len(messages) else "PARTIAL" if sent_messages > 0 else "FAILED",
+                    recipient_id,
+                    sent_messages,
+                    None if sent_messages == len(messages) else "DELIVERY_INCOMPLETE",
+                )
             if quota_exhausted:
                 break
     elif public_broadcast:
