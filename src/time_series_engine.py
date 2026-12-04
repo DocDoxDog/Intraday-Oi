@@ -138,16 +138,33 @@ def _rolling_stats(rows: list[dict[str, Any]], lookback: int = 20) -> dict[str, 
 def _time_return(rows: list[dict[str, Any]], minutes: int) -> float | None:
     if not rows:
         return None
-    latest = rows[-1]
-    target = latest["event_time"] - timedelta(minutes=minutes)
+
+    def event_time(row: dict[str, Any]) -> datetime | None:
+        raw = row.get("event_time")
+        if isinstance(raw, datetime):
+            return raw
+        parsed = _dt(raw)
+        if parsed is not None:
+            return parsed
+        return _dt(row.get("datetime") or row.get("bar_time"))
+
+    latest_time = event_time(rows[-1])
+    latest_close = _n(rows[-1].get("close"))
+    if latest_time is None or latest_close in (None, 0):
+        return None
+
+    target = latest_time - timedelta(minutes=minutes)
     prior = None
     for row in reversed(rows[:-1]):
-        if row["event_time"] <= target:
+        row_time = event_time(row)
+        if row_time is not None and row_time <= target:
             prior = row
             break
-    if prior is None or prior["close"] in (None, 0):
+
+    prior_close = _n(prior.get("close")) if prior else None
+    if prior_close in (None, 0):
         return None
-    return latest["close"] / prior["close"] - 1.0
+    return latest_close / prior_close - 1.0
 
 
 def _gap_stats(rows: list[dict[str, Any]], expected_minutes: int) -> dict[str, Any]:
