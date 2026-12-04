@@ -1153,6 +1153,7 @@ def _rr(side: str, p: dict[str, float | None]) -> tuple[float | None, float | No
 
 
 from src.trade_plan_engine import build_trade_execution_plan
+from src.direction_gate import resolve_execution_bias
 
 
 def _decision_final_idea(decision: dict[str, Any]) -> str:
@@ -1554,11 +1555,24 @@ def normalize_analyst_output(
     execution_plan = build_trade_execution_plan(state)
     execution_plan["liquidity"] = liquidity
 
+    direction_gate = resolve_execution_bias(
+        structural_bias=structural_bias,
+        current_price=_num((state.get("price") or {}).get("cfd")),
+        structural_support=_num((state.get("levels") or {}).get("support_current")),
+        structural_resistance=_num((state.get("levels") or {}).get("resistance_current")),
+    )
+    execution_plan["direction_gate"] = direction_gate
+
     # Customer execution contract: always expose one deterministic primary route
     # for the dominant structural side. A route may be PENDING (trigger not hit)
     # but must not disappear merely because the execution gate is not active yet.
     dominant = structural_bias
     route_specs = []
+    gated_execution_bias = str(direction_gate.get("execution_bias") or "MIXED").upper()
+    if gated_execution_bias == "BEARISH_TACTICAL_BREACH":
+        dominant = "BEARISH"
+    elif gated_execution_bias == "BULLISH_TACTICAL_BREACH":
+        dominant = "BULLISH"
     if dominant == "BEARISH":
         route_specs = [
             ("SHORT_REJECTION", "Rejection after buy-side sweep", "short_rejection_trigger", "short_rejection_stop", "short_rejection_tp"),
@@ -1639,6 +1653,12 @@ def normalize_analyst_output(
         break
 
     execution_plan["primary_setup"] = primary_setup
+    if primary_setup:
+        primary_setup["structural_bias"] = structural_bias
+        primary_setup["execution_bias"] = direction_gate.get("execution_bias")
+        primary_setup["location_state"] = direction_gate.get("location_state")
+        primary_setup["breach_level"] = direction_gate.get("breach_level")
+        primary_setup["transition_reason"] = direction_gate.get("reason")
     execution_plan["liquidity_gate"] = liquidity.get("gate")
     execution_plan["preferred_liquidity_event"] = liquidity.get("preferred_event")
 
