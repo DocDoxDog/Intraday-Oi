@@ -566,7 +566,16 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         return "\n\n".join([first, change, third, fourth])
 
     if above and resistance is not None:
-        first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
+        structural = str(decision.get("structural_bias") or "MIXED").upper()
+        if structural == "BEARISH":
+            first = (
+                f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว แม้โครงสร้าง H4/H1 หลักยังเป็นขาลง; "
+                "ดังนั้นตอนนี้ต้องแยก Structural กับ Tactical ออกจากกัน — location ระยะสั้นเปลี่ยนเป็นฝั่งขึ้น"
+            )
+        elif structural == "BULLISH":
+            first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และโครงสร้างหลักยังสอดคล้องกับฝั่งขึ้น; ตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
+        else:
+            first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
         second = (
             f"ถ้ายืนเหนือ {_show(resistance)} ได้ จะเป็น Break + Acceptance"
             + (f" และมีโอกาสไปต่อหา Gamma Wall ถัดไป {_show(next_up)}" if next_up is not None else " และเปิดทางขึ้นต่อ")
@@ -575,14 +584,26 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         if acceleration:
             second += f" {acceleration}"
         third = f"แต่ถ้ากลับเข้า Range ให้ระวัง Failed Break และการกลับมาทดสอบ {_show(resistance)} อีกครั้ง"
-        fourth = "ดังนั้นฝั่งขึ้นได้เปรียบเมื่อราคาครองพื้นที่เหนือระดับนี้ได้จริง ไม่ใช่แค่แทงทะลุชั่วคราว"
+        fourth = (
+            "ดังนั้นตอนนี้ฝั่ง Tactical ขึ้นได้เปรียบ แต่ยังไม่ควรตีความว่าการทะลุครั้งเดียวทำให้ H4/H1 กลับเป็นขาขึ้น; "
+            f"การกลับลงใต้ {_show(resistance)} จะลดน้ำหนักฝั่งขึ้น"
+        )
         event_sentence = _event_context_sentence(parsed)
         if event_sentence:
             fourth += " " + event_sentence
         return "\n\n".join([first, second, third, fourth])
 
     if below and support is not None:
-        first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
+        structural = str(decision.get("structural_bias") or "MIXED").upper()
+        if structural == "BULLISH":
+            first = (
+                f"ราคาหลุด {_show(support)} ลงมาแล้ว แม้โครงสร้าง H4/H1 หลักยังเป็นขาขึ้น; "
+                "ดังนั้นตอนนี้ต้องแยก Structural กับ Tactical ออกจากกัน — location ระยะสั้นเปลี่ยนเป็นฝั่งลง"
+            )
+        elif structural == "BEARISH":
+            first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และโครงสร้างหลักยังสอดคล้องกับฝั่งลง; ตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
+        else:
+            first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
         second = (
             f"ถ้ายืนต่ำกว่า {_show(support)} ต่อเนื่อง"
             + (f" และมีโอกาสลงต่อหา Gamma Wall ถัดไป {_show(next_down)}" if next_down is not None else " และเปิดทางลงต่อ")
@@ -591,7 +612,10 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         if acceleration:
             second += f" {acceleration}"
         third = f"แต่ถ้ากลับขึ้นเหนือ {_show(support)} ให้ระวัง Failed Break และการกลับเข้า Range"
-        fourth = "ดังนั้นฝั่งลงได้เปรียบเมื่อราคาครองพื้นที่ใต้ระดับนี้ได้จริง ไม่ใช่แค่แทงลงชั่วคราวแล้วเด้งกลับ"
+        fourth = (
+            "ดังนั้นตอนนี้ฝั่ง Tactical ลงได้เปรียบ แต่ยังไม่ควรตีความว่าการหลุดครั้งเดียวทำให้ H4/H1 กลับเป็นขาลง; "
+            f"การยืนกลับเหนือ {_show(support)} จะลดน้ำหนักฝั่งลง"
+        )
         event_sentence = _event_context_sentence(parsed)
         if event_sentence:
             fourth += " " + event_sentence
