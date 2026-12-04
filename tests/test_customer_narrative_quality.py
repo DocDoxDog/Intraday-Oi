@@ -124,7 +124,7 @@ def test_customer_story_matches_trader_style_range_continuation():
     assert "H1 ยังอยู่ในโครงสร้างขาลง" in story
     assert "ยืนเหนือ 3,850.00" in story
     assert "Liquidity ด้านบนแถว 3,900.00" in story
-    assert "Break + Acceptance" in story
+    assert "ถ้ายืนเหนือ 3,900.00 ต่อเนื่อง" in story
     assert "3,955.00" in story
     assert "Buy-side Sweep" in story
     assert "ไม่ควรไล่ราคาในกลางกรอบ" in story
@@ -207,7 +207,8 @@ def test_telegram_analysis_uses_plan_not_action_change_labels():
     message = telegram._format_analysis_message(parsed, {})
     assert "ตอนนี้ราคาทองยังอยู่ในกรอบ 3,850.00–3,900.00" in message
     assert "Gamma ดีขึ้น +8.36M" in message
-    assert "Plan: PENDING" in message
+    assert "Plan: รอขอบกรอบ" in message
+    assert "ไม่ไล่ราคากลาง Range" in message
     assert "ACTION:" not in message
     assert "CHANGE:" not in message
     assert "Valid Until:" in message

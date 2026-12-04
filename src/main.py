@@ -54,6 +54,7 @@ from intelligence.news.free_feed import collect_free_news
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
 from src.run_policy import load_run_policy
 from src.runtime_guard import audit_runtime_payload
+from src.agentic_research import build_agentic_research
 
 
 def run():
@@ -559,6 +560,33 @@ def run():
         # continues and the post-LLM normalizer can still rebuild its state.
         print(f"⚠️  Multi-domain pre-LLM context unavailable: {e}", file=sys.stderr)
 
+    # V3.2 agentic research harness: deterministic information agents, evidence packet,
+    # scenario tree and skeptical evaluator run in SHADOW_ONLY mode. This adds
+    # research context without changing the existing execution authority.
+    try:
+        agentic_research = build_agentic_research(
+            parsed,
+            market_state=market_state,
+            execution_plan=execution_for_context if "execution_for_context" in locals() else {},
+        )
+        parsed.setdefault("raw_series", {})["agentic_research"] = agentic_research
+        print(
+            "    agentic research: signals={} scenarios={} decision={} mode={}".format(
+                agentic_research["summary"]["signal_count"],
+                agentic_research["summary"]["scenario_count"],
+                agentic_research["summary"]["decision"],
+                agentic_research["mode"],
+            )
+        )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["agentic_research"] = {
+            "version": "agentic-research-v1",
+            "mode": "SHADOW_ONLY",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
+
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
         ai_result = analyze(parsed, history=hist_context)
@@ -600,6 +628,26 @@ def run():
             print("    🟡 Runtime quality warnings: " + ", ".join(warnings))
         else:
             print("    ✅ Runtime quality gate: PASS")
+    # Refresh the research harness after the runtime gate so the evaluator
+    # sees the same delivery-quality boundary as customer output. Still shadow-only.
+    try:
+        agentic_research = build_agentic_research(
+            parsed,
+            market_state=market_state,
+            execution_plan=execution_for_context if "execution_for_context" in locals() else {},
+            runtime_quality=runtime_quality,
+        )
+        parsed.setdefault("raw_series", {})["agentic_research"] = agentic_research
+        ai_result["agentic_research"] = {
+            "version": agentic_research.get("version"),
+            "mode": agentic_research.get("mode"),
+            "summary": agentic_research.get("summary"),
+            "evaluator": agentic_research.get("evaluator"),
+            "routing": agentic_research.get("routing"),
+        }
+    except Exception as e:
+        print(f"⚠️  Agentic research refresh failed (customer narrative continues): {e}", file=sys.stderr)
+
     # Flow context is deterministic source-of-truth for customer narrative.
     # Never let the LLM silently replace the observed path/nodes.
     flow_context = (parsed.get("raw_series") or {}).get("market_flow") or {}
