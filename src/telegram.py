@@ -473,7 +473,12 @@ def send_news(
             print(f"✅ Telegram NEWS ANNOUNCEMENT sent to {cid}")
         except Exception as exc:
             if audit_callback:
-                audit_callback("FAILED", cid, sent_messages, str(exc))
+                audit_callback(
+                    "PARTIAL" if sent_messages > 0 else "FAILED",
+                    cid,
+                    sent_messages,
+                    str(exc),
+                )
             errors.append(f"{cid}: {exc}")
             print(f"⚠️ Telegram NEWS ANNOUNCEMENT failed for {cid}: {exc}", flush=True)
     if errors:
