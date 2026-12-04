@@ -224,7 +224,7 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
         tp1 = primary_targets[0]
         action = "BUY" if primary_side == "LONG" else "SELL"
         gate_text = "พร้อมพิจารณา" if primary_state in {"ARMED", "CONFIRMED", "COUNTERTREND_CONFIRMED"} else "รอจังหวะ"
-        plan = f"Plan: {gate_text} {action} {s(primary_trigger)} | SL {s(primary_stop)} | TP {s(tp1)}"
+        plan = f"แผน: {gate_text} {action} {s(primary_trigger)} | SL {s(primary_stop)} | TP {s(tp1)}"
     elif in_range:
         plan = "แผน: รอขอบกรอบ — ไม่ไล่ราคากลางกรอบ; ดูการกวาดสภาพคล่องที่ขอบแล้วค่อยเล่นทางที่ราคาแสดงแรง"
     elif cfd is not None and call_wall is not None and cfd >= call_wall:
@@ -327,7 +327,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         )
 
     if not isinstance(primary, dict):
-        return "<b>🎯 TRADE PLAN</b>\nPENDING — ยังไม่มี Primary setup ที่ยืนยันได้"
+        return "<b>🎯 TRADE PLAN</b>\nรอดู — ยังไม่มีแผนหลักที่ยืนยันได้"
 
     side = str(primary.get("side") or "").upper()
     title = "BUY" if side.startswith("LONG") else "SELL" if side.startswith("SHORT") else side
