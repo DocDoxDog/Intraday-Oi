@@ -22,8 +22,8 @@ def test_render_volatility_profile_png():
         "technical_context": {"ohlcv": {"h1": candles}},
         "raw_series": {
             "strike_rows": [
-                {"strike": 3720, "oiCall": 500, "oiPut": 200},
-                {"strike": 3710, "oiCall": 250, "oiPut": 700},
+                {"strike": 3720, "oiCall": 500, "oiPut": 200, "oiCallChange": 84, "oiPutChange": 26},
+                {"strike": 3710, "oiCall": 250, "oiPut": 700, "oiCallChange": -12, "oiPutChange": 70},
             ],
             "market_state": {
                 "gamma": {
@@ -39,3 +39,13 @@ def test_render_volatility_profile_png():
     image = render_volatility_profile(parsed, timeframe="h1", sd_window=24, dpi=100)
     assert image[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
     assert len(image) > 10_000
+
+
+def test_profile_keeps_oi_change_fields_in_source_rows():
+    from src.volatility_profile_chart import _profile
+    parsed = {"raw_series": {"strike_rows": [
+        {"strike": 3720, "oiCall": 500, "oiPut": 200, "oiCallChange": 84, "oiPutChange": 26},
+    ]}}
+    anchor = {"anchor_basis": 25}
+    rows = _profile(parsed, anchor)
+    assert rows == [{"strike": 3695.0, "call": 500.0, "put": 200.0, "call_change": 84.0, "put_change": 26.0}]
