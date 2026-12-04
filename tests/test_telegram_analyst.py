@@ -269,7 +269,7 @@ def test_telegram_does_not_borrow_generic_targets_for_a_route_without_tp():
     from src import telegram
     ai={"trade_plan":{"execution_plan":{"primary_setup":{"side":"LONG","state":"ARMED","trigger":4119.86,"stop":4114.86,"targets":[]}}}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "ARMED" in message
+    assert "สถานะ <b>เข้าใกล้จุดเข้า" in message
     assert "Entry <b>" not in message
     assert "TP1" not in message
     assert "4,139.86" not in message
@@ -278,7 +278,7 @@ def test_telegram_uses_route_specific_targets_only():
     from src import telegram
     ai={"trade_plan":{"execution_plan":{"primary_setup":{"side":"LONG","state":"ARMED","trigger":4140,"stop":4130,"targets":[]}}}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "ARMED" in message
+    assert "สถานะ <b>เข้าใกล้จุดเข้า" in message
     assert "Entry <b>" not in message
     assert "TP1" not in message
     assert "4,150.00" not in message and "4,050.00" not in message
@@ -296,7 +296,7 @@ def test_telegram_never_restores_rejected_targets_from_market_map():
     ai={"market_map":{"long_reclaim_trade_targets":[4119.86,4124.86,4129.86]},
         "trade_plan":{"execution_plan":{"routes":[{"side":"LONG","state":"NO_TRADE","entry":4119.86,"stop":4114.86,"targets":[]}]}}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "NO TRADE" in message
+    assert "สถานะ <b>ยังไม่ควรเข้าเทรด" in message
     assert "Entry <b>" not in message
     assert "TP1" not in message
     assert "4,119.86" not in message
@@ -319,9 +319,9 @@ def test_telegram_does_not_show_entry_levels_before_execution_gate():
         }
     }}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "ARMED" in message
-    assert "Buy-side Sweep" in message
-    assert "Trigger Zone <b>3,900.00</b>" in message
+    assert "สถานะ <b>รอการกวาดสภาพคล่อง" in message
+    assert "กวาดสภาพคล่องฝั่งซื้อ" in message
+    assert "โซนเฝ้าดู <b>3,900.00</b>" in message
     assert "Entry <b>" not in message
     assert "SL <b>" not in message
     assert "TP1" not in message
@@ -404,8 +404,8 @@ def test_telegram_customer_story_does_not_render_telemetry_or_unknown_sweep():
     assert "บริเวณ UNKNOWN" not in message
     assert "1H:" not in message
     assert "baseline" not in message.lower()
-    assert "Buy-side Sweep" in message
-    assert "Valid Until:" in message
+    assert "กวาดสภาพคล่องฝั่งซื้อ" in message
+    assert "ใช้ได้ถึง:" in message
 
 
 def test_customer_narrative_uses_canonical_gex_delta_without_double_subtraction():
