@@ -461,6 +461,6 @@ def test_customer_narrative_reads_negative_gamma_acceleration_after_break():
     }
     story = build_customer_narrative(parsed, {})["market_read"]
     assert "Gamma รวมเป็นลบ" in story
-    assert "downside gamma squeeze" in story
+    assert "แรงเร่งของ Gamma ฝั่งลง" in story
     assert "3,789.86" in story
     assert "3,739.86" in story
