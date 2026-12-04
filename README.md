@@ -41,7 +41,7 @@ LLM ใน repository นี้เป็น downstream adapter เท่าน�
 
 ## Telegram delivery
 
-ในแต่ละรอบ Telegram ส่งสามชั้นตามลำดับเหมือนเดิม แต่รูปถูกส่งจาก bytes ในหน่วยความจำเป็นค่าเริ่มต้น ไม่ archive ลง Supabase Storage ทุกครั้ง. การเก็บรูปถาวรเปิดเฉพาะเมื่อ `OI_ARCHIVE_IMAGES=1`. ข้อความที่สองเป็นรายงาน Volatility & Options Flow และข้อความที่สามเป็น Bias + Trade Plan. ผู้รับ `8622081180` ใช้การ์ด Micro-Scalp.
+ในแต่ละรอบ Telegram ส่งสามชั้นตามลำดับเหมือนเดิม แต่รูปถูกส่งจาก bytes ในหน่วยความจำเป็นค่าเริ่มต้น ไม่ archive ลง Supabase Storage ทุกครั้ง. การเก็บรูปถาวรเปิดเฉพาะเมื่อ `OI_ARCHIVE_IMAGES=1`. ข้อความที่สองเป็นรายงาน Volatility & Options Flow และข้อความที่สามเป็น Bias + Trade Plan. สิทธิ์การส่ง Telegram ปัจจุบันมาจาก customer registry + entitlement resolver; ไม่มี recipient ID hardcoded ใน runtime
 
 ## Open Interest View และข้อจำกัด Free QuikStrike
 
@@ -49,11 +49,6 @@ LLM ใน repository นี้เป็น downstream adapter เท่าน�
 
 หน้า URL ที่เป็น Open Interest และส่ง Highcharts กลับมายังรองรับได้แล้ว โดย parser แปลง series `Put` และ `Call` เป็น strike rows, รวม OI และสร้างภาพ `OI Positioning` ด้วยกราฟแท่ง Put/Call. ภาพนี้ติดป้ายว่าเป็น positioning ไม่ใช่ traded volume. `ΔOI` และ `Churn` จะแสดงเฉพาะเมื่อ source ส่งค่า change หรือมี snapshot ก่อนหน้าให้เปรียบเทียบอย่างถูกต้อง.
 
-## User 8622081180 micro-scalp
-
-ผู้รับ `8622081180` ใช้การ์ดสั้นแยกจากรายงานทั่วไป โดยเลือกแผนเดียว (`LONG`, `SHORT` หรือ `WAIT`) และแสดง Entry/Limit, SL ไม่เกิน 10 ดอลลาร์ และ TP1–TP4 ระยะสั้น 5/10/15/20 ดอลลาร์. OI, IV, Flow, CFD conversion และ technical context ยังใช้คัดกรองภายในเหมือนเดิม แต่ไม่แสดง indicator ยาวในข้อความ.
-
-ในการ์ดที่ส่งจริงจะแสดงสถานะเป็น `🟢 BUY` เมื่อราคาผ่าน Buy trigger, `🔴 SELL` เมื่อราคาผ่าน Sell trigger และ `🟡 WAIT` ก่อน trigger ผ่าน. TP1–TP4 จะแสดงทั้งระดับราคาและเปอร์เซ็นต์การเปลี่ยนแปลงเทียบกับ Entry/Limit เพื่อช่วยตัดสินใจทยอยถือหรือปิดกำไร.
 
 ## การจัดการ duplicate strike
 
