@@ -357,13 +357,13 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         }
         event = event_map.get(str(event_raw).upper(), str(event_raw).replace("_", " "))
         state_label = {
-            "PENDING_LIQUIDITY_SWEEP": "PENDING — รอ Liquidity Sweep",
-            "WAIT_LIQUIDITY_SWEEP": "PENDING — รอ Liquidity Sweep",
-            "TRIGGERED_WAIT_CONFIRMATION": "PENDING — รอ Price Confirmation",
-            "TRIGGERED_WAIT_RISK_REWARD": "PENDING — รอ Risk Gate",
-            "ARMED": "PENDING — ยังไม่ผ่าน Execution Gate",
-            "APPROACHING": "PENDING — ราคาเข้าใกล้โซน",
-            "IN_ZONE": "PENDING — อยู่ในโซน แต่ยังไม่ยืนยัน",
+            "PENDING_LIQUIDITY_SWEEP": "ARMED — รอ Liquidity Event",
+            "WAIT_LIQUIDITY_SWEEP": "ARMED — รอ Liquidity Event",
+            "TRIGGERED_WAIT_CONFIRMATION": "TRIGGERED — รอ Price Action",
+            "TRIGGERED_WAIT_RISK_REWARD": "TRIGGERED — รอ Risk Gate",
+            "ARMED": "ARMED — ยังไม่ผ่าน Execution Gate",
+            "APPROACHING": "APPROACHING — ราคาเข้าใกล้โซน",
+            "IN_ZONE": "IN ZONE — ยังไม่ผ่าน Gate",
             "NO_TRADE": "NO TRADE",
         }.get(state_name, "PENDING")
         trigger = primary.get("trigger") or primary.get("entry_reference")
@@ -375,7 +375,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         ]
         if trigger is not None:
             lines.append(f"Trigger Zone <b>{_escape(_show(trigger))}</b>")
-        lines.append("Entry / SL / TP ยังไม่แสดงจนกว่า Execution Gate จะผ่าน")
+        lines.append("Entry / SL / TP จะปล่อยเมื่อ Execution Gate + Risk Gate ผ่านครบ")
         lines.append(f"Valid Until <b>{_escape(valid_until)}</b>")
         return "\n".join(lines)
 
