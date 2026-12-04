@@ -207,8 +207,8 @@ def render_volatility_profile(
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.gridspec import GridSpec
     from matplotlib.patches import Rectangle
+    from matplotlib.transforms import blended_transform_factory
 
     _font_setup()
 
@@ -249,35 +249,19 @@ def render_volatility_profile(
     else:
         ladder = profile[:25]
 
+    # TradingView-style canvas: one price coordinate, with the OI profile
+    # overlaid on the right edge of the chart rather than placed in a separate box.
     fig = plt.figure(figsize=(width / dpi, height / dpi), dpi=dpi, facecolor=DARK)
-    gs = GridSpec(
-        16, 30, figure=fig,
-        height_ratios=[0.48, 0.46, 0.16, 0.22, 0.22, 7.6, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.12],
-        width_ratios=[1] * 16 + [0.02] + [1] * 13,
-        hspace=0.0,
-        wspace=0.0,
-    )
-    fig.subplots_adjust(left=0.035, right=0.985, top=0.985, bottom=0.045)
+    fig.subplots_adjust(left=0.025, right=0.965, top=0.975, bottom=0.055)
 
-    # ── Header ──────────────────────────────────────────────────────────────
-    header = fig.add_subplot(gs[0:5, :])
-    header.axis("off")
+    # ── Header / terminal status ────────────────────────────────────────────
+    header_y = 0.965
+    fig.text(0.025, header_y, "XAUUSD", color=TEXT, fontsize=19, weight="bold", va="top")
+    fig.text(0.094, header_y, "SPOT", color=MUTED, fontsize=8.2, weight="bold", va="top")
+    fig.text(0.116, header_y + 0.002, "•", color=GREEN, fontsize=11, va="top")
+    fig.text(0.142, header_y - 0.002, timeframe.upper(), color=MUTED, fontsize=8.2, weight="bold", va="top")
+    fig.text(0.025, 0.930, "GOLD / CFD", color="#66756e", fontsize=6.5, weight="bold", va="top")
 
-    fig.text(0.035, 0.970, "XAUUSD", color=TEXT, fontsize=18, weight="bold", va="top")
-    fig.text(0.095, 0.970, "SPOT", color=MUTED, fontsize=8, weight="bold", va="top")
-    fig.text(0.126, 0.970, "•", color=GREEN, fontsize=12, va="top")
-    fig.text(0.985, 0.970, f"{timeframe.upper()}  •  OI PROFILE",
-             color=MUTED, fontsize=8.5, weight="bold", ha="right", va="top")
-
-    observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "")
-    observed = observed.replace("T", " ").replace("Z", "")
-    if "+" in observed:
-        observed = observed.split("+")[0]
-    observed_label = observed[:16] if observed else "—"
-    fig.text(0.985, 0.950, f"{observed_label} ICT", color="#6f7e76",
-             fontsize=7.2, ha="right", va="top")
-
-    # Main ticker row — deliberately compact.
     metrics = [
         ("PRICE", _fmt(current_cfd), GREEN),
         ("FUTURES", _fmt(futures), TEXT),
@@ -286,291 +270,226 @@ def render_volatility_profile(
         ("IV", _fmt_iv(iv), GREEN),
         ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),
     ]
-    mx = 0.035
-    for label, value, color in metrics:
-        fig.text(mx, 0.920, label, color="#718078", fontsize=6.4, weight="bold", va="top")
-        fig.text(mx, 0.898, value, color=color, fontsize=12.5, weight="bold", va="top")
-        mx += 0.125
+    mx=0.245
+    for label,value,color in metrics:
+        fig.text(mx, 0.944, label, color="#687770", fontsize=6.1, weight="bold", va="top")
+        fig.text(mx, 0.921, value, color=color, fontsize=11.4, weight="bold", va="top")
+        mx += 0.105
 
-    # Timeframe pills are visual context, not controls.
-    pill_x = 0.775
-    for label in ("M5", "M15", "H1", "H4"):
-        active = label.lower() == timeframe.lower()
+    pill_x=0.78
+    for label in ("M5","M15","H1","H4"):
+        active=label.lower()==timeframe.lower()
         fig.text(
-            pill_x, 0.914, label,
+            pill_x,0.939,label,
             color=DARK if active else MUTED,
-            fontsize=6.7, weight="bold", ha="center", va="center",
-            bbox=dict(
-                boxstyle="round,pad=0.28",
-                facecolor=GREEN if active else PANEL,
-                edgecolor=GREEN if active else "#26372f",
-                linewidth=0.65,
-            ),
+            fontsize=6.5,weight="bold",ha="center",va="center",
+            bbox=dict(boxstyle="round,pad=0.24",facecolor=GREEN if active else PANEL,
+                      edgecolor=GREEN if active else "#26372f",linewidth=0.6),
         )
-        pill_x += 0.033
+        pill_x += 0.031
 
-    # ── Main chart + OI profile ─────────────────────────────────────────────
-    ax = fig.add_subplot(gs[5:15, :16])
-    profile_ax = fig.add_subplot(gs[5:15, 17:], sharey=ax)
+    observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "")
+    observed = observed.replace("T", " ").replace("Z", "")
+    if "+" in observed:
+        observed = observed.split("+")[0]
+    observed_label = observed[:16] if observed else "—"
+    fig.text(0.965, 0.966, f"{observed_label} ICT", color="#697770", fontsize=7.0, ha="right", va="top")
 
-    for panel_ax in (ax, profile_ax):
-        panel_ax.set_facecolor(PANEL)
-        for spine in panel_ax.spines.values():
-            spine.set_color("#23352c")
-            spine.set_linewidth(0.75)
+    # ── Single chart coordinate system ──────────────────────────────────────
+    ax = fig.add_axes([0.025, 0.075, 0.940, 0.815], facecolor=PANEL)
+
+    for spine in ax.spines.values():
+        spine.set_color("#21312a")
+        spine.set_linewidth(0.7)
+    ax.spines["left"].set_visible(False)
+    ax.spines["top"].set_visible(False)
+    ax.spines["bottom"].set_color("#26352e")
+    ax.spines["right"].set_color("#31443a")
 
     # Candles.
-    for i, row in enumerate(candles):
-        up = row["close"] >= row["open"]
-        c = GREEN if up else RED
-        ax.vlines(i, row["low"], row["high"], color=c, linewidth=0.82, alpha=0.88)
-        bottom = min(row["open"], row["close"])
-        body = max(abs(row["close"] - row["open"]), 0.025)
-        ax.add_patch(Rectangle(
-            (i - 0.29, bottom), 0.58, body,
-            facecolor=c, edgecolor=c, linewidth=0.35, alpha=0.92,
-        ))
+    for i,row in enumerate(candles):
+        up=row["close"] >= row["open"]
+        c=GREEN if up else RED
+        ax.vlines(i,row["low"],row["high"],color=c,linewidth=0.8,alpha=0.90,zorder=3)
+        bottom=min(row["open"],row["close"])
+        body=max(abs(row["close"]-row["open"]),0.025)
+        ax.add_patch(Rectangle((i-0.30,bottom),0.60,body,facecolor=c,edgecolor=c,
+                               linewidth=0.30,alpha=0.93,zorder=4))
 
-    all_prices = [p for row in candles for p in (row["low"], row["high"])]
-    ladder_prices = [row["strike"] for row in ladder]
-    combined = all_prices + ladder_prices
+    all_prices=[p for row in candles for p in (row["low"],row["high"])]
+    ladder_prices=[row["strike"] for row in ladder]
+    combined=all_prices+ladder_prices
     if not combined:
         raise ValueError("VOL_PROFILE_NO_PRICE_RANGE")
-    low, high = min(combined), max(combined)
-    span = max(high - low, 10.0)
-    pad = span * 0.055
-
-    ax.set_xlim(-1, len(candles))
-    ax.set_ylim(low - pad, high + pad)
+    low,high=min(combined),max(combined)
+    span=max(high-low,10.0)
+    pad=span*0.055
+    ax.set_xlim(-1,len(candles))
+    ax.set_ylim(low-pad,high+pad)
     ax.set_axisbelow(True)
-    ax.grid(True, color=GRID, alpha=0.38, linewidth=0.48)
-    ax.tick_params(axis="x", colors=MUTED, labelsize=6.7, length=0)
-    ax.tick_params(axis="y", colors=MUTED, labelsize=6.8, length=0)
-    ax.set_ylabel("CFD", color="#718078", fontsize=7.5, labelpad=8)
-    ax.spines["right"].set_visible(False)
-    ax.spines["top"].set_visible(False)
 
-    # SD structure.
-    sd_style = {
-        "-1SD": (BLUE, 0.72, 0.48),
-        "+1SD": (BLUE, 0.72, 0.48),
-        "-2SD": (PURPLE, 0.72, 0.45),
-        "+2SD": (PURPLE, 0.72, 0.45),
-        "-3SD": (RED, 0.78, 0.48),
-        "+3SD": (PURPLE, 0.78, 0.45),
+    # Calm TradingView-like grid.
+    ax.grid(True,which="major",axis="both",color="#1c2923",alpha=0.52,linewidth=0.45,zorder=0)
+    ax.tick_params(axis="x",colors="#83918a",labelsize=6.8,length=0,pad=5)
+    ax.tick_params(axis="y",right=True,labelright=True,left=False,labelleft=False,
+                   colors="#9ba7a1",labelsize=7.2,length=3,pad=6)
+    ax.set_ylabel("")
+
+    # SD structure: subtle, thin, full-width levels.
+    sd_style={
+        "-1SD":(BLUE,0.68,0.45), "+1SD":(BLUE,0.68,0.45),
+        "-2SD":(PURPLE,0.68,0.38), "+2SD":(PURPLE,0.68,0.38),
+        "-3SD":(PURPLE,0.72,0.34), "+3SD":(PURPLE,0.72,0.34),
     }
-    for label, level in sd_levels.items():
-        if level is None:
-            continue
-        color, lw, alpha = sd_style[label]
-        ax.axhline(level, color=color, linestyle=(0, (4, 4)), linewidth=lw, alpha=alpha)
+    for label,level in sd_levels.items():
+        if level is None: continue
+        color,lw,alpha=sd_style[label]
+        ax.axhline(level,color=color,linestyle=(0,(4,5)),linewidth=lw,alpha=alpha,zorder=1)
         ax.text(
-            len(candles) - 2, level, label,
-            color=color, fontsize=6.3, ha="right", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK, edgecolor="none", alpha=0.70),
+            len(candles)-1.8,level,label,color=color,fontsize=6.2,ha="right",va="bottom",
+            bbox=dict(boxstyle="round,pad=0.08",facecolor=DARK,edgecolor="none",alpha=0.55),zorder=5,
         )
 
-    # Wall lines are subtle; their labels sit on the right side of the chart.
-    wall_specs = (
-        ("CALL WALL", walls.get("call"), BLUE),
-        ("PUT WALL", walls.get("put"), GOLD),
-        ("GAMMA FLIP", walls.get("gamma"), PURPLE),
-    )
-    for label, level, color in wall_specs:
-        if level is None:
-            continue
-        ax.axhline(level, color=color, linewidth=1.05, alpha=0.82)
-        ax.text(
-            len(candles) * 0.78, level, f"{label}  {_fmt(level)}",
-            color=color, fontsize=6.4, weight="bold", va="bottom", ha="left",
-            bbox=dict(boxstyle="round,pad=0.13", facecolor=DARK, edgecolor="none", alpha=0.72),
-        )
-
+    # Mean is intentionally quieter than structural levels.
     if mean_cfd is not None:
-        ax.axhline(mean_cfd, color="#75827c", linewidth=0.65, alpha=0.35)
+        ax.axhline(mean_cfd,color="#819089",linewidth=0.55,alpha=0.30,zorder=1)
+
+    # Structural levels sit behind candles/profile. Labels are compact.
+    wall_specs=(
+        ("CALL WALL",walls.get("call"),BLUE),
+        ("PUT WALL",walls.get("put"),GOLD),
+        ("GAMMA FLIP",walls.get("gamma"),PURPLE),
+    )
+    for label,level,color in wall_specs:
+        if level is None: continue
+        ax.axhline(level,color=color,linewidth=0.95,alpha=0.78,zorder=2)
+        ax.text(
+            len(candles)*0.62,level,f"{label}  {_fmt(level)}",color=color,fontsize=6.2,
+            weight="bold",ha="left",va="bottom",
+            bbox=dict(boxstyle="round,pad=0.10",facecolor=DARK,edgecolor="none",alpha=0.68),zorder=6,
+        )
 
     if current_cfd is not None:
-        ax.axhline(current_cfd, color=GREEN, linewidth=0.95, alpha=0.92)
+        ax.axhline(current_cfd,color=GREEN,linewidth=0.95,alpha=0.92,zorder=6)
         ax.text(
-            len(candles) - 0.8, current_cfd, f"  {_fmt(current_cfd)}  ",
-            color=DARK, fontsize=6.6, weight="bold", ha="right", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.17", facecolor=GREEN, edgecolor=GREEN),
+            0.955,current_cfd,f"{_fmt(current_cfd)}",transform=blended_transform_factory(ax.transAxes,ax.transData),
+            color=DARK,fontsize=7.5,weight="bold",ha="right",va="center",
+            bbox=dict(boxstyle="round,pad=0.15",facecolor=GREEN,edgecolor=GREEN),zorder=12,
         )
 
-    xticks = [0, len(candles) // 4, len(candles) // 2, 3 * len(candles) // 4, len(candles) - 1]
-    xlabels = []
+    xticks=[0,len(candles)//4,len(candles)//2,3*len(candles)//4,len(candles)-1]
+    xlabels=[]
     for idx in xticks:
-        stamp = str(candles[int(idx)].get("datetime") or "")[:16]
-        xlabels.append(stamp.replace("T", "\n"))
+        stamp=str(candles[int(idx)].get("datetime") or "")[:16]
+        xlabels.append(stamp.replace("T","\n"))
     ax.set_xticks(xticks)
-    ax.set_xticklabels(xlabels, color=MUTED, fontsize=6.2)
+    ax.set_xticklabels(xlabels,color="#7d8a84",fontsize=6.4)
 
-    # Price scale on the right, like TradingView.
-    ax.tick_params(axis="y", left=False, labelleft=False, right=False, labelright=False)
-    ax.spines["left"].set_visible(False)
-    ax.spines["right"].set_visible(False)
+    # ── TradingView-style OI profile overlay ────────────────────────────────
+    # The profile is drawn inside the same axes and shares the exact price axis.
+    # This removes the artificial split-panel look from the previous version.
+    profile_x0,profile_x1=0.695,0.945
+    strike_x=0.820
+    call_bar_left,call_bar_right=0.705,0.810
+    put_bar_left,put_bar_right=0.830,0.935
+    price_axis_x=0.972
+    profile_transform=blended_transform_factory(ax.transAxes,ax.transData)
 
-    # ── OI ladder ───────────────────────────────────────────────────────────
-    # Symmetric options-chain layout: Call bars expand left from the strike,
-    # Put bars expand right from the strike, while the price scale stays at the
-    # far right. This keeps the profile visually balanced and much closer to a
-    # professional trading-terminal options ladder.
-    profile_ax.set_xlim(0, 1)
-    profile_ax.set_ylim(ax.get_ylim())
-    profile_ax.set_axisbelow(True)
-    profile_ax.grid(True, axis="y", color=GRID, alpha=0.16, linewidth=0.42)
-    profile_ax.tick_params(axis="x", bottom=False, labelbottom=False)
-    profile_ax.spines["left"].set_visible(True)
-    profile_ax.spines["left"].set_color("#203129")
-    profile_ax.spines["left"].set_linewidth(0.7)
-    profile_ax.spines["top"].set_visible(False)
-    profile_ax.spines["bottom"].set_visible(False)
-    profile_ax.spines["right"].set_visible(True)
-    profile_ax.spines["right"].set_color("#31443a")
+    # Gentle shading only where the profile lives.
+    ax.fill_betweenx([low-pad,high+pad],profile_x0,profile_x1,transform=ax.transAxes,
+                     color="#08110d",alpha=0.46,zorder=1)
+    ax.axvline(ax.get_xlim()[0],color="none")
+    ax.vlines(0,0,1,color="none")
+    ax.plot([strike_x,strike_x],[low-pad,high+pad],transform=profile_transform,
+            color="#304039",linewidth=0.65,alpha=0.80,zorder=2)
 
-    geom = _profile_geometry()
-    profile_ax.axvline(geom["strike_x"], color="#33463b", linewidth=0.72, alpha=0.78, zorder=1)
-    profile_ax.text(
-        geom["strike_x"], 0.985, "STRIKE",
-        transform=profile_ax.transAxes, color="#839189", fontsize=6.6,
-        weight="bold", va="top", ha="center",
-    )
-    profile_ax.text(
-        geom["call_text_x"], 0.985, "C OI   ΔOI",
-        transform=profile_ax.transAxes, color="#89b7ff", fontsize=6.3,
-        weight="bold", va="top", ha="left",
-    )
-    profile_ax.text(
-        geom["put_text_x"], 0.985, "P OI   ΔOI",
-        transform=profile_ax.transAxes, color="#f0cb72", fontsize=6.3,
-        weight="bold", va="top", ha="left",
-    )
+    # Header row for the profile, matching a clean terminal ladder.
+    ax.text(call_bar_left,0.965,"CALL OI",transform=ax.transAxes,color="#8db9ff",fontsize=6.4,
+            weight="bold",ha="left",va="center",zorder=10)
+    ax.text(call_bar_right-0.003,0.965,"ΔOI",transform=ax.transAxes,color="#6fdf64",fontsize=5.8,
+            weight="bold",ha="right",va="center",zorder=10)
+    ax.text(strike_x,0.965,"STRIKE",transform=ax.transAxes,color="#b4beb8",fontsize=6.4,
+            weight="bold",ha="center",va="center",zorder=10)
+    ax.text(put_bar_left+0.002,0.965,"PUT OI",transform=ax.transAxes,color="#f2cf78",fontsize=6.4,
+            weight="bold",ha="left",va="center",zorder=10)
+    ax.text(put_bar_right,0.965,"ΔOI",transform=ax.transAxes,color="#6fdf64",fontsize=5.8,
+            weight="bold",ha="right",va="center",zorder=10)
 
     if ladder:
-        max_oi = max(
-            max((row["call"] for row in ladder), default=0.0),
-            max((row["put"] for row in ladder), default=0.0),
-        ) or 1.0
-
-        strikes = [row["strike"] for row in ladder]
-        gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b > a]
-        gap = min(gaps) if gaps else 1.0
-        row_height = max(gap * 0.52, 0.32)
-        bar_height = row_height * 0.34
-        bar_span = geom["call_bar_right"] - geom["call_bar_left"]
+        max_oi=max(max((row["call"] for row in ladder),default=0.0),
+                   max((row["put"] for row in ladder),default=0.0)) or 1.0
+        strikes=[row["strike"] for row in ladder]
+        gaps=[b-a for a,b in zip(strikes,strikes[1:]) if b>a]
+        gap=min(gaps) if gaps else 1.0
+        bar_height=max(gap*0.30,0.20)
+        call_span=call_bar_right-call_bar_left
+        put_span=put_bar_right-put_bar_left
 
         for row in ladder:
-            y = row["strike"]
-            call_w = (row["call"] / max_oi) * bar_span
-            put_w = (row["put"] / max_oi) * bar_span
+            y=row["strike"]
+            call_w=(row["call"]/max_oi)*call_span
+            put_w=(row["put"]/max_oi)*put_span
 
-            # Balanced bars: call expands left, put expands right.
-            profile_ax.barh(
-                y, call_w,
-                left=geom["call_bar_right"] - call_w,
-                height=bar_height, color=BLUE, alpha=0.95,
-                edgecolor="none", zorder=3,
-            )
-            profile_ax.barh(
-                y, put_w,
-                left=geom["put_bar_left"],
-                height=bar_height, color=GOLD, alpha=0.95,
-                edgecolor="none", zorder=3,
-            )
+            ax.add_patch(Rectangle((call_bar_right-call_w,y-bar_height/2),call_w,bar_height,
+                                   transform=profile_transform,facecolor=BLUE,edgecolor="none",
+                                   alpha=0.90,zorder=4))
+            ax.add_patch(Rectangle((put_bar_left,y-bar_height/2),put_w,bar_height,
+                                   transform=profile_transform,facecolor=GOLD,edgecolor="none",
+                                   alpha=0.90,zorder=4))
 
-            def _change_text(value: float | None) -> str:
-                if value is None:
-                    return ""
-                return f"{value:+.0f}"
+            cchg=row.get("call_change")
+            pchg=row.get("put_change")
+            cchg_txt="" if cchg is None else f"{cchg:+.0f}"
+            pchg_txt="" if pchg is None else f"{pchg:+.0f}"
+            cchg_color=GREEN if (cchg or 0)>=0 else RED
+            pchg_color=GREEN if (pchg or 0)>=0 else RED
 
-            call_change = _change_text(row.get("call_change"))
-            put_change = _change_text(row.get("put_change"))
-            call_change_color = GREEN if (row.get("call_change") or 0) >= 0 else RED
-            put_change_color = GREEN if (row.get("put_change") or 0) >= 0 else RED
+            ax.text(call_bar_left-0.006,y,f"{int(round(row['call']))}",transform=profile_transform,
+                    color="#dbe5df",fontsize=5.9,ha="right",va="center",zorder=7)
+            if cchg_txt:
+                ax.text(call_bar_right+0.004,y,cchg_txt,transform=profile_transform,color=cchg_color,
+                        fontsize=5.6,weight="bold",ha="left",va="center",zorder=7)
 
-            # Text lives outside the bars so the numbers remain readable.
-            profile_ax.text(
-                geom["call_text_x"], y, f"{int(round(row['call']))}",
-                color="#dfe7e2", fontsize=6.4, va="center", ha="left", zorder=5,
-            )
-            if call_change:
-                profile_ax.text(
-                    geom["call_change_x"], y, call_change,
-                    color=call_change_color, fontsize=6.1, weight="bold",
-                    va="center", ha="left", zorder=5,
-                )
+            ax.text(strike_x,y,f"{row['strike']:,.2f}",transform=profile_transform,
+                    color="#e5ece7",fontsize=6.3,weight="bold",ha="center",va="center",
+                    bbox=dict(boxstyle="round,pad=0.08",facecolor=DARK,edgecolor="none",alpha=0.80),zorder=8)
 
-            profile_ax.text(
-                geom["strike_x"], y, f"{row['strike']:,.2f}",
-                color="#e9efeb", fontsize=6.7, weight="bold",
-                va="center", ha="center", zorder=6,
-                bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK, edgecolor="none", alpha=0.82),
-            )
+            ax.text(put_bar_left+0.006,y,f"{int(round(row['put']))}",transform=profile_transform,
+                    color="#f1d37f",fontsize=5.9,ha="left",va="center",zorder=7)
+            if pchg_txt:
+                ax.text(put_bar_right+0.004,y,pchg_txt,transform=profile_transform,color=pchg_color,
+                        fontsize=5.6,weight="bold",ha="left",va="center",zorder=7)
 
-            profile_ax.text(
-                geom["put_text_x"], y, f"{int(round(row['put']))}",
-                color="#f1d27b", fontsize=6.4, va="center", ha="left", zorder=5,
-            )
-            if put_change:
-                profile_ax.text(
-                    geom["put_change_x"], y, put_change,
-                    color=put_change_color, fontsize=6.1, weight="bold",
-                    va="center", ha="left", zorder=5,
-                )
-
-        # Keep the actual price scale on the far right, but make it large enough
-        # to be read at phone scale. The strike column remains the symmetric axis.
-        shown = []
-        for idx, strike in enumerate(strikes):
-            if idx % 2 == 0 or (
-                current_cfd is not None and abs(strike - current_cfd) < gap * 0.65
-            ):
+        shown=[]
+        for idx,strike in enumerate(strikes):
+            if idx%2==0 or (current_cfd is not None and abs(strike-current_cfd)<gap*0.6):
                 shown.append(strike)
-        profile_ax.set_yticks(shown)
-        profile_ax.set_yticklabels(
-            [f"{strike:,.2f}" for strike in shown],
-            color="#aab5ae", fontsize=7.6, weight="bold",
-        )
-        profile_ax.yaxis.tick_right()
-        profile_ax.tick_params(
-            axis="y", right=True, labelright=True, left=False, labelleft=False,
-            colors="#aab5ae", labelsize=7.6, length=3.0, pad=6,
-        )
+        # Keep TradingView's single right-side price scale as the only y labels.
+        ax.set_yticks(shown)
+        ax.set_yticklabels([f"{v:,.2f}" for v in shown],color="#a8b3ad",fontsize=7.1,weight="bold")
+        ax.yaxis.tick_right()
 
+    # Current price marker and wall lines continue through the OI profile.
     if current_cfd is not None:
-        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.12, alpha=0.98, zorder=4)
-        profile_ax.text(
-            geom["price_axis_x"], current_cfd, f"{_fmt(current_cfd)}",
-            color=DARK, fontsize=8.2, weight="bold", ha="right", va="center",
-            bbox=dict(boxstyle="round,pad=0.16", facecolor=GREEN, edgecolor=GREEN),
-            zorder=7,
-        )
+        ax.text(price_axis_x,current_cfd,f" {_fmt(current_cfd)} ",transform=profile_transform,
+                color=DARK,fontsize=7.4,weight="bold",ha="right",va="center",
+                bbox=dict(boxstyle="round,pad=0.13",facecolor=GREEN,edgecolor=GREEN),zorder=15)
 
-    # Structural levels remain aligned across both panes.
-    for level, color in (
-        (walls.get("call"), BLUE),
-        (walls.get("put"), GOLD),
-        (walls.get("gamma"), PURPLE),
-    ):
+    for level,color in ((walls.get("call"),BLUE),(walls.get("put"),GOLD),(walls.get("gamma"),PURPLE)):
         if level is not None:
-            profile_ax.axhline(level, color=color, linewidth=1.0, alpha=0.58, zorder=2)
+            ax.axhline(level,color=color,linewidth=0.65,alpha=0.40,zorder=2)
 
-    visible_low, visible_high = ax.get_ylim()
-    for level, _, label in gamma_concentrations:
-        if visible_low <= level <= visible_high and level not in {
-            walls.get("call"), walls.get("put"), walls.get("gamma")
-        }:
-            profile_ax.axhline(level, color=PURPLE, linewidth=0.58, alpha=0.30, zorder=1)
+    visible_low,visible_high=ax.get_ylim()
+    for level,_,_label in gamma_concentrations:
+        if visible_low<=level<=visible_high and level not in {walls.get("call"),walls.get("put"),walls.get("gamma")}:
+            ax.axhline(level,color=PURPLE,linewidth=0.48,alpha=0.20,zorder=1)
 
-    # ── Footer ──────────────────────────────────────────────────────────────
-    footer_left = f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
-    footer_right = (
-        f"FUT {_fmt(futures)}  •  Basis {basis:+.2f}  •  {timeframe.upper()}  •  {len(candles)} bars"
-        if futures is not None and basis is not None
-        else f"{timeframe.upper()}  •  {len(candles)} bars"
-    )
-    fig.text(0.035, 0.019, footer_left, color="#718078", fontsize=6.2, va="bottom")
-    fig.text(0.985, 0.019, footer_right, color="#718078", fontsize=6.2, ha="right", va="bottom")
+    # Footer kept minimal, like a terminal status line.
+    footer_left=f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
+    footer_right=(f"FUT {_fmt(futures)}  •  Basis {basis:+.2f}  •  {timeframe.upper()}  •  {len(candles)} bars"
+                  if futures is not None and basis is not None else f"{timeframe.upper()}  •  {len(candles)} bars")
+    fig.text(0.025,0.023,footer_left,color="#697770",fontsize=6.2,va="bottom")
+    fig.text(0.965,0.023,footer_right,color="#697770",fontsize=6.2,ha="right",va="bottom")
 
     out = BytesIO()
     fig.savefig(
