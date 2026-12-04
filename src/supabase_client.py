@@ -83,8 +83,29 @@ def get_signed_url(path: str, expiry_seconds: int = SIGNED_URL_EXPIRY_SECONDS) -
     return signed.get("signedURL") or signed.get("signedUrl")
 
 
+def _bar_is_final(bar_time: str, timeframe: str, now: datetime | None = None) -> bool:
+    """Return True only when the provider bar's interval has fully closed."""
+    try:
+        stamp = datetime.fromisoformat(str(bar_time).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        stamp = stamp.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return False
+
+    minutes = {
+        "m1": 1, "m5": 5, "m15": 15, "m30": 30,
+        "h1": 60, "h4": 240, "d1": 1440,
+    }.get(str(timeframe).lower())
+    if minutes is None:
+        return False
+    current = now or datetime.now(timezone.utc)
+    elapsed = (current - stamp).total_seconds()
+    return elapsed >= minutes * 60
+
+
 def upsert_market_bars(technical_context: dict) -> int:
-    """Persist Twelve Data OHLCV as point-in-time bars for replay and path analysis."""
+    """Persist Twelve Data OHLCV with correct final/in-progress bar state."""
     client=get_client()
     rows=[]
     for timeframe,bars in (technical_context.get("ohlcv") or {}).items():
@@ -110,8 +131,14 @@ def upsert_market_bars(technical_context: dict) -> int:
                 "open":bar.get("open"),"high":bar.get("high"),
                 "low":bar.get("low"),"close":bar.get("close"),
                 "volume":bar.get("volume"),
-                "is_final":True,
-                "provenance":{"source":"twelve_data","symbol":technical_context.get("symbol") or "XAU/USD"},
+                "is_final": _bar_is_final(bar_time, timeframe),
+                "timezone": "UTC",
+                "provenance": {
+                    "source":"twelve_data",
+                    "symbol":technical_context.get("symbol") or "XAU/USD",
+                    "timeframe": timeframe,
+                    "quality": "validated_ohlc",
+                },
             })
     if not rows:
         return 0
