@@ -8,6 +8,13 @@ is explicitly enabled and OI_EMERGENCY_ADMIN_CHAT_IDS is present.
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
+
+# Allow direct execution from GitHub Actions as `python scripts/...`.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import src.main as main
 
@@ -19,7 +26,13 @@ def _enabled() -> bool:
 
 
 def _emergency_ids() -> list[str]:
-    raw = os.environ.get("OI_EMERGENCY_ADMIN_CHAT_IDS", "")
+    raw = os.environ.get("OI_EMERGENCY_ADMIN_CHAT_IDS", "").strip()
+    if not raw:
+        # Emergency mode may reuse the owner bot recipient already configured
+        # in TELEGRAM_CHAT_ID. This path is reachable only when
+        # OI_EMERGENCY_DELIVERY is explicitly enabled and normal Supabase
+        # authorization is unavailable.
+        raw = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
