@@ -933,6 +933,7 @@ def run():
                 screenshot_bytes=screenshot_bytes,
                 gamma_table_bytes=gamma_table_bytes,
                 gamma_table_full_bytes=gamma_table_full_bytes,
+                volatility_profile_bytes=volatility_profile_bytes,
                 chat_ids=chat_ids,
                 audit_callback=_make_delivery_audit(
                     parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
