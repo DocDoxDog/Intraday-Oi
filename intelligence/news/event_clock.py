@@ -105,13 +105,12 @@ def phase_for_event(item: dict[str, Any], *, now: datetime) -> str | None:
         return "LOCK"
 
     # Post-release windows should only happen after the scheduled timestamp.
-    if actual not in (None, ""):
-        if -0.5 > minutes >= -4:
-            return "RELEASE"
-        if 4 < -minutes <= 18:
-            return "POST_T5"
-        if 22 < -minutes <= 41:
-            return "POST_T30"
+    if -0.5 > minutes >= -4:
+        return "RELEASE"
+    if 4 < -minutes <= 18:
+        return "POST_T5"
+    if 22 < -minutes <= 41:
+        return "POST_T30"
 
     # Pre-release windows.
     if 78 <= minutes <= 105:
