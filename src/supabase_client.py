@@ -593,19 +593,48 @@ def mark_notified(channel: str) -> None:
 
 
 def get_active_chat_ids() -> list[str]:
-    """Return active authorized Telegram chat IDs from the customer registry.
-    Empty is a valid "nobody authorized" state; registry errors propagate so
-    callers cannot mistake an authorization outage for an empty customer list.
-    """
+    """Return customer delivery recipients after applying explicit entitlements."""
+    from src.customer_access import resolve_telegram_access
+
     try:
         client = get_client()
-        result = (
+        customers = (
             client.table("customers")
-            .select("chat_id")
-            .eq("active", True)
+            .select("id,chat_id,name,active,want_telegram")
             .execute()
+            .data
+            or []
         )
-        return [row["chat_id"] for row in (result.data or []) if row.get("chat_id")]
+        entitlement_rows = (
+            client.table("user_entitlements")
+            .select("customer_id,asset_code,feature,active")
+            .execute()
+            .data
+            or []
+        )
+        audit = resolve_telegram_access(customers, entitlement_rows)
+        legacy = audit["legacy_fallback"]
+        if legacy:
+            print(
+                "    ⚠️ Customer access: {} active user(s) have no explicit GOLD "
+                "entitlement; preserving legacy active access: {}".format(
+                    len(legacy),
+                    ", ".join(str(item.get("customer_id")) for item in legacy),
+                ),
+                flush=True,
+            )
+        blocked = audit["blocked"]
+        if blocked:
+            print(
+                "    🔒 Customer access blocked: {}".format(
+                    ", ".join(
+                        f'{item.get("customer_id")}:{item.get("reason")}'
+                        for item in blocked
+                    )
+                ),
+                flush=True,
+            )
+        return audit["authorized_chat_ids"]
     except Exception as e:
         raise RuntimeError("CUSTOMER_REGISTRY_UNAVAILABLE") from e
 
