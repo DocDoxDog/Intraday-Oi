@@ -810,7 +810,17 @@ def run():
 
         if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
             try:
-                line.send_news(news_text)
+                line_user_ids = get_active_line_user_ids()
+            except Exception as e:
+                print(f"❌ LINE authorization registry unavailable for news: {e}", file=sys.stderr)
+                line_user_ids = []
+            public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
+            try:
+                line.send_news(
+                    news_text,
+                    recipient_ids=line_user_ids,
+                    public_broadcast=public_broadcast,
+                )
                 print("✅ Sent NEWS ANNOUNCEMENT to LINE")
             except Exception as e:
                 print(f"⚠️  LINE news announcement failed: {e}", file=sys.stderr)
