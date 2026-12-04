@@ -59,6 +59,34 @@ jobs:
           playwright install --with-deps chromium
           python -m pip install pytest
 
+      - name: Supabase service preflight
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python - <<'PY'
+          import os
+          from supabase import create_client
+
+          client = create_client(
+              os.environ["SUPABASE_URL"],
+              os.environ["SUPABASE_SERVICE_ROLE_KEY"],
+          )
+          try:
+              response = (
+                  client.table("market_bars")
+                  .select("bar_time")
+                  .order("bar_time", desc=True)
+                  .limit(1)
+                  .execute()
+              )
+              latest = (response.data or [{}])[0].get("bar_time")
+              print(f"✅ Supabase preflight OK latest_market_bar={latest}")
+          except Exception as exc:
+              print(f"❌ Supabase preflight failed: {exc}")
+              raise
+          PY
+
       - name: Smoke-test package imports and local supaBOT core
         run: |
           python -m compileall -q src
