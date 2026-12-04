@@ -1581,7 +1581,20 @@ def normalize_analyst_output(
     state["strategy_candidates"] = multi_domain.get("strategy_candidates") or []
 
     # From this point onward, every rendered field must come from the
-    # validated plan. Never leave a stale pre-validation entry/TP string.
+    # validated plan and the single execution plan above. Never leave a stale
+    # pre-validation entry/TP string or a structural direction label in an
+    # execution field.
+    primary_setup = execution_plan.get("primary_setup") or {}
+    primary_side = str(primary_setup.get("side") or "").upper()
+    execution_direction = (
+        "BUY" if primary_side.startswith("LONG")
+        else "SELL" if primary_side.startswith("SHORT")
+        else "WAIT"
+    )
+    effective_trade_direction = (
+        execution_direction if execution_direction in {"BUY", "SELL"}
+        else plan_direction
+    )
     plan = {
         "long": {
             "entry": validated_plan["long_trigger"],
@@ -1607,7 +1620,11 @@ def normalize_analyst_output(
 
     ai["trade_plan"] = {
         "status": plan_status,
-        "direction": plan_direction,
+        "direction": effective_trade_direction,
+        "structural_direction": plan_direction,
+        "execution_direction": execution_direction,
+        "direction_gate": execution_plan.get("direction_gate") or {},
+        "primary_route": primary_setup.get("route"),
         "long_trigger": validated_plan["long_trigger"], "long_stop": validated_plan["long_stop"],
         **{f"long_tp{i}": validated_plan.get(f"long_tp{i}") for i in range(1, 6)},
         "short_trigger": validated_plan["short_trigger"], "short_stop": validated_plan["short_stop"],
