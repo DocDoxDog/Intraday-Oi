@@ -1,0 +1,29 @@
+name: Package Repo Artifact
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+jobs:
+  package:
+    if: github.head_ref == 'feat/v3.1-runtime-hardening' || github.ref_name == 'feat/v3.1-runtime-hardening'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf package
+          mkdir -p package/Intraday-Oi-v3.1-runtime-hardening
+          git archive --format=tar HEAD | tar -xf - -C package/Intraday-Oi-v3.1-runtime-hardening
+          rm -f package/Intraday-Oi-v3.1-runtime-hardening/.github/workflows/package-repo.yml
+          (cd package && zip -qr ../Intraday-Oi-v3.1-runtime-hardening.zip Intraday-Oi-v3.1-runtime-hardening)
+          sha256sum Intraday-Oi-v3.1-runtime-hardening.zip
+      - name: Upload source ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: intraday-oi-v3.1-runtime-hardening
+          path: Intraday-Oi-v3.1-runtime-hardening.zip
+          if-no-files-found: error
