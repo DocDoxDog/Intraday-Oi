@@ -600,7 +600,33 @@ def run():
     try:
         if news_event_actions:
             for action in news_event_actions:
-                action["macro_causality"] = build_macro_event_causality(action, parsed)
+                related_macro_events = []
+                event_time = action.get("event_time")
+                try:
+                    if event_time:
+                        event_dt = datetime.fromisoformat(str(event_time).replace("Z", "+00:00"))
+                        for candidate in news_dicts:
+                            if candidate is action:
+                                continue
+                            candidate_time = candidate.get("event_time")
+                            if not candidate_time:
+                                continue
+                            try:
+                                candidate_dt = datetime.fromisoformat(str(candidate_time).replace("Z", "+00:00"))
+                            except (TypeError, ValueError):
+                                continue
+                            if candidate_dt.tzinfo is None:
+                                continue
+                            if abs((candidate_dt - event_dt).total_seconds()) <= 5 * 60:
+                                related_macro_events.append(candidate)
+                except (TypeError, ValueError):
+                    related_macro_events = []
+
+                action["macro_causality"] = build_macro_event_causality(
+                    action,
+                    parsed,
+                    related_events=related_macro_events,
+                )
             if parsed.get("raw_series", {}).get("news_event"):
                 parsed["raw_series"]["news_event"]["actions"] = news_event_actions
             print(
