@@ -202,7 +202,7 @@ def render_volatility_profile(
     gs = GridSpec(
         16, 30, figure=fig,
         height_ratios=[0.48, 0.46, 0.16, 0.22, 0.22, 7.6, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.12],
-        width_ratios=[1] * 22 + [0.08] + [1] * 7,
+        width_ratios=[1] * 21 + [0.10] + [1] * 8,
         hspace=0.0,
         wspace=0.035,
     )
@@ -212,10 +212,10 @@ def render_volatility_profile(
     header = fig.add_subplot(gs[0:5, :])
     header.axis("off")
 
-    fig.text(0.035, 0.965, "XAUUSD", color=TEXT, fontsize=16, weight="bold", va="top")
-    fig.text(0.095, 0.965, "SPOT", color=MUTED, fontsize=8, weight="bold", va="top")
-    fig.text(0.126, 0.965, "•", color=GREEN, fontsize=12, va="top")
-    fig.text(0.985, 0.965, f"{timeframe.upper()}  •  OI PROFILE",
+    fig.text(0.035, 0.970, "XAUUSD", color=TEXT, fontsize=16, weight="bold", va="top")
+    fig.text(0.095, 0.970, "SPOT", color=MUTED, fontsize=8, weight="bold", va="top")
+    fig.text(0.126, 0.970, "•", color=GREEN, fontsize=12, va="top")
+    fig.text(0.985, 0.970, f"{timeframe.upper()}  •  OI PROFILE",
              color=MUTED, fontsize=8.5, weight="bold", ha="right", va="top")
 
     observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "")
@@ -223,7 +223,7 @@ def render_volatility_profile(
     if "+" in observed:
         observed = observed.split("+")[0]
     observed_label = observed[:16] if observed else "—"
-    fig.text(0.985, 0.943, f"{observed_label} ICT", color="#6f7e76",
+    fig.text(0.985, 0.950, f"{observed_label} ICT", color="#6f7e76",
              fontsize=7.2, ha="right", va="top")
 
     # Main ticker row — deliberately compact.
@@ -246,7 +246,7 @@ def render_volatility_profile(
     for label in ("M5", "M15", "H1", "H4"):
         active = label.lower() == timeframe.lower()
         fig.text(
-            pill_x, 0.908, label,
+            pill_x, 0.914, label,
             color=DARK if active else MUTED,
             fontsize=6.7, weight="bold", ha="center", va="center",
             bbox=dict(
@@ -259,8 +259,8 @@ def render_volatility_profile(
         pill_x += 0.033
 
     # ── Main chart + OI profile ─────────────────────────────────────────────
-    ax = fig.add_subplot(gs[5:15, :22])
-    profile_ax = fig.add_subplot(gs[5:15, 23:], sharey=ax)
+    ax = fig.add_subplot(gs[5:15, :21])
+    profile_ax = fig.add_subplot(gs[5:15, 22:], sharey=ax)
 
     for panel_ax in (ax, profile_ax):
         panel_ax.set_facecolor(PANEL)
@@ -367,21 +367,17 @@ def render_volatility_profile(
     profile_ax.set_axisbelow(True)
     profile_ax.grid(True, axis="y", color=GRID, alpha=0.22, linewidth=0.42)
     profile_ax.tick_params(axis="x", bottom=False, labelbottom=False)
-    profile_ax.tick_params(axis="y", right=False, labelright=False, left=False, labelleft=False)
+    profile_ax.tick_params(axis="y", right=True, labelright=True, left=False, labelleft=False, colors="#74827b", labelsize=6.3, length=2.5)
     profile_ax.spines["left"].set_visible(False)
-    profile_ax.spines["right"].set_visible(False)
+    profile_ax.spines["right"].set_visible(True)
+    profile_ax.spines["right"].set_color("#31443a")
     profile_ax.spines["top"].set_visible(False)
     profile_ax.spines["bottom"].set_visible(False)
 
     profile_ax.text(
-        0.02, 0.985, "OPTIONS / OI",
-        transform=profile_ax.transAxes, color=TEXT, fontsize=7.6, weight="bold",
-        va="top",
-    )
-    profile_ax.text(
-        0.02, 0.955, "CALL                         PUT",
-        transform=profile_ax.transAxes, color="#68776f", fontsize=5.6, weight="bold",
-        va="top",
+        0.50, 0.985, "OPTIONS • OI",
+        transform=profile_ax.transAxes, color=TEXT, fontsize=7.3, weight="bold",
+        va="top", ha="center",
     )
 
     if ladder:
@@ -396,10 +392,8 @@ def render_volatility_profile(
         row_height = max(gap * 0.28, 0.22)
 
         # Two compact columns, centered on the strike axis.
-        center = 0.56
-        max_bar = 0.40
-        left_edge = center - max_bar
-        right_edge = center + max_bar
+        center = 0.50
+        max_bar = 0.33
 
         for row in ladder:
             y = row["strike"]
@@ -415,18 +409,24 @@ def render_volatility_profile(
                 height=row_height * 0.62, color=GOLD, alpha=0.88, edgecolor="none",
             )
 
-            # Only the strike/OI label is shown; changes stay in Telegram.
             profile_ax.text(
-                0.02, y, f"C {int(round(row['call']))}",
-                color=TEXT, fontsize=5.9, va="center", ha="left",
+                0.01, y, f"C {int(round(row['call']))}",
+                color="#dfe7e2", fontsize=5.4, va="center", ha="left",
             )
             profile_ax.text(
-                0.98, y, f"P {int(round(row['put']))}",
-                color=TEXT, fontsize=5.9, va="center", ha="right",
+                0.99, y, f"P {int(round(row['put']))}",
+                color="#dfe7e2", fontsize=5.4, va="center", ha="right",
             )
 
-        # Strike spine in the middle keeps the ladder readable.
-        profile_ax.axvline(center, color="#34473d", linewidth=0.55, alpha=0.75)
+        # Strike spine keeps call/put bars symmetric and readable.
+        profile_ax.axvline(center, color="#34473d", linewidth=0.60, alpha=0.85)
+        for row in ladder:
+            profile_ax.text(
+                center, row["strike"], f"{row['strike']:.0f}",
+                color="#96a39c", fontsize=4.8, ha="center", va="center",
+                bbox=dict(boxstyle="round,pad=0.07", facecolor=PANEL, edgecolor="none", alpha=0.82),
+                zorder=6,
+            )
 
     if current_cfd is not None:
         profile_ax.axhline(current_cfd, color=GREEN, linewidth=0.9, alpha=0.82)
@@ -442,7 +442,11 @@ def render_volatility_profile(
 
     # ── Footer ──────────────────────────────────────────────────────────────
     footer_left = f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
-    footer_right = f"Basis {basis:+.2f}  •  {timeframe.upper()}  •  {len(candles)} bars"
+    footer_right = (
+        f"FUT {_fmt(futures)}  •  Basis {basis:+.2f}  •  {timeframe.upper()}  •  {len(candles)} bars"
+        if futures is not None and basis is not None
+        else f"{timeframe.upper()}  •  {len(candles)} bars"
+    )
     fig.text(0.035, 0.019, footer_left, color="#718078", fontsize=6.2, va="bottom")
     fig.text(0.985, 0.019, footer_right, color="#718078", fontsize=6.2, ha="right", va="bottom")
 
