@@ -48,6 +48,9 @@ def _get_active_chat_ids_with_emergency() -> list[str]:
         recipients = _emergency_ids()
         if not recipients:
             raise
+        # Tell the main pipeline that the explicit owner-only fallback was used.
+        # This is the only condition that may fail-open the delivery cooldown.
+        os.environ["OI_EMERGENCY_ACTIVE"] = "1"
         print(
             "🟠 EMERGENCY DELIVERY: Supabase customer registry unavailable; "
             f"sending owner-only Telegram delivery to {len(recipients)} configured recipient(s). "
