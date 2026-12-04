@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.market_แรงซื้อขาย_engine import compact_market_แรงซื้อขาย
+from src.market_flow_engine import compact_market_flow
 
 # [run-live] final narrative wording
 # [run-live] gamma-regime verification: state -> price response -> squeeze risk
@@ -91,6 +91,17 @@ def _friendly_regime(value: Any) -> str:
     return mapping.get(raw, raw or "ไม่ทราบจากข้อมูล")
 
 
+def _friendly_decision_state(value: Any) -> str:
+    return {
+        "ENTER": "พร้อมเข้า",
+        "TRADE": "พร้อมเข้า",
+        "WAIT": "รอดู",
+        "NO_TRADE": "ยังไม่เข้า",
+        "BLOCKED": "ถูกบล็อก",
+        "HOLD": "ถือสถานะ",
+    }.get(_clean_text(value).upper(), "รอดู")
+
+
 def _friendly_bias(value: Any) -> str:
     raw = _clean_text(value).upper()
     return {
@@ -105,8 +116,8 @@ def _friendly_bias(value: Any) -> str:
     }.get(raw, raw or "รอดู")
 
 
-def _oi_read(แรงซื้อขาย: dict[str, Any]) -> str:
-    put_change = _num(แรงซื้อขาย.get("oi_change_put"))
+def _oi_read(flow: dict[str, Any]) -> str:
+    put_change = _num(flow.get("oi_change_put"))
     call_change = _num(แรงซื้อขาย.get("oi_change_call"))
     put_oi = _num(แรงซื้อขาย.get("oi_put"))
     call_oi = _num(แรงซื้อขาย.get("oi_call"))
@@ -195,7 +206,7 @@ def _volatility_read(volatility: dict[str, Any], parsed: dict[str, Any]) -> str:
     return " | ".join(parts)
 
 
-def _แรงซื้อขาย_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+def _flow_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
     flow = state.get("flow") or {}
@@ -233,7 +244,7 @@ def _แรงซื้อขาย_statement(parsed: dict[str, Any], ai_result:
     if oi_activity == "TWO_SIDED_BUILD":
         parts.append("สถานะกำลังเพิ่มทั้งสองฝั่ง จึงยังไม่ใช่หลักฐานว่าผู้เล่นกำลังไล่ทางใด")
     elif oi_activity == "TWO_SIDED_REDUCTION":
-        parts.append("สถานะทั้งสองฝั่งกำลังลดลง จึงยังไม่มี directional แรงซื้อขาย ที่ยืนยันได้")
+        parts.append("สถานะทั้งสองฝั่งกำลังลดลง จึงยังไม่มี แรงซื้อขายที่บอกทิศทาง ที่ยืนยันได้")
     elif oi_activity == "MIXED_ACTIVITY":
         parts.append("การเปลี่ยนแปลงสถานะยังผสมกัน และยังระบุไม่ได้ว่าใครเป็นฝ่ายไล่ซื้อหรือไล่ขาย")
     else:
@@ -318,7 +329,7 @@ def _confirmation_read(parsed: dict[str, Any]) -> str:
     else:
         next_lines = bull[:1] + bear[:1]
 
-    details = f"สถานะ {headline} | โครงสร้าง {structural} | ระยะสั้น {tactical} | {decision_state}"
+    details = f"สถานะ {headline} | โครงสร้าง {_friendly_bias(structural)} | ระยะสั้น {_friendly_bias(tactical)} | การตัดสินใจ {_friendly_decision_state(decision_state)}"
     if next_lines:
         details += " | สิ่งที่ต้องเห็น: " + " และ ".join(str(x) for x in next_lines)
     return details
@@ -459,7 +470,7 @@ def _event_context_sentence(parsed: dict[str, Any]) -> str:
 
 def _evidence_snapshot(parsed: dict[str, Any], state: dict[str, Any], current: float | None) -> str:
     """Compact evidence layer for the desk note; never invents missing metrics."""
-    แรงซื้อขาย = state.get("แรงซื้อขาย") or {}
+    แรงซื้อขาย = state.get("flow") or {}
     gamma = state.get("gamma") or {}
     vol = state.get("volatility") or {}
     price = state.get("price") or {}
@@ -543,7 +554,7 @@ def _liquidity_mechanism(state: dict[str, Any], current: float | None) -> str:
     if gate == "SWEEP_DETECTED":
         return f"มี {sweep or 'การกวาดสภาพคล่อง'} ที่ระบบตรวจพบแล้ว จึงให้น้ำหนักกับ การตอบสนองของราคาหลังการกวาดสภาพคล่อง มากกว่าการไล่ราคา"
     if sweep:
-        return f"ตอนนี้เฝ้า {sweep}; event นี้เป็น เงื่อนไขก่อนเข้า ไม่ใช่ตัวบอกทิศทางล่วงหน้า"
+        return f"ตอนนี้เฝ้า {sweep}; เหตุการณ์นี้เป็นเงื่อนไขก่อนเข้า ไม่ใช่ตัวบอกทิศทางล่วงหน้า"
     return "ยังไม่มีเหตุการณ์กวาดสภาพคล่องที่ยืนยันได้ จึงยังไม่ใช้เป็นเหตุผลนำทิศทาง"
 
 
@@ -600,7 +611,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         )
         first = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_show(support)}–{_show(resistance)} โดย {gamma_text}"
         if h1 == "bearish" and tactical_bull:
-            first += f" H1 ยังอยู่ในโครงสร้างขาลงและยังยืนเหนือ {_show(support)} ได้ และราคากำลังฟื้นกลับขึ้นไปหา Liquidity ด้านบนแถว {_show(resistance)}"
+            first += f" H1 ยังอยู่ในโครงสร้างขาลงและยังยืนเหนือ {_show(support)} ได้ และราคากำลังฟื้นกลับขึ้นไปหา สภาพคล่อง ด้านบนแถว {_show(resistance)}"
         elif h1 == "bullish" and tactical_bear:
             first += f" ขณะที่ H1 ยังเป็นขาขึ้น แต่ระยะสั้นกำลังย่อลงมาทดสอบ {_show(support)}"
         elif tactical_bull:
@@ -623,7 +634,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         else:
             change = "สิ่งที่เปลี่ยนจากชั่วโมงก่อนยังไม่มีหลักฐาน GEX ชัดพอ จึงให้น้ำหนักกับราคาที่ระดับสำคัญมากกว่าการเปลี่ยนแปลงของ Gamma เพียงตัวเดียว"
 
-        oi_put = _num((state.get("แรงซื้อขาย") or {}).get("oi_change_put"))
+        oi_put = _num((state.get("flow") or {}).get("oi_change_put"))
         oi_call = _num((state.get("แรงซื้อขาย") or {}).get("oi_change_call"))
         if oi_put is not None and oi_call is not None and oi_put > 0 and oi_call > 0:
             change += f" OI เพิ่มทั้ง Put และ Call ({_show(oi_put, 0)} / {_show(oi_call, 0)}) จึงยังไม่ใช่ directional signal โดยตัวมันเอง"
@@ -634,7 +645,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         )
         third += f" Gamma Wall ถัดไป {_show(next_up)}" if next_up is not None else "ระดับด้านบนถัดไป"
         if str(decision.get("structural_bias") or "").upper() == "BEARISH":
-            third += f" แต่ถ้ากวาดเหนือ {_show(resistance)} แล้วกลับเข้า Range ให้ระวัง กวาดสภาพคล่องฝั่งซื้อ และการย่อลงหา {_show(support)}"
+            third += f" แต่ถ้ากวาดเหนือ {_show(resistance)} แล้วกลับเข้า กรอบ ให้ระวัง กวาดสภาพคล่องฝั่งซื้อ และการย่อลงหา {_show(support)}"
         elif str(decision.get("structural_bias") or "").upper() == "BULLISH":
             third += f" ขณะที่ถ้าหลุด {_show(support)} แล้วกลับเข้า Range ให้ระวัง กวาดสภาพคล่องฝั่งขาย และการเด้งกลับหา {_show(resistance)}"
 
@@ -670,7 +681,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         evidence = _evidence_snapshot(parsed, state, current)
         mechanism = _liquidity_mechanism(state, current)
         second = (
-            f"สิ่งที่ต้องอ่านต่อไม่ใช่แค่การทะลุ {_show(resistance)} แต่คือราคา + Gamma + Flow ที่เกิดพร้อมกัน"
+            f"สิ่งที่ต้องอ่านต่อไม่ใช่แค่การทะลุ {_show(resistance)} แต่คือราคา + Gamma + แรงซื้อขาย ที่เกิดพร้อมกัน"
             + (f" | {evidence}" if evidence else "")
         )
         third = (
@@ -695,7 +706,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         if structural == "BULLISH":
             first = (
                 f"ราคาหลุด {_show(support)} ลงมาแล้ว แม้โครงสร้าง H4/H1 หลักยังเป็นขาขึ้น; "
-                "ดังนั้นตอนนี้ต้องแยก โครงสร้างหลัก กับ จังหวะระยะสั้น ออกจากกัน — location ระยะสั้นเปลี่ยนเป็นฝั่งลง"
+                "ดังนั้นตอนนี้ต้องแยก โครงสร้างหลัก กับ จังหวะระยะสั้น ออกจากกัน — จังหวะระยะสั้นเปลี่ยนเป็นฝั่งลง"
             )
         elif structural == "BEARISH":
             first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และโครงสร้างหลักยังสอดคล้องกับฝั่งลง; ตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
@@ -763,7 +774,7 @@ def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) 
 
     path = ai_result.get("structural_path") or state.get("path") or {}
     current = _num(path.get("current_price")) or _num(parsed.get("cfd_price"))
-    market_แรงซื้อขาย = compact_market_แรงซื้อขาย(
+    market_flow = compact_market_flow(
         current, path, state
     ) if current is not None and isinstance(path, dict) else {
         "read": market_read, "แรงซื้อขาย": "ยังไม่มีเส้นทางราคาที่คำนวณได้"
@@ -773,10 +784,10 @@ def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         "market_read": market_read,
         "volatility": _volatility_read(volatility, parsed),
         "oi_positioning": _oi_read(state.get("แรงซื้อขาย") or {}),
-        "แรงซื้อขาย_statement": _แรงซื้อขาย_statement(parsed, ai_result),
+        "flow_statement": _flow_statement(parsed, ai_result),
         "why_now": _why_now(parsed, ai_result),
         "confirmation": _confirmation_read(parsed),
         "technical": technical_text,
         "macro_news": macro_text,
-        "price_path": market_แรงซื้อขาย.get("แรงซื้อขาย") or "ยังไม่มีเส้นทางราคาที่คำนวณได้",
+        "price_path": market_flow.get("flow") or "ยังไม่มีเส้นทางราคาที่คำนวณได้",
     }
