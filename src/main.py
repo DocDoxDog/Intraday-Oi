@@ -52,11 +52,20 @@ from src.historical_memory import load_multi_timeframe_memory
 from src.trade_plan_journal import persist_trade_plan_journal
 from intelligence.news.free_feed import collect_free_news
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
+from src.run_policy import load_run_policy
 
 
 def run():
-    # Cron (:20/:50) is the scheduler. Workflow concurrency prevents overlap.
-    # bot_delivery_state is reserved for delivery state, not job scheduling.
+    # External scheduling is intentionally kept outside the engine. cronjob.org
+    # sends a repository_dispatch payload; the runtime policy decides what this
+    # invocation may persist and whether it may deliver customer messages.
+    policy = load_run_policy()
+    print(
+        "[policy] mode={} slot={} notify={} persist_chain={} archive_images={}".format(
+            policy.mode, policy.slot, policy.notify, policy.persist_chain, policy.archive_images
+        ),
+        flush=True,
+    )
 
     print("[1/9] Resolving QuikStrike URL (self-healing)...")
     url_started = time.monotonic()
@@ -123,6 +132,7 @@ def run():
 
     parsed["retrieved_at"] = datetime.now(timezone.utc).isoformat()
     parsed["observed_at"] = parsed["retrieved_at"]
+    parsed.setdefault("raw_series", {})["run_policy"] = policy.as_dict()
     expiry_snapshots = parsed.get("expiration_snapshots") or []
     if expiry_snapshots:
         gamma_matrix = build_gamma_matrix(expiry_snapshots, current_price=parsed.get("future_price"))
@@ -327,39 +337,44 @@ def run():
             gamma_table_bytes = render_gamma_table(gamma_matrix, context=display_context)
             gamma_table_full_bytes = render_gamma_table_full(gamma_matrix, context=display_context)
 
-            try:
-                uploaded_gamma = upload_screenshot(
-                    gamma_table_bytes, contract=f"{parsed.get('contract')}_GAMMA_COMPACT"
-                )
-                if uploaded_gamma:
-                    gamma_table_path = uploaded_gamma["path"]
-                    gamma_table_url = uploaded_gamma["signed_url"]
-            except Exception as e:
-                print(f"⚠️  Compact Gamma archive upload failed (Telegram bytes preserved): {e}", file=sys.stderr)
+            if policy.archive_images:
+                try:
+                    uploaded_gamma = upload_screenshot(
+                        gamma_table_bytes, contract=f"{parsed.get('contract')}_GAMMA_COMPACT"
+                    )
+                    if uploaded_gamma:
+                        gamma_table_path = uploaded_gamma["path"]
+                        gamma_table_url = uploaded_gamma["signed_url"]
+                except Exception as e:
+                    print(f"⚠️  Compact Gamma archive upload failed (Telegram bytes preserved): {e}", file=sys.stderr)
 
-            try:
-                uploaded_full = upload_screenshot(
-                    gamma_table_full_bytes, contract=f"{parsed.get('contract')}_GAMMA_FULL"
-                )
-                if uploaded_full:
-                    gamma_table_full_path = uploaded_full["path"]
-                    gamma_table_full_url = uploaded_full["signed_url"]
-            except Exception as e:
-                print(f"⚠️  Full Gamma archive upload failed (Telegram bytes preserved): {e}", file=sys.stderr)
+                try:
+                    uploaded_full = upload_screenshot(
+                        gamma_table_full_bytes, contract=f"{parsed.get('contract')}_GAMMA_FULL"
+                    )
+                    if uploaded_full:
+                        gamma_table_full_path = uploaded_full["path"]
+                        gamma_table_full_url = uploaded_full["signed_url"]
+                except Exception as e:
+                    print(f"⚠️  Full Gamma archive upload failed (Telegram bytes preserved): {e}", file=sys.stderr)
+            else:
+                print("    ⏭️  Image archive disabled — Telegram will use in-memory bytes")
 
             print("    ✅ Gamma Table compact(30 rows) + full rendered for delivery")
         except Exception as e:
             print(f"⚠️  Gamma Table upload failed (continuing): {e}", file=sys.stderr)
 
-    if screenshot_bytes:
+    if screenshot_bytes and policy.archive_images:
         try:
             uploaded = upload_screenshot(screenshot_bytes, contract=parsed.get("contract"))
             if uploaded:
                 screenshot_path = uploaded["path"]
                 screenshot_url = uploaded["signed_url"]
-            print("    ✅ Screenshot uploaded")
+            print("    ✅ Screenshot archived")
         except Exception as e:
-            print(f"⚠️  Screenshot upload failed (continuing without it): {e}", file=sys.stderr)
+            print(f"⚠️  Screenshot archive failed (Telegram bytes preserved): {e}", file=sys.stderr)
+    elif screenshot_bytes:
+        print("    ⏭️  Screenshot archive disabled — Telegram will use in-memory bytes")
     else:
         print("    ⚠️  ไม่มี screenshot จากขั้นตอน scrape (ข้ามขั้นตอนนี้)")
 
@@ -645,14 +660,20 @@ def run():
         except Exception as e:
             print(f"⚠️  Structured OI persistence failed (snapshot remains saved): {e}", file=sys.stderr)
 
-        if parsed.get("expiration_snapshots"):
+        if policy.persist_chain and parsed.get("expiration_snapshots"):
             try:
                 written = insert_multi_expiry_options(parsed, snapshot_id=snapshot_id)
-                print(f"    ✅ Multi-expiry option observations persisted: {written} rows")
+                print(f"    ✅ Daily OI checkpoint persisted: {written} option-strike rows")
             except Exception as e:
-                print(f"⚠️  Multi-expiry persistence failed (snapshot remains saved): {e}", file=sys.stderr)
+                print(f"⚠️  Daily OI checkpoint persistence failed (snapshot remains saved): {e}", file=sys.stderr)
+        elif parsed.get("expiration_snapshots"):
+            print("    ⏭️  Full option-chain archive skipped for desk run; OI is treated as daily dimension")
     else:
         print("    ⏭️  Supabase-dependent persistence skipped in degraded mode")
+
+    if not policy.notify:
+        print("[8/9] Customer delivery disabled by run policy; analysis/persistence complete")
+        return
 
     print("[8/9] Sending to Telegram...")
     # Normal mode is still fail-closed against the Supabase customer registry.
