@@ -65,8 +65,22 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
     gamma = state.get("gamma") or {}
     if _num(gamma.get("net_gex")) is None:
         warnings.append("GEX_MISSING")
+    technical = parsed.get("technical_context") or {}
+    ohlc_quality = technical.get("data_quality") or {}
+    if not technical:
+        warnings.append("OHLC_CONTEXT_MISSING")
+    elif str(ohlc_quality.get("status") or "").upper() == "DEGRADED":
+        warnings.append("OHLC_DATA_QUALITY_DEGRADED")
+    for timeframe in ("h4", "h1", "m15", "m5"):
+        tf = (ohlc_quality.get("timeframes") or {}).get(timeframe) or {}
+        if tf and str(tf.get("status") or "").upper() != "VALID":
+            warnings.append(f"OHLC_{timeframe.upper()}_DEGRADED")
+
+    news_state = (raw.get("news_state") or (raw.get("news_intelligence") or {}).get("news_state") or {})
     if not (parsed.get("news_context") or raw.get("news_intelligence")):
         warnings.append("NEWS_CONTEXT_MISSING")
+    elif news_state and not news_state.get("as_of"):
+        warnings.append("NEWS_STATE_TIMESTAMP_MISSING")
 
     return {
         "version": "runtime-quality-v1",
