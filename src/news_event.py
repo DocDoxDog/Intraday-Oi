@@ -1,7 +1,7 @@
 """Customer-facing analysis for scheduled/breaking news events."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any
 
 
@@ -22,6 +22,18 @@ def _show(value: Any, digits: int = 2) -> str:
 def _clean(value: Any, fallback: str = "—") -> str:
     text = str(value or "").strip()
     return text or fallback
+
+
+def _thai_event_time(value: Any) -> str:
+    if not value:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return "—"
+        return dt.astimezone(timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M ICT")
+    except (TypeError, ValueError):
+        return _clean(value)
 
 
 def _market_snapshot(parsed: dict[str, Any]) -> dict[str, Any]:
@@ -110,14 +122,16 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
     ]
 
     if event_time != "—":
-        parts.append(f"Event time {event_time}")
+        parts.append(f"Event time {_thai_event_time(event_time)}")
     minutes = _num(action.get("minutes_to_event"))
     if minutes is not None:
-        parts.append(
-            f"Clock {'T' if minutes >= 0 else 'T+'}{abs(minutes):.0f} min"
-            if minutes >= 0
-            else f"Clock T+{abs(minutes):.0f} min"
-        )
+        if minutes > 0.5:
+            clock = f"T-{minutes:.0f}"
+        elif minutes < -0.5:
+            clock = f"T+{abs(minutes):.0f}"
+        else:
+            clock = "T"
+        parts.append(f"Clock {clock}")
 
     if phase in {"PRE_T90", "PRE_T15", "LOCK"}:
         parts.append(_numeric_surprise(action))
