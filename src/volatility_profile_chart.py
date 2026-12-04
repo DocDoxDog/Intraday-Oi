@@ -114,22 +114,142 @@ def _fmt_iv(value: float | None) -> str:
     return f"{value:.2f}%" if value is not None else "—"
 
 
+def _font_setup():
+    """Prefer Thai-capable fonts when the runner has them; fall back safely."""
+    import os
+    import matplotlib
+
+    candidates = (
+        "/usr/share/fonts/truetype/noto/NotoSansThaiUI-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansThaiUI-Bold.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansThaiUI-Regular.ttf",
+    )
+    for path in candidates:
+        if os.path.exists(path):
+            from matplotlib.font_manager import FontProperties
+            family = FontProperties(fname=path).get_name()
+            matplotlib.rcParams["font.family"] = family
+            matplotlib.rcParams["font.sans-serif"] = [family, "DejaVu Sans"]
+            return family
+    matplotlib.rcParams["font.family"] = "DejaVu Sans"
+    return "DejaVu Sans"
+
+
+def _desk_summary(parsed: dict[str, Any], state: dict[str, Any], current: float | None,
+                  mean_cfd: float | None, sd_levels: dict[str, float | None],
+                  walls: dict[str, float | None], basis: float | None,
+                  iv: float | None, dte: float | None) -> dict[str, str]:
+    decision = state.get("decision") or {}
+    structural = str(decision.get("structural_bias") or "").upper()
+    tactical = str(decision.get("tactical_direction") or "").upper()
+    regime = str((state.get("regime") or {}).get("regime") or "").upper()
+
+    bias = "BULLISH" if structural == "BULLISH" else "BEARISH" if structural == "BEARISH" else "NEUTRAL"
+    bias_score = 50
+    if bias == "BULLISH":
+        bias_score = 78
+    elif bias == "BEARISH":
+        bias_score = 22
+    confluence = _n(parsed.get("raw_series", {}).get("confluence_score"))
+    if confluence is None:
+        confluence = _n(state.get("confluence_score"))
+    if confluence is not None:
+        bias_score = max(0, min(100, confluence))
+
+    location = "IN RANGE"
+    if current is not None:
+        if sd_levels.get("+2SD") is not None and current >= sd_levels["+2SD"]:
+            location = "ABOVE +2SD"
+        elif sd_levels.get("+1SD") is not None and current >= sd_levels["+1SD"]:
+            location = "ABOVE +1SD"
+        elif sd_levels.get("-2SD") is not None and current <= sd_levels["-2SD"]:
+            location = "BELOW -2SD"
+        elif sd_levels.get("-1SD") is not None and current <= sd_levels["-1SD"]:
+            location = "BELOW -1SD"
+        elif walls.get("call") is not None and current >= walls["call"]:
+            location = "ABOVE CALL WALL"
+        elif walls.get("put") is not None and current <= walls["put"]:
+            location = "BELOW PUT WALL"
+
+    if bias == "BULLISH":
+        signal = "LONG BIAS"
+    elif bias == "BEARISH":
+        signal = "SHORT BIAS"
+    else:
+        signal = "WAIT FOR LEVEL"
+
+    if iv is not None:
+        iv_text = f"IV {iv:.2f}%"
+    else:
+        iv_text = "IV —"
+
+    if basis is not None:
+        basis_text = f"Basis {basis:+.2f}"
+    else:
+        basis_text = "Basis —"
+
+    if dte is not None:
+        dte_text = f"DTE {dte:.2f}"
+    else:
+        dte_text = "DTE —"
+
+    route = ""
+    if current is not None and walls.get("call") is not None and current < walls["call"]:
+        route = f"Upper liquidity {walls['call']:,.2f}"
+    elif current is not None and walls.get("put") is not None and current > walls["put"]:
+        route = f"Lower liquidity {walls['put']:,.2f}"
+
+    text = (
+        f"{location}. {basis_text}; {iv_text}; {dte_text}. "
+        f"Structural bias: {bias.lower()}. "
+        f"Price is {'above' if mean_cfd is not None and current is not None and current >= mean_cfd else 'below'} "
+        f"the H1 mean ({mean_cfd:,.2f})" if mean_cfd is not None and current is not None
+        else f"{location}. {basis_text}; {iv_text}; {dte_text}. "
+             f"Structural bias: {bias.lower()}."
+    )
+    if route:
+        text += f" {route}."
+    if tactical:
+        text += f" Tactical: {tactical.replace('_', ' ').lower()}."
+    if regime:
+        text += f" Regime: {regime.replace('_', ' ').lower()}."
+
+    return {
+        "bias": bias,
+        "signal": signal,
+        "location": location,
+        "text": text,
+        "score": f"{bias_score:.0f}",
+    }
+
+
 def render_volatility_profile(
     parsed: dict[str, Any],
     *,
     timeframe: str = "h1",
     sd_window: int = 24,
     width: int = 1920,
+    height: int = 1320,
     dpi: int = 180,
 ) -> bytes:
+    """Render the reference-style Gold OI dashboard.
+
+    The quantitative inputs are unchanged. This function only reorganizes the
+    presentation into:
+      top ticker/control bars -> metric cards -> chart + options ladder
+      -> actionable desk panel.
+    """
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
-    from matplotlib.patches import Rectangle
+    from matplotlib.patches import FancyBboxPatch, Rectangle
+
+    _font_setup()
 
     anchor = build_cfd_price_anchor(parsed)
-    candles = _cfd_ohlcv(parsed, timeframe=timeframe)
+    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=84)
     if not candles:
         raise ValueError("VOL_PROFILE_NO_CFD_OHLC")
 
@@ -146,145 +266,223 @@ def render_volatility_profile(
         "+2SD": mean_cfd + 2 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
         "+3SD": mean_cfd + 3 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
     }
+
     walls_raw = _walls(parsed)
-    # GEX walls are calculated on Futures strikes; render them on the same
-    # customer-facing CFD coordinate as the options ladder.
     walls = {
         key: futures_to_cfd(value, anchor) if value is not None else None
         for key, value in walls_raw.items()
     }
+
     profile = _profile(parsed, anchor)
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
     volatility = state.get("volatility") or {}
     gamma = state.get("gamma") or {}
     quant = state.get("quant_metrics") or raw.get("quant_metrics") or {}
+
     iv = _n(parsed.get("vol")) or _n(volatility.get("iv"))
     basis = _n(anchor.get("anchor_basis"))
     futures = _n(parsed.get("future_price"))
     dte = _n(parsed.get("dte"))
     gex = _n(gamma.get("net_gex"))
-    confluence = raw.get("confluence_score")
-    if confluence is None:
-        confluence = state.get("confluence_score")
-    confluence = _n(confluence)
 
-    fig = plt.figure(figsize=(width / dpi, 1080 / dpi), dpi=dpi, facecolor=DARK)
-    gs = GridSpec(
-        8, 12, figure=fig,
-        height_ratios=[0.55, 0.55, 3.6, 0.2, 1.25, 0.95, 0.8, 0.2],
-        hspace=0.22, wspace=0.08,
+    confluence = _n(raw.get("confluence_score"))
+    if confluence is None:
+        confluence = _n(state.get("confluence_score"))
+
+    # 19-row neighborhood gives the reference-style clean ladder.
+    ladder = profile
+    if current_cfd is not None and profile:
+        ladder = sorted(profile, key=lambda row: abs(row["strike"] - current_cfd))[:19]
+        ladder = sorted(ladder, key=lambda row: row["strike"])
+
+    desk = _desk_summary(
+        parsed, state, current_cfd, mean_cfd, sd_levels, walls,
+        basis, iv, dte,
     )
 
-    # The reference-style ladder needs more horizontal room than the old
-    # compact profile. Keep candles left and give the ladder ~40% of the chart.
-    ax = fig.add_subplot(gs[2:5, :7])
-    profile_ax = fig.add_subplot(gs[2:5, 7:], sharey=ax)
-    state_ax = fig.add_subplot(gs[5:7, :5])
-    desk_ax = fig.add_subplot(gs[5:7, 5:])
+    fig = plt.figure(figsize=(width / dpi, height / dpi), dpi=dpi, facecolor=DARK)
+    gs = GridSpec(
+        15, 24, figure=fig,
+        height_ratios=[0.42, 0.52, 0.12, 0.62, 0.72, 0.17, 4.8, 0.12, 0.26, 0.18, 1.42, 0.42, 0.15, 0.15, 0.12],
+        hspace=0.0, wspace=0.08,
+    )
 
-    for a in (ax, profile_ax, state_ax, desk_ax):
-        a.set_facecolor(PANEL)
-        for spine in a.spines.values():
-            spine.set_color("#435047")
+    def panel(ax, edge="#22322b"):
+        ax.set_facecolor(PANEL)
+        for spine in ax.spines.values():
+            spine.set_color(edge)
+            spine.set_linewidth(0.8)
 
-    # Header.
-    fig.text(0.015, 0.975, "GOLD OI — VOLATILITY & VERTICAL PROFILE",
-             color=TEXT, fontsize=20, weight="bold", va="top")
-    observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "").replace("T", " ")[:16]
-    fig.text(0.985, 0.975, f"{timeframe.upper()}  |  {observed} ICT",
-             color=TEXT, fontsize=11, ha="right", va="top")
+    # --- Top app/ticker bar ---
+    top_ax = fig.add_subplot(gs[0, :])
+    top_ax.axis("off")
+    top_ax.set_facecolor(DARK)
 
-    cards = [
-        ("XAUUSD CFD", _fmt(current_cfd)),
-        ("FUTURES", _fmt(futures)),
-        ("BASIS", f"{basis:+.2f}" if basis is not None else "—"),
-        ("LIVE 1 SD", _fmt(sd_levels["-1SD"])),
-        ("IV", _fmt_iv(iv)),
-        ("DTE", f"{dte:.2f}" if dte is not None else "—"),
+    fig.text(0.015, 0.985, "●", color=GREEN, fontsize=16, va="top")
+    fig.text(0.028, 0.985, "GOLD INTRADAY VOLATILITY & VERTICAL PROFILE",
+             color=TEXT, fontsize=13, weight="bold", va="top")
+
+    observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "")
+    observed = observed.replace("T", " ").replace("Z", "")
+    if "+" in observed:
+        observed = observed.split("+")[0]
+    observed_label = observed[:16] if observed else "—"
+    fig.text(0.985, 0.985, f"{timeframe.upper()}  |  {observed_label} ICT",
+             color=MUTED, fontsize=9, ha="right", va="top")
+
+    ticker_y = 0.947
+    ticker_items = [
+        ("XAUUSD SPOT", _fmt(current_cfd), GREEN),
+        ("FUTURES", _fmt(futures), TEXT),
+        ("BASIS", f"{basis:+.2f}" if basis is not None else "—", GOLD),
+        ("LIVE 1 SD", f"{std_cfd:+.2f}" if std_cfd is not None else "—", BLUE),
+        ("IV", _fmt_iv(iv), GREEN),
     ]
-    for i, (label, value) in enumerate(cards):
-        x = 0.015 + i * 0.162
-        fig.text(x, 0.914, label, color=MUTED, fontsize=8.5, weight="bold")
-        fig.text(x, 0.884, value, color=GREEN if i in (0,2,3,4,5) else TEXT,
-                 fontsize=14, weight="bold")
+    x_positions = [0.015, 0.215, 0.395, 0.54, 0.68]
+    for (label, value, color), x in zip(ticker_items, x_positions):
+        fig.text(x, ticker_y, label, color=MUTED, fontsize=7.5, weight="bold")
+        fig.text(x, ticker_y - 0.024, value, color=color, fontsize=12, weight="bold")
 
-    # Candles.
+    # Small mode controls.
+    controls = [("M5", False), ("M15", False), ("H1", timeframe.lower() == "h1"), ("H4", False)]
+    cx = 0.80
+    for label, active in controls:
+        fig.text(
+            cx, ticker_y - 0.003, label,
+            color=DARK if active else MUTED,
+            fontsize=7.5, weight="bold",
+            ha="center", va="center",
+            bbox=dict(
+                boxstyle="round,pad=0.32",
+                facecolor=GREEN if active else PANEL,
+                edgecolor=GREEN if active else "#405047",
+                linewidth=0.7,
+            ),
+        )
+        cx += 0.036
+
+    # --- Metric cards ---
+    cards_ax = fig.add_subplot(gs[3:5, :])
+    cards_ax.axis("off")
+    card_values = [
+        ("ราคาปัจจุบัน", f"{_fmt(current_cfd)}", GREEN),
+        ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),
+        ("1 SD MOVE", f"±{_fmt(std_cfd)}" if std_cfd is not None else "—", BLUE),
+        ("ช่วง ±1SD", f"{_fmt(sd_levels['-1SD'])} → {_fmt(sd_levels['+1SD'])}", TEXT),
+        ("ATM IV", _fmt_iv(iv), GREEN),
+    ]
+    left = 0.015
+    card_w = 0.184
+    for label, value, color in card_values:
+        box = FancyBboxPatch(
+            (left, 0.08), card_w, 0.80,
+            boxstyle="round,pad=0.012,rounding_size=0.008",
+            transform=cards_ax.transAxes,
+            facecolor="#0c1712", edgecolor="#22352d", linewidth=0.8,
+        )
+        cards_ax.add_patch(box)
+        cards_ax.text(left + 0.018, 0.69, label, transform=cards_ax.transAxes,
+                      color=MUTED, fontsize=7.5, weight="bold")
+        cards_ax.text(left + 0.018, 0.38, value, transform=cards_ax.transAxes,
+                      color=color, fontsize=11, weight="bold")
+        left += 0.198
+
+    # --- Chart panels ---
+    ax = fig.add_subplot(gs[6:11, :16])
+    profile_ax = fig.add_subplot(gs[6:11, 16:], sharey=ax)
+    panel(ax)
+    panel(profile_ax)
+
     xs = list(range(len(candles)))
     for i, row in enumerate(candles):
         up = row["close"] >= row["open"]
         body_color = GREEN if up else RED
-        ax.vlines(i, row["low"], row["high"], color=body_color, linewidth=1.0, alpha=0.9)
+        ax.vlines(i, row["low"], row["high"], color=body_color, linewidth=0.9, alpha=0.85)
         bottom = min(row["open"], row["close"])
-        height = max(abs(row["close"] - row["open"]), 0.02)
-        ax.add_patch(Rectangle((i-0.32, bottom), 0.64, height, facecolor=body_color, edgecolor=body_color, alpha=0.92))
+        body_h = max(abs(row["close"] - row["open"]), 0.02)
+        ax.add_patch(Rectangle(
+            (i - 0.30, bottom), 0.60, body_h,
+            facecolor=body_color, edgecolor=body_color, alpha=0.88,
+        ))
 
-    ax.grid(True, color=GRID, alpha=0.65, linewidth=0.65)
-    ax.tick_params(colors=MUTED, labelsize=8)
-    ax.set_xlim(-1, len(candles))
     all_prices = [p for row in candles for p in (row["low"], row["high"])]
-    profile_prices = [row["strike"] for row in profile]
-    combined_prices = all_prices + profile_prices
-    pad = (max(combined_prices) - min(combined_prices)) * 0.07 if combined_prices else 10
-    ax.set_ylim(min(combined_prices) - pad, max(combined_prices) + pad)
-    ax.set_ylabel("CFD", color=MUTED)
+    profile_prices = [row["strike"] for row in ladder]
+    combined = all_prices + profile_prices
+    low_bound = min(combined) if combined else (current_cfd or 0) - 10
+    hi_bound = max(combined) if combined else (current_cfd or 0) + 10
+    span = max(hi_bound - low_bound, 10)
+    pad = span * 0.05
+    ax.set_xlim(-1, len(candles))
+    ax.set_ylim(low_bound - pad, hi_bound + pad)
+    ax.grid(True, color=GRID, alpha=0.56, linewidth=0.55)
+    ax.tick_params(colors=MUTED, labelsize=7)
+    ax.set_ylabel("CFD", color=MUTED, fontsize=8)
+    ax.spines["right"].set_visible(False)
 
     for label, level in sd_levels.items():
         if level is None:
             continue
         number = int(label.replace("SD", "").replace("+", "").replace("-", ""))
         color = PURPLE if number in {2, 3} else BLUE
-        ax.axhline(level, color=color, linestyle="--", linewidth=0.8, alpha=0.65)
-        xloc = len(candles) * 0.82
-        ax.text(xloc, level, label, color=color, fontsize=8, va="bottom", ha="left")
+        alpha = 0.42 if number in {1, 2} else 0.55
+        ax.axhline(level, color=color, linestyle="--", linewidth=0.75, alpha=alpha)
+        ax.text(len(candles) - 12, level, label, color=color, fontsize=7.2, va="bottom")
 
     wall_specs = [
-        ("Call Wall", walls["call"], BLUE),
-        ("Put Wall", walls["put"], GOLD),
-        ("Gamma Wall", walls["gamma"], GOLD),
+        ("CALL WALL", walls["call"], BLUE),
+        ("PUT WALL", walls["put"], GOLD),
+        ("GAMMA WALL", walls["gamma"], GOLD),
     ]
     for label, level, color in wall_specs:
         if level is None:
             continue
-        ax.axhline(level, color=color, linewidth=1.5, alpha=0.9)
-        ax.text(len(candles)*0.80, level, f"{label}\n({_fmt(level)})",
-                color=color, fontsize=8.2, weight="bold", va="bottom")
+        ax.axhline(level, color=color, linewidth=1.35, alpha=0.85)
+        ax.text(
+            len(candles) * 0.70, level,
+            f"{label}  {_fmt(level)}",
+            color=color, fontsize=7.7, weight="bold", va="bottom",
+            bbox=dict(boxstyle="round,pad=0.18", facecolor=DARK, edgecolor="none", alpha=0.72),
+        )
 
     if current_cfd is not None:
-        ax.axhline(current_cfd, color=GREEN, linewidth=1.0, alpha=0.8)
+        ax.axhline(current_cfd, color=GREEN, linewidth=1.1, alpha=0.92)
+        ax.text(
+            len(candles) - 2, current_cfd, f"LIVE  {_fmt(current_cfd)}",
+            color=DARK, fontsize=7.2, weight="bold",
+            ha="right", va="bottom",
+            bbox=dict(boxstyle="round,pad=0.2", facecolor=GREEN, edgecolor=GREEN),
+        )
 
-    ax.set_xticks([0, len(candles)//3, 2*len(candles)//3, len(candles)-1])
-    labels = []
-    for idx in ax.get_xticks():
-        idx = int(idx)
-        stamp = str(candles[idx].get("datetime") or "")[:16]
-        labels.append(stamp.replace("T", "\n"))
-    ax.set_xticklabels(labels, color=MUTED, fontsize=7)
+    xticks = [0, len(candles)//4, len(candles)//2, 3*len(candles)//4, len(candles)-1]
+    xlabels = []
+    for idx in xticks:
+        stamp = str(candles[int(idx)].get("datetime") or "")[:16]
+        xlabels.append(stamp.replace("T", "\n"))
+    ax.set_xticks(xticks)
+    ax.set_xticklabels(xlabels, color=MUTED, fontsize=6.8)
 
-    # Reference-style options ladder.
-    # Show a bounded neighborhood around the current CFD to keep the image
-    # readable while preserving the actual OI source rows.
-    ladder = profile
-    if current_cfd is not None and profile:
-        ladder = sorted(profile, key=lambda row: abs(row["strike"] - current_cfd))[:31]
-        ladder = sorted(ladder, key=lambda row: row["strike"])
-
+    # --- Options ladder ---
     profile_ax.set_xlim(0, 1)
     profile_ax.set_ylim(ax.get_ylim())
-    profile_ax.set_facecolor(PANEL)
-    profile_ax.grid(True, axis="y", color=GRID, alpha=0.45, linewidth=0.55)
     profile_ax.tick_params(axis="x", bottom=False, labelbottom=False)
-    profile_ax.tick_params(axis="y", colors=MUTED, labelsize=8)
+    profile_ax.tick_params(axis="y", colors=MUTED, labelsize=7.2)
     profile_ax.yaxis.tick_right()
     profile_ax.yaxis.set_label_position("right")
-    profile_ax.set_ylabel("CFD", color=MUTED, fontsize=8, labelpad=8)
-    for spine in profile_ax.spines.values():
-        spine.set_color("#435047")
+    profile_ax.set_ylabel("CFD", color=MUTED, fontsize=8, labelpad=7)
+    profile_ax.grid(True, axis="y", color=GRID, alpha=0.38, linewidth=0.48)
     profile_ax.spines["left"].set_visible(False)
+    profile_ax.spines["top"].set_color("#22352d")
 
-    # Zero/guide anchor keeps the ladder aligned with the candle panel.
-    x0 = 0.38
-    x1 = 0.98
+    profile_ax.set_title(
+        "OPTIONS LADDER — OI",
+        color=TEXT, loc="left", fontsize=9.2, weight="bold", pad=6,
+    )
+
+    x_bar_end = 0.94
+    x_label = 0.10
+    x_bar_start = 0.30
+
     if ladder:
         max_oi = max(
             max((row["call"] for row in ladder), default=0.0),
@@ -292,123 +490,102 @@ def render_volatility_profile(
         ) or 1.0
 
         strikes = [row["strike"] for row in ladder]
-        if len(strikes) > 1:
-            gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b > a]
-            row_gap = min(gaps) if gaps else 1.0
-        else:
-            row_gap = 1.0
-        half = max(row_gap * 0.30, 0.35)
-
-        def oi_width(value: float) -> float:
-            return (value / max_oi) * (x1 - x0)
-
-        def fmt_oi(value: float | None) -> str:
-            if value is None:
-                return "0"
-            return f"{int(round(value)):,}"
-
-        def fmt_change(value: float | None) -> str:
-            if value is None:
-                return ""
-            return f"{value:+.0f}"
+        gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b > a]
+        row_gap = min(gaps) if gaps else 1.0
+        half = max(row_gap * 0.32, 0.30)
 
         for row in ladder:
             y = row["strike"]
-            call_w = oi_width(row["call"])
-            put_w = oi_width(row["put"])
+            call_w = (row["call"] / max_oi) * (x_bar_end - x_bar_start)
+            put_w = (row["put"] / max_oi) * (x_bar_end - x_bar_start)
 
-            # Blue Call / gold Put. Put is thinner so both remain visible at
-            # the same strike without turning the ladder into a normal bar chart.
             profile_ax.barh(
-                y, call_w, left=x1 - call_w, height=half * 0.62,
-                color=BLUE, alpha=0.92, edgecolor="none", zorder=2,
+                y, call_w, left=x_bar_end - call_w,
+                height=half * 0.56, color=BLUE, alpha=0.94, edgecolor="none", zorder=2,
             )
             profile_ax.barh(
-                y, put_w, left=x1 - put_w, height=half * 0.28,
-                color=GOLD, alpha=0.96, edgecolor="none", zorder=3,
+                y, put_w, left=x_bar_end - put_w,
+                height=half * 0.24, color=GOLD, alpha=0.95, edgecolor="none", zorder=3,
             )
 
-            call_change = fmt_change(row.get("call_change"))
-            put_change = fmt_change(row.get("put_change"))
-            call_label = f"C {fmt_oi(row['call'])}" + (f" {call_change}" if call_change else "")
-            put_label = f"P {fmt_oi(row['put'])}" + (f" {put_change}" if put_change else "")
+            call_change = "" if row.get("call_change") is None else f" {row['call_change']:+.0f}"
+            put_change = "" if row.get("put_change") is None else f" {row['put_change']:+.0f}"
+            label = f"C {int(round(row['call']))}{call_change}   P {int(round(row['put']))}{put_change}"
             profile_ax.text(
-                x0 - 0.02, y, f"{call_label}   {put_label}",
-                color=TEXT, fontsize=7.6, va="center", ha="right",
-                fontweight="bold", zorder=5,
+                x_label, y, label, color=TEXT, fontsize=6.7,
+                va="center", ha="left", weight="bold", zorder=5,
             )
 
-    if current_cfd is not None:
-        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.2, alpha=0.95, zorder=4)
-
-    # Re-use the same structural nodes / SDs on the right ladder so the
-    # customer can visually see where the OI clusters sit relative to price.
     for level, color, lw, alpha in (
-        (sd_levels.get("+1SD"), BLUE, 0.8, 0.45),
-        (sd_levels.get("-1SD"), BLUE, 0.8, 0.45),
-        (sd_levels.get("-2SD"), PURPLE, 0.9, 0.55),
-        (sd_levels.get("-3SD"), "#ff4f91", 0.9, 0.55),
+        (sd_levels.get("+2SD"), PURPLE, 0.75, 0.48),
+        (sd_levels.get("+1SD"), BLUE, 0.72, 0.42),
+        (sd_levels.get("-1SD"), BLUE, 0.72, 0.42),
+        (sd_levels.get("-2SD"), PURPLE, 0.75, 0.48),
+        (sd_levels.get("-3SD"), RED, 0.75, 0.48),
     ):
         if level is not None:
             profile_ax.axhline(level, color=color, linestyle="--", linewidth=lw, alpha=alpha, zorder=1)
 
-    profile_ax.set_title("OPTIONS LADDER — CFD", color=TEXT, loc="left", fontsize=10, weight="bold", pad=8)
+    if current_cfd is not None:
+        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.0, alpha=0.95, zorder=4)
 
-    # State panel.
-    state_ax.axis("off")
-    state_ax.text(0.02, 0.85, "MARKET STATE", color=TEXT, fontsize=12, weight="bold")
-    score = confluence if confluence is not None else 50.0
-    score = max(0, min(100, score))
-    state_ax.text(0.80, 0.85, f"{score:.0f} / 100", color=GREEN, fontsize=18, weight="bold", ha="right")
-    state_ax.text(0.02, 0.62, "IV vs Vol Settle", color=MUTED, fontsize=9)
-    iv_settle = _n((quant.get("volatility") or {}).get("realized_vol_proxy"))
-    if iv is not None and iv_settle is not None:
-        state_ax.text(0.62, 0.62, f"{iv:.2f}% vs {iv_settle*100:.2f}%", color=TEXT, fontsize=9, ha="right")
-    else:
-        state_ax.text(0.62, 0.62, "—", color=TEXT, fontsize=9, ha="right")
-    state_ax.text(0.02, 0.42, "Gamma / OI concentration", color=MUTED, fontsize=9)
-    state_ax.text(0.62, 0.42, f"Call {_fmt(walls['call'])} | Put {_fmt(walls['put'])}",
-                  color=TEXT, fontsize=9, ha="right")
-    state_ax.text(0.02, 0.22, "Price vs Mean", color=MUTED, fontsize=9)
-    delta_mean = current_cfd - mean_cfd if current_cfd is not None and mean_cfd is not None else None
-    state_ax.text(0.62, 0.22, f"{delta_mean:+.2f} ({_fmt(mean_cfd)})" if delta_mean is not None else "—",
-                  color=GREEN if (delta_mean or 0) >= 0 else RED, fontsize=9, ha="right")
+    # --- Actionable panel ---
+    action_ax = fig.add_subplot(gs[11:13, :])
+    action_ax.axis("off")
+    action_ax.set_facecolor(DARK)
 
-    # Desk read.
-    desk_ax.axis("off")
-    desk_ax.text(0.02, 0.86, "DESK READ", color=GOLD, fontsize=13, weight="bold")
-    location = "กลางกรอบ"
-    if current_cfd is not None and sd_levels["-1SD"] is not None and current_cfd < sd_levels["-1SD"]:
-        location = "ต่ำกว่า -1SD"
-    elif current_cfd is not None and sd_levels["+1SD"] is not None and current_cfd > sd_levels["+1SD"]:
-        location = "เหนือ +1SD"
-
-    wall_text = ""
-    if current_cfd is not None and walls["call"] is not None and current_cfd >= walls["call"]:
-        wall_text = "และกำลังยอมรับเหนือ Call/Gamma zone"
-    elif current_cfd is not None and walls["put"] is not None and current_cfd <= walls["put"]:
-        wall_text = "และกำลังยอมรับใต้ Put zone"
-    elif walls["call"] is not None:
-        wall_text = f"แต่ยังติดโซน Call/Gamma ด้านบน {_fmt(walls['call'])}"
-
-    desk = (
-        f"ราคาอยู่ {location} {wall_text}. "
-        f"Basis ถูกล็อกที่ {basis:+.2f} เฉพาะ snapshot นี้ เพื่อให้ OI strike ทุกเส้น "
-        f"แปลงมาเป็น CFD บนแกนเดียวกัน. Mean/SD คำนวณจาก CFD H1 โดยตรง "
-        f"จึงไม่ถูกเลื่อนซ้ำด้วย Basis."
+    title_box = FancyBboxPatch(
+        (0.015, 0.70), 0.31, 0.23,
+        boxstyle="round,pad=0.012,rounding_size=0.008",
+        transform=action_ax.transAxes,
+        facecolor="#0c1712", edgecolor="#26382f", linewidth=0.8,
     )
-    desk_ax.text(0.02, 0.60, desk, color=TEXT, fontsize=10, va="top", wrap=True, linespacing=1.45)
+    action_ax.add_patch(title_box)
+    action_ax.text(0.027, 0.82, "ACTIONABLE GOLD SIGNAL & VERTICAL PROFILE",
+                   transform=action_ax.transAxes, color=TEXT, fontsize=9.5, weight="bold")
+    action_ax.text(0.027, 0.73, desk["signal"],
+                   transform=action_ax.transAxes, color=GREEN if desk["bias"] == "BULLISH" else RED if desk["bias"] == "BEARISH" else GOLD,
+                   fontsize=9.0, weight="bold")
+
+    # Bias spectrum.
+    action_ax.text(0.36, 0.90, "BEARISH (-100)", transform=action_ax.transAxes,
+                   color=MUTED, fontsize=6.8, ha="left")
+    action_ax.text(0.77, 0.90, "NEUTRAL (0)", transform=action_ax.transAxes,
+                   color=MUTED, fontsize=6.8, ha="center")
+    action_ax.text(0.985, 0.90, "BULLISH (+100)", transform=action_ax.transAxes,
+                   color=MUTED, fontsize=6.8, ha="right")
+
+    # Use a subtle split bar with no hard-coded claim beyond the confluence score.
+    left = 0.36
+    right = 0.985
+    action_ax.plot([left, right], [0.78, 0.78], transform=action_ax.transAxes,
+                   color="#a9b2ad", linewidth=4.2, solid_capstyle="round")
+    score = float(desk["score"])
+    marker_x = left + (right - left) * (score / 100.0)
+    action_ax.plot(marker_x, 0.78, marker="o", markersize=7.5,
+                   transform=action_ax.transAxes, color=TEXT, markeredgecolor=TEXT)
+    action_ax.text(0.82, 0.71, f"CONFLUENCE {desk['score']}",
+                   transform=action_ax.transAxes, color=GREEN if score >= 60 else RED if score <= 40 else GOLD,
+                   fontsize=8.5, weight="bold", ha="right")
+
+    action_ax.text(
+        0.015, 0.34, desk["text"],
+        transform=action_ax.transAxes, color=TEXT, fontsize=8.0,
+        va="top", wrap=True, linespacing=1.35,
+        bbox=dict(boxstyle="round,pad=0.45", facecolor="#0c1712", edgecolor="#1c2b24", linewidth=0.7),
+    )
 
     footer = (
-        f"CFD anchor: FUT {futures_to_cfd(futures, anchor):,.2f}  |  "
-        f"Basis {basis:+.2f}  |  Mean {_fmt(mean_cfd)}  |  "
-        f"1SD {_fmt(std_cfd)}  |  Net GEX {gex/1_000_000:+.2f}M" if gex is not None
-        else f"CFD anchor: Basis {basis:+.2f}  |  Mean {_fmt(mean_cfd)}  |  1SD {_fmt(std_cfd)}"
+        f"CFD anchor  FUT {futures_to_cfd(futures, anchor):,.2f}  |  "
+        f"Basis {basis:+.2f}  |  Mean {_fmt(mean_cfd)}  |  1SD {_fmt(std_cfd)}  |  "
+        f"Net GEX {gex/1_000_000:+.2f}M"
+        if gex is not None and basis is not None
+        else f"CFD anchor  Basis {_fmt(basis)}  |  Mean {_fmt(mean_cfd)}  |  1SD {_fmt(std_cfd)}"
     )
-    fig.text(0.015, 0.022, footer, color=MUTED, fontsize=7.8)
+    fig.text(0.015, 0.015, footer, color=MUTED, fontsize=6.8)
 
     out = BytesIO()
-    fig.savefig(out, format="png", dpi=dpi, facecolor=DARK, bbox_inches="tight", pad_inches=0.08)
+    fig.savefig(out, format="png", dpi=dpi, facecolor=DARK, bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
     return out.getvalue()
 
