@@ -50,5 +50,5 @@ def test_customer_story_is_four_paragraph_causal_article():
     assert "Gamma รวมเป็นลบ" in story
     assert "3,789.86" in story
     assert "3,739.86" in story
-    assert "downside gamma squeeze" in story
+    assert "แรงเร่งของ Gamma ฝั่งลง" in story
     assert "ข่าว" in story
