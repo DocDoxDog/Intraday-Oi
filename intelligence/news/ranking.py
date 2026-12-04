@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 import re
+import hashlib
 from typing import Any
 
 from intelligence.news.dedupe import cluster_news
@@ -413,7 +414,8 @@ def rank_news(items: list[dict[str, Any]], *, detected_at: datetime | None = Non
         cluster = cluster_map.get(normalized_item.news_id) if normalized_item is not None else None
         if cluster is None:
             canonical = str(row.get("headline") or "").strip().lower()
-            cluster_id = f"story-{abs(hash(canonical)) % 1000000:06d}"
+            digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+            cluster_id = f"story-{digest}"
             source_count = 1
         else:
             cluster_id = cluster.cluster_id
