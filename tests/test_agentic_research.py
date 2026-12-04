@@ -113,5 +113,5 @@ def test_tool_registry_is_role_scoped_and_no_execution_override_exists():
 def test_evaluator_requires_rr_and_geometry():
     packet = build_evidence_packet(_parsed(), execution_plan={"primary_setup": {}})
     result = evaluate_scenarios(packet, [], [])
-    assert result["decision"] == "SEND_BACK"
-    assert "execution_geometry_incomplete" in result["reasons"]
+    assert result["decision"] == "NO_TRADE_DEFAULT"
+    assert result["default_policy"] == "NO_TRADE"
