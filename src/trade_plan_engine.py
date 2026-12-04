@@ -9,6 +9,7 @@ from typing import Any
 
 from src.confirmation_engine import confirm_setup
 from src.risk_engine import evaluate_setup_risk
+from src.direction_gate import resolve_execution_bias
 
 
 def _n(v: Any) -> float | None:
@@ -36,12 +37,22 @@ def _side_confirmation(state: dict[str, Any], side: str, current: float | None, 
     if current is None or trigger is None:
         return {"state": "DATA_INSUFFICIENT", "conditions": []}
 
-    htf = str(
-        (state.get("decision") or {}).get("structural_bias")
+    decision = state.get("decision") or {}
+    structural_bias = str(
+        decision.get("structural_bias")
         or (((state.get("decision_framework") or {}).get("steps") or {})
             .get("1_market_state") or {}).get("htf_structure")
         or "mixed"
-    ).lower()
+    ).upper()
+    price_levels = state.get("levels") or {}
+    direction_gate = resolve_execution_bias(
+        structural_bias=structural_bias,
+        current_price=current,
+        structural_support=price_levels.get("support_current"),
+        structural_resistance=price_levels.get("resistance_current"),
+    )
+    htf = structural_bias.lower()
+    route_bias = str(direction_gate.get("execution_bias") or "MIXED").upper()
     if side == "LONG":
         aligned = htf == "bullish" and _trend(state, "m15") == "bullish" and _trend(state, "m5") == "bullish"
         bos_ok = _bos(state, "m5") in {"bullish", "bull", "up", "bos_up", "break_up"}
@@ -113,12 +124,21 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     action_zones = state.get("action_zones") or {}
     setups = action_zones.get("setups") or {}
 
-    htf = str(
-        (state.get("decision") or {}).get("structural_bias")
+    decision = state.get("decision") or {}
+    structural_bias = str(
+        decision.get("structural_bias")
         or (((state.get("decision_framework") or {}).get("steps") or {})
             .get("1_market_state") or {}).get("htf_structure")
         or "mixed"
-    ).lower()
+    ).upper()
+    direction_gate = resolve_execution_bias(
+        structural_bias=structural_bias,
+        current_price=current,
+        structural_support=levels.get("support_current"),
+        structural_resistance=levels.get("resistance_current"),
+    )
+    route_bias = str(direction_gate.get("execution_bias") or "MIXED").upper()
+    htf = structural_bias.lower()
 
     def fallback_confirmation(side: str, trigger: float | None) -> dict[str, Any]:
         return _side_confirmation(state, side, current, trigger)
@@ -404,7 +424,13 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         }
         return next((x for x in candidates if str(x.get("state") or "WAIT").upper() in active_states), candidates[0])
 
-    if htf == "bearish":
+    if route_bias == "BEARISH_TACTICAL_BREACH":
+        primary = _pick_active([short_breakdown, short_rejection])
+        alternative = _pick_active([long_reclaim, long_support])
+    elif route_bias == "BULLISH_TACTICAL_BREACH":
+        primary = _pick_active([long_reclaim, long_support])
+        alternative = _pick_active([short_rejection, short_breakdown])
+    elif htf == "bearish":
         primary = _pick_active([short_rejection, short_breakdown])
         alternative = _pick_active([long_reclaim, long_support])
     elif htf == "bullish":
@@ -435,6 +461,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "version": "trade-plan-v4-two-scenario",
         "state": overall,
         "htf_context": htf,
+        "structural_bias": structural_bias,
+        "direction_gate": direction_gate,
+        "route_bias": route_bias,
         "current_price": current,
         "preferred_setup": primary.get("route") if primary else None,
         "preferred_action": primary.get("action") if primary else "รอให้เกิด Action ที่โซน",

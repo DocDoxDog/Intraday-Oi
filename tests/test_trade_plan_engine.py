@@ -82,3 +82,10 @@ def test_execution_waits_for_preferred_liquidity_sweep():
     plan = build_trade_execution_plan(state)
     assert plan["short_rejection"]["state"] == "WAIT_LIQUIDITY_SWEEP"
     assert plan["short_rejection"]["execution_ready"] is False
+
+def test_location_breach_switches_primary_route_even_when_htf_is_bullish():
+    state = _state(price=4160.0)
+    plan = build_trade_execution_plan(state)
+    assert plan["route_bias"] == "BEARISH_TACTICAL_BREACH"
+    assert plan["primary_setup"]["side"] == "SHORT"
+    assert plan["primary_setup"]["route"] == "SHORT_BREAKDOWN"
