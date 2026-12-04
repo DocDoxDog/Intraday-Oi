@@ -68,15 +68,19 @@ def _rolling_sd(rows: list[dict[str, Any]], window: int = 24) -> dict[str, float
 
 
 def _walls(parsed: dict[str, Any]) -> dict[str, float | None]:
+    """Resolve all available structural walls without dropping GEX fields."""
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
-    gamma = state.get("gamma") or raw.get("gex") or {}
+    state_gamma = state.get("gamma") or {}
+    gex = raw.get("gex") or {}
+    merged = dict(gex)
+    merged.update({k: v for k, v in state_gamma.items() if v is not None})
     return {
-        "call": _n(gamma.get("call_wall")),
-        "put": _n(gamma.get("put_wall")),
-        "gamma": _n(gamma.get("gamma_wall") or gamma.get("gamma_flip")),
+        "call": _n(merged.get("call_wall")),
+        "put": _n(merged.get("put_wall")),
+        # Current GEX exposes one aggregate zero-crossing level.
+        "gamma": _n(merged.get("gamma_wall") or merged.get("gamma_flip")),
     }
-
 
 def _profile(parsed: dict[str, Any], anchor: dict[str, Any]) -> list[dict[str, float | None]]:
     """Build the right-side options ladder in the customer CFD coordinate.
@@ -141,8 +145,8 @@ def render_volatility_profile(
     *,
     timeframe: str = "h1",
     sd_window: int = 24,
-    width: int = 1920,
-    height: int = 1080,
+    width: int = 2560,
+    height: int = 1440,
     dpi: int = 160,
 ) -> bytes:
     """Render a polished TradingView-style chart with a compact OI profile.
@@ -202,7 +206,7 @@ def render_volatility_profile(
     gs = GridSpec(
         16, 30, figure=fig,
         height_ratios=[0.48, 0.46, 0.16, 0.22, 0.22, 7.6, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.12],
-        width_ratios=[1] * 19 + [0.10] + [1] * 10,
+        width_ratios=[1] * 18 + [0.10] + [1] * 12,
         hspace=0.0,
         wspace=0.035,
     )
@@ -259,8 +263,8 @@ def render_volatility_profile(
         pill_x += 0.033
 
     # ── Main chart + OI profile ─────────────────────────────────────────────
-    ax = fig.add_subplot(gs[5:15, :20])
-    profile_ax = fig.add_subplot(gs[5:15, 21:], sharey=ax)
+    ax = fig.add_subplot(gs[5:15, :18])
+    profile_ax = fig.add_subplot(gs[5:15, 19:], sharey=ax)
 
     for panel_ax in (ax, profile_ax):
         panel_ax.set_facecolor(PANEL)
@@ -321,9 +325,9 @@ def render_volatility_profile(
 
     # Wall lines are subtle; their labels sit on the right side of the chart.
     wall_specs = (
-        ("CALL", walls.get("call"), BLUE),
-        ("PUT", walls.get("put"), GOLD),
-        ("GAMMA", walls.get("gamma"), GOLD),
+        ("CALL WALL", walls.get("call"), BLUE),
+        ("PUT WALL", walls.get("put"), GOLD),
+        ("GAMMA FLIP", walls.get("gamma"), PURPLE),
     )
     for label, level, color in wall_specs:
         if level is None:
