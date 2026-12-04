@@ -226,15 +226,15 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
         gate_text = "พร้อมพิจารณา" if primary_state in {"ARMED", "CONFIRMED", "COUNTERTREND_CONFIRMED"} else "รอจังหวะ"
         plan = f"Plan: {gate_text} {action} {s(primary_trigger)} | SL {s(primary_stop)} | TP {s(tp1)}"
     elif in_range:
-        plan = "Plan: รอขอบกรอบ — ไม่ไล่ราคากลาง Range; ดู Sweep ที่ขอบแล้วค่อยเล่นทางที่ราคาแสดงแรง"
+        plan = "แผน: รอขอบกรอบ — ไม่ไล่ราคากลางกรอบ; ดูการกวาดสภาพคล่องที่ขอบแล้วค่อยเล่นทางที่ราคาแสดงแรง"
     elif cfd is not None and call_wall is not None and cfd >= call_wall:
         target = s(next_up) if next_up is not None else "Gamma Wall ถัดไป"
-        plan = f"Plan: ยืนเหนือ {s(call_wall)} → มองต่อ {target}"
+        plan = f"แผน: ยืนเหนือ {s(call_wall)} → มองต่อ {target}"
     elif cfd is not None and put_wall is not None and cfd <= put_wall:
         target = s(next_down) if next_down is not None else "Gamma Wall ถัดไป"
-        plan = f"Plan: ยืนใต้ {s(put_wall)} → มองต่อ {target}"
+        plan = f"แผน: ยืนใต้ {s(put_wall)} → มองต่อ {target}"
     else:
-        plan = "Plan: รอ event ที่ระดับสำคัญก่อนเลือกฝั่ง"
+        plan = "แผน: รอเหตุการณ์ที่ระดับสำคัญก่อนเลือกฝั่ง"
 
     lines = [
         f"<b>GOLD MARKET — {slot}</b>",
@@ -249,7 +249,7 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
         lines.append("")
     
     lines.append(_escape(plan))
-    lines.append(_escape(f"Valid Until: {valid_until}"))
+    lines.append(_escape(f"ใช้ได้ถึง: {valid_until}"))
     return "\n".join(lines)
 
 def _friendly_regime(state: dict, ai_result: dict) -> str:
@@ -347,7 +347,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             primary.get("preferred_liquidity_event")
             or primary.get("event_required")
             or primary.get("action")
-            or "รอ event ที่โซน"
+            or "รอเหตุการณ์ที่โซน"
         )
         event_map = {
             "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
@@ -404,7 +404,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     lines = [
         "<b>🎯 TRADE PLAN</b>",
         f"{emoji} <b>{title}</b> — {_escape({'BREAKOUT_RETEST': 'เบรกแล้วกลับมาทดสอบ', 'REVERSAL': 'กลับตัว', 'REVERSAL / FAILED_RETEST': 'กลับตัวหลังผ่านไม่สำเร็จ'}.get(str(primary.get('strategy') or ''), str(primary.get('strategy') or primary.get('route') or 'แผนหลัก')))}",
-        "State <b>EXECUTABLE</b>",
+        "สถานะ <b>พร้อมเข้า</b>",
         f"Entry <b>{_escape(_show(entry))}</b>",
         f"SL <b>{_escape(_show(stop))}</b>",
     ]
