@@ -78,34 +78,25 @@ Telegram / LINE
 ```
 
 หลักปฏิบัติสำคัญ:
-- `desk`: รอบส่งบทวิเคราะห์ ไม่เก็บ full option-chain ลง `option_strike_observations` และไม่ archive รูปโดยค่าเริ่มต้น
-- `reconcile`: รอบเก็บ OI แบบ daily checkpoint เก็บ full chain หนึ่งครั้งต่อวัน และไม่ส่งข้อความซ้ำโดยค่าเริ่มต้น
+- `desk`: heartbeat วิเคราะห์ทุก 15 นาที ไม่เก็บ full option-chain ลง `option_strike_observations` และไม่ archive รูปโดยค่าเริ่มต้น
+- `reconcile`: โหมดสำหรับ operator; รอบปกติไม่ต้องตั้ง Cron แยก เพราะ runtime จะเลือก daily OI checkpoint อัตโนมัติจาก heartbeat
 - `manual`: สำหรับ operator/test run โดย override policy ผ่าน environment ได้
 - OI ถูกปฏิบัติเป็น **daily dimension**; intraday ใช้ price, futures/CFD basis, IV, gamma และ structure เป็นหลักจนกว่าจะมีหลักฐานว่าการเปลี่ยน OI intraday จาก source นั้นน่าเชื่อถือ
 - Supabase ใช้เป็น serving/read model; รูปและ full chain ไม่ถูกเขียนซ้ำทุก analyst run
 
 ### Cronjob.org schedule
 
-แนะนำ timezone **Asia/Bangkok** สำหรับรอบที่ส่งลูกค้า:
+ตั้ง **Job เดียวทุก 15 นาที** ใน timezone ที่คุณใช้ (`Asia/Bangkok` แนะนำ) แล้วให้ Cron ยิง `repository_dispatch` เท่านั้น. ไม่ต้องสร้าง 5–6 jobs และไม่ต้องส่งเวลาให้บอท.
 
-- `10:00` → desk
-- `14:00` → desk
-- `19:00` → desk
-- `21:00` → desk
-- `22:30` → desk
-- `23:30` → reconcile (daily OI checkpoint, `notify=false`)
-
-ให้ Cron ส่ง `POST` ไปยัง GitHub `repository_dispatch` endpoint ของ repo นี้ โดย payload ตัวอย่าง:
+Payload ตัวอย่าง:
 
 ```json
 {
   "event_type": "run-analysis",
   "client_payload": {
     "run_mode": "desk",
-    "slot": "19:00",
-    "notify": true,
-    "persist_chain": false,
-    "archive_images": false
+        "notify": true,
+        "archive_images": false
   }
 }
 ```
