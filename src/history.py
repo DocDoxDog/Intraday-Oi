@@ -257,6 +257,25 @@ def get_price_memory(instrument: str | None = None) -> dict:
     }
 
 
+def get_recent_option_series(contract: str | None = None, limit: int = 288) -> list[dict]:
+    """Return a bounded point-in-time OI/GEX snapshot series for time-series features.
+
+    This is intentionally compact: raw option chains are not loaded. When the
+    database is unavailable, return an empty series so price time-series can
+    continue without pretending OI history exists.
+    """
+    client = get_client()
+    query = (
+        client.table("options_flow_snapshots")
+        .select("captured_at,contract,future_price,vol,raw_series")
+        .order("captured_at", desc=False)
+        .limit(max(1, int(limit)))
+    )
+    query = _apply_series_filter(query, contract)
+    result = query.execute()
+    return result.data or []
+
+
 def get_context(contract: str | None = None) -> dict:
     """เรียกใช้ตัวเดียวจาก main.py — คืนทั้งสองก้อนพร้อม fail-safe
     ถ้า query history พังไม่ควรทำให้ pipeline หลักล่ม แค่ analyze แบบไม่มี context ย้อนหลัง"""
@@ -296,4 +315,10 @@ def get_context(contract: str | None = None) -> dict:
         oi_baseline = None
         print(f"⚠️  ดึง OI baseline ไม่สำเร็จ: {e}")
 
-    return {"hour_ago": hour_ago, "two_hours_ago": two_hours_ago, "today": today, "yesterday": yesterday, "price_memory": price_memory, "oi_baseline": oi_baseline}
+    try:
+        option_series = get_recent_option_series(contract)
+    except Exception as e:
+        option_series = []
+        print(f"⚠️  ดึง OI/GEX time series ไม่สำเร็จ: {e}")
+
+    return {"hour_ago": hour_ago, "two_hours_ago": two_hours_ago, "today": today, "yesterday": yesterday, "price_memory": price_memory, "oi_baseline": oi_baseline, "option_series": option_series}
