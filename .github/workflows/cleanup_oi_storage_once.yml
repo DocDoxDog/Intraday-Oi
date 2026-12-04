@@ -1,0 +1,109 @@
+name: One-shot OI Storage Cleanup
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    if: contains(github.event.head_commit.message || '', '[cleanup-oi-storage]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      BUCKET: oi-screenshots
+    steps:
+      - name: Remove all legacy OI screenshots via Storage API
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import time
+          import requests
+
+          base = os.environ["SUPABASE_URL"].rstrip("/")
+          key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+          bucket = os.environ["BUCKET"]
+
+          if not base or not key:
+              raise SystemExit("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY")
+
+          session = requests.Session()
+          session.headers.update({
+              "Authorization": f"Bearer {key}",
+              "apikey": key,
+              "Content-Type": "application/json",
+          })
+
+          def list_level(prefix=""):
+              out = []
+              offset = 0
+              while True:
+                  url = f"{base}/storage/v1/object/list/{bucket}"
+                  payload = {
+                      "prefix": prefix,
+                      "limit": 1000,
+                      "offset": offset,
+                      "sortBy": {"column": "name", "order": "asc"},
+                  }
+                  r = session.post(url, json=payload, timeout=60)
+                  r.raise_for_status()
+                  items = r.json() or []
+                  if not items:
+                      break
+                  out.extend(items)
+                  if len(items) < 1000:
+                      break
+                  offset += len(items)
+              return out
+
+          files = []
+
+          def walk(prefix=""):
+              items = list_level(prefix)
+              for item in items:
+                  name = item.get("name", "")
+                  path = f"{prefix}/{name}" if prefix else name
+                  if item.get("id"):
+                      files.append(path)
+                  else:
+                      walk(path)
+
+          walk()
+          print(f"Found {len(files)} objects in {bucket}")
+
+          deleted = 0
+          for i in range(0, len(files), 1000):
+              batch = files[i:i+1000]
+              url = f"{base}/storage/v1/object/{bucket}"
+              r = session.delete(url, json=batch, timeout=120)
+              r.raise_for_status()
+              deleted += len(batch)
+              print(f"Deleted {deleted}/{len(files)}")
+
+          remaining = list_level("")
+          print(f"Root objects/folders remaining after cleanup: {len(remaining)}")
+
+          # Give Storage metadata a moment to settle before verification.
+          time.sleep(3)
+          verify_files = []
+          def walk_verify(prefix=""):
+              for item in list_level(prefix):
+                  name = item.get("name", "")
+                  path = f"{prefix}/{name}" if prefix else name
+                  if item.get("id"):
+                      verify_files.append(path)
+                  else:
+                      walk_verify(path)
+          walk_verify()
+
+          if verify_files:
+              print("WARNING: residual objects remain:", len(verify_files))
+              sys.exit(2)
+
+          print(f"SUCCESS: deleted {deleted} objects from {bucket}; bucket is empty.")
+          PY
