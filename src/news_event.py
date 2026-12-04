@@ -104,6 +104,54 @@ def _numeric_surprise(action: dict[str, Any]) -> str:
     )
 
 
+
+def _macro_causality(action: dict[str, Any]) -> dict[str, Any]:
+    row = action.get("macro_causality")
+    return row if isinstance(row, dict) else {}
+
+
+def _macro_release_lines(action: dict[str, Any]) -> list[str]:
+    macro = _macro_causality(action)
+    if not macro:
+        return []
+    surprise = macro.get("surprise") or {}
+    policy = macro.get("policy") or {}
+    gold = macro.get("gold") or {}
+    direction = _clean(surprise.get("direction"), "UNKNOWN")
+    strength = _clean(surprise.get("strength"), "UNKNOWN")
+    policy_bias = _clean(policy.get("bias"), "UNKNOWN")
+    gold_bias = _clean(gold.get("fundamental_bias"), "UNKNOWN")
+    transmission = _clean(macro.get("transmission"), "—")
+    return [
+        f"Macro read: surprise={direction} | strength={strength} | "
+        f"Fed pressure={policy_bias} | Gold fundamental={gold_bias}",
+        f"เหตุผล: {transmission}",
+    ]
+
+
+def _macro_reaction_lines(action: dict[str, Any]) -> list[str]:
+    macro = _macro_causality(action)
+    if not macro:
+        return []
+    reaction = macro.get("market_reaction") or {}
+    policy = macro.get("policy") or {}
+    gold = macro.get("gold") or {}
+    risk = _clean(reaction.get("reversal_risk"), "LOW").upper()
+    post5 = reaction.get("post_5m_return")
+    post30 = reaction.get("post_30m_return")
+    lines = [
+        f"Macro thesis: Fed pressure {_clean(policy.get('bias'))} → Gold {_clean(gold.get('fundamental_bias'))}",
+    ]
+    if post5 is not None:
+        lines.append(f"T+5 response {_show(float(post5) * 100, 2)}%")
+    if post30 is not None:
+        lines.append(f"T+30 response {_show(float(post30) * 100, 2)}%")
+    if risk == "CONFIRMED":
+        lines.append("⚠️ Reversal confirmed: first impulse กับ path ถัดมาสวนกัน ต้องให้น้ำหนักกับ policy path + price acceptance มากกว่าแท่งแรก")
+    elif risk == "HIGH":
+        lines.append("⚠️ Reversal risk สูง: แรงแรกสวน macro thesis มีโอกาสเป็น liquidity/positioning มากกว่าทิศทางพื้นฐาน")
+    return lines
+
 def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> str:
     phase = str(action.get("event_phase") or "NEWS").upper()
     title = _phase_title(phase)
@@ -176,11 +224,13 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
             f"Gamma: Net GEX {_show(snap['net_gex'] / 1_000_000, 2) if snap['net_gex'] is not None else '—'}M | "
             f"1H change {_show(snap['gex_change_1h'] / 1_000_000, 2) if snap['gex_change_1h'] is not None else '—'}M"
         )
+        parts.extend(_macro_release_lines(action))
     elif phase in {"POST_T5", "POST_T30"}:
         parts.append(_numeric_surprise(action))
         parts.append(
             f"Price response: {_reaction(snap)} | Structural {snap['structural']}"
         )
+        parts.extend(_macro_reaction_lines(action))
         parts.append(
             f"CFD {_show(snap['cfd'])} | IV {_show(snap['iv'])}% | "
             f"Put Wall {_show(snap['put_wall'])} | Call Wall {_show(snap['call_wall'])}"
