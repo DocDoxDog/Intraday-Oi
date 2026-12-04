@@ -542,6 +542,17 @@ def _evidence_snapshot(parsed: dict[str, Any], state: dict[str, Any], current: f
         basis_label = "Contango" if basis > 0 else "Backwardation" if basis < 0 else "Basis แทบเป็นศูนย์"
         parts.append(f"Basis {_show(basis)} ({basis_label})")
 
+    dex = state.get("dex") or {}
+    modeled_dex = _num(dex.get("modeled_dealer_dex_usd"))
+    observed_dex = _num(dex.get("observed_portfolio_dex_usd"))
+    if modeled_dex is not None:
+        parts.append(
+            f"Delta exposure แบบจำลอง {_show(modeled_dex / 1_000_000, 2)}M USD "
+            "ภายใต้สมมติฐาน sign ของผู้ดูแลสภาพคล่อง; ค่านี้ไม่ใช่หลักฐาน flow จริง"
+        )
+    elif observed_dex is not None:
+        parts.append(f"Delta exposure จาก OI ที่คำนวณได้ {_show(observed_dex / 1_000_000, 2)}M USD")
+
     gex = _num(gamma.get("net_gex"))
     gex_change = _gex_change_1h(parsed)
     if gex is not None:
