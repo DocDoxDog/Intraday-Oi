@@ -146,7 +146,13 @@ def render_volatility_profile(
         "+2SD": mean_cfd + 2 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
         "+3SD": mean_cfd + 3 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
     }
-    walls = _walls(parsed)
+    walls_raw = _walls(parsed)
+    # GEX walls are calculated on Futures strikes; render them on the same
+    # customer-facing CFD coordinate as the options ladder.
+    walls = {
+        key: futures_to_cfd(value, anchor) if value is not None else None
+        for key, value in walls_raw.items()
+    }
     profile = _profile(parsed, anchor)
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
