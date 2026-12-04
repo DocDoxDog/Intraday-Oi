@@ -7,6 +7,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from typing import Callable
 
 import requests
 
@@ -448,7 +449,12 @@ def _post_with_retry(url: str, payload: dict, timeout: int = 20) -> None:
     raise RuntimeError("TELEGRAM_SEND_FAILED")
 
 
-def send_news(news_text: str, *, chat_ids: list[str]) -> None:
+def send_news(
+    news_text: str,
+    *,
+    chat_ids: list[str],
+    audit_callback: Callable[[str, str, int, str | None], None] | None = None,
+) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
@@ -541,6 +547,7 @@ def send(
     screenshot_bytes: bytes | None = None,
     gamma_table_bytes: bytes | None = None,
     gamma_table_full_bytes: bytes | None = None,
+    audit_callback: Callable[[str, str, int, str | None], None] | None = None,
 ) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
@@ -580,9 +587,25 @@ def send(
                         TELEGRAM_API.format(token=token),
                         {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
                     )
+                    sent_messages += 1
                     time.sleep(0.25)
 
+                if audit_callback:
+                audit_callback("SENT", cid, sent_messages, None)
             print(f"✅ Telegram analyst bundle sent to {cid}")
+        except Exception as exc:
+            if audit_callback:
+                audit_callback(
+                    "PARTIAL" if sent_messages > 0 else "FAILED",
+                    cid,
+                    sent_messages,
+                    str(exc),
+                )
+            errors.append(f"{cid}: {exc}")
+            print(f"⚠️ Telegram analyst bundle failed for {cid}: {exc}", flush=True)
+    
+    if errors:
+        raise RuntimeError("Telegram delivery failed for one or more recipients: " + " | ".join(errors))
         except Exception as exc:
             errors.append(f"{cid}: {exc}")
             print(f"⚠️ Telegram analyst bundle failed for {cid}: {exc}", flush=True)
