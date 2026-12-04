@@ -452,13 +452,20 @@ def send_news(news_text: str, *, chat_ids: list[str]) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
+    errors: list[str] = []
     for cid in [str(x).strip() for x in chat_ids if str(x).strip()]:
-        for chunk in _chunk(news_text):
-            _post_with_retry(
-                TELEGRAM_API.format(token=token),
-                {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
-            )
-        print(f"✅ Telegram NEWS ANNOUNCEMENT sent to {cid}")
+        try:
+            for chunk in _chunk(news_text):
+                _post_with_retry(
+                    TELEGRAM_API.format(token=token),
+                    {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+                )
+            print(f"✅ Telegram NEWS ANNOUNCEMENT sent to {cid}")
+        except Exception as exc:
+            errors.append(f"{cid}: {exc}")
+            print(f"⚠️ Telegram NEWS ANNOUNCEMENT failed for {cid}: {exc}", flush=True)
+    if errors:
+        raise RuntimeError("Telegram news delivery failed: " + " | ".join(errors))
 
 
 def _prepare_telegram_photo(image_bytes: bytes) -> tuple[bytes, str, str]:
@@ -544,34 +551,41 @@ def send(
     if not chat_ids:
         raise RuntimeError("ไม่มี authorized chat_ids ให้ส่ง")
 
+    errors: list[str] = []
     for cid in chat_ids:
-        # A bad/oversized evidence image must never suppress the text bundle.
-        photo_jobs = [
-            (gamma_table_bytes, gamma_table_url, "GOLD GAMMA TABLE — Multi-Expiration"),
-            (gamma_table_full_bytes, gamma_table_full_url, "GOLD GAMMA TABLE — FULL DATA"),
-            (screenshot_bytes, screenshot_url, "QUIKSTRIKE OI — Source Screenshot"),
-        ]
-        for image_bytes, image_url, caption in photo_jobs:
-            if not (image_bytes or image_url):
-                continue
-            try:
-                _send_photo_with_fallback(
-                    token, cid, image_url or "", caption, image_bytes=image_bytes
-                )
-            except Exception as exc:
-                print(f"⚠️ Telegram photo skipped ({caption}): {exc}", flush=True)
+        try:
+            # A bad/oversized evidence image must never suppress the text bundle.
+            photo_jobs = [
+                (gamma_table_bytes, gamma_table_url, "GOLD GAMMA TABLE — Multi-Expiration"),
+                (gamma_table_full_bytes, gamma_table_full_url, "GOLD GAMMA TABLE — FULL DATA"),
+                (screenshot_bytes, screenshot_url, "QUIKSTRIKE OI — Source Screenshot"),
+            ]
+            for image_bytes, image_url, caption in photo_jobs:
+                if not (image_bytes or image_url):
+                    continue
+                try:
+                    _send_photo_with_fallback(
+                        token, cid, image_url or "", caption, image_bytes=image_bytes
+                    )
+                except Exception as exc:
+                    print(f"⚠️ Telegram photo skipped ({caption}) for {cid}: {exc}", flush=True)
 
+            # Telegram is intentionally compact: article + execution-gated plan.
+            for message in (
+                _format_analysis_message(parsed, ai_result),
+                _format_trade_plan_message(parsed, ai_result),
+            ):
+                for chunk in _chunk(message):
+                    _post_with_retry(
+                        TELEGRAM_API.format(token=token),
+                        {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+                    )
+                    time.sleep(0.25)
 
-        # Telegram is intentionally compact: three evidence images, one article, one plan.
-        for message in (
-            _format_analysis_message(parsed, ai_result),
-            _format_trade_plan_message(parsed, ai_result),
-        ):
-            for chunk in _chunk(message):
-                _post_with_retry(
-                    TELEGRAM_API.format(token=token),
-                    {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
-                )
-                time.sleep(0.25)
+            print(f"✅ Telegram analyst bundle sent to {cid}")
+        except Exception as exc:
+            errors.append(f"{cid}: {exc}")
+            print(f"⚠️ Telegram analyst bundle failed for {cid}: {exc}", flush=True)
 
-        print(f"✅ Telegram analyst bundle sent to {cid}")
+    if errors:
+        raise RuntimeError("Telegram delivery failed for one or more recipients: " + " | ".join(errors))
