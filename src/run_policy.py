@@ -1,11 +1,11 @@
 """Runtime policy for GOLD OI BOT V3.
 
-The scheduler is external. The pipeline decides what each invocation may
-persist and whether it may deliver customer messages.
+The external scheduler can call this workflow every 15 minutes. The runtime
+treats every invocation as a heartbeat and decides persistence/delivery.
 
-desk = customer-facing analysis; no full option-chain archival by default.
-reconcile = daily OI checkpoint; persist one full chain and do not notify by default.
-manual = explicit operator run; safe defaults match desk.
+desk = customer-facing heartbeat analysis.
+reconcile = explicit daily OI checkpoint mode.
+manual = operator/test mode.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Mapping, Any
 
 BANGKOK_TZ = timezone(timedelta(hours=7))
-VALID_SLOTS = ("10:00", "14:00", "19:00", "21:00", "22:30", "23:30")
 
 def _bool_env(env: Mapping[str, str], key: str, default: bool) -> bool:
     raw = env.get(key)
@@ -24,20 +23,16 @@ def _bool_env(env: Mapping[str, str], key: str, default: bool) -> bool:
         return default
     return str(raw).strip().lower() in {"1", "true", "yes", "on"}
 
-def _default_slot(now: datetime) -> str:
-    local = now.astimezone(BANGKOK_TZ)
-    minutes = local.hour * 60 + local.minute
-    if minutes >= 1410:
-        return "23:30"
-    if minutes >= 1350:
-        return "22:30"
-    if minutes >= 1260:
-        return "21:00"
-    if minutes >= 1140:
-        return "19:00"
-    if minutes >= 840:
-        return "14:00"
-    return "10:00"
+def _rolling_quarter(dt: datetime) -> str:
+    minute = (dt.minute // 15) * 15
+    return f"{dt.hour:02d}:{minute:02d}"
+
+def _auto_daily_checkpoint(dt: datetime) -> bool:
+    # cron-job.org runs every 15 minutes; 23:30 ICT is the single daily
+    # reconciliation heartbeat. No special cron job is required.
+    hour = int(os.environ.get("OI_DAILY_RECONCILE_HOUR", "23"))
+    minute = int(os.environ.get("OI_DAILY_RECONCILE_MINUTE", "30"))
+    return dt.hour == hour and dt.minute == minute
 
 @dataclass(frozen=True)
 class RunPolicy:
@@ -46,10 +41,12 @@ class RunPolicy:
     notify: bool
     persist_chain: bool
     archive_images: bool
+    daily_checkpoint: bool
 
     def as_dict(self) -> dict[str, Any]:
         payload = asdict(self)
-        payload["policy_version"] = "oi-runtime-v1"
+        payload["policy_version"] = "oi-runtime-v2"
+        payload["scheduler_cadence"] = "15m-heartbeat"
         payload["customer_delivery"] = "ENABLED" if self.notify else "DISABLED"
         payload["chain_persistence"] = "DAILY_CHECKPOINT" if self.persist_chain else "SERVING_ONLY"
         payload["image_archive"] = "ENABLED" if self.archive_images else "IN_MEMORY_DELIVERY"
@@ -57,23 +54,30 @@ class RunPolicy:
 
 def load_run_policy(environ: Mapping[str, str] | None = None, now: datetime | None = None) -> RunPolicy:
     env = environ or os.environ
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    local = current.astimezone(BANGKOK_TZ)
+
     mode = str(env.get("OI_RUN_MODE") or "desk").strip().lower()
     if mode in {"archive", "daily", "reconciliation"}:
         mode = "reconcile"
     elif mode not in {"desk", "manual", "reconcile"}:
         mode = "desk"
 
-    current = now or datetime.now(timezone.utc)
-    if current.tzinfo is None:
-        current = current.replace(tzinfo=timezone.utc)
-    slot = str(env.get("OI_REPORT_SLOT") or "").strip()
-    if slot not in VALID_SLOTS:
-        slot = _default_slot(current)
+    slot = str(env.get("OI_REPORT_SLOT") or "").strip() or _rolling_quarter(local)
+    explicit_persist = str(env.get("OI_PERSIST_CHAIN") or "").strip()
+    auto_checkpoint = _auto_daily_checkpoint(local) and mode == "desk"
+    if explicit_persist:
+        persist_chain = _bool_env(env, "OI_PERSIST_CHAIN", False)
+    else:
+        persist_chain = mode == "reconcile" or auto_checkpoint
 
     return RunPolicy(
         mode=mode,
         slot=slot,
-        notify=_bool_env(env, "OI_NOTIFY", mode != "reconcile"),
-        persist_chain=_bool_env(env, "OI_PERSIST_CHAIN", mode == "reconcile"),
+        notify=_bool_env(env, "OI_NOTIFY", True),
+        persist_chain=persist_chain,
         archive_images=_bool_env(env, "OI_ARCHIVE_IMAGES", False),
+        daily_checkpoint=auto_checkpoint or mode == "reconcile",
     )
