@@ -86,32 +86,22 @@ Telegram / LINE
 
 ### Cronjob.org schedule
 
-ตั้ง **Job เดียวทุก 15 นาที** ใน timezone ที่คุณใช้ (`Asia/Bangkok` แนะนำ) แล้วให้ Cron ยิง `repository_dispatch` เท่านั้น. ไม่ต้องสร้าง 5–6 jobs และไม่ต้องส่งเวลาให้บอท.
+ตั้ง **Job เดียวทุก 15 นาที** ใน timezone ที่คุณใช้ (`Asia/Bangkok` แนะนำ) แล้วให้ Cron ยิง `repository_dispatch` เท่านั้น ไม่ต้องสร้างหลาย jobs และไม่ต้องส่งเวลาให้บอท.
 
-Payload ตัวอย่าง:
+Payload:
 
 ```json
 {
   "event_type": "run-analysis",
   "client_payload": {
     "run_mode": "desk",
-        "notify": true,
-        "archive_images": false
+    "notify": true,
+    "archive_images": false
   }
 }
 ```
 
-รอบ `23:30` เปลี่ยนเป็น:
-
-```json
-"client_payload": {
-  "run_mode": "reconcile",
-  "slot": "23:30",
-  "notify": false,
-  "persist_chain": true,
-  "archive_images": false
-}
-```
+ไม่ต้องส่ง `slot` และไม่ต้องส่ง `persist_chain` ในการใช้งานปกติ. Runtime จะสร้าง rolling 15-minute heartbeat เอง และเลือก **daily OI checkpoint** อัตโนมัติในรอบประมาณ 23:30 ICT.
 
 ใช้ GitHub token ใน header ของ Cron provider เท่านั้น ห้ามใส่ token ใน repository หรือ URL query string.
 ## Setup
