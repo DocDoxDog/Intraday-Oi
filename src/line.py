@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import requests
+from typing import Callable
 
 from src.customer_narrative import build_customer_narrative, _friendly_bias, _friendly_regime
 from src.telegram import _format_analysis_message as _format_desk_note_message, _format_trade_plan_message as _format_desk_trade_plan_message
@@ -128,6 +129,7 @@ def send_news(
     *,
     recipient_ids: list[str] | None = None,
     public_broadcast: bool = False,
+    audit_callback: Callable[[str, str, int, str | None], None] | None = None,
 ) -> None:
     token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
     if not token:
@@ -140,8 +142,12 @@ def send_news(
         for recipient_id in sorted({str(x).strip() for x in recipient_ids if str(x).strip()}):
             try:
                 _post_push(token, recipient_id, message)
+                if audit_callback:
+                    audit_callback("SENT", recipient_id, 1, None)
                 print(f"✅ ส่ง LINE NEWS PUSH สำเร็จให้ {recipient_id}")
             except Exception as exc:
+                if audit_callback:
+                    audit_callback("FAILED", recipient_id, 0, str(exc))
                 errors.append(f"{recipient_id}: {exc}")
                 print(f"⚠️ LINE NEWS PUSH ล้มเหลวให้ {recipient_id}: {exc}")
         if errors:
@@ -170,6 +176,7 @@ def send(
     recipient_ids: list[str] | None = None,
     public_broadcast: bool = False,
     group_id: str | None = None,
+    audit_callback: Callable[[str, str, int, str | None], None] | None = None,
 ) -> None:
     token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
     if not token:
@@ -193,10 +200,12 @@ def send(
     if recipient_ids:
         recipient_ids = sorted({str(value).strip() for value in recipient_ids if str(value).strip()})
         for recipient_id in recipient_ids:
+            sent_messages = 0
             for i in range(0, len(messages), MAX_MESSAGES_PER_REQUEST):
                 chunk = messages[i:i + MAX_MESSAGES_PER_REQUEST]
                 try:
                     _post_push(token, recipient_id, chunk)
+                    sent_messages += len(chunk)
                     print(f"✅ ส่ง LINE push สำเร็จให้ {recipient_id} ({len(chunk)} ข้อความ)")
                 except Exception as exc:
                     if _is_monthly_limit_error(exc):
@@ -206,6 +215,8 @@ def send(
                     print(f"❌ ส่ง LINE push ล้มเหลวให้ {recipient_id}: {exc}")
                     errors.append(str(exc))
                 time.sleep(0.5)
+            if audit_callback:
+                audit_callback("SENT" if sent_messages > 0 else "FAILED", recipient_id, sent_messages, None if sent_messages > 0 else "NO_MESSAGES_SENT")
             if quota_exhausted:
                 break
     elif public_broadcast:
