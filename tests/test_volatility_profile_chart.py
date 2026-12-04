@@ -49,3 +49,52 @@ def test_profile_keeps_oi_change_fields_in_source_rows():
     anchor = {"anchor_basis": 25}
     rows = _profile(parsed, anchor)
     assert rows == [{"strike": 3695.0, "call": 500.0, "put": 200.0, "call_change": 84.0, "put_change": 26.0}]
+
+
+def test_walls_respect_cfd_coordinate_contract_without_double_basis_shift():
+    from src.volatility_profile_chart import _walls
+
+    parsed = {
+        "raw_series": {
+            "gex": {
+                "call_wall": 3720,
+                "put_wall": 3690,
+                "gamma_flip": 3710,
+            },
+            "market_state": {
+                "gamma": {
+                    # market_state gamma is already CFD-normalized.
+                    "call_wall": 3695.0,
+                    "put_wall": 3665.0,
+                    "gamma_flip": 3685.0,
+                }
+            },
+        }
+    }
+    anchor = {"anchor_basis": 25}
+    assert _walls(parsed, anchor) == {
+        "call": 3695.0,
+        "put": 3665.0,
+        "gamma": 3685.0,
+    }
+
+
+def test_walls_convert_raw_gex_once_when_canonical_gamma_is_missing():
+    from src.volatility_profile_chart import _walls
+
+    parsed = {
+        "raw_series": {
+            "gex": {
+                "call_wall": 3720,
+                "put_wall": 3690,
+                "gamma_flip": 3710,
+            },
+            "market_state": {"gamma": {}},
+        }
+    }
+    anchor = {"anchor_basis": 25}
+    assert _walls(parsed, anchor) == {
+        "call": 3695.0,
+        "put": 3665.0,
+        "gamma": 3685.0,
+    }
