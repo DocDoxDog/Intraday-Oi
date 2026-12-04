@@ -117,6 +117,7 @@ def render_volatility_profile(
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
+    from matplotlib.patches import Rectangle
 
     anchor = build_cfd_price_anchor(parsed)
     candles = _cfd_ohlcv(parsed, timeframe=timeframe)
@@ -196,7 +197,7 @@ def render_volatility_profile(
         ax.vlines(i, row["low"], row["high"], color=body_color, linewidth=1.0, alpha=0.9)
         bottom = min(row["open"], row["close"])
         height = max(abs(row["close"] - row["open"]), 0.02)
-        ax.add_patch(plt.Rectangle((i-0.32, bottom), 0.64, height, color=body_color, alpha=0.92))
+        ax.add_patch(Rectangle((i-0.32, bottom), 0.64, height, facecolor=body_color, edgecolor=body_color, alpha=0.92))
 
     ax.grid(True, color=GRID, alpha=0.65, linewidth=0.65)
     ax.tick_params(colors=MUTED, labelsize=8)
@@ -209,7 +210,8 @@ def render_volatility_profile(
     for label, level in sd_levels.items():
         if level is None:
             continue
-        color = PURPLE if abs(int(label[0])) == 2 or abs(int(label[0])) == 3 else BLUE
+        number = int(label.replace("SD", "").replace("+", "").replace("-", ""))
+        color = PURPLE if number in {2, 3} else BLUE
         ax.axhline(level, color=color, linestyle="--", linewidth=0.8, alpha=0.65)
         xloc = len(candles) * 0.82
         ax.text(xloc, level, label, color=color, fontsize=8, va="bottom", ha="left")
