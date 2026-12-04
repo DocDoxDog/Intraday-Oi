@@ -27,11 +27,11 @@ def _rolling_quarter(dt: datetime) -> str:
     minute = (dt.minute // 15) * 15
     return f"{dt.hour:02d}:{minute:02d}"
 
-def _auto_daily_checkpoint(dt: datetime) -> bool:
+def _auto_daily_checkpoint(dt: datetime, env: Mapping[str, str]) -> bool:
     # cron-job.org runs every 15 minutes; 23:30 ICT is the single daily
     # reconciliation heartbeat. No special cron job is required.
-    hour = int(os.environ.get("OI_DAILY_RECONCILE_HOUR", "23"))
-    minute = int(os.environ.get("OI_DAILY_RECONCILE_MINUTE", "30"))
+    hour = int(env.get("OI_DAILY_RECONCILE_HOUR", "23"))
+    minute = int(env.get("OI_DAILY_RECONCILE_MINUTE", "30"))
     return dt.hour == hour and dt.minute == minute
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ def load_run_policy(environ: Mapping[str, str] | None = None, now: datetime | No
 
     slot = str(env.get("OI_REPORT_SLOT") or "").strip() or _rolling_quarter(local)
     explicit_persist = str(env.get("OI_PERSIST_CHAIN") or "").strip()
-    auto_checkpoint = _auto_daily_checkpoint(local) and mode == "desk"
+    auto_checkpoint = _auto_daily_checkpoint(local, env) and mode == "desk"
     if explicit_persist:
         persist_chain = _bool_env(env, "OI_PERSIST_CHAIN", False)
     else:
