@@ -10,3 +10,9 @@ def test_emergency_delivery_is_explicit(monkeypatch):
 def test_emergency_recipient_list_is_bounded_to_nonempty_values(monkeypatch):
     monkeypatch.setenv("OI_EMERGENCY_ADMIN_CHAT_IDS", " 123, ,456 ,, ")
     assert _emergency_ids() == ["123", "456"]
+
+
+def test_emergency_recipient_falls_back_to_owner_chat_id(monkeypatch):
+    monkeypatch.setenv("OI_EMERGENCY_ADMIN_CHAT_IDS", "")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "999")
+    assert __import__("scripts.run_live_with_emergency", fromlist=["_emergency_ids"])._emergency_ids() == ["999"]
