@@ -597,15 +597,19 @@ def send(
                 (screenshot_bytes, screenshot_url, "QUIKSTRIKE OI — Source Screenshot"),
                 (volatility_profile_bytes, None, "GOLD OI — Volatility & Vertical OI Profile"),
             ]
+            photo_failures = []
             for image_bytes, image_url, caption in photo_jobs:
                 if not (image_bytes or image_url):
+                    photo_failures.append(f"{caption}: MISSING_SOURCE")
+                    print(f"⚠️ Telegram photo missing ({caption}) for {cid}", flush=True)
                     continue
                 try:
                     _send_photo_with_fallback(
                         token, cid, image_url or "", caption, image_bytes=image_bytes
                     )
                 except Exception as exc:
-                    print(f"⚠️ Telegram photo skipped ({caption}) for {cid}: {exc}", flush=True)
+                    photo_failures.append(f"{caption}: {exc}")
+                    print(f"⚠️ Telegram photo failed ({caption}) for {cid}: {exc}", flush=True)
 
             for message in (
                 _format_analysis_message(parsed, ai_result),
@@ -620,8 +624,20 @@ def send(
                     time.sleep(0.25)
 
             if audit_callback:
-                audit_callback("SENT", cid, sent_messages, None)
-            print(f"✅ Telegram analyst bundle sent to {cid}")
+                audit_callback(
+                    "PARTIAL" if photo_failures else "SENT",
+                    cid,
+                    sent_messages,
+                    " | ".join(photo_failures) if photo_failures else None,
+                )
+            if photo_failures:
+                print(
+                    f"🟠 Telegram analyst bundle sent partially to {cid}; "
+                    f"photo failures={len(photo_failures)}",
+                    flush=True,
+                )
+            else:
+                print(f"✅ Telegram analyst bundle sent to {cid}")
         except Exception as exc:
             if audit_callback:
                 audit_callback(
