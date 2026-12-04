@@ -193,7 +193,7 @@ def render_volatility_profile(
 
     profile = _profile(parsed, anchor)
     if current_cfd is not None and profile:
-        ladder = sorted(profile, key=lambda row: abs(row["strike"] - current_cfd))[:25]
+        ladder = sorted(profile, key=lambda row: abs(row["strike"] - current_cfd))[:31]
         ladder = sorted(ladder, key=lambda row: row["strike"])
     else:
         ladder = profile[:25]
@@ -202,7 +202,7 @@ def render_volatility_profile(
     gs = GridSpec(
         16, 30, figure=fig,
         height_ratios=[0.48, 0.46, 0.16, 0.22, 0.22, 7.6, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.12],
-        width_ratios=[1] * 21 + [0.10] + [1] * 8,
+        width_ratios=[1] * 20 + [0.10] + [1] * 10,
         hspace=0.0,
         wspace=0.035,
     )
@@ -259,8 +259,8 @@ def render_volatility_profile(
         pill_x += 0.033
 
     # ── Main chart + OI profile ─────────────────────────────────────────────
-    ax = fig.add_subplot(gs[5:15, :21])
-    profile_ax = fig.add_subplot(gs[5:15, 22:], sharey=ax)
+    ax = fig.add_subplot(gs[5:15, :20])
+    profile_ax = fig.add_subplot(gs[5:15, 21:], sharey=ax)
 
     for panel_ax in (ax, profile_ax):
         panel_ax.set_facecolor(PANEL)
@@ -355,28 +355,30 @@ def render_volatility_profile(
     ax.set_xticklabels(xlabels, color=MUTED, fontsize=6.2)
 
     # Price scale on the right, like TradingView.
-    ax.yaxis.tick_right()
-    ax.yaxis.set_label_position("right")
+    ax.tick_params(axis="y", left=False, labelleft=False, right=False, labelright=False)
     ax.spines["left"].set_visible(False)
-    ax.spines["right"].set_visible(True)
-    ax.spines["right"].set_color("#31443a")
+    ax.spines["right"].set_visible(False)
 
     # ── OI ladder ───────────────────────────────────────────────────────────
     profile_ax.set_xlim(0, 1)
     profile_ax.set_ylim(ax.get_ylim())
     profile_ax.set_axisbelow(True)
-    profile_ax.grid(True, axis="y", color=GRID, alpha=0.22, linewidth=0.42)
+    profile_ax.grid(True, axis="y", color=GRID, alpha=0.20, linewidth=0.42)
     profile_ax.tick_params(axis="x", bottom=False, labelbottom=False)
-    profile_ax.tick_params(axis="y", right=True, labelright=True, left=False, labelleft=False, colors="#74827b", labelsize=6.3, length=2.5)
     profile_ax.spines["left"].set_visible(False)
-    profile_ax.spines["right"].set_visible(True)
-    profile_ax.spines["right"].set_color("#31443a")
     profile_ax.spines["top"].set_visible(False)
     profile_ax.spines["bottom"].set_visible(False)
+    profile_ax.spines["right"].set_visible(True)
+    profile_ax.spines["right"].set_color("#31443a")
 
     profile_ax.text(
-        0.50, 0.985, "OPTIONS • OI",
-        transform=profile_ax.transAxes, color=TEXT, fontsize=7.3, weight="bold",
+        0.22, 0.985, "CALL OI",
+        transform=profile_ax.transAxes, color=BLUE, fontsize=7.0, weight="bold",
+        va="top", ha="center",
+    )
+    profile_ax.text(
+        0.77, 0.985, "PUT OI",
+        transform=profile_ax.transAxes, color=GOLD, fontsize=7.0, weight="bold",
         va="top", ha="center",
     )
 
@@ -389,56 +391,73 @@ def render_volatility_profile(
         strikes = [row["strike"] for row in ladder]
         gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b > a]
         gap = min(gaps) if gaps else 1.0
-        row_height = max(gap * 0.28, 0.22)
+        row_height = max(gap * 0.30, 0.24)
 
-        # Two compact columns, centered on the strike axis.
-        center = 0.50
-        max_bar = 0.33
+        # Bar-dominant ladder like the reference: values flank the bars and
+        # strike prices live on the shared right-side axis.
+        bar_split = 0.50
+        max_call_bar = 0.43
+        max_put_bar = 0.43
 
         for row in ladder:
             y = row["strike"]
-            call_w = (row["call"] / max_oi) * max_bar
-            put_w = (row["put"] / max_oi) * max_bar
+            call_w = (row["call"] / max_oi) * max_call_bar
+            put_w = (row["put"] / max_oi) * max_put_bar
 
             profile_ax.barh(
-                y, call_w, left=center - call_w,
-                height=row_height * 0.62, color=BLUE, alpha=0.88, edgecolor="none",
+                y + gap * 0.17, call_w, left=bar_split - call_w,
+                height=row_height * 0.32, color=BLUE, alpha=0.94,
+                edgecolor="none", zorder=3,
             )
             profile_ax.barh(
-                y, put_w, left=center,
-                height=row_height * 0.62, color=GOLD, alpha=0.88, edgecolor="none",
+                y - gap * 0.17, put_w, left=bar_split,
+                height=row_height * 0.32, color=GOLD, alpha=0.94,
+                edgecolor="none", zorder=3,
             )
 
             profile_ax.text(
-                0.01, y, f"C {int(round(row['call']))}",
-                color="#dfe7e2", fontsize=5.4, va="center", ha="left",
+                0.015, y + gap * 0.17, f"C {int(round(row['call']))}",
+                color="#dfe7e2", fontsize=5.1, va="center", ha="left", zorder=5,
             )
             profile_ax.text(
-                0.99, y, f"P {int(round(row['put']))}",
-                color="#dfe7e2", fontsize=5.4, va="center", ha="right",
+                0.015, y - gap * 0.17, f"P {int(round(row['put']))}",
+                color="#dfe7e2", fontsize=5.1, va="center", ha="left", zorder=5,
             )
 
-        # Strike spine keeps call/put bars symmetric and readable.
-        profile_ax.axvline(center, color="#34473d", linewidth=0.60, alpha=0.85)
-        for row in ladder:
-            profile_ax.text(
-                center, row["strike"], f"{row['strike']:.0f}",
-                color="#96a39c", fontsize=4.8, ha="center", va="center",
-                bbox=dict(boxstyle="round,pad=0.07", facecolor=PANEL, edgecolor="none", alpha=0.82),
-                zorder=6,
-            )
+        shown = []
+        for idx, strike in enumerate(strikes):
+            if idx % 2 == 0 or (
+                current_cfd is not None and abs(strike - current_cfd) < gap * 0.60
+            ):
+                shown.append(strike)
+        profile_ax.set_yticks(shown)
+        profile_ax.set_yticklabels(
+            [f"{strike:,.0f}" for strike in shown],
+            color="#87948d", fontsize=5.8,
+        )
+        profile_ax.yaxis.tick_right()
+        profile_ax.tick_params(
+            axis="y", right=True, labelright=True, left=False, labelleft=False,
+            colors="#74827b", labelsize=5.8, length=2.2, pad=3,
+        )
+        profile_ax.axvline(bar_split, color="#2f4338", linewidth=0.55, alpha=0.8)
 
     if current_cfd is not None:
-        profile_ax.axhline(current_cfd, color=GREEN, linewidth=0.9, alpha=0.82)
+        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.0, alpha=0.95, zorder=4)
+        profile_ax.text(
+            0.98, current_cfd, f"{_fmt(current_cfd)}",
+            color=DARK, fontsize=5.7, weight="bold", ha="right", va="bottom",
+            bbox=dict(boxstyle="round,pad=0.11", facecolor=GREEN, edgecolor=GREEN),
+            zorder=6,
+        )
 
-    # Mark walls in the ladder without repeating long labels.
     for level, color in (
         (walls.get("call"), BLUE),
         (walls.get("put"), GOLD),
         (walls.get("gamma"), GOLD),
     ):
         if level is not None:
-            profile_ax.axhline(level, color=color, linewidth=0.85, alpha=0.45)
+            profile_ax.axhline(level, color=color, linewidth=0.85, alpha=0.48, zorder=2)
 
     # ── Footer ──────────────────────────────────────────────────────────────
     footer_left = f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
