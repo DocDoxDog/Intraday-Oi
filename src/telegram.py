@@ -218,11 +218,13 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
         _escape(f"CFD {s(cfd)} | FUT. {s(fut)} | BASIS {s(basis)} | IV {s(iv)}%"),
         _escape(f"DTE. {s(dte)}"),
     ]
-    for paragraph in story.splitlines():
-        paragraph = paragraph.strip()
-        if paragraph:
-            lines.append(_escape(paragraph))
-
+    # Preserve blank lines so the desk note reads as a compact article:
+    # thesis -> evidence -> mechanism -> action, rather than a telemetry list.
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", story) if p.strip()]
+    for paragraph in paragraphs:
+        lines.append(_escape(paragraph))
+        lines.append("")
+    
     lines.append(_escape(plan))
     lines.append(_escape(f"Valid Until: {valid_until}"))
     return "\n".join(lines)
