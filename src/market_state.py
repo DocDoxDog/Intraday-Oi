@@ -616,7 +616,7 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
     state["data_health"] = build_data_health(parsed, history)
     state["evidence_contract"] = {
         "FACT": ["price", "OI", "news"],
-        "DERIVED": ["basis", "GEX", "levels", "history", "regime"],
+        "DERIVED": ["basis", "GEX", "DEX", "levels", "history", "regime"],
         "MODEL_ASSUMPTION": ["dealer_gex_sign_convention"],
         "rules": [
             "missing evidence remains UNKNOWN",
