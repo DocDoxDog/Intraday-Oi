@@ -26,13 +26,10 @@ def _enabled() -> bool:
 
 
 def _emergency_ids() -> list[str]:
+    # Emergency delivery is intentionally separate from the normal customer
+    # recipient secret. Never inherit TELEGRAM_CHAT_ID because that secret may
+    # contain a customer/group recipient rather than the owner.
     raw = os.environ.get("OI_EMERGENCY_ADMIN_CHAT_IDS", "").strip()
-    if not raw:
-        # Emergency mode may reuse the owner bot recipient already configured
-        # in TELEGRAM_CHAT_ID. This path is reachable only when
-        # OI_EMERGENCY_DELIVERY is explicitly enabled and normal Supabase
-        # authorization is unavailable.
-        raw = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
