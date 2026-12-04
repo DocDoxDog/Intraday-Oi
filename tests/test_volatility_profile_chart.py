@@ -98,3 +98,14 @@ def test_walls_convert_raw_gex_once_when_canonical_gamma_is_missing():
         "put": 3665.0,
         "gamma": 3685.0,
     }
+
+
+def test_profile_geometry_is_symmetric():
+    from src.volatility_profile_chart import _profile_geometry
+
+    g = _profile_geometry()
+    call_span = g["call_bar_right"] - g["call_bar_left"]
+    put_span = g["put_bar_right"] - g["put_bar_left"]
+    assert abs(call_span - put_span) < 1e-9
+    assert g["call_bar_right"] < g["strike_x"] < g["put_bar_left"]
+    assert abs((g["call_bar_right"] + g["put_bar_left"]) / 2 - g["strike_x"]) < 1e-9
