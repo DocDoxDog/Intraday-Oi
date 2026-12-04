@@ -78,7 +78,12 @@ def _walls(parsed: dict[str, Any]) -> dict[str, float | None]:
     }
 
 
-def _profile(parsed: dict[str, Any], anchor: dict[str, Any]) -> list[dict[str, float]]:
+def _profile(parsed: dict[str, Any], anchor: dict[str, Any]) -> list[dict[str, float | None]]:
+    """Build the right-side options ladder in the customer CFD coordinate.
+
+    Each row keeps the raw OI plus optional OI-change values so the renderer can
+    reproduce the reference-style ladder: C <OI> <change> P <OI>.
+    """
     raw = parsed.get("raw_series") or {}
     rows = raw.get("strike_rows") or []
     out = []
@@ -86,12 +91,16 @@ def _profile(parsed: dict[str, Any], anchor: dict[str, Any]) -> list[dict[str, f
         strike = futures_to_cfd(row.get("strike"), anchor)
         call = _n(row.get("oiCall"))
         put = _n(row.get("oiPut"))
+        call_change = _n(row.get("oiCallChange"))
+        put_change = _n(row.get("oiPutChange"))
         if strike is None:
             continue
         out.append({
             "strike": strike,
             "call": call or 0.0,
             "put": put or 0.0,
+            "call_change": call_change,
+            "put_change": put_change,
         })
     out.sort(key=lambda x: x["strike"])
     return out
@@ -155,11 +164,16 @@ def render_volatility_profile(
     confluence = _n(confluence)
 
     fig = plt.figure(figsize=(width / dpi, 1080 / dpi), dpi=dpi, facecolor=DARK)
-    gs = GridSpec(8, 12, figure=fig, height_ratios=[0.55,0.55,3.6,0.2,1.25,0.95,0.8,0.2],
-                  hspace=0.22, wspace=0.12)
+    gs = GridSpec(
+        8, 12, figure=fig,
+        height_ratios=[0.55, 0.55, 3.6, 0.2, 1.25, 0.95, 0.8, 0.2],
+        hspace=0.22, wspace=0.08,
+    )
 
-    ax = fig.add_subplot(gs[2:5, :9])
-    profile_ax = fig.add_subplot(gs[2:5, 9:])
+    # The reference-style ladder needs more horizontal room than the old
+    # compact profile. Keep candles left and give the ladder ~40% of the chart.
+    ax = fig.add_subplot(gs[2:5, :7])
+    profile_ax = fig.add_subplot(gs[2:5, 7:], sharey=ax)
     state_ax = fig.add_subplot(gs[5:7, :5])
     desk_ax = fig.add_subplot(gs[5:7, 5:])
 
@@ -203,8 +217,10 @@ def render_volatility_profile(
     ax.tick_params(colors=MUTED, labelsize=8)
     ax.set_xlim(-1, len(candles))
     all_prices = [p for row in candles for p in (row["low"], row["high"])]
-    pad = (max(all_prices) - min(all_prices)) * 0.07 if all_prices else 10
-    ax.set_ylim(min(all_prices)-pad, max(all_prices)+pad)
+    profile_prices = [row["strike"] for row in profile]
+    combined_prices = all_prices + profile_prices
+    pad = (max(combined_prices) - min(combined_prices)) * 0.07 if combined_prices else 10
+    ax.set_ylim(min(combined_prices) - pad, max(combined_prices) + pad)
     ax.set_ylabel("CFD", color=MUTED)
 
     for label, level in sd_levels.items():
@@ -239,25 +255,98 @@ def render_volatility_profile(
         labels.append(stamp.replace("T", "\n"))
     ax.set_xticklabels(labels, color=MUTED, fontsize=7)
 
-    # Vertical OI profile.
-    if profile:
-        max_call = max(x["call"] for x in profile) or 1
-        max_put = max(x["put"] for x in profile) or 1
-        height = max(0.5, (profile[1]["strike"] - profile[0]["strike"]) * 0.58 if len(profile) > 1 else 1.0)
-        for row in profile:
-            width_call = (row["call"] / max_call) * 0.90
-            width_put = (row["put"] / max_put) * 0.90
-            profile_ax.barh(row["strike"], width_call, height=height, left=0,
-                            color=BLUE, alpha=0.85)
-            profile_ax.barh(row["strike"], width_put, height=height * 0.55,
-                            left=0, color=GOLD, alpha=0.90)
-    profile_ax.set_title("VERTICAL OI PROFILE", color=TEXT, loc="left", fontsize=10, weight="bold")
-    profile_ax.set_xlabel("Calls / Puts OI", color=MUTED, fontsize=8)
-    profile_ax.tick_params(colors=MUTED, labelsize=7)
-    profile_ax.grid(True, axis="x", color=GRID, alpha=0.55)
-    if current_cfd is not None:
-        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.0)
+    # Reference-style options ladder.
+    # Show a bounded neighborhood around the current CFD to keep the image
+    # readable while preserving the actual OI source rows.
+    ladder = profile
+    if current_cfd is not None and profile:
+        ladder = sorted(profile, key=lambda row: abs(row["strike"] - current_cfd))[:31]
+        ladder = sorted(ladder, key=lambda row: row["strike"])
+
+    profile_ax.set_xlim(0, 1)
+    profile_ax.set_ylim(ax.get_ylim())
     profile_ax.set_facecolor(PANEL)
+    profile_ax.grid(True, axis="y", color=GRID, alpha=0.45, linewidth=0.55)
+    profile_ax.tick_params(axis="x", bottom=False, labelbottom=False)
+    profile_ax.tick_params(axis="y", colors=MUTED, labelsize=8)
+    profile_ax.yaxis.tick_right()
+    profile_ax.yaxis.set_label_position("right")
+    profile_ax.set_ylabel("CFD", color=MUTED, fontsize=8, labelpad=8)
+    for spine in profile_ax.spines.values():
+        spine.set_color("#435047")
+    profile_ax.spines["left"].set_visible(False)
+
+    # Zero/guide anchor keeps the ladder aligned with the candle panel.
+    x0 = 0.38
+    x1 = 0.98
+    if ladder:
+        max_oi = max(
+            max((row["call"] for row in ladder), default=0.0),
+            max((row["put"] for row in ladder), default=0.0),
+        ) or 1.0
+
+        strikes = [row["strike"] for row in ladder]
+        if len(strikes) > 1:
+            gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b > a]
+            row_gap = min(gaps) if gaps else 1.0
+        else:
+            row_gap = 1.0
+        half = max(row_gap * 0.30, 0.35)
+
+        def oi_width(value: float) -> float:
+            return (value / max_oi) * (x1 - x0)
+
+        def fmt_oi(value: float | None) -> str:
+            if value is None:
+                return "0"
+            return f"{int(round(value)):,}"
+
+        def fmt_change(value: float | None) -> str:
+            if value is None:
+                return ""
+            return f"{value:+.0f}"
+
+        for row in ladder:
+            y = row["strike"]
+            call_w = oi_width(row["call"])
+            put_w = oi_width(row["put"])
+
+            # Blue Call / gold Put. Put is thinner so both remain visible at
+            # the same strike without turning the ladder into a normal bar chart.
+            profile_ax.barh(
+                y, call_w, left=x1 - call_w, height=half * 0.62,
+                color=BLUE, alpha=0.92, edgecolor="none", zorder=2,
+            )
+            profile_ax.barh(
+                y, put_w, left=x1 - put_w, height=half * 0.28,
+                color=GOLD, alpha=0.96, edgecolor="none", zorder=3,
+            )
+
+            call_change = fmt_change(row.get("call_change"))
+            put_change = fmt_change(row.get("put_change"))
+            call_label = f"C {fmt_oi(row['call'])}" + (f" {call_change}" if call_change else "")
+            put_label = f"P {fmt_oi(row['put'])}" + (f" {put_change}" if put_change else "")
+            profile_ax.text(
+                x0 - 0.02, y, f"{call_label}   {put_label}",
+                color=TEXT, fontsize=7.6, va="center", ha="right",
+                fontweight="bold", zorder=5,
+            )
+
+    if current_cfd is not None:
+        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.2, alpha=0.95, zorder=4)
+
+    # Re-use the same structural nodes / SDs on the right ladder so the
+    # customer can visually see where the OI clusters sit relative to price.
+    for level, color, lw, alpha in (
+        (sd_levels.get("+1SD"), BLUE, 0.8, 0.45),
+        (sd_levels.get("-1SD"), BLUE, 0.8, 0.45),
+        (sd_levels.get("-2SD"), PURPLE, 0.9, 0.55),
+        (sd_levels.get("-3SD"), "#ff4f91", 0.9, 0.55),
+    ):
+        if level is not None:
+            profile_ax.axhline(level, color=color, linestyle="--", linewidth=lw, alpha=alpha, zorder=1)
+
+    profile_ax.set_title("OPTIONS LADDER — CFD", color=TEXT, loc="left", fontsize=10, weight="bold", pad=8)
 
     # State panel.
     state_ax.axis("off")
