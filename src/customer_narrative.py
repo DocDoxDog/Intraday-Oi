@@ -544,11 +544,11 @@ def _evidence_snapshot(parsed: dict[str, Any], state: dict[str, Any], current: f
 
     dex = state.get("dex") or {}
     modeled_dex = _num(dex.get("modeled_dealer_dex_usd"))
-    observed_dex = _num(dex.get("observed_portfolio_dex_usd"))
+    observed_dex = _num(dex.get("aggregate_oi_dex_usd"))
     if modeled_dex is not None:
         parts.append(
             f"Delta exposure แบบจำลอง {_show(modeled_dex / 1_000_000, 2)}M USD "
-            "ภายใต้สมมติฐาน sign ของผู้ดูแลสภาพคล่อง; ค่านี้ไม่ใช่หลักฐาน flow จริง"
+            "ภายใต้สมมติฐานทิศทางสถานะของผู้ดูแลสภาพคล่อง; ค่านี้ไม่ใช่หลักฐานแรงซื้อขายจริง"
         )
     elif observed_dex is not None:
         parts.append(f"Delta exposure จาก OI ที่คำนวณได้ {_show(observed_dex / 1_000_000, 2)}M USD")
