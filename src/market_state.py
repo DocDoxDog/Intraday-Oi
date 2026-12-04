@@ -574,21 +574,6 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
             and _num(parsed.get("basis_diff")) is not None
         ),
     }
-    # Attach the evidence contract and data-quality state before customer delivery.
-    from src.data_health import build_data_health
-    state["version"] = "market-state-v2"
-    state["data_health"] = build_data_health(parsed, history)
-    state["evidence_contract"] = {
-        "FACT": ["price", "OI", "news"],
-        "DERIVED": ["basis", "GEX", "levels", "history", "regime"],
-        "MODEL_ASSUMPTION": ["dealer_gex_sign_convention"],
-        "rules": [
-            "missing evidence remains UNKNOWN",
-            "OI is positioning evidence, not aggressor flow",
-            "GEX is modeled exposure, not proof of dealer inventory",
-        ],
-    }
-
     # Compose the next-generation deterministic engines without changing the
     # existing canonical OI/GEX calculations.
     from src.action_zone_engine import build_action_zones
@@ -618,6 +603,23 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
     state["decision_framework"] = decision["legacy_framework"]
 
     state["liquidity"] = build_liquidity_context(state)
+
+    # Evidence/data-quality metadata is attached only after the canonical state
+    # exists and the deterministic regime/decision/liquidity layers are present.
+    from src.data_health import build_data_health
+    state["version"] = "market-state-v2"
+    state["data_health"] = build_data_health(parsed, history)
+    state["evidence_contract"] = {
+        "FACT": ["price", "OI", "news"],
+        "DERIVED": ["basis", "GEX", "levels", "history", "regime"],
+        "MODEL_ASSUMPTION": ["dealer_gex_sign_convention"],
+        "rules": [
+            "missing evidence remains UNKNOWN",
+            "OI is positioning evidence, not aggressor flow",
+            "GEX is modeled exposure, not proof of dealer inventory",
+        ],
+    }
+
     # Keep legacy consumers working while making decision the canonical source.
     # The final decision is recomposed later after the canonical market map is
     # built, so it will also consume the liquidity gate.
