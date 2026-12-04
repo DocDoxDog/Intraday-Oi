@@ -339,4 +339,26 @@ def build_context(api_key: str | None = None, symbol: str | None = None) -> dict
         "bias": h4["trend"] if h4["trend"] == h1["trend"] else "mixed",
         "m15_m5_aligned": result["timeframes"]["m15"]["trend"] == result["timeframes"]["m5"]["trend"],
     }
+
+    # Machine-readable source quality: consumers can distinguish "no signal"
+    # from "bad/missing data" instead of silently treating both as neutral.
+    quality = {}
+    for name, candles in candles_by_tf.items():
+        stamps = [_parse_dt(x.get("datetime")) for x in candles]
+        valid_stamps = [x for x in stamps if x is not None]
+        duplicate_count = len(valid_stamps) - len(set(valid_stamps))
+        future_count = sum(1 for x in valid_stamps if x > datetime.now(BANGKOK_TZ))
+        quality[name] = {
+            "bars": len(candles),
+            "duplicates": duplicate_count,
+            "future_bars": future_count,
+            "latest": valid_stamps[-1].isoformat() if valid_stamps else None,
+            "status": "VALID" if candles and duplicate_count == 0 and future_count == 0 else "DEGRADED",
+        }
+    result["data_quality"] = {
+        "version": "ohlcv-quality-v1",
+        "source": "twelve_data",
+        "status": "VALID" if all(x["status"] == "VALID" for x in quality.values()) else "DEGRADED",
+        "timeframes": quality,
+    }
     return result
