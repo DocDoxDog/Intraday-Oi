@@ -456,6 +456,83 @@ def _event_context_sentence(parsed: dict[str, Any]) -> str:
         if freshness in {"FRESH", "RECENT"} and relevance in {"HIGH", "CRITICAL"} and headline:
             return f"ตอนนี้ยังมีปัจจัยข่าวที่ตลาดต้องระวัง: {headline}"
     return ""
+
+def _evidence_snapshot(parsed: dict[str, Any], state: dict[str, Any], current: float | None) -> str:
+    """Compact evidence layer for the desk note; never invents missing metrics."""
+    flow = state.get("flow") or {}
+    gamma = state.get("gamma") or {}
+    vol = state.get("volatility") or {}
+    price = state.get("price") or {}
+    parts: list[str] = []
+
+    oi_put = _num(flow.get("oi_change_put"))
+    oi_call = _num(flow.get("oi_change_call"))
+    churn_put = _num(flow.get("churn_put"))
+    churn_call = _num(flow.get("churn_call"))
+    if oi_put is not None or oi_call is not None:
+        parts.append(
+            f"OI flow ล่าสุด Put {_show(oi_put, 0)} / Call {_show(oi_call, 0)}"
+            if oi_put is not None and oi_call is not None
+            else f"OI flow ที่มีข้อมูล {_show(oi_put if oi_put is not None else oi_call, 0)}"
+        )
+        if churn_put is not None or churn_call is not None:
+            parts.append(
+                f"Churn Put {_show(churn_put, 2)} / Call {_show(churn_call, 2)}"
+                if churn_put is not None and churn_call is not None
+                else f"Churn {_show(churn_put if churn_put is not None else churn_call, 2)}"
+            )
+
+    skew = _num(vol.get("skew"))
+    iv = _num(vol.get("iv")) or _num(parsed.get("vol"))
+    if skew is not None:
+        skew_text = "Put IV สูงกว่า Call" if skew > 0 else "Call IV สูงกว่า Put" if skew < 0 else "Put/Call IV ใกล้กัน"
+        parts.append(f"IV {_show(iv, 2)}% | Skew {skew_text}")
+    elif iv is not None:
+        parts.append(f"IV {_show(iv, 2)}%")
+
+    basis = _num(parsed.get("basis_diff"))
+    if basis is not None:
+        basis_label = "Contango" if basis > 0 else "Backwardation" if basis < 0 else "Basis แทบเป็นศูนย์"
+        parts.append(f"Basis {_show(basis)} ({basis_label})")
+
+    gex = _num(gamma.get("net_gex"))
+    gex_change = _gex_change_1h(parsed)
+    if gex is not None:
+        parts.append(
+            f"Net GEX {_show(gex / 1_000_000, 2)}M"
+            + (f" | 1H {'+' if gex_change > 0 else ''}{gex_change / 1_000_000:.2f}M" if gex_change is not None else "")
+        )
+
+    sd3 = next(
+        (_num(vol.get(k)) for k in ("sd3", "sd_3", "three_sigma", "3sd") if _num(vol.get(k)) is not None),
+        None,
+    )
+    if sd3 is not None and current is not None:
+        parts.append(f"3SD ระดับ {_show(sd3)}")
+
+    if current is not None:
+        h1_price = _num(((state.get("history") or {}).get("1h") or {}).get("price"))
+        if h1_price is not None:
+            parts.append(f"ราคาเปลี่ยนจาก 1H ก่อนหน้า {'+' if h1_price > 0 else ''}{_show(h1_price)}")
+
+    return " | ".join(parts)
+
+
+def _liquidity_mechanism(state: dict[str, Any], current: float | None) -> str:
+    liquidity = state.get("liquidity") or {}
+    gate = str(liquidity.get("gate") or "").upper()
+    preferred = str(liquidity.get("preferred_event") or "").upper()
+    sweep = {
+        "SELL_SIDE_SWEEP": "Sell-side Sweep",
+        "BUY_SIDE_SWEEP": "Buy-side Sweep",
+    }.get(preferred)
+    if gate == "SWEEP_DETECTED":
+        return f"มี {sweep or 'Liquidity Sweep'} ที่ระบบตรวจพบแล้ว จึงให้น้ำหนักกับ price response หลัง sweep มากกว่าการไล่ราคา"
+    if sweep:
+        return f"Liquidity ตอนนี้เฝ้า {sweep}; event นี้เป็น execution gate ไม่ใช่ตัวบอกทิศทางล่วงหน้า"
+    return "Liquidity gate ยังไม่มี event ที่ยืนยันได้ จึงยังไม่ใช้ sweep เป็นเหตุผลนำทิศทาง"
+
+
 def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     """Build the preferred desk-note narrative from state, change and cause.
 
@@ -576,17 +653,23 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
             first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และโครงสร้างหลักยังสอดคล้องกับฝั่งขึ้น; ตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
         else:
             first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
+        evidence = _evidence_snapshot(parsed, state, current)
+        mechanism = _liquidity_mechanism(state, current)
         second = (
-            f"ถ้ายืนเหนือ {_show(resistance)} ได้ จะเป็น Break + Acceptance"
-            + (f" และมีโอกาสไปต่อหา Gamma Wall ถัดไป {_show(next_up)}" if next_up is not None else " และเปิดทางขึ้นต่อ")
+            f"สิ่งที่ต้องอ่านต่อไม่ใช่แค่การทะลุ {_show(resistance)} แต่คือราคา + Gamma + Flow ที่เกิดพร้อมกัน"
+            + (f" | {evidence}" if evidence else "")
+        )
+        third = (
+            f"ถ้าราคายืนเหนือ {_show(resistance)} และ flow ยังหนุนการขยายตัว จะเปิดทางไปหา"
+            + (f" Gamma Wall ถัดไป {_show(next_up)}" if next_up is not None else " liquidity node ถัดไป")
+            + f" โดย {mechanism}"
         )
         acceleration = _gamma_acceleration_read(parsed, current, direction="up")
         if acceleration:
-            second += f" {acceleration}"
-        third = f"แต่ถ้ากลับเข้า Range ให้ระวัง Failed Break และการกลับมาทดสอบ {_show(resistance)} อีกครั้ง"
+            third += f" {acceleration}"
         fourth = (
-            "ดังนั้นตอนนี้ฝั่ง Tactical ขึ้นได้เปรียบ แต่ยังไม่ควรตีความว่าการทะลุครั้งเดียวทำให้ H4/H1 กลับเป็นขาขึ้น; "
-            f"การกลับลงใต้ {_show(resistance)} จะลดน้ำหนักฝั่งขึ้น"
+            f"ถ้าราคากลับต่ำกว่า {_show(resistance)} ให้มองเป็นการ failed acceptance และระวังการกลับเข้ากรอบ; "
+            "Structural ยังไม่ควรถูกเปลี่ยนเพราะแท่งเดียว แต่ Tactical จะเสียเปรียบเมื่อ reclaim ไม่อยู่"
         )
         event_sentence = _event_context_sentence(parsed)
         if event_sentence:
@@ -604,17 +687,23 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
             first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และโครงสร้างหลักยังสอดคล้องกับฝั่งลง; ตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
         else:
             first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
+        evidence = _evidence_snapshot(parsed, state, current)
+        mechanism = _liquidity_mechanism(state, current)
         second = (
-            f"ถ้ายืนต่ำกว่า {_show(support)} ต่อเนื่อง"
-            + (f" และมีโอกาสลงต่อหา Gamma Wall ถัดไป {_show(next_down)}" if next_down is not None else " และเปิดทางลงต่อ")
+            f"สิ่งที่ต้องอ่านต่อไม่ใช่แค่การหลุด {_show(support)} แต่คือราคา + Gamma + Flow ที่เกิดพร้อมกัน"
+            + (f" | {evidence}" if evidence else "")
+        )
+        third = (
+            f"ถ้าราคายืนต่ำกว่า {_show(support)} และ flow ยังหนุนการขยายตัว จะเปิดทางไปหา"
+            + (f" Gamma Wall ถัดไป {_show(next_down)}" if next_down is not None else " liquidity node ถัดไป")
+            + f" โดย {mechanism}"
         )
         acceleration = _gamma_acceleration_read(parsed, current, direction="down")
         if acceleration:
-            second += f" {acceleration}"
-        third = f"แต่ถ้ากลับขึ้นเหนือ {_show(support)} ให้ระวัง Failed Break และการกลับเข้า Range"
+            third += f" {acceleration}"
         fourth = (
-            "ดังนั้นตอนนี้ฝั่ง Tactical ลงได้เปรียบ แต่ยังไม่ควรตีความว่าการหลุดครั้งเดียวทำให้ H4/H1 กลับเป็นขาลง; "
-            f"การยืนกลับเหนือ {_show(support)} จะลดน้ำหนักฝั่งลง"
+            f"ถ้าราคากลับเหนือ {_show(support)} ให้มองเป็น failed acceptance และระวังการกลับเข้ากรอบ; "
+            "Structural ยังไม่ควรถูกเปลี่ยนเพราะแท่งเดียว แต่ Tactical จะเสียเปรียบเมื่อ reclaim ไม่อยู่"
         )
         event_sentence = _event_context_sentence(parsed)
         if event_sentence:
