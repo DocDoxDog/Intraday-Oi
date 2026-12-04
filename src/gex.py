@@ -88,6 +88,9 @@ def calculate_gex(
             "gamma": gamma,
             "gex_multiplier": multiplier,
             "gamma_source": source,
+            "gamma_math_sign": "positive",
+            "inventory_sign_assumption": "dealer_call_positive_put_negative",
+            "evidence_class": "DERIVED",
         })
         out.append(item)
 
@@ -120,6 +123,16 @@ def calculate_gex(
         "contract_multiplier": multiplier,
         "gex_unit": "USD per 1% underlying move",
         "convention": "dealer_call_positive_put_negative",
+        "convention_version": "gex-v2",
+        "inventory_assumption": {
+            "call": "positive",
+            "put": "negative",
+            "statement": "modeled dealer-sign convention; not observed dealer inventory",
+        },
+        "model_version": "black76-gc-v1",
+        "source": "quikstrike",
+        "evidence_class": "DERIVED",
+        "model_assumption_class": "MODEL_ASSUMPTION",
         "net_gex": net,
         "call_gex_total": call_total,
         "put_gex_total": put_total,
