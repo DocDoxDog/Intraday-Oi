@@ -262,3 +262,34 @@ def test_telegram_article_removes_raw_telemetry_and_keeps_distinct_analysis():
     assert "TODAY:" not in message
     assert "ภาพหลักยังเป็นขาลง" in message
     assert "Gamma เป็นลบ" in message
+
+
+def test_customer_evidence_reads_canonical_flow_schema():
+    parsed = {
+        "cfd_price": 3700,
+        "future_price": 3725,
+        "basis_diff": 25,
+        "vol": 20,
+        "raw_series": {
+            "market_state": {
+                "flow": {
+                    "delta_oi_put": 120,
+                    "delta_oi_call": -45,
+                    "source_churn_put": 19.95,
+                    "source_churn_call": 18.91,
+                },
+                "gamma": {"net_gex": 1000000},
+                "volatility": {"iv": 20},
+                "price": {"cfd": 3700},
+                "technical": {},
+            }
+        },
+    }
+    from src.customer_narrative import _evidence_snapshot
+    evidence = _evidence_snapshot(
+        parsed,
+        parsed["raw_series"]["market_state"],
+        3700,
+    )
+    assert "ΔOI ล่าสุด Put 120 / Call -45" in evidence
+    assert "การหมุนสถานะ Put 19.95 / Call 18.91" in evidence
