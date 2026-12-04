@@ -67,20 +67,54 @@ def _rolling_sd(rows: list[dict[str, Any]], window: int = 24) -> dict[str, float
     return {"mean": mean(sample), "std": pstdev(sample)}
 
 
-def _walls(parsed: dict[str, Any]) -> dict[str, float | None]:
-    """Resolve all available structural walls without dropping GEX fields."""
+def _walls(parsed: dict[str, Any], anchor: dict[str, Any]) -> dict[str, float | None]:
+    """Return structural walls in one canonical CFD coordinate.
+
+    market_state.gamma is already normalized to CFD by market_state._gamma_state.
+    raw_series.gex remains in Futures space. Never convert market_state.gamma a
+    second time; this is the chart's coordinate-contract boundary.
+    """
     raw = parsed.get("raw_series") or {}
-    state = raw.get("market_state") or {}
-    state_gamma = state.get("gamma") or {}
+    state_gamma = (raw.get("market_state") or {}).get("gamma") or {}
     gex = raw.get("gex") or {}
-    merged = dict(gex)
-    merged.update({k: v for k, v in state_gamma.items() if v is not None})
+
+    def _state_or_raw(name: str) -> float | None:
+        state_value = _n(state_gamma.get(name))
+        if state_value is not None:
+            return state_value
+        return futures_to_cfd(gex.get(name), anchor)
+
     return {
-        "call": _n(merged.get("call_wall")),
-        "put": _n(merged.get("put_wall")),
-        # Current GEX exposes one aggregate zero-crossing level.
-        "gamma": _n(merged.get("gamma_wall") or merged.get("gamma_flip")),
+        "call": _state_or_raw("call_wall"),
+        "put": _state_or_raw("put_wall"),
+        "gamma": _state_or_raw("gamma_wall") or _state_or_raw("gamma_flip"),
     }
+
+
+def _gamma_concentrations(parsed: dict[str, Any]) -> list[tuple[float, float | None, str]]:
+    """Return up to three source-derived GEX concentration levels in CFD space."""
+    gamma = ((parsed.get("raw_series") or {}).get("market_state") or {}).get("gamma") or {}
+    out: list[tuple[float, float | None, str]] = []
+    for key, label in (("positive_concentrations", "GEX+"), ("negative_concentrations", "GEX-")):
+        for item in gamma.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            level = _n(item.get("strike_cfd"))
+            gex = _n(item.get("aggregate_gex"))
+            if level is not None:
+                out.append((level, gex, label))
+    # Keep the strongest distinct levels, then let the renderer filter by view.
+    out.sort(key=lambda item: abs(item[1] or 0.0), reverse=True)
+    unique: list[tuple[float, float | None, str]] = []
+    seen: set[float] = set()
+    for item in out:
+        if item[0] in seen:
+            continue
+        seen.add(item[0])
+        unique.append(item)
+        if len(unique) >= 6:
+            break
+    return unique
 
 def _profile(parsed: dict[str, Any], anchor: dict[str, Any]) -> list[dict[str, float | None]]:
     """Build the right-side options ladder in the customer CFD coordinate.
@@ -181,11 +215,8 @@ def render_volatility_profile(
         "+3SD": mean_cfd + 3 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
     }
 
-    walls_raw = _walls(parsed)
-    walls = {
-        key: futures_to_cfd(value, anchor) if value is not None else None
-        for key, value in walls_raw.items()
-    }
+    walls = _walls(parsed, anchor)
+    gamma_concentrations = _gamma_concentrations(parsed)
 
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
@@ -197,7 +228,7 @@ def render_volatility_profile(
 
     profile = _profile(parsed, anchor)
     if current_cfd is not None and profile:
-        ladder = sorted(profile, key=lambda row: abs(row["strike"] - current_cfd))[:31]
+        ladder = sorted(profile, key=lambda row: abs(row["strike"] - current_cfd))[:25]
         ladder = sorted(ladder, key=lambda row: row["strike"])
     else:
         ladder = profile[:25]
@@ -206,7 +237,7 @@ def render_volatility_profile(
     gs = GridSpec(
         16, 30, figure=fig,
         height_ratios=[0.48, 0.46, 0.16, 0.22, 0.22, 7.6, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.12],
-        width_ratios=[1] * 18 + [0.10] + [1] * 12,
+        width_ratios=[1] * 17 + [0.10] + [1] * 12,
         hspace=0.0,
         wspace=0.035,
     )
@@ -263,8 +294,8 @@ def render_volatility_profile(
         pill_x += 0.033
 
     # ── Main chart + OI profile ─────────────────────────────────────────────
-    ax = fig.add_subplot(gs[5:15, :18])
-    profile_ax = fig.add_subplot(gs[5:15, 19:], sharey=ax)
+    ax = fig.add_subplot(gs[5:15, :17])
+    profile_ax = fig.add_subplot(gs[5:15, 18:], sharey=ax)
 
     for panel_ax in (ax, profile_ax):
         panel_ax.set_facecolor(PANEL)
@@ -364,6 +395,8 @@ def render_volatility_profile(
     ax.spines["right"].set_visible(False)
 
     # ── OI ladder ───────────────────────────────────────────────────────────
+    # TradingView-style right profile: price axis at the far right, OI bars
+    # extending left from that axis, with compact C/ΔC/P/ΔP labels.
     profile_ax.set_xlim(0, 1)
     profile_ax.set_ylim(ax.get_ylim())
     profile_ax.set_axisbelow(True)
@@ -376,13 +409,8 @@ def render_volatility_profile(
     profile_ax.spines["right"].set_color("#31443a")
 
     profile_ax.text(
-        0.22, 0.985, "CALL OI",
-        transform=profile_ax.transAxes, color=BLUE, fontsize=7.0, weight="bold",
-        va="top", ha="center",
-    )
-    profile_ax.text(
-        0.77, 0.985, "PUT OI",
-        transform=profile_ax.transAxes, color=GOLD, fontsize=7.0, weight="bold",
+        0.50, 0.985, "OI",
+        transform=profile_ax.transAxes, color=TEXT, fontsize=8.0, weight="bold",
         va="top", ha="center",
     )
 
@@ -395,74 +423,107 @@ def render_volatility_profile(
         strikes = [row["strike"] for row in ladder]
         gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b > a]
         gap = min(gaps) if gaps else 1.0
-        row_height = max(gap * 0.30, 0.24)
+        row_height = max(gap * 0.34, 0.26)
 
-        # Bar-dominant ladder like the reference: values flank the bars and
-        # strike prices live on the shared right-side axis.
-        bar_split = 0.50
-        max_call_bar = 0.43
-        max_put_bar = 0.43
+        # Leave the far-right strip for the price scale and keep labels clear
+        # of the bars. Bars are intentionally long, matching the reference.
+        bar_right = 0.94
+        bar_left = 0.42
+        bar_width = bar_right - bar_left
 
         for row in ladder:
             y = row["strike"]
-            call_w = (row["call"] / max_oi) * max_call_bar
-            put_w = (row["put"] / max_oi) * max_put_bar
+            call_w = (row["call"] / max_oi) * bar_width
+            put_w = (row["put"] / max_oi) * bar_width
+            call_y = y + gap * 0.17
+            put_y = y - gap * 0.17
 
             profile_ax.barh(
-                y + gap * 0.17, call_w, left=bar_split - call_w,
-                height=row_height * 0.32, color=BLUE, alpha=0.94,
+                call_y, call_w, left=bar_right - call_w,
+                height=row_height * 0.28, color=BLUE, alpha=0.94,
                 edgecolor="none", zorder=3,
             )
             profile_ax.barh(
-                y - gap * 0.17, put_w, left=bar_split,
-                height=row_height * 0.32, color=GOLD, alpha=0.94,
+                put_y, put_w, left=bar_right - put_w,
+                height=row_height * 0.28, color=GOLD, alpha=0.94,
                 edgecolor="none", zorder=3,
             )
 
+            def _change_text(value: float | None) -> str:
+                if value is None:
+                    return ""
+                return f"{value:+.0f}"
+
+            call_change = _change_text(row.get("call_change"))
+            put_change = _change_text(row.get("put_change"))
+            call_change_color = GREEN if (row.get("call_change") or 0) >= 0 else RED
+            put_change_color = GREEN if (row.get("put_change") or 0) >= 0 else RED
+
+            # One compact label per strike, matching the reference hierarchy.
+            x = 0.02
             profile_ax.text(
-                0.015, y + gap * 0.17, f"C {int(round(row['call']))}",
-                color="#dfe7e2", fontsize=5.1, va="center", ha="left", zorder=5,
+                x, y, f"C {int(round(row['call']))}",
+                color="#dfe7e2", fontsize=5.9, va="center", ha="left", zorder=5,
             )
+            if call_change:
+                profile_ax.text(
+                    x + 0.105, y + gap * 0.17, call_change,
+                    color=call_change_color, fontsize=5.8, weight="bold",
+                    va="center", ha="left", zorder=5,
+                )
             profile_ax.text(
-                0.015, y - gap * 0.17, f"P {int(round(row['put']))}",
-                color="#dfe7e2", fontsize=5.1, va="center", ha="left", zorder=5,
+                x + 0.155, y, f"P {int(round(row['put']))}",
+                color="#f1d27b", fontsize=5.9, va="center", ha="left", zorder=5,
             )
+            if put_change:
+                profile_ax.text(
+                    x + 0.235, y - gap * 0.17, put_change,
+                    color=put_change_color, fontsize=5.8, weight="bold",
+                    va="center", ha="left", zorder=5,
+                )
 
         shown = []
         for idx, strike in enumerate(strikes):
             if idx % 2 == 0 or (
-                current_cfd is not None and abs(strike - current_cfd) < gap * 0.60
+                current_cfd is not None and abs(strike - current_cfd) < gap * 0.65
             ):
                 shown.append(strike)
         profile_ax.set_yticks(shown)
         profile_ax.set_yticklabels(
-            [f"{strike:,.0f}" for strike in shown],
-            color="#87948d", fontsize=5.8,
+            [f"{strike:,.2f}" for strike in shown],
+            color="#9aa79f", fontsize=6.4, weight="bold",
         )
         profile_ax.yaxis.tick_right()
         profile_ax.tick_params(
             axis="y", right=True, labelright=True, left=False, labelleft=False,
-            colors="#74827b", labelsize=5.8, length=2.2, pad=3,
+            colors="#87948d", labelsize=6.4, length=2.5, pad=5,
         )
-        profile_ax.axvline(bar_split, color="#2f4338", linewidth=0.55, alpha=0.8)
 
     if current_cfd is not None:
-        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.0, alpha=0.95, zorder=4)
+        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.05, alpha=0.95, zorder=4)
         profile_ax.text(
-            0.98, current_cfd, f"{_fmt(current_cfd)}",
-            color=DARK, fontsize=5.7, weight="bold", ha="right", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.11", facecolor=GREEN, edgecolor=GREEN),
+            0.965, current_cfd, f"{_fmt(current_cfd)}",
+            color=DARK, fontsize=6.2, weight="bold", ha="right", va="bottom",
+            bbox=dict(boxstyle="round,pad=0.12", facecolor=GREEN, edgecolor=GREEN),
             zorder=6,
         )
 
+    # Structural levels remain visible in the profile without competing with
+    # the OI bars. GEX concentration lines are lighter than the main walls.
     for level, color in (
         (walls.get("call"), BLUE),
         (walls.get("put"), GOLD),
-        (walls.get("gamma"), GOLD),
+        (walls.get("gamma"), PURPLE),
     ):
         if level is not None:
-            profile_ax.axhline(level, color=color, linewidth=0.85, alpha=0.48, zorder=2)
+            profile_ax.axhline(level, color=color, linewidth=0.95, alpha=0.55, zorder=2)
 
+    visible_low, visible_high = ax.get_ylim()
+    for level, _, label in gamma_concentrations:
+        if visible_low <= level <= visible_high and level not in {
+            walls.get("call"), walls.get("put"), walls.get("gamma")
+        }:
+            profile_ax.axhline(level, color=PURPLE, linewidth=0.55, alpha=0.28, zorder=1)
     # ── Footer ──────────────────────────────────────────────────────────────
     footer_left = f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
     footer_right = (
