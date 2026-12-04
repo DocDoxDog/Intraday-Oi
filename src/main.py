@@ -54,6 +54,8 @@ from src.historical_memory import load_multi_timeframe_memory
 from src.trade_plan_journal import persist_trade_plan_journal
 from intelligence.news.free_feed import collect_free_news
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
+from intelligence.news.event_clock import select_event_actions, build_event_state
+from src.news_event import format_news_event_alert
 from src.run_policy import load_run_policy
 from src.runtime_guard import audit_runtime_payload
 from src.agentic_research import build_agentic_research
@@ -398,13 +400,15 @@ def run():
 
     print("[5.8/9] Fetching governed macro/news announcements...")
     new_news_rows = []
+    news_event_actions = []
     try:
-        governed_items = collect_news()
-        free_items, _free_clusters = collect_free_news()
+        detected_at = datetime.fromisoformat(parsed["observed_at"].replace("Z", "+00:00"))
+        governed_items = collect_news(detected_at=detected_at)
+        free_items, _free_clusters = collect_free_news(detected_at=detected_at)
 
-        # Keep the legacy governed feeds, but add free macro-calendar and
-        # geopolitical discovery. De-duplicate exact source/url/headline/time
-        # collisions and keep the most recently observed item.
+        # Keep the governed feeds plus free calendar/geopolitical discovery.
+        # News delivery is intentionally decided from the live ranked payload
+        # BEFORE persistence, so Supabase 402/5xx cannot silence news alerts.
         combined = [item.as_dict() for item in governed_items]
         combined.extend(item.as_legacy_dict() for item in free_items)
         deduped = {}
@@ -416,10 +420,9 @@ def run():
                 str(item.get("published_at") or "").strip(),
             )
             deduped[key] = item
-        detected_at = datetime.fromisoformat(parsed["observed_at"].replace("Z", "+00:00"))
-        # Compare against the most recent available snapshot so the news engine
-        # can distinguish NEW / UPDATE / REPEAT rather than re-announcing the
-        # same headline every run.
+
+        # Use recent stored snapshots only as a baseline for novelty. Missing
+        # history means UNKNOWN/NEW, never a reason to discard live news.
         previous_news = []
         for baseline_key in ("hour_ago", "two_hours_ago", "today", "yesterday"):
             baseline = hist_context.get(baseline_key)
@@ -429,14 +432,20 @@ def run():
                     candidate = (baseline.get("raw_series") or {}).get("news_context")
                 if isinstance(candidate, list):
                     previous_news.extend(candidate)
-        # Keep the closest baseline first and remove exact duplicate headlines.
         previous_seen = set()
-        previous_news = [
-            row for row in previous_news
-            if isinstance(row, dict)
-            and (str(row.get("source") or ""), str(row.get("headline") or "").strip().lower()) not in previous_seen
-            and not previous_seen.add((str(row.get("source") or ""), str(row.get("headline") or "").strip().lower()))
-        ]
+        unique_previous = []
+        for row in previous_news:
+            if not isinstance(row, dict):
+                continue
+            key = (
+                str(row.get("source") or "").strip(),
+                str(row.get("headline") or "").strip().lower(),
+            )
+            if key in previous_seen:
+                continue
+            previous_seen.add(key)
+            unique_previous.append(row)
+        previous_news = unique_previous
 
         news_intelligence = build_news_intelligence(
             list(deduped.values()),
@@ -447,19 +456,39 @@ def run():
         ranked_news = list(news_intelligence.get("all_ranked") or [])
         news_dicts = ranked_news[:30]
 
-        new_news_rows = insert_news_announcements(news_dicts)
-        # Announcement delivery is now driven by the upgraded news state:
-        # only new/materially-updated high-impact stories are eligible.
-        changed_ranked = rank_news(
-            new_news_rows,
-            detected_at=detected_at,
-            previous_items=previous_news,
-        )
-        announcement_candidates = [
-            row for row in changed_ranked
-            if row.get("novelty") in {"NEW", "UPDATE"}
-            and row.get("impact_tier") in {"CRITICAL", "HIGH"}
-        ][:5]
+        # Event clock is the new delivery authority for scheduled high-impact
+        # events and genuinely new breaking headlines.
+        news_event_actions = select_event_actions(news_dicts, now=detected_at, limit=5)
+        news_event_state = build_event_state(news_event_actions, now=detected_at)
+
+        # Regular one-off news announcements are restricted to very recent
+        # NEW/UPDATE stories so a 15m heartbeat cannot repeat an old headline.
+        recent_cutoff = detected_at.timestamp() - 15 * 60
+        recent_news_candidates = []
+        for row in ranked_news:
+            if row.get("novelty") not in {"NEW", "UPDATE"}:
+                continue
+            if row.get("impact_tier") not in {"CRITICAL", "HIGH"}:
+                continue
+            try:
+                published = datetime.fromisoformat(str(row.get("published_at")).replace("Z", "+00:00"))
+                if published.tzinfo is None:
+                    continue
+                if published.astimezone(timezone.utc).timestamp() >= recent_cutoff:
+                    recent_news_candidates.append(row)
+            except (TypeError, ValueError):
+                continue
+            if len(recent_news_candidates) >= 5:
+                break
+
+        # Persistence is best-effort. A DB failure must not erase the live news
+        # context or prevent event alerts from reaching Telegram/LINE.
+        try:
+            changed_rows = insert_news_announcements(news_dicts)
+            print(f"    news ledger persisted rows={len(changed_rows)}")
+        except Exception as persist_error:
+            changed_rows = []
+            print(f"⚠️  News ledger persistence unavailable; live news delivery continues: {persist_error}", file=sys.stderr)
 
         news_intelligence["all_ranked"] = news_dicts
         news_intelligence["news_state"] = build_news_state(
@@ -467,13 +496,18 @@ def run():
             previous_items=previous_news,
             detected_at=detected_at,
         )
+        news_intelligence["news_state"]["event_clock"] = news_event_state
         news_intelligence["total_items"] = len(news_dicts)
         news_intelligence["previous_baseline_items"] = len(previous_news)
         parsed["news_context"] = news_dicts[:12]
         parsed.setdefault("raw_series", {})["news_context"] = parsed["news_context"]
         parsed["raw_series"]["news_intelligence"] = news_intelligence
         parsed["raw_series"]["news_state"] = news_intelligence["news_state"]
-        new_news_rows = announcement_candidates
+        parsed["raw_series"]["news_event"] = news_event_state
+
+        # Keep the regular announcement payload separate from scheduled
+        # lifecycle analysis. The latter is rendered from news_event_actions.
+        new_news_rows = recent_news_candidates[:5]
 
         top_story = (news_intelligence.get("primary_stories") or [None])[0]
         if top_story:
@@ -486,11 +520,22 @@ def run():
         print(
             f"    news candidates={len(news_dicts)} "
             f"(governed={len(governed_items)} free={len(free_items)}) "
-            f"| new announcements={len(new_news_rows)}"
+            f"| regular alerts={len(new_news_rows)} | event actions={len(news_event_actions)} "
+            f"| phases={','.join(news_event_state.get('phases') or []) or 'NONE'}"
         )
     except Exception as e:
-        parsed["news_context"] = []
-        print(f"⚠️  News collection failed (analysis continues without news): {e}", file=sys.stderr)
+        # Preserve partial collection whenever possible. An ingestion failure
+        # should not wipe an already-built news context into an empty list.
+        parsed.setdefault("raw_series", {})["news_event"] = {
+            "version": "news-event-clock-v1",
+            "active": False,
+            "count": 0,
+            "error": type(e).__name__,
+        }
+        if "news_context" not in parsed:
+            parsed["news_context"] = []
+        parsed["raw_series"]["news_context"] = parsed.get("news_context") or []
+        print(f"⚠️  News collection failed (analysis continues without fresh news): {e}", file=sys.stderr)
 
     # Slow macro context is optional and fail-open. It is never allowed to
     # block QuikStrike analysis or become an entry trigger.
