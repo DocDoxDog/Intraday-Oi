@@ -202,16 +202,28 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     next_up = n(levels.get("gamma_wall_up_next"))
     next_down = n(levels.get("gamma_wall_down_next"))
 
-    if in_range:
-        plan = "Plan: PENDING — ไม่ไล่ราคากลางกรอบ; รอ Sweep + Reclaim หรือ Break + Acceptance ที่ขอบกรอบ"
+    primary_setup = (ai_result.get("trade_plan") or {}).get("execution_plan", {}).get("primary_setup") or {}
+    primary_state = str(primary_setup.get("state") or "").upper()
+    primary_side = str(primary_setup.get("side") or "").upper()
+    primary_trigger = n(primary_setup.get("trigger"))
+    primary_stop = n(primary_setup.get("stop"))
+    primary_targets = [n(x) for x in (primary_setup.get("targets") or []) if n(x) is not None]
+
+    if primary_setup and primary_side in {"LONG", "SHORT"} and primary_trigger is not None and primary_stop is not None and primary_targets:
+        tp1 = primary_targets[0]
+        action = "BUY" if primary_side == "LONG" else "SELL"
+        gate_text = "พร้อมพิจารณา" if primary_state in {"ARMED", "CONFIRMED", "COUNTERTREND_CONFIRMED"} else "รอจังหวะ"
+        plan = f"Plan: {gate_text} {action} {s(primary_trigger)} | SL {s(primary_stop)} | TP {s(tp1)}"
+    elif in_range:
+        plan = "Plan: รอขอบกรอบ — ไม่ไล่ราคากลาง Range; ดู Sweep ที่ขอบแล้วค่อยเล่นทางที่ราคาแสดงแรง"
     elif cfd is not None and call_wall is not None and cfd >= call_wall:
         target = s(next_up) if next_up is not None else "Gamma Wall ถัดไป"
-        plan = f"Plan: Break + Acceptance เหนือ {s(call_wall)} → continuation ไป {target}"
+        plan = f"Plan: ยืนเหนือ {s(call_wall)} → มองต่อ {target}"
     elif cfd is not None and put_wall is not None and cfd <= put_wall:
         target = s(next_down) if next_down is not None else "Gamma Wall ถัดไป"
-        plan = f"Plan: Break + Acceptance ใต้ {s(put_wall)} → continuation ไป {target}"
+        plan = f"Plan: ยืนใต้ {s(put_wall)} → มองต่อ {target}"
     else:
-        plan = "Plan: PENDING — รอ event ที่ระดับสำคัญก่อนเลือกฝั่ง"
+        plan = "Plan: รอ event ที่ระดับสำคัญก่อนเลือกฝั่ง"
 
     lines = [
         f"<b>GOLD MARKET — {slot}</b>",

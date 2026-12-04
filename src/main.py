@@ -53,6 +53,7 @@ from src.trade_plan_journal import persist_trade_plan_journal
 from intelligence.news.free_feed import collect_free_news
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
 from src.run_policy import load_run_policy
+from src.runtime_guard import audit_runtime_payload
 
 
 def run():
@@ -585,6 +586,20 @@ def run():
     # replace deterministic CFD levels, history coverage, or the requirement
     # to emit a conditional trade roadmap.
     ai_result = normalize_analyst_output(parsed, hist_context, ai_result)
+    runtime_quality = audit_runtime_payload(parsed)
+    parsed.setdefault("raw_series", {})["runtime_quality"] = runtime_quality
+    if runtime_quality.get("status") == "BLOCKED":
+        print(
+            "    🛑 Customer delivery blocked by runtime quality gate: "
+            + ", ".join(runtime_quality.get("issues") or []),
+            file=sys.stderr,
+        )
+    else:
+        warnings = runtime_quality.get("warnings") or []
+        if warnings:
+            print("    🟡 Runtime quality warnings: " + ", ".join(warnings))
+        else:
+            print("    ✅ Runtime quality gate: PASS")
     # Flow context is deterministic source-of-truth for customer narrative.
     # Never let the LLM silently replace the observed path/nodes.
     flow_context = (parsed.get("raw_series") or {}).get("market_flow") or {}
@@ -671,7 +686,7 @@ def run():
     else:
         print("    ⏭️  Supabase-dependent persistence skipped in degraded mode")
 
-    if not policy.notify:
+    if not policy.notify or not runtime_quality.get("delivery_allowed", True):
         print("[8/9] Customer delivery disabled by run policy; analysis/persistence complete")
         return
 

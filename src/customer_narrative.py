@@ -28,7 +28,7 @@ def _num(value: Any) -> float | None:
 
 def _show(value: Any, digits: int = 2) -> str:
     n = _num(value)
-    return f"{n:,.{digits}f}" if n is not None else "UNKNOWN"
+    return f"{n:,.{digits}f}" if n is not None else "—"
 
 
 def _clean_text(value: Any) -> str:
@@ -57,8 +57,8 @@ def _friendly_text(value: Any) -> str:
         ("acceptance / retest", "ยืนเหนือ/ใต้ระดับนั้นได้ แล้วกลับมาทดสอบซ้ำ"),
         ("break/retest-failure", "หลุดระดับ แล้วกลับมาทดสอบแต่ไม่ผ่าน"),
         ("retest-failure", "กลับมาทดสอบแล้วไม่ผ่าน"),
-        ("conditional", "ยังต้องรอเงื่อนไขยืนยัน"),
-        ("Conditional", "ยังต้องรอเงื่อนไขยืนยัน"),
+        ("conditional", "ยังมีเงื่อนไข"),
+        ("Conditional", "ยังมีเงื่อนไข"),
         ("transition", "ช่วงเปลี่ยนผ่าน"),
         ("TRANSITION_UNCERTAIN", "ช่วงเปลี่ยนผ่าน • ทิศทางยังไม่ชัด"),
         ("TREND_UP", "แนวโน้มขึ้น"),
@@ -248,7 +248,7 @@ def _flow_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     h4 = _clean_text((technical.get("h4") or {}).get("trend")).lower()
     h1 = _clean_text((technical.get("h1") or {}).get("trend")).lower()
     if h4 and h1 and h4 != h1:
-        parts.append("โครงสร้างกรอบเวลาหลักยังขัดกัน จึงควรรอให้ราคายืนยันทางใดทางหนึ่ง")
+        parts.append("โครงสร้างกรอบเวลาหลักยังขัดกัน จึงให้น้ำหนักกับ price action ที่ระดับสำคัญ")
 
     decision = state.get("decision") or {}
     conflicts = decision.get("conflicts") or []
@@ -287,7 +287,7 @@ def _why_now(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         parts.append("ยังไม่มีข่าวใหม่ที่ระบบยืนยันว่าเกี่ยวข้องกับจังหวะนี้โดยตรง")
     decision = state.get("decision") or {}
     if str(decision.get("catalyst") or "").upper() == "ACTIVE":
-        parts.append("มี catalyst สด จึงต้องรอ price response ก่อนเพิ่มน้ำหนักทิศทาง")
+        parts.append("มี catalyst สด จึงให้น้ำหนักกับ price response ก่อนเพิ่มน้ำหนักทิศทาง")
     return " ".join(part.strip() for part in parts if part and part.strip())
 
 
@@ -300,9 +300,9 @@ def _confirmation_read(parsed: dict[str, Any]) -> str:
     decision_state = str(decision.get("decision_state") or "WAIT").upper()
 
     labels = {
-        "CONFIRMED": "ยืนยันแล้ว",
-        "TRIGGERED_WAIT_CONFIRMATION": "แตะ trigger แล้ว แต่ยังต้องยืนยัน",
-        "NOT_CONFIRMED": "ยังไม่ยืนยัน",
+        "CONFIRMED": "จังหวะเข้าใช้งานได้",
+        "TRIGGERED_WAIT_CONFIRMATION": "แตะ trigger แล้ว แต่ยังรอ price action ต่อ",
+        "NOT_CONFIRMED": "ยังไม่มีจังหวะเข้า",
         "DATA_INSUFFICIENT": "ข้อมูลไม่พอ",
     }
     headline = labels.get(confirmation, confirmation)
@@ -320,7 +320,7 @@ def _confirmation_read(parsed: dict[str, Any]) -> str:
 
     details = f"สถานะ {headline} | โครงสร้าง {structural} | ระยะสั้น {tactical} | {decision_state}"
     if next_lines:
-        details += " | ยืนยันเมื่อ: " + " และ ".join(str(x) for x in next_lines)
+        details += " | สิ่งที่ต้องเห็น: " + " และ ".join(str(x) for x in next_lines)
     return details
 
 
@@ -329,7 +329,7 @@ def _decision_market_read(parsed: dict[str, Any], ai_result: dict[str, Any]) -> 
     decision = state.get("decision")
     if not isinstance(decision, dict):
         legacy = _clean_text(ai_result.get("market_overview") or ai_result.get("what"))
-        return _friendly_text(legacy) or "ยังไม่มี market read ที่ยืนยันได้"
+        return _friendly_text(legacy) or "รอบนี้ยังไม่มี market read ที่พอใช้ได้"
 
     structural = str(decision.get("structural_bias") or "MIXED").upper()
     tactical = str(decision.get("tactical_direction") or "NEUTRAL").upper()
@@ -337,15 +337,15 @@ def _decision_market_read(parsed: dict[str, Any], ai_result: dict[str, Any]) -> 
 
     if confirmation == "CONFIRMED":
         side = "ขาขึ้น" if structural == "BULLISH" else "ขาลง" if structural == "BEARISH" else "ตาม setup ที่ยืนยัน"
-        return f"โครงสร้างหลักและ price confirmation สอดคล้องกันแล้ว จึงมีทิศทาง{side}ที่ยืนยันจากข้อมูลราคา"
+        return f"โครงสร้างหลักและ price action ไปทางเดียวกันแล้ว จึงให้น้ำหนักฝั่ง{side}"
     if structural == "MIXED":
-        return f"โครงสร้างหลักยังขัดกัน ขณะที่ระยะสั้นเป็น {tactical}; ตอนนี้ยังอยู่ในช่วงเปลี่ยนผ่านและยังไม่ยืนยันทาง"
+        return f"โครงสร้างหลักยังขัดกัน ขณะที่ระยะสั้นเป็น {tactical}; ตอนนี้ตลาดอยู่ในช่วงเปลี่ยนผ่าน"
     if tactical.endswith("_AGAINST_STRUCTURE"):
         side = "ขาลง" if structural == "BEARISH" else "ขาขึ้น"
         recovery = "กำลังฟื้นตัวระยะสั้น" if tactical.startswith("BULLISH") else "กำลังอ่อนตัวสวนแนวโน้มหลัก"
-        return f"ภาพหลักยังเป็น{side} แต่ {recovery}; ยังไม่ใช่การกลับทิศที่ยืนยันแล้ว"
+        return f"ภาพหลักยังเป็น{side} แต่ {recovery}; ตอนนี้ยังไม่ควรตีความว่าโครงสร้างกลับทิศ"
     side = "ขาขึ้น" if structural == "BULLISH" else "ขาลง"
-    return f"โครงสร้างหลักยังเป็น{side} แต่ยังไม่มี price confirmation จึงรอ trigger/การยืนยันก่อน"
+    return f"โครงสร้างหลักยังเป็น{side} แต่ price action ยังไม่เปิดทางชัด จึงรอ trigger ที่ระดับสำคัญ"
 
 
 
@@ -505,7 +505,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
             if net_gex is not None and net_gex < 0
             else "Gamma รวมยังเป็นบวก"
             if net_gex is not None and net_gex > 0
-            else "Gamma รวมยังไม่ชัด"
+            else "Gamma รวมยังอ่านไม่ชัด"
         )
         first = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_show(support)}–{_show(resistance)} โดย {gamma_text}"
         if h1 == "bearish" and tactical_bull:
@@ -530,7 +530,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
             else:
                 change += " จึงยังไม่ใช่หลักฐานเพียงพอที่จะเปลี่ยน thesis"
         else:
-            change = "สิ่งที่เปลี่ยนจากชั่วโมงก่อนยังไม่มีหลักฐาน GEX ที่ยืนยันได้มากพอ จึงยังไม่ควรใช้การเปลี่ยนแปลงของ Gamma เพียงอย่างเดียวเปลี่ยน thesis"
+            change = "สิ่งที่เปลี่ยนจากชั่วโมงก่อนยังไม่มีหลักฐาน GEX ชัดพอ จึงให้น้ำหนักกับราคาที่ระดับสำคัญมากกว่าการเปลี่ยนแปลงของ Gamma เพียงตัวเดียว"
 
         oi_put = _num((state.get("flow") or {}).get("oi_change_put"))
         oi_call = _num((state.get("flow") or {}).get("oi_change_call"))
@@ -539,7 +539,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
 
         third = (
             f"ตอนนี้จึงไม่ควรไล่ราคาในกลางกรอบ รอให้ราคาไปทดสอบขอบก่อน; "
-            f"ถ้ายืนเหนือ {_show(resistance)} ได้ จะเป็น Break + Acceptance และเปิดทางไปหา"
+            f"ถ้ายืนเหนือ {_show(resistance)} ต่อเนื่อง จะเปิดทางไปหา"
         )
         third += f" Gamma Wall ถัดไป {_show(next_up)}" if next_up is not None else "ระดับด้านบนถัดไป"
         if str(decision.get("structural_bias") or "").upper() == "BEARISH":
@@ -575,7 +575,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         if acceleration:
             second += f" {acceleration}"
         third = f"แต่ถ้ากลับเข้า Range ให้ระวัง Failed Break และการกลับมาทดสอบ {_show(resistance)} อีกครั้ง"
-        fourth = "ดังนั้นฝั่งขึ้นจะได้เปรียบก็ต่อเมื่อราคาไม่เพียงผ่านระดับ แต่สามารถรักษาพื้นที่เหนือระดับนั้นไว้ได้"
+        fourth = "ดังนั้นฝั่งขึ้นได้เปรียบเมื่อราคาครองพื้นที่เหนือระดับนี้ได้จริง ไม่ใช่แค่แทงทะลุชั่วคราว"
         event_sentence = _event_context_sentence(parsed)
         if event_sentence:
             fourth += " " + event_sentence
@@ -584,14 +584,14 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
     if below and support is not None:
         first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
         second = (
-            f"ถ้ายืนต่ำกว่า {_show(support)} ได้ จะเป็น Break + Acceptance"
+            f"ถ้ายืนต่ำกว่า {_show(support)} ต่อเนื่อง"
             + (f" และมีโอกาสลงต่อหา Gamma Wall ถัดไป {_show(next_down)}" if next_down is not None else " และเปิดทางลงต่อ")
         )
         acceleration = _gamma_acceleration_read(parsed, current, direction="down")
         if acceleration:
             second += f" {acceleration}"
         third = f"แต่ถ้ากลับขึ้นเหนือ {_show(support)} ให้ระวัง Failed Break และการกลับเข้า Range"
-        fourth = "ดังนั้นฝั่งลงจะได้เปรียบก็ต่อเมื่อราคาสามารถรักษาพื้นที่ใต้ระดับนี้ไว้ได้ ไม่ใช่แค่แทงลงชั่วคราวแล้วเด้งกลับ"
+        fourth = "ดังนั้นฝั่งลงได้เปรียบเมื่อราคาครองพื้นที่ใต้ระดับนี้ได้จริง ไม่ใช่แค่แทงลงชั่วคราวแล้วเด้งกลับ"
         event_sentence = _event_context_sentence(parsed)
         if event_sentence:
             fourth += " " + event_sentence
@@ -624,15 +624,15 @@ def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     technical_llm = _friendly_text(ai_result.get("market_microstructure"))
     h4 = _clean_text((technical.get("h4") or {}).get("trend"))
     h1 = _clean_text((technical.get("h1") or {}).get("trend"))
-    technical_text = technical_llm or "ยังไม่มีข้อมูล Technical ที่ยืนยันได้"
+    technical_text = technical_llm or "รอบนี้ยังไม่มี Technical ที่ใช้ได้"
     if h4 and h1 and h4.lower() != h1.lower():
         technical_text += " แต่กรอบเวลาหลักยังให้ภาพต่างกัน"
 
     macro_text = _friendly_text(
-        ai_result.get("macro") or "ยังไม่มีข้อมูลข่าวหรือปัจจัยภายนอกที่ยืนยันได้"
+        ai_result.get("macro") or "รอบนี้ยังไม่มีข่าวหรือปัจจัยภายนอกที่ใช้ได้"
     )
     if not macro_text:
-        macro_text = "ยังไม่มีข้อมูลข่าวหรือปัจจัยภายนอกที่ยืนยันได้"
+        macro_text = "รอบนี้ยังไม่มีข่าวหรือปัจจัยภายนอกที่ใช้ได้"
 
     path = ai_result.get("structural_path") or state.get("path") or {}
     current = _num(path.get("current_price")) or _num(parsed.get("cfd_price"))

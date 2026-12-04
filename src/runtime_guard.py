@@ -1,0 +1,84 @@
+"""Runtime/data-quality guard for the live GOLD OI pipeline.
+
+The guard is deterministic. It does not decide market direction; it decides
+whether the current observation is fresh and complete enough to be shown.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from math import isfinite
+from typing import Any
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if isfinite(number) else None
+
+def _ts(value: Any) -> datetime | None:
+    if value in (None, ""):
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None, max_age_minutes: float = 45.0) -> dict[str, Any]:
+    """Return a customer-delivery gate plus machine-readable evidence."""
+    reference_now = now or datetime.now(timezone.utc)
+    if reference_now.tzinfo is None:
+        reference_now = reference_now.replace(tzinfo=timezone.utc)
+    reference_now = reference_now.astimezone(timezone.utc)
+
+    future = _num(parsed.get("future_price"))
+    cfd = _num(parsed.get("cfd_price"))
+    observed = _ts(parsed.get("observed_at") or parsed.get("retrieved_at"))
+    issues: list[str] = []
+    warnings: list[str] = []
+
+    if future is None:
+        issues.append("FUTURES_PRICE_MISSING")
+    if cfd is None:
+        issues.append("CFD_PRICE_MISSING")
+
+    age_minutes: float | None = None
+    if observed is None:
+        issues.append("OBSERVED_AT_MISSING_OR_INVALID")
+    else:
+        age_minutes = max(0.0, (reference_now - observed).total_seconds() / 60.0)
+        if age_minutes > max_age_minutes:
+            issues.append("MARKET_STATE_STALE")
+
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    if not state:
+        warnings.append("CANONICAL_MARKET_STATE_MISSING")
+    volatility = state.get("volatility") or {}
+    if _num(volatility.get("iv")) is None and _num(parsed.get("vol")) is None:
+        warnings.append("IV_MISSING")
+    gamma = state.get("gamma") or {}
+    if _num(gamma.get("net_gex")) is None:
+        warnings.append("GEX_MISSING")
+    if not (parsed.get("news_context") or raw.get("news_intelligence")):
+        warnings.append("NEWS_CONTEXT_MISSING")
+
+    return {
+        "version": "runtime-quality-v1",
+        "status": "BLOCKED" if issues else "PASS",
+        "delivery_allowed": not issues,
+        "age_minutes": round(age_minutes, 2) if age_minutes is not None else None,
+        "max_age_minutes": max_age_minutes,
+        "critical_fields": {
+            "future_price": future is not None,
+            "cfd_price": cfd is not None,
+            "observed_at": observed is not None,
+        },
+        "issues": issues,
+        "warnings": warnings,
+    }
