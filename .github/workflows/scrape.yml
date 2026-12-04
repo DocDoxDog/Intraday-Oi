@@ -43,7 +43,7 @@ concurrency:
 
 jobs:
   scrape:
-    if: ${{ github.event_name != 'push' || contains(github.event.head_commit.message || '', '[run-live]') }}
+    # Every main push is a valid live-recovery trigger; scheduling remains the normal heartbeat.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
