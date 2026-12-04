@@ -190,8 +190,13 @@ def _reaction_label(value: float | None) -> str:
     return "FLAT"
 
 
-def build_macro_event_causality(action: dict[str, Any], parsed: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_macro_event_causality(
+    action: dict[str, Any],
+    parsed: dict[str, Any] | None = None,
+    related_events: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     parsed = parsed or {}
+    related_events = related_events or []
     kind = _event_kind(action)
     actual = _num(action.get("actual"))
     forecast = _num(action.get("forecast"))
@@ -200,6 +205,20 @@ def build_macro_event_causality(action: dict[str, Any], parsed: dict[str, Any] |
     headline_bias = _indicator_direction(kind, delta)
     strength = _strength(kind, delta, forecast)
     secondary = _secondary_fields(action)
+    for related in related_events:
+        related_kind = _event_kind(related)
+        if related_kind not in {"UNEMPLOYMENT", "WAGES"}:
+            continue
+        related_fields = _secondary_fields({
+            "unemployment_actual": related.get("actual") if related_kind == "UNEMPLOYMENT" else None,
+            "unemployment_forecast": related.get("forecast") if related_kind == "UNEMPLOYMENT" else None,
+            "wage_actual": related.get("actual") if related_kind == "WAGES" else None,
+            "wage_forecast": related.get("forecast") if related_kind == "WAGES" else None,
+            "average_hourly_earnings_actual": related.get("actual") if related_kind == "WAGES" else None,
+            "average_hourly_earnings_forecast": related.get("forecast") if related_kind == "WAGES" else None,
+        })
+        for name, row in related_fields.items():
+            secondary.setdefault(name, row)
     policy_bias, policy_reason = _policy_bias(headline_bias, secondary)
     gold_bias, gold_reason = _gold_bias(policy_bias)
     reaction = _reaction_from_time_series(action, parsed)
@@ -263,6 +282,17 @@ def build_macro_event_causality(action: dict[str, Any], parsed: dict[str, Any] |
             "strength": strength,
         },
         "secondary": secondary,
+        "related_events": [
+            {
+                "headline": row.get("headline"),
+                "event_kind": _event_kind(row),
+                "actual": row.get("actual"),
+                "forecast": row.get("forecast"),
+                "previous": row.get("previous"),
+            }
+            for row in related_events
+            if _event_kind(row) in {"UNEMPLOYMENT", "WAGES"}
+        ],
         "economic_state": {
             "headline": "COOLING" if headline_bias == "DOVISH" else "HOTTER" if headline_bias == "HAWKISH" else "MIXED",
         },
