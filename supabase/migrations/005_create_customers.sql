@@ -14,9 +14,7 @@ comment on table customers is 'รายชื่อ Telegram chat_id ที่�
 comment on column customers.chat_id is 'Telegram chat id ของลูกค้า (ตัวเลข string เช่น 6366135709)';
 comment on column customers.active is 'true = ยังส่งให้อยู่, false = ปิด access ชั่วคราวโดยไม่ต้องลบแถว';
 
--- ตัวอย่างการเพิ่มลูกค้า (แก้ chat_id/name ตามจริงแล้วรันเองใน Supabase SQL editor):
-insert into customers (chat_id, name) values
-    ('6366135709', 'Sompong Wong'),
-    ('7809999023', 'Kong Kk'),
-    ('6892594260', 'EX')
-on conflict (chat_id) do nothing;
+-- Example only: create customers from the operator/admin workflow.
+-- Do not commit real Telegram chat IDs or customer names to migrations.
+-- insert into customers (chat_id, name) values ('CHAT_ID', 'CUSTOMER_NAME')
+-- on conflict (chat_id) do nothing;
