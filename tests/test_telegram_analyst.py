@@ -321,7 +321,7 @@ def test_telegram_does_not_show_entry_levels_before_execution_gate():
     message=telegram._format_trade_plan_message({},ai)
     assert "สถานะ <b>รอการกวาดสภาพคล่อง" in message
     assert "กวาดสภาพคล่องฝั่งซื้อ" in message
-    assert "โซนเฝ้าดู <b>3,900.00</b>" in message
+    assert "โซนสำคัญ <b>3,900.00</b>" in message
     assert "Entry <b>" not in message
     assert "SL <b>" not in message
     assert "TP1" not in message
@@ -352,7 +352,7 @@ def test_telegram_legacy_routes_render_one_primary_only():
     }
     message = telegram._format_trade_plan_message({}, ai)
     assert "SELL" in message
-    assert "PENDING" in message
+    assert "รอเงื่อนไขเข้า" in message
     assert "Entry <b>" not in message
     assert "TOP 1" not in message
     assert "ICT FVG" not in message
