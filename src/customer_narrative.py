@@ -635,7 +635,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
             change = "สิ่งที่เปลี่ยนจากชั่วโมงก่อนยังไม่มีหลักฐาน GEX ชัดพอ จึงให้น้ำหนักกับราคาที่ระดับสำคัญมากกว่าการเปลี่ยนแปลงของ Gamma เพียงตัวเดียว"
 
         oi_put = _num((state.get("flow") or {}).get("oi_change_put"))
-        oi_call = _num((state.get("แรงซื้อขาย") or {}).get("oi_change_call"))
+        oi_call = _num((state.get("flow") or {}).get("oi_change_call"))
         if oi_put is not None and oi_call is not None and oi_put > 0 and oi_call > 0:
             change += f" OI เพิ่มทั้ง Put และ Call ({_show(oi_put, 0)} / {_show(oi_call, 0)}) จึงยังไม่ใช่ directional signal โดยตัวมันเอง"
 
@@ -777,13 +777,13 @@ def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     market_flow = compact_market_flow(
         current, path, state
     ) if current is not None and isinstance(path, dict) else {
-        "read": market_read, "แรงซื้อขาย": "ยังไม่มีเส้นทางราคาที่คำนวณได้"
+        "read": market_read, "flow": "ยังไม่มีเส้นทางราคาที่คำนวณได้"
     }
 
     return {
         "market_read": market_read,
         "volatility": _volatility_read(volatility, parsed),
-        "oi_positioning": _oi_read(state.get("แรงซื้อขาย") or {}),
+        "oi_positioning": _oi_read(state.get("flow") or {}),
         "flow_statement": _flow_statement(parsed, ai_result),
         "why_now": _why_now(parsed, ai_result),
         "confirmation": _confirmation_read(parsed),
