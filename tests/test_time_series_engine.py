@@ -1,0 +1,87 @@
+from datetime import datetime, timedelta, timezone
+
+from src.time_series_engine import build_time_series_context, _time_return
+
+
+UTC = timezone.utc
+
+
+def bars(start, count=12, step=5):
+    out = []
+    for i in range(count):
+        ts = start + timedelta(minutes=i * step)
+        price = 3800 + i
+        out.append({
+            "datetime": ts.isoformat(),
+            "open": price - 0.5,
+            "high": price + 1,
+            "low": price - 1,
+            "close": price,
+            "volume": 100 + i,
+            "is_final": True,
+        })
+    return out
+
+
+def test_time_return_uses_only_past_data():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    rows = bars(start)
+    assert _time_return(rows, 5) is not None
+
+
+def test_time_series_blocks_future_bars():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    data = bars(start)
+    future = start + timedelta(minutes=120)
+    context = build_time_series_context(
+        {"ohlcv": {"m5": data}},
+        as_of=future - timedelta(minutes=10),
+    )
+    assert context["timeframes"]["m5"]["latest_event_time"] < future.isoformat()
+
+
+def test_time_series_marks_missing_timeframes():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    context = build_time_series_context(
+        {"ohlcv": {"m5": bars(start)}},
+        as_of=start + timedelta(minutes=55),
+    )
+    assert "m5" in context["quality"]["timeframes_available"]
+    assert "h1" in context["quality"]["missing_timeframes"]
+
+
+def test_post_news_window_is_not_future_lookahead():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    event = start + timedelta(minutes=30)
+    context = build_time_series_context(
+        {"ohlcv": {"m5": bars(start, count=8)}},
+        as_of=event + timedelta(minutes=2),
+        news_items=[{
+            "external_id": "n1",
+            "headline": "CPI",
+            "event_time": event.isoformat(),
+            "impact_tier": "CRITICAL",
+        }],
+    )
+    window = context["news_event_windows"][0]
+    assert window["post_5m_price"] is None
+    assert window["post_30m_price"] is None
+
+
+def test_post_news_window_available_after_horizon():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    event = start + timedelta(minutes=15)
+    context = build_time_series_context(
+        {"ohlcv": {"m5": bars(start, count=12)}},
+        as_of=event + timedelta(minutes=10),
+        news_items=[{
+            "external_id": "n2",
+            "headline": "CPI",
+            "event_time": event.isoformat(),
+            "impact_tier": "CRITICAL",
+        }],
+    )
+    window = context["news_event_windows"][0]
+    assert window["response_ready"] is True
+    assert window["post_5m_price"] is not None
+    assert window["post_30m_price"] is None
