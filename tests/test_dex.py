@@ -29,7 +29,7 @@ def test_dex_does_not_replace_missing_delta_with_zero():
         4300,
     )
     row = result["rows"][0]
-    assert row["observed_portfolio_dex_units"] == -2000
+    assert row["aggregate_oi_dex_units"] == -2000
     assert row["modeled_dealer_dex_units"] == 2000
 
 
