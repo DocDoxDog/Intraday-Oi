@@ -495,19 +495,27 @@ def send_news(
         raise RuntimeError("Telegram news delivery failed: " + " | ".join(errors))
 
 def _prepare_telegram_photo(image_bytes: bytes) -> tuple[bytes, str, str]:
-    """Normalize rendered images to Telegram-safe dimensions/encoding."""
+    """Preserve chart text sharpness; JPEG is only a size fallback."""
     try:
         from io import BytesIO
         from PIL import Image
 
         source = Image.open(BytesIO(image_bytes))
         source.load()
-        source.thumbnail((3500, 3500), Image.Resampling.LANCZOS)
-        if source.mode != "RGB":
+        source.thumbnail((4500, 4500), Image.Resampling.LANCZOS)
+        if source.mode not in {"RGB", "RGBA"}:
             source = source.convert("RGB")
-        output = BytesIO()
-        source.save(output, format="JPEG", quality=88, optimize=True)
-        return output.getvalue(), "image.jpg", "image/jpeg"
+
+        png_output = BytesIO()
+        source.save(png_output, format="PNG", optimize=True)
+        png_bytes = png_output.getvalue()
+        if len(png_bytes) <= 9_500_000:
+            return png_bytes, "chart.png", "image/png"
+
+        rgb = source.convert("RGB")
+        jpg_output = BytesIO()
+        rgb.save(jpg_output, format="JPEG", quality=95, optimize=True)
+        return jpg_output.getvalue(), "chart.jpg", "image/jpeg"
     except Exception:
         return image_bytes, "image.png", "image/png"
 
@@ -567,6 +575,7 @@ def send(
     screenshot_bytes: bytes | None = None,
     gamma_table_bytes: bytes | None = None,
     gamma_table_full_bytes: bytes | None = None,
+    volatility_profile_bytes: bytes | None = None,
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
 ) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
@@ -586,6 +595,7 @@ def send(
                 (gamma_table_bytes, gamma_table_url, "GOLD GAMMA TABLE — Multi-Expiration"),
                 (gamma_table_full_bytes, gamma_table_full_url, "GOLD GAMMA TABLE — FULL DATA"),
                 (screenshot_bytes, screenshot_url, "QUIKSTRIKE OI — Source Screenshot"),
+                (volatility_profile_bytes, None, "GOLD OI — Volatility & Vertical OI Profile"),
             ]
             for image_bytes, image_url, caption in photo_jobs:
                 if not (image_bytes or image_url):
