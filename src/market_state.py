@@ -1591,9 +1591,11 @@ def normalize_analyst_output(
         else "SELL" if primary_side.startswith("SHORT")
         else "WAIT"
     )
+    execution_ready = bool(execution_plan.get("execution_ready"))
     effective_trade_direction = (
-        execution_direction if execution_direction in {"BUY", "SELL"}
-        else plan_direction
+        execution_direction
+        if execution_ready and execution_direction in {"BUY", "SELL"}
+        else "WAIT"
     )
     plan = {
         "long": {
