@@ -91,8 +91,8 @@ def calculate_dex(
         modeled_usd = modeled_units * F if modeled_units is not None else None
 
         if observed_units is not None:
-            observed_units_total += observed_units
-            observed_seen = True
+            aggregate_oi_units_total += observed_units
+            aggregate_oi_seen = True
         if modeled_units is not None:
             modeled_units_total += modeled_units
             modeled_seen = True
@@ -109,7 +109,7 @@ def calculate_dex(
             "modeled_dealer_dex_usd": modeled_usd,
         })
 
-    status = "ok" if output and (observed_seen or modeled_seen) else "unavailable"
+    status = "ok" if output and (aggregate_oi_seen or modeled_seen) else "unavailable"
     return {
         "status": status,
         "underlying": "GC",
@@ -127,8 +127,8 @@ def calculate_dex(
             "put": "negative",
             "statement": "modeled dealer-sign convention; not observed dealer inventory",
         },
-        "observed_portfolio_dex_units": observed_units_total if observed_seen else None,
-        "observed_portfolio_dex_usd": observed_units_total * F if observed_seen else None,
+        "aggregate_oi_dex_units": aggregate_oi_units_total if aggregate_oi_seen else None,
+        "aggregate_oi_dex_usd": aggregate_oi_units_total * F if aggregate_oi_seen else None,
         "modeled_dealer_dex_units": modeled_units_total if modeled_seen else None,
         "modeled_dealer_dex_usd": modeled_units_total * F if modeled_seen else None,
         "rows": output,
