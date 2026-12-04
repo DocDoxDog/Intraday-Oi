@@ -295,3 +295,18 @@ def test_structural_direction_is_not_replaced_by_wait_when_execution_is_pending(
     assert "กวาดสภาพคล่องฝั่งซื้อ" in ai["liquidity_story"]
 
 
+
+
+def test_market_state_exposes_evidence_contract_and_data_health():
+    parsed = _snapshot("2026-10-02T13:00:00+00:00", 4300, 100, 200)
+    parsed.update({
+        "cfd_price": 4297,
+        "basis_diff": 3,
+        "observed_at": "2026-10-02T13:00:00+00:00",
+    })
+    result = enrich_market_state(parsed, {})
+    state = result["raw_series"]["market_state"]
+    assert state["version"] == "market-state-v2"
+    assert state["data_health"]["overall"] in {"HEALTHY", "DEGRADED"}
+    assert state["evidence_contract"]["DERIVED"]
+    assert "dealer_gex_sign_convention" in state["evidence_contract"]["MODEL_ASSUMPTION"]
