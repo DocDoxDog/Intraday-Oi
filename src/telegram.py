@@ -346,8 +346,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         event_raw = (
             primary.get("preferred_liquidity_event")
             or primary.get("event_required")
-            or primary.get("action")
-            or "รอเหตุการณ์ที่โซน"
+            or ""
         )
         event_map = {
             "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
@@ -355,29 +354,55 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             "BUY_SIDE_LIQUIDITY": "สภาพคล่องฝั่งซื้อ",
             "SELL_SIDE_LIQUIDITY": "สภาพคล่องฝั่งขาย",
         }
-        event = event_map.get(str(event_raw).upper(), str(event_raw).replace("_", " "))
+        event = event_map.get(str(event_raw).upper())
+        route = str(primary.get("route") or primary.get("strategy") or "").upper()
+        route_label = {
+            "SHORT_BREAKDOWN": "หลุดแนวรับ → รีเทสต์ไม่ผ่าน",
+            "SELL_BREAKDOWN": "หลุดแนวรับ → รีเทสต์ไม่ผ่าน",
+            "SHORT_REJECTION": "ต้านไม่ผ่าน → กลับตัวลง",
+            "SELL_REJECTION": "ต้านไม่ผ่าน → กลับตัวลง",
+            "LONG_RECLAIM": "เบรกแนวต้าน → รีเทสต์แล้วยืนได้",
+            "BUY_BREAKOUT": "เบรกแนวต้าน → รีเทสต์แล้วยืนได้",
+            "LONG_SUPPORT": "รับแนวรับ → มีแรงตอบสนองขึ้น",
+            "BUY_SUPPORT": "รับแนวรับ → มีแรงตอบสนองขึ้น",
+            "BREAKOUT_RETEST": "เบรกแล้วรีเทสต์",
+            "REVERSAL / FAILED_RETEST": "กลับตัวหลังผ่านระดับไม่สำเร็จ",
+            "REVERSAL": "กลับตัว",
+        }.get(route, "รอพฤติกรรมราคาตามแผน")
         state_label = {
             "PENDING_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
             "WAIT_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
-            "TRIGGERED_WAIT_CONFIRMATION": "แตะระดับแล้ว — รอดูการตอบสนองของราคา",
+            "TRIGGERED_WAIT_CONFIRMATION": "แตะระดับแล้ว — รอพฤติกรรมราคาที่ระดับ",
             "TRIGGERED_WAIT_RISK_REWARD": "แตะระดับแล้ว — รอตรวจความเสี่ยง",
-            "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ผ่านเงื่อนไข",
+            "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข",
             "APPROACHING": "ราคาเข้าใกล้โซน",
-            "IN_ZONE": "อยู่ในโซน — ยังไม่ผ่านเงื่อนไข",
+            "IN_ZONE": "อยู่ในโซน — รอเงื่อนไขเข้า",
             "NO_TRADE": "ยังไม่ควรเข้าเทรด",
-        }.get(state_name, "PENDING")
+        }.get(state_name, "รอเงื่อนไขเข้า")
         trigger = primary.get("trigger") or primary.get("entry_reference")
+        action = str(primary.get("action") or "").strip()
+        if action:
+            action_map = {
+                "หลุดแนวรับ → รีเทสต์ไม่ผ่าน → M5 BOS ลง → SELL": "หลุดแนวรับ → รีเทสต์ไม่ผ่าน → M5 ทำโครงสร้างลงต่อ",
+                "เด้งกลับต้าน → rejection → M5 BOS ลง → SELL": "ขึ้นทดสอบต้าน → ถูกปฏิเสธ → M5 ทำโครงสร้างลงต่อ",
+                "เบรกและยืนเหนือโซน → รีเทสต์ไม่หลุด → BUY": "เบรกต้าน → รีเทสต์แล้วไม่หลุด → M5 ทำโครงสร้างขึ้นต่อ",
+                "แตะโซนรับ → มีแรงตอบสนองราคา → M5 BOS ขึ้น → BUY": "แตะรับ → มีแรงตอบสนอง → M5 ทำโครงสร้างขึ้นต่อ",
+            }
+            action = action_map.get(action, action)
         lines = [
             "<b>🎯 TRADE PLAN</b>",
-            f"{emoji} <b>{title or 'รอดู'}</b> — {_escape({'BREAKOUT_RETEST': 'เบรกแล้วกลับมาทดสอบ', 'REVERSAL': 'กลับตัว', 'REVERSAL / FAILED_RETEST': 'กลับตัวหลังผ่านไม่สำเร็จ'}.get(str(primary.get('strategy') or ''), str(primary.get('strategy') or primary.get('route') or 'แผนหลัก')))}",
+            f"{emoji} <b>{title or 'รอดู'}</b> — {_escape(route_label)}",
             f"สถานะ <b>{_escape(state_label)}</b>",
-            f"เงื่อนไข <b>{_escape(event)}</b>",
         ]
         if trigger is not None:
-            lines.append(f"โซนเฝ้าดู <b>{_escape(_show(trigger))}</b>")
-        lines.append("Entry / SL / TP จะระบุเมื่อเงื่อนไขเข้าและการตรวจความเสี่ยงผ่านครบ")
+            lines.append(f"โซนสำคัญ <b>{_escape(_show(trigger))}</b>")
+        if action:
+            lines.append(f"ทางเข้า: {_escape(action)}")
+        if event:
+            lines.append(f"ต้องเห็นก่อนเข้า: {_escape(event)}")
+        lines.append("ยังไม่ส่ง Entry/SL/TP จนกว่าเงื่อนไขราคากับ Risk Gate จะผ่านครบ")
         lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
-        return "\n".join(lines)
+        return "\\n".join(lines)
 
     entry = primary.get("trigger")
     if entry is None:
