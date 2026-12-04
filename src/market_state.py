@@ -574,6 +574,21 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
             and _num(parsed.get("basis_diff")) is not None
         ),
     }
+    # Attach the evidence contract and data-quality state before customer delivery.
+    from src.data_health import build_data_health
+    state["version"] = "market-state-v2"
+    state["data_health"] = build_data_health(parsed, history)
+    state["evidence_contract"] = {
+        "FACT": ["price", "OI", "news"],
+        "DERIVED": ["basis", "GEX", "levels", "history", "regime"],
+        "MODEL_ASSUMPTION": ["dealer_gex_sign_convention"],
+        "rules": [
+            "missing evidence remains UNKNOWN",
+            "OI is positioning evidence, not aggressor flow",
+            "GEX is modeled exposure, not proof of dealer inventory",
+        ],
+    }
+
     # Compose the next-generation deterministic engines without changing the
     # existing canonical OI/GEX calculations.
     from src.action_zone_engine import build_action_zones
