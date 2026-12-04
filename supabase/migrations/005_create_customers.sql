@@ -11,7 +11,7 @@ create table if not exists customers (
 );
 
 comment on table customers is 'รายชื่อ Telegram chat_id ที่จะได้รับรายงาน options flow — เพิ่ม/ปิดคนได้โดยไม่ต้องแก้โค้ดหรือ Secret';
-comment on column customers.chat_id is 'Telegram chat id ของลูกค้า (ตัวเลข string เช่น 6366135709)';
+comment on column customers.chat_id is 'Telegram chat id ของลูกค้า (stored as text)';
 comment on column customers.active is 'true = ยังส่งให้อยู่, false = ปิด access ชั่วคราวโดยไม่ต้องลบแถว';
 
 -- Example only: create customers from the operator/admin workflow.
