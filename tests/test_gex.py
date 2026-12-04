@@ -43,3 +43,16 @@ def test_gex_does_not_treat_missing_oi_as_zero():
     assert row["put_gex"] < 0
     assert row["net_gex"] is None
     assert result["net_gex"] is None
+
+
+def test_gex_exposes_versioned_evidence_contract():
+    result = calculate_gex(
+        [{"strike": 4300, "gamma": 0.001, "oiCall": 100, "oiPut": 50}],
+        4300,
+        dte_days=3,
+    )
+    assert result["convention_version"] == "gex-v2"
+    assert result["model_version"] == "black76-gc-v1"
+    assert result["evidence_class"] == "DERIVED"
+    assert result["model_assumption_class"] == "MODEL_ASSUMPTION"
+    assert result["inventory_assumption"]["put"] == "negative"
