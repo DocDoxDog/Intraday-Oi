@@ -202,7 +202,7 @@ def render_volatility_profile(
     gs = GridSpec(
         16, 30, figure=fig,
         height_ratios=[0.48, 0.46, 0.16, 0.22, 0.22, 7.6, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.12],
-        width_ratios=[1] * 20 + [0.10] + [1] * 10,
+        width_ratios=[1] * 19 + [0.10] + [1] * 10,
         hspace=0.0,
         wspace=0.035,
     )
