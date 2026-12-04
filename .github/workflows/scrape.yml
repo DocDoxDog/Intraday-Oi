@@ -59,7 +59,7 @@ jobs:
           playwright install --with-deps chromium
           python -m pip install pytest
 
-      - name: Supabase service preflight
+      - name: Supabase service preflight (non-blocking)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -83,15 +83,15 @@ jobs:
               latest = (response.data or [{}])[0].get("bar_time")
               print(f"✅ Supabase preflight OK latest_market_bar={latest}")
           except Exception as exc:
-              print(f"❌ Supabase preflight failed: {exc}")
-              raise
+              # Supabase 402 must not stop live analysis or the owner-only emergency Telegram path.
+              print(f"🟠 Supabase preflight unavailable; continuing degraded: {exc}")
           PY
 
       - name: Smoke-test package imports and local supaBOT core
         run: |
-          python -m compileall -q src
+          python -m compileall -q src scripts
           python -c "import src.main; from src.local_supabot import generate_market_narrative; print('✅ Intraday-Oi package imports OK')"
-          python -m pytest -q tests/test_supabot_llm.py tests/test_telegram_analyst.py tests/test_parser_expected_ranges.py tests/test_run_policy.py tests/test_15m_article_narrative.py tests/test_runtime_guard.py
+          python -m pytest -q tests/test_supabot_llm.py tests/test_telegram_analyst.py tests/test_parser_expected_ranges.py tests/test_run_policy.py tests/test_15m_article_narrative.py tests/test_runtime_guard.py tests/test_emergency_delivery.py
 
       - name: Run live Intraday-Oi pipeline with local supaBOT core
         env:
@@ -101,6 +101,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          OI_EMERGENCY_DELIVERY: "1"
+          OI_EMERGENCY_ADMIN_CHAT_IDS: ${{ secrets.OI_EMERGENCY_ADMIN_CHAT_IDS }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_GROUP_ID: ${{ secrets.LINE_GROUP_ID }}
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
@@ -121,4 +123,4 @@ jobs:
           OI_PERSIST_CHAIN: ${{ github.event.client_payload.persist_chain != null && format('{0}', github.event.client_payload.persist_chain) || inputs.persist_chain || '' }}
           OI_ARCHIVE_IMAGES: ${{ github.event.client_payload.archive_images != null && format('{0}', github.event.client_payload.archive_images) || inputs.archive_images || 'false' }}
           OI_NOTIFY: ${{ github.event.client_payload.notify != null && format('{0}', github.event.client_payload.notify) || inputs.notify || 'true' }}
-        run: python -m src.main
+        run: python scripts/run_live_with_emergency.py
