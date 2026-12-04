@@ -292,6 +292,6 @@ def test_structural_direction_is_not_replaced_by_wait_when_execution_is_pending(
     assert ai["trade_plan"]["direction"] == "SELL"
     assert ai["trade_plan"]["status"] == "CONDITIONAL"
     assert ai["liquidity_story"]
-    assert "Buy-side Sweep" in ai["liquidity_story"]
+    assert "กวาดสภาพคล่องฝั่งซื้อ" in ai["liquidity_story"]
 
 
