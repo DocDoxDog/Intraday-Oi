@@ -39,7 +39,11 @@ on:
 
 concurrency:
   group: oi-live-analysis
-  cancel-in-progress: true
+  # A live scrape can legitimately take >15 minutes (QuikStrike + rendering).
+  # Never cancel a running scheduled/repository-dispatch analysis just because
+  # the next heartbeat arrived; cancellation was the reason live Telegram
+  # delivery could be skipped before the sender was reached.
+  cancel-in-progress: false
 
 jobs:
   scrape:
