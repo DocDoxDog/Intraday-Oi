@@ -696,6 +696,13 @@ def run():
             )
         )
 
+    except Exception as e:
+        # Multi-domain enrichment is additive. The canonical analysis pipeline
+        # continues and the post-LLM normalizer can still rebuild its state.
+        print(f"⚠️  Multi-domain pre-LLM context unavailable: {e}", file=sys.stderr)
+
+    # V3.2 agentic research harness: deterministic information agents, evidence packet,
+
     # Canonical Utility Layer V1: one point-in-time packet shared by
     # Telegram, four images, research and downstream decision context.
     try:
@@ -720,12 +727,7 @@ def run():
         }
         print(f"⚠️  Utility Layer failed (analysis continues): {e}", file=sys.stderr)
 
-    except Exception as e:
-        # Multi-domain enrichment is additive. The canonical analysis pipeline
-        # continues and the post-LLM normalizer can still rebuild its state.
-        print(f"⚠️  Multi-domain pre-LLM context unavailable: {e}", file=sys.stderr)
 
-    # V3.2 agentic research harness: deterministic information agents, evidence packet,
     # scenario tree and skeptical evaluator run in SHADOW_ONLY mode. This adds
     # research context without changing the existing execution authority.
     try:
