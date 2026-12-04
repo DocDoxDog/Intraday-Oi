@@ -7,6 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 import html as html_lib
 import re
+import time
 
 import requests
 
@@ -17,14 +18,22 @@ FOREX_FACTORY_TZ = ZoneInfo("Europe/London")
 
 
 def _get(url: str, *, params: dict[str, Any] | None = None, timeout: int = 20):
-    r = requests.get(
-        url,
-        params=params,
-        timeout=timeout,
-        headers={"User-Agent": "Intraday-Oi-News/2.0"},
-    )
-    r.raise_for_status()
-    return r
+    last_error = None
+    for attempt in range(3):
+        try:
+            r = requests.get(
+                url,
+                params=params,
+                timeout=(8, timeout),
+                headers={"User-Agent": "Intraday-Oi-News/2.1"},
+            )
+            r.raise_for_status()
+            return r
+        except requests.RequestException as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(0.75 * (2 ** attempt))
+    raise last_error
 
 
 def _clean_calendar_text(value: object) -> str:
