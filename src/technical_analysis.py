@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone, timedelta
 import requests
+import time
 
 from src.auction import build_auction_profile
 
@@ -228,19 +229,27 @@ def _structure(candles: list[dict]) -> dict:
 
 
 def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[dict]:
-    r = requests.get(
-        API_URL,
-        params={
-            "symbol": symbol,
-            "interval": interval,
-            "outputsize": outputsize,
-            "timezone": "UTC",
-            "apikey": key,
-        },
-        timeout=25,
-    )
-    r.raise_for_status()
-    data = r.json()
+    params = {
+        "symbol": symbol,
+        "interval": interval,
+        "outputsize": outputsize,
+        "timezone": "UTC",
+        "apikey": key,
+    }
+    last_error = None
+    for attempt in range(3):
+        try:
+            r = requests.get(API_URL, params=params, timeout=(8, 20))
+            r.raise_for_status()
+            data = r.json()
+            break
+        except (requests.RequestException, ValueError) as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(0.75 * (2 ** attempt))
+    else:
+        raise RuntimeError(f"Twelve Data {symbol} {interval} failed after 3 attempts: {type(last_error).__name__}")
+
     if data.get("status") == "error" or data.get("code"):
         raise RuntimeError(data.get("message") or str(data))
 
@@ -255,6 +264,12 @@ def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[
                 "close": float(x["close"]),
                 "datetime": x.get("datetime"),
             }
+            # Reject malformed candles before they enter indicators or storage.
+            if not (
+                item["low"] <= min(item["open"], item["close"]) <= max(item["open"], item["close"]) <= item["high"]
+                and item["low"] >= 0
+            ):
+                continue
             volume = _num(x.get("volume"))
             if volume is not None:
                 item["volume"] = volume
@@ -264,6 +279,17 @@ def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[
 
     if not out:
         raise RuntimeError(f"ไม่มี OHLC สำหรับ {symbol} {interval}")
+
+    # Normalize ordering and remove duplicate timestamps from overlapping provider windows.
+    dedup = {}
+    for row in out:
+        stamp = str(row.get("datetime") or "").strip()
+        if stamp:
+            dedup[stamp] = row
+    out = sorted(dedup.values(), key=lambda row: row.get("datetime") or "")
+    if len(out) < 20:
+        raise RuntimeError(f"OHLC quality gate: {symbol} {interval} มีแท่งใช้งานได้เพียง {len(out)}")
+
     return out
 
 
