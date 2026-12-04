@@ -7,6 +7,7 @@ explanation layer.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from src.market_flow_engine import compact_market_flow
@@ -64,9 +65,28 @@ def _friendly_text(value: Any) -> str:
         ("TREND_UP", "แนวโน้มขึ้น"),
         ("TREND_DOWN", "แนวโน้มลง"),
         ("EVENT_DRIVEN", "ช่วงที่มีข่าว/เหตุการณ์สำคัญ"),
+        ("UNKNOWN", "—"),
+        ("Unknown", "—"),
+        ("unknown", "—"),
+        ("Acceptance", "การยืนราคา"),
+        ("acceptance", "การยืนราคา"),
+        ("directional signal", "สัญญาณบอกทิศทาง"),
+        ("directional", "ทิศทาง"),
+        ("liquidity node", "จุดสภาพคล่องถัดไป"),
+        ("Liquidity", "สภาพคล่อง"),
+        ("Range", "กรอบ"),
+        ("Flow", "แรงซื้อขาย"),
+        ("location", "จังหวะ"),
+        ("thesis", "มุมมองหลัก"),
+        ("event", "เหตุการณ์"),
+        ("Technical", "ข้อมูลเทคนิค"),
     )
     for old, new in replacements:
         text = text.replace(old, new)
+    text = re.sub(r"\b(?:UNKNOWN|N/?A)\b", "—", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\b(?:UNKNOWN|N/?A)\b", "—", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip()
     return text
 
 
@@ -86,7 +106,7 @@ def _friendly_regime(value: Any) -> str:
         "EXPANSION": "การแกว่งกว้างขึ้น",
         "REVERSAL": "อยู่ในช่วงกลับทิศ",
         "MIXED": "โครงสร้างขัดกัน",
-        "UNKNOWN": "ไม่ทราบจากข้อมูล",
+        "UNKNOWN": "ข้อมูลยังไม่พอ",
     }
     return mapping.get(raw, raw or "ไม่ทราบจากข้อมูล")
 
@@ -111,6 +131,10 @@ def _friendly_bias(value: Any) -> str:
         "BEARISH": "มองลง",
         "BULLISH": "มองขึ้น",
         "WAIT": "รอดู",
+        "NEUTRAL": "ยังไม่ชัด",
+        "MIXED": "ขัดกัน",
+        "BULLISH_AGAINST_STRUCTURE": "ฟื้นตัวระยะสั้นสวนโครงสร้างหลัก",
+        "BEARISH_AGAINST_STRUCTURE": "อ่อนตัวระยะสั้นสวนโครงสร้างหลัก",
         "LONG_CONDITIONAL": "รอเงื่อนไขฝั่งขึ้น",
         "SHORT_CONDITIONAL": "รอเงื่อนไขฝั่งลง",
     }.get(raw, raw or "รอดู")
@@ -332,7 +356,7 @@ def _confirmation_read(parsed: dict[str, Any]) -> str:
     details = f"สถานะ {headline} | โครงสร้าง {_friendly_bias(structural)} | ระยะสั้น {_friendly_bias(tactical)} | การตัดสินใจ {_friendly_decision_state(decision_state)}"
     if next_lines:
         details += " | สิ่งที่ต้องเห็น: " + " และ ".join(str(x) for x in next_lines)
-    return details
+    return _friendly_text(details)
 
 
 def _decision_market_read(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
@@ -350,7 +374,7 @@ def _decision_market_read(parsed: dict[str, Any], ai_result: dict[str, Any]) -> 
         side = "ขาขึ้น" if structural == "BULLISH" else "ขาลง" if structural == "BEARISH" else "ตาม setup ที่ยืนยัน"
         return f"โครงสร้างหลักและ พฤติกรรมราคา ไปทางเดียวกันแล้ว จึงให้น้ำหนักฝั่ง{side}"
     if structural == "MIXED":
-        return f"โครงสร้างหลักยังขัดกัน ขณะที่ระยะสั้นเป็น {tactical}; ตอนนี้ตลาดอยู่ในช่วงเปลี่ยนผ่าน"
+        return f"โครงสร้างหลักยังขัดกัน ขณะที่ระยะสั้นเป็น {_friendly_bias(tactical)}; ตอนนี้ตลาดอยู่ในช่วงเปลี่ยนผ่าน"
     if tactical.endswith("_AGAINST_STRUCTURE"):
         side = "ขาลง" if structural == "BEARISH" else "ขาขึ้น"
         recovery = "กำลังฟื้นตัวระยะสั้น" if tactical.startswith("BULLISH") else "กำลังอ่อนตัวสวนแนวโน้มหลัก"
@@ -439,7 +463,7 @@ def _gamma_acceleration_read(
         )
         return (
             f"Gamma รวมเป็นลบ: {detail}{suffix}; ถ้าหลุดแล้ว Acceptance ใต้โซนได้ "
-            "มีโอกาสเกิด downside gamma squeeze หรือแรงเร่งจากการปรับ hedge ตามราคา"
+            "มีโอกาสเกิดแรงเร่งของ Gamma ฝั่งลงจากการปรับความเสี่ยงตามราคา"
         )
     if current >= level:
         detail = f"ราคากำลังอยู่เหนือ negative-gamma pocket แถว {_show(level)}"
@@ -451,7 +475,7 @@ def _gamma_acceleration_read(
     )
     return (
         f"Gamma รวมเป็นลบ: {detail}{suffix}; ถ้าทะลุและ Acceptance เหนือโซนได้ "
-        "มีโอกาสเกิด upside gamma squeeze หรือแรงเร่งจากการปรับ hedge ตามราคา"
+        "มีโอกาสเกิดแรงเร่งของ Gamma ฝั่งขึ้นจากการปรับความเสี่ยงตามราคา"
     )
 
 
@@ -630,7 +654,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
             if h4 and h1 and h4 == h1:
                 change += f" แต่โครงสร้าง {h4.upper()} ยังไม่เปลี่ยน ดังนั้นการเคลื่อนที่แถว {_show(current)} ยังให้น้ำหนักเป็นการเคลื่อนที่ภายในกรอบมากกว่าการกลับตัว"
             else:
-                change += " จึงยังไม่ใช่หลักฐานเพียงพอที่จะเปลี่ยน thesis"
+                change += " จึงยังไม่ใช่หลักฐานเพียงพอที่จะเปลี่ยนมุมมองหลัก"
         else:
             change = "สิ่งที่เปลี่ยนจากชั่วโมงก่อนยังไม่มีหลักฐาน GEX ชัดพอ จึงให้น้ำหนักกับราคาที่ระดับสำคัญมากกว่าการเปลี่ยนแปลงของ Gamma เพียงตัวเดียว"
 
@@ -647,7 +671,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         if str(decision.get("structural_bias") or "").upper() == "BEARISH":
             third += f" แต่ถ้ากวาดเหนือ {_show(resistance)} แล้วกลับเข้า กรอบ ให้ระวัง กวาดสภาพคล่องฝั่งซื้อ และการย่อลงหา {_show(support)}"
         elif str(decision.get("structural_bias") or "").upper() == "BULLISH":
-            third += f" ขณะที่ถ้าหลุด {_show(support)} แล้วกลับเข้า Range ให้ระวัง กวาดสภาพคล่องฝั่งขาย และการเด้งกลับหา {_show(resistance)}"
+            third += f" ขณะที่ถ้าหลุด {_show(support)} แล้วกลับเข้า กรอบ ให้ระวัง กวาดสภาพคล่องฝั่งขาย และการเด้งกลับหา {_show(resistance)}"
 
         if price_change is not None and price_change > 0:
             acceleration_direction = "up"
@@ -686,7 +710,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         )
         third = (
             f"ถ้าราคายืนเหนือ {_show(resistance)} และ แรงซื้อขายยังหนุนการไปต่อ จะเปิดทางไปหา"
-            + (f" Gamma Wall ถัดไป {_show(next_up)}" if next_up is not None else " liquidity node ถัดไป")
+            + (f" Gamma Wall ถัดไป {_show(next_up)}" if next_up is not None else " จุดสภาพคล่องถัดไป")
             + f" โดย {mechanism}"
         )
         acceleration = _gamma_acceleration_read(parsed, current, direction="up")
@@ -715,7 +739,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         evidence = _evidence_snapshot(parsed, state, current)
         mechanism = _liquidity_mechanism(state, current)
         second = (
-            f"สิ่งที่ต้องอ่านต่อไม่ใช่แค่การหลุด {_show(support)} แต่คือราคา + Gamma + Flow ที่เกิดพร้อมกัน"
+            f"สิ่งที่ต้องอ่านต่อไม่ใช่แค่การหลุด {_show(support)} แต่คือราคา + Gamma + แรงซื้อขายที่เกิดพร้อมกัน"
             + (f" | {evidence}" if evidence else "")
         )
         third = (
