@@ -7,8 +7,19 @@ def test_telegram_success_calls_audit(monkeypatch):
     monkeypatch.setattr(telegram, "_format_analysis_message", lambda *_: "analysis")
     monkeypatch.setattr(telegram, "_format_trade_plan_message", lambda *_: "plan")
     monkeypatch.setattr(telegram, "_post_with_retry", lambda *_: None)
+    monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *_args, **_kwargs: None)
 
-    telegram.send({}, {}, chat_ids=["u1"], audit_callback=lambda *args: events.append(args))
+    fake = b"fake-image"
+    telegram.send(
+        {},
+        {},
+        chat_ids=["u1"],
+        gamma_table_bytes=fake,
+        gamma_table_full_bytes=fake,
+        screenshot_bytes=fake,
+        volatility_profile_bytes=fake,
+        audit_callback=lambda *args: events.append(args),
+    )
     assert events == [("SENT", "u1", 2, None)]
 
 
