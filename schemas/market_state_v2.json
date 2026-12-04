@@ -1,24 +1,80 @@
 {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Intraday-Oi canonical market state v2",
   "type": "object",
-  "additionalProperties": false,
-  "required": ["version", "product", "as_of", "options", "technical", "news", "quality"],
+  "additionalProperties": true,
+  "required": [
+    "version",
+    "observed_at",
+    "price",
+    "flow",
+    "gamma",
+    "volatility",
+    "technical",
+    "levels",
+    "history",
+    "decision",
+    "liquidity",
+    "data_health",
+    "data_clock"
+  ],
   "properties": {
-    "version": {"const": "market-state-v2"},
-    "product": {"type": "string"},
-    "as_of": {"type": "string"},
-    "options": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["expirations", "gamma_matrix", "oi", "dex"],
-      "properties": {
-        "expirations": {"type": "array"},
-        "gamma_matrix": {"type": "object"},
-        "oi": {"type": "object"},
-        "dex": {"type": "object"}
-      }
+    "version": {
+      "const": "market-state-v2"
     },
-    "technical": {"type": "object"},
-    "news": {"type": "object"},
-    "quality": {"type": "object"}
+    "observed_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "price": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "flow": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "gamma": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "volatility": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "technical": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "levels": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "history": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "liquidity": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "data_health": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "data_clock": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "evidence_contract": {
+      "type": "object",
+      "additionalProperties": true
+    }
   }
 }
