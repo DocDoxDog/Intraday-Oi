@@ -37,6 +37,7 @@ from src.supabase_client import (
     upsert_market_bars,
     persist_flow_intelligence,
     get_client,
+    record_delivery_event,
 )
 from src.url_manager import UrlManager, UrlManagerError
 from src import history, telegram, line
@@ -57,6 +58,20 @@ from src.run_policy import load_run_policy
 from src.runtime_guard import audit_runtime_payload
 from src.agentic_research import build_agentic_research
 
+
+
+def _make_delivery_audit(ref_id: str, source: str):
+    def audit(status: str, recipient_id: str, message_count: int, error: str | None) -> None:
+        record_delivery_event(
+            platform=source,
+            recipient_id=recipient_id,
+            ref_id=ref_id,
+            status=status,
+            message_count=message_count,
+            error=error,
+            source="news" if source == "telegram_news" else "analyst",
+        )
+    return audit
 
 def run():
     # External scheduling is intentionally kept outside the engine. cronjob.org
@@ -782,6 +797,10 @@ def run():
                 gamma_table_bytes=gamma_table_bytes,
                 gamma_table_full_bytes=gamma_table_full_bytes,
                 chat_ids=chat_ids,
+                audit_callback=_make_delivery_audit(
+                    parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
+                    "telegram",
+                ),
             )
             # Telegram delivery is primary; cooldown persistence is secondary.
             try:
@@ -803,7 +822,14 @@ def run():
     if new_news_rows:
         news_text = format_news_announcement(new_news_rows, limit=3)
         try:
-            telegram.send_news(news_text, chat_ids=chat_ids)
+            telegram.send_news(
+                news_text,
+                chat_ids=chat_ids,
+                audit_callback=_make_delivery_audit(
+                    f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news",
+                    "telegram_news",
+                ),
+            )
             print("✅ Sent NEWS ANNOUNCEMENT to Telegram")
         except Exception as e:
             print(f"⚠️  Telegram news announcement failed: {e}", file=sys.stderr)
@@ -820,6 +846,10 @@ def run():
                     news_text,
                     recipient_ids=line_user_ids,
                     public_broadcast=public_broadcast,
+                    audit_callback=_make_delivery_audit(
+                        f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news",
+                        "line_news",
+                    ),
                 )
                 print("✅ Sent NEWS ANNOUNCEMENT to LINE")
             except Exception as e:
@@ -857,6 +887,10 @@ def run():
                         recipient_ids=line_user_ids,
                         public_broadcast=public_broadcast,
                         group_id=group_id,
+                        audit_callback=_make_delivery_audit(
+                            parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
+                            "line",
+                        ),
                     )
                     mark_notified("line")
                     print("✅ Sent to LINE")
