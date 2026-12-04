@@ -69,7 +69,7 @@ def _make_delivery_audit(ref_id: str, source: str):
             status=status,
             message_count=message_count,
             error=error,
-            source="news" if source == "telegram_news" else "analyst",
+            source="news" if source.endswith("_news") else "analyst",
         )
     return audit
 
