@@ -487,6 +487,10 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
     }
 
     technical = parsed.get("technical_context") or {}
+    # Delta exposure is a separate modeled risk view; it does not imply dealer flow.
+    from src.dex import calculate_dex
+    dex_state = calculate_dex(parsed.get("raw_series", {}).get("strike_rows") or [], parsed.get("future_price"))
+
     technical_summary = {}
     for tf in ("d1", "h4", "h1", "m30", "m15", "m5", "m1"):
         context = (technical.get("timeframes") or {}).get(tf) or {}
@@ -541,6 +545,7 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
             "skew": _skew(parsed),
         },
         "gamma": _gamma_state(parsed, history),
+        "dex": dex_state,
         "history": _history_for(parsed, history),
         "technical": technical_summary,
         "news": [
