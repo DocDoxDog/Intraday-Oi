@@ -143,6 +143,9 @@ def send(
     screenshot_url: str | None = None,
     gamma_table_url: str | None = None,
     gamma_table_full_url: str | None = None,
+    recipient_ids: list[str] | None = None,
+    public_broadcast: bool = False,
+    group_id: str | None = None,
 ) -> None:
     token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
     if not token:
@@ -163,39 +166,56 @@ def send(
 
     errors: list[str] = []
     quota_exhausted = False
-    for i in range(0, len(messages), MAX_MESSAGES_PER_REQUEST):
-        chunk = messages[i:i + MAX_MESSAGES_PER_REQUEST]
-        try:
-            _post_broadcast(token, chunk)
-            print(f"✅ ส่ง LINE broadcast สำเร็จ ({len(chunk)} ข้อความ)")
-        except Exception as exc:
-            if _is_monthly_limit_error(exc):
-                print("⏭️ ข้าม LINE ที่เหลือ: LINE OA monthly message limit reached")
-                quota_exhausted = True
+    if recipient_ids:
+        recipient_ids = sorted({str(value).strip() for value in recipient_ids if str(value).strip()})
+        for recipient_id in recipient_ids:
+            for i in range(0, len(messages), MAX_MESSAGES_PER_REQUEST):
+                chunk = messages[i:i + MAX_MESSAGES_PER_REQUEST]
+                try:
+                    _post_push(token, recipient_id, chunk)
+                    print(f"✅ ส่ง LINE push สำเร็จให้ {recipient_id} ({len(chunk)} ข้อความ)")
+                except Exception as exc:
+                    if _is_monthly_limit_error(exc):
+                        print("⏭️ ข้าม LINE ที่เหลือ: LINE OA monthly message limit reached")
+                        quota_exhausted = True
+                        break
+                    print(f"❌ ส่ง LINE push ล้มเหลวให้ {recipient_id}: {exc}")
+                    errors.append(str(exc))
+                time.sleep(0.5)
+            if quota_exhausted:
                 break
-            print(f"❌ ส่ง LINE broadcast ล้มเหลว: {exc}")
-            errors.append(str(exc))
-        time.sleep(0.5)
-
-    group_id = os.environ.get("LINE_GROUP_ID", "").strip()
-    if group_id and not quota_exhausted:
+    elif public_broadcast:
         for i in range(0, len(messages), MAX_MESSAGES_PER_REQUEST):
             chunk = messages[i:i + MAX_MESSAGES_PER_REQUEST]
             try:
-                _post_push(token, group_id, chunk)
-                print(f"✅ ส่ง LINE group push สำเร็จ ({len(chunk)} ข้อความ)")
+                _post_broadcast(token, chunk)
+                print(f"✅ ส่ง LINE public broadcast สำเร็จ ({len(chunk)} ข้อความ)")
             except Exception as exc:
                 if _is_monthly_limit_error(exc):
-                    print("⏭️ ข้าม LINE group push: LINE OA monthly message limit reached")
+                    print("⏭️ ข้าม LINE ที่เหลือ: LINE OA monthly message limit reached")
                     quota_exhausted = True
                     break
-                print(f"❌ ส่ง LINE group push ล้มเหลว: {exc}")
+                print(f"❌ ส่ง LINE broadcast ล้มเหลว: {exc}")
                 errors.append(str(exc))
             time.sleep(0.5)
     else:
-        print("⏭️ ข้าม LINE group push (ไม่ได้ตั้งค่า LINE_GROUP_ID)")
+        print("⏭️ ข้าม LINE: ไม่มี authorized line_user_id และ public broadcast ไม่ได้เปิด")
+
+    if group_id and not quota_exhausted:
+        try:
+            for i in range(0, len(messages), MAX_MESSAGES_PER_REQUEST):
+                chunk = messages[i:i + MAX_MESSAGES_PER_REQUEST]
+                _post_push(token, group_id, chunk)
+                print(f"✅ ส่ง LINE group push สำเร็จ ({len(chunk)} ข้อความ)")
+        except Exception as exc:
+            if _is_monthly_limit_error(exc):
+                print("⏭️ ข้าม LINE group push: LINE OA monthly message limit reached")
+                quota_exhausted = True
+            else:
+                print(f"❌ ส่ง LINE group push ล้มเหลว: {exc}")
+                errors.append(str(exc))
 
     if errors:
         raise RuntimeError(
-            f"LINE broadcast ล้มเหลว {len(errors)} chunk(s): " + " | ".join(errors)
+            f"LINE delivery ล้มเหลว {len(errors)} chunk(s): " + " | ".join(errors)
         )
