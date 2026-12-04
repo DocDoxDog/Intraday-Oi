@@ -944,11 +944,18 @@ def run():
     try:
         telegram_allowed, remaining = can_notify("telegram", cooldown_minutes)
     except Exception as e:
-        # Delivery state failure must not block analysis persistence. In an
-        # unavailable state store, default to allowing one delivery.
-        telegram_allowed = True
+        # A failed cooldown state must fail closed for normal customers.
+        # The only fail-open path is the explicit owner-only emergency wrapper.
+        telegram_allowed = (
+            os.environ.get("OI_EMERGENCY_ACTIVE", "").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
         remaining = None
-        print(f"⚠️  Telegram cooldown state unavailable: {e}", file=sys.stderr)
+        print(
+            "🟠 Telegram cooldown state unavailable; "
+            + ("owner emergency delivery remains allowed" if telegram_allowed else "delivery blocked"),
+            file=sys.stderr,
+        )
 
     if force_notify or telegram_allowed:
         try:
