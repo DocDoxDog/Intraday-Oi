@@ -638,6 +638,47 @@ def get_active_chat_ids() -> list[str]:
     except Exception as e:
         raise RuntimeError("CUSTOMER_REGISTRY_UNAVAILABLE") from e
 
+def get_active_line_user_ids() -> list[str]:
+    """Return authorized LINE user IDs after applying the same customer gate."""
+    from src.customer_access import resolve_telegram_access
+
+    try:
+        client = get_client()
+        customers = (
+            client.table("customers")
+            .select("id,line_user_id,name,active,want_line")
+            .execute()
+            .data
+            or []
+        )
+        entitlement_rows = (
+            client.table("user_entitlements")
+            .select("customer_id,asset_code,feature,active")
+            .execute()
+            .data
+            or []
+        )
+        # Reuse the same entitlement semantics, then map authorized customers
+        # to non-empty LINE user IDs. A missing LINE identity is not an access
+        # grant; it simply means that recipient has not linked LINE yet.
+        authorized = resolve_telegram_access(
+            [
+                {
+                    "id": row.get("id"),
+                    "chat_id": row.get("line_user_id"),
+                    "name": row.get("name"),
+                    "active": row.get("active"),
+                    "want_telegram": row.get("want_line", True),
+                }
+                for row in customers
+            ],
+            entitlement_rows,
+        )
+        return authorized["authorized_chat_ids"]
+    except Exception as e:
+        raise RuntimeError("CUSTOMER_REGISTRY_UNAVAILABLE") from e
+
+
 def insert_oi_intelligence(parsed: dict, snapshot_id: int | None = None) -> None:
     """Persist structured OI intelligence; service-role only."""
     raw = parsed.get("raw_series") or {}
