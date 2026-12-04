@@ -350,33 +350,33 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             or "รอ event ที่โซน"
         )
         event_map = {
-            "BUY_SIDE_SWEEP": "Buy-side Sweep",
-            "SELL_SIDE_SWEEP": "Sell-side Sweep",
-            "BUY_SIDE_LIQUIDITY": "Buy-side Liquidity",
-            "SELL_SIDE_LIQUIDITY": "Sell-side Liquidity",
+            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+            "BUY_SIDE_LIQUIDITY": "สภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_LIQUIDITY": "สภาพคล่องฝั่งขาย",
         }
         event = event_map.get(str(event_raw).upper(), str(event_raw).replace("_", " "))
         state_label = {
-            "PENDING_LIQUIDITY_SWEEP": "ARMED — รอ Liquidity Event",
-            "WAIT_LIQUIDITY_SWEEP": "ARMED — รอ Liquidity Event",
-            "TRIGGERED_WAIT_CONFIRMATION": "TRIGGERED — รอ Price Action",
-            "TRIGGERED_WAIT_RISK_REWARD": "TRIGGERED — รอ Risk Gate",
-            "ARMED": "ARMED — ยังไม่ผ่าน Execution Gate",
-            "APPROACHING": "APPROACHING — ราคาเข้าใกล้โซน",
-            "IN_ZONE": "IN ZONE — ยังไม่ผ่าน Gate",
-            "NO_TRADE": "NO TRADE",
+            "PENDING_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
+            "WAIT_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
+            "TRIGGERED_WAIT_CONFIRMATION": "แตะระดับแล้ว — รอดูการตอบสนองของราคา",
+            "TRIGGERED_WAIT_RISK_REWARD": "แตะระดับแล้ว — รอตรวจความเสี่ยง",
+            "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ผ่านเงื่อนไข",
+            "APPROACHING": "ราคาเข้าใกล้โซน",
+            "IN_ZONE": "อยู่ในโซน — ยังไม่ผ่านเงื่อนไข",
+            "NO_TRADE": "ยังไม่ควรเข้าเทรด",
         }.get(state_name, "PENDING")
         trigger = primary.get("trigger") or primary.get("entry_reference")
         lines = [
             "<b>🎯 TRADE PLAN</b>",
-            f"{emoji} <b>{title or 'WAIT'}</b> — {_escape(primary.get('strategy') or primary.get('route') or 'PRIMARY SETUP')}",
-            f"State <b>{_escape(state_label)}</b>",
-            f"Event <b>{_escape(event)}</b>",
+            f"{emoji} <b>{title or 'รอดู'}</b> — {_escape({'BREAKOUT_RETEST': 'เบรกแล้วกลับมาทดสอบ', 'REVERSAL': 'กลับตัว', 'REVERSAL / FAILED_RETEST': 'กลับตัวหลังผ่านไม่สำเร็จ'}.get(str(primary.get('strategy') or ''), str(primary.get('strategy') or primary.get('route') or 'แผนหลัก')))}",
+            f"สถานะ <b>{_escape(state_label)}</b>",
+            f"เงื่อนไข <b>{_escape(event)}</b>",
         ]
         if trigger is not None:
-            lines.append(f"Trigger Zone <b>{_escape(_show(trigger))}</b>")
-        lines.append("Entry / SL / TP จะปล่อยเมื่อ Execution Gate + Risk Gate ผ่านครบ")
-        lines.append(f"Valid Until <b>{_escape(valid_until)}</b>")
+            lines.append(f"โซนเฝ้าดู <b>{_escape(_show(trigger))}</b>")
+        lines.append("Entry / SL / TP จะระบุเมื่อเงื่อนไขเข้าและการตรวจความเสี่ยงผ่านครบ")
+        lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
         return "\n".join(lines)
 
     entry = primary.get("trigger")
@@ -403,7 +403,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
 
     lines = [
         "<b>🎯 TRADE PLAN</b>",
-        f"{emoji} <b>{title}</b> — {_escape(primary.get('strategy') or primary.get('route') or 'PRIMARY SETUP')}",
+        f"{emoji} <b>{title}</b> — {_escape({'BREAKOUT_RETEST': 'เบรกแล้วกลับมาทดสอบ', 'REVERSAL': 'กลับตัว', 'REVERSAL / FAILED_RETEST': 'กลับตัวหลังผ่านไม่สำเร็จ'}.get(str(primary.get('strategy') or ''), str(primary.get('strategy') or primary.get('route') or 'แผนหลัก')))}",
         "State <b>EXECUTABLE</b>",
         f"Entry <b>{_escape(_show(entry))}</b>",
         f"SL <b>{_escape(_show(stop))}</b>",
@@ -411,7 +411,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     for i, tp in enumerate(targets, 1):
         lines.append(f"TP{i} <b>{_escape(_show(tp))}</b>")
     lines.append(f"R:R <b>{_escape(rr_text)}</b>")
-    lines.append(f"Valid Until <b>{_escape(valid_until)}</b>")
+    lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
     return "\n".join(lines)
 
 def format_message(parsed: dict, ai_result: dict) -> str:
