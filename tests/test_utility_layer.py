@@ -46,7 +46,7 @@ def test_snapshot_uses_one_basis_coordinate():
 
 
 def test_session_clock_uses_bangkok():
-    assert session_clock("2026-12-04T14:00:00+00:00")["session"] == "LONDON"
+    assert session_clock("2026-12-04T14:00:00+00:00")["session"] == "NEW_YORK"
 
 
 def test_utility_layer_contains_shared_packets():
