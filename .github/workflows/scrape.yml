@@ -77,13 +77,14 @@ jobs:
           QUIKSTRIKE_VALIDATE_ENV_URL: "0"
           SUPABOT_LLM_TIMEOUT_SECONDS: "60"
           QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS: "840"
-          # cronjob.org is the scheduler. Analyst runs are deliberately sparse;
-          # full option-chain persistence is reserved for the daily reconcile run.
+          # cronjob.org is the scheduler and should call this every 15 minutes.
+          # Every call updates the live state; full OI chain persistence is
+          # reserved for the single daily checkpoint selected by the runtime.
           OI_BOT_NOTIFICATION_COOLDOWN_MINUTES: "0"
           OI_BOT_FORCE_NOTIFY: ${{ inputs.force_notify }}
           OI_RUN_MODE: ${{ github.event.client_payload.run_mode || inputs.run_mode || 'desk' }}
           OI_REPORT_SLOT: ${{ github.event.client_payload.slot || inputs.slot || '' }}
-          OI_PERSIST_CHAIN: ${{ github.event.client_payload.persist_chain || inputs.persist_chain || 'false' }}
+          OI_PERSIST_CHAIN: ${{ github.event.client_payload.persist_chain || inputs.persist_chain || '' }}
           OI_ARCHIVE_IMAGES: ${{ github.event.client_payload.archive_images || inputs.archive_images || 'false' }}
           OI_NOTIFY: ${{ github.event.client_payload.notify || inputs.notify || 'true' }}
         run: python -m src.main
