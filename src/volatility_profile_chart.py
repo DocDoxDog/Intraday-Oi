@@ -174,6 +174,22 @@ def _font_setup():
     return "DejaVu Sans"
 
 
+def _profile_geometry() -> dict[str, float]:
+    """Stable symmetric geometry for the right-side options profile."""
+    return {
+        "call_text_x": 0.02,
+        "call_change_x": 0.13,
+        "call_bar_left": 0.22,
+        "call_bar_right": 0.465,
+        "strike_x": 0.50,
+        "put_bar_left": 0.535,
+        "put_bar_right": 0.78,
+        "put_text_x": 0.80,
+        "put_change_x": 0.90,
+        "price_axis_x": 0.975,
+    }
+
+
 def render_volatility_profile(
     parsed: dict[str, Any],
     *,
@@ -237,9 +253,9 @@ def render_volatility_profile(
     gs = GridSpec(
         16, 30, figure=fig,
         height_ratios=[0.48, 0.46, 0.16, 0.22, 0.22, 7.6, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.18, 0.12],
-        width_ratios=[1] * 17 + [0.10] + [1] * 12,
+        width_ratios=[1] * 16 + [0.02] + [1] * 13,
         hspace=0.0,
-        wspace=0.035,
+        wspace=0.0,
     )
     fig.subplots_adjust(left=0.035, right=0.985, top=0.985, bottom=0.045)
 
@@ -247,7 +263,7 @@ def render_volatility_profile(
     header = fig.add_subplot(gs[0:5, :])
     header.axis("off")
 
-    fig.text(0.035, 0.970, "XAUUSD", color=TEXT, fontsize=16, weight="bold", va="top")
+    fig.text(0.035, 0.970, "XAUUSD", color=TEXT, fontsize=18, weight="bold", va="top")
     fig.text(0.095, 0.970, "SPOT", color=MUTED, fontsize=8, weight="bold", va="top")
     fig.text(0.126, 0.970, "•", color=GREEN, fontsize=12, va="top")
     fig.text(0.985, 0.970, f"{timeframe.upper()}  •  OI PROFILE",
@@ -273,7 +289,7 @@ def render_volatility_profile(
     mx = 0.035
     for label, value, color in metrics:
         fig.text(mx, 0.920, label, color="#718078", fontsize=6.4, weight="bold", va="top")
-        fig.text(mx, 0.898, value, color=color, fontsize=10.5, weight="bold", va="top")
+        fig.text(mx, 0.898, value, color=color, fontsize=12.5, weight="bold", va="top")
         mx += 0.125
 
     # Timeframe pills are visual context, not controls.
@@ -294,8 +310,8 @@ def render_volatility_profile(
         pill_x += 0.033
 
     # ── Main chart + OI profile ─────────────────────────────────────────────
-    ax = fig.add_subplot(gs[5:15, :17])
-    profile_ax = fig.add_subplot(gs[5:15, 18:], sharey=ax)
+    ax = fig.add_subplot(gs[5:15, :16])
+    profile_ax = fig.add_subplot(gs[5:15, 17:], sharey=ax)
 
     for panel_ax in (ax, profile_ax):
         panel_ax.set_facecolor(PANEL)
@@ -395,23 +411,39 @@ def render_volatility_profile(
     ax.spines["right"].set_visible(False)
 
     # ── OI ladder ───────────────────────────────────────────────────────────
-    # TradingView-style right profile: price axis at the far right, OI bars
-    # extending left from that axis, with compact C/ΔC/P/ΔP labels.
+    # Symmetric options-chain layout: Call bars expand left from the strike,
+    # Put bars expand right from the strike, while the price scale stays at the
+    # far right. This keeps the profile visually balanced and much closer to a
+    # professional trading-terminal options ladder.
     profile_ax.set_xlim(0, 1)
     profile_ax.set_ylim(ax.get_ylim())
     profile_ax.set_axisbelow(True)
-    profile_ax.grid(True, axis="y", color=GRID, alpha=0.20, linewidth=0.42)
+    profile_ax.grid(True, axis="y", color=GRID, alpha=0.16, linewidth=0.42)
     profile_ax.tick_params(axis="x", bottom=False, labelbottom=False)
-    profile_ax.spines["left"].set_visible(False)
+    profile_ax.spines["left"].set_visible(True)
+    profile_ax.spines["left"].set_color("#203129")
+    profile_ax.spines["left"].set_linewidth(0.7)
     profile_ax.spines["top"].set_visible(False)
     profile_ax.spines["bottom"].set_visible(False)
     profile_ax.spines["right"].set_visible(True)
     profile_ax.spines["right"].set_color("#31443a")
 
+    geom = _profile_geometry()
+    profile_ax.axvline(geom["strike_x"], color="#33463b", linewidth=0.72, alpha=0.78, zorder=1)
     profile_ax.text(
-        0.50, 0.985, "OI",
-        transform=profile_ax.transAxes, color=TEXT, fontsize=8.0, weight="bold",
-        va="top", ha="center",
+        geom["strike_x"], 0.985, "STRIKE",
+        transform=profile_ax.transAxes, color="#839189", fontsize=6.6,
+        weight="bold", va="top", ha="center",
+    )
+    profile_ax.text(
+        geom["call_text_x"], 0.985, "C OI   ΔOI",
+        transform=profile_ax.transAxes, color="#89b7ff", fontsize=6.3,
+        weight="bold", va="top", ha="left",
+    )
+    profile_ax.text(
+        geom["put_text_x"], 0.985, "P OI   ΔOI",
+        transform=profile_ax.transAxes, color="#f0cb72", fontsize=6.3,
+        weight="bold", va="top", ha="left",
     )
 
     if ladder:
@@ -423,29 +455,26 @@ def render_volatility_profile(
         strikes = [row["strike"] for row in ladder]
         gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b > a]
         gap = min(gaps) if gaps else 1.0
-        row_height = max(gap * 0.34, 0.26)
-
-        # Leave the far-right strip for the price scale and keep labels clear
-        # of the bars. Bars are intentionally long, matching the reference.
-        bar_right = 0.94
-        bar_left = 0.42
-        bar_width = bar_right - bar_left
+        row_height = max(gap * 0.52, 0.32)
+        bar_height = row_height * 0.34
+        bar_span = geom["call_bar_right"] - geom["call_bar_left"]
 
         for row in ladder:
             y = row["strike"]
-            call_w = (row["call"] / max_oi) * bar_width
-            put_w = (row["put"] / max_oi) * bar_width
-            call_y = y + gap * 0.17
-            put_y = y - gap * 0.17
+            call_w = (row["call"] / max_oi) * bar_span
+            put_w = (row["put"] / max_oi) * bar_span
 
+            # Balanced bars: call expands left, put expands right.
             profile_ax.barh(
-                call_y, call_w, left=bar_right - call_w,
-                height=row_height * 0.28, color=BLUE, alpha=0.94,
+                y, call_w,
+                left=geom["call_bar_right"] - call_w,
+                height=bar_height, color=BLUE, alpha=0.95,
                 edgecolor="none", zorder=3,
             )
             profile_ax.barh(
-                put_y, put_w, left=bar_right - put_w,
-                height=row_height * 0.28, color=GOLD, alpha=0.94,
+                y, put_w,
+                left=geom["put_bar_left"],
+                height=bar_height, color=GOLD, alpha=0.95,
                 edgecolor="none", zorder=3,
             )
 
@@ -459,29 +488,38 @@ def render_volatility_profile(
             call_change_color = GREEN if (row.get("call_change") or 0) >= 0 else RED
             put_change_color = GREEN if (row.get("put_change") or 0) >= 0 else RED
 
-            # One compact label per strike, matching the reference hierarchy.
-            x = 0.02
+            # Text lives outside the bars so the numbers remain readable.
             profile_ax.text(
-                x, y, f"C {int(round(row['call']))}",
-                color="#dfe7e2", fontsize=5.9, va="center", ha="left", zorder=5,
+                geom["call_text_x"], y, f"{int(round(row['call']))}",
+                color="#dfe7e2", fontsize=6.4, va="center", ha="left", zorder=5,
             )
             if call_change:
                 profile_ax.text(
-                    x + 0.105, y + gap * 0.17, call_change,
-                    color=call_change_color, fontsize=5.8, weight="bold",
-                    va="center", ha="left", zorder=5,
-                )
-            profile_ax.text(
-                x + 0.155, y, f"P {int(round(row['put']))}",
-                color="#f1d27b", fontsize=5.9, va="center", ha="left", zorder=5,
-            )
-            if put_change:
-                profile_ax.text(
-                    x + 0.235, y - gap * 0.17, put_change,
-                    color=put_change_color, fontsize=5.8, weight="bold",
+                    geom["call_change_x"], y, call_change,
+                    color=call_change_color, fontsize=6.1, weight="bold",
                     va="center", ha="left", zorder=5,
                 )
 
+            profile_ax.text(
+                geom["strike_x"], y, f"{row['strike']:,.2f}",
+                color="#e9efeb", fontsize=6.7, weight="bold",
+                va="center", ha="center", zorder=6,
+                bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK, edgecolor="none", alpha=0.82),
+            )
+
+            profile_ax.text(
+                geom["put_text_x"], y, f"{int(round(row['put']))}",
+                color="#f1d27b", fontsize=6.4, va="center", ha="left", zorder=5,
+            )
+            if put_change:
+                profile_ax.text(
+                    geom["put_change_x"], y, put_change,
+                    color=put_change_color, fontsize=6.1, weight="bold",
+                    va="center", ha="left", zorder=5,
+                )
+
+        # Keep the actual price scale on the far right, but make it large enough
+        # to be read at phone scale. The strike column remains the symmetric axis.
         shown = []
         for idx, strike in enumerate(strikes):
             if idx % 2 == 0 or (
@@ -491,39 +529,39 @@ def render_volatility_profile(
         profile_ax.set_yticks(shown)
         profile_ax.set_yticklabels(
             [f"{strike:,.2f}" for strike in shown],
-            color="#9aa79f", fontsize=6.4, weight="bold",
+            color="#aab5ae", fontsize=7.6, weight="bold",
         )
         profile_ax.yaxis.tick_right()
         profile_ax.tick_params(
             axis="y", right=True, labelright=True, left=False, labelleft=False,
-            colors="#87948d", labelsize=6.4, length=2.5, pad=5,
+            colors="#aab5ae", labelsize=7.6, length=3.0, pad=6,
         )
 
     if current_cfd is not None:
-        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.05, alpha=0.95, zorder=4)
+        profile_ax.axhline(current_cfd, color=GREEN, linewidth=1.12, alpha=0.98, zorder=4)
         profile_ax.text(
-            0.965, current_cfd, f"{_fmt(current_cfd)}",
-            color=DARK, fontsize=6.2, weight="bold", ha="right", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.12", facecolor=GREEN, edgecolor=GREEN),
-            zorder=6,
+            geom["price_axis_x"], current_cfd, f"{_fmt(current_cfd)}",
+            color=DARK, fontsize=8.2, weight="bold", ha="right", va="center",
+            bbox=dict(boxstyle="round,pad=0.16", facecolor=GREEN, edgecolor=GREEN),
+            zorder=7,
         )
 
-    # Structural levels remain visible in the profile without competing with
-    # the OI bars. GEX concentration lines are lighter than the main walls.
+    # Structural levels remain aligned across both panes.
     for level, color in (
         (walls.get("call"), BLUE),
         (walls.get("put"), GOLD),
         (walls.get("gamma"), PURPLE),
     ):
         if level is not None:
-            profile_ax.axhline(level, color=color, linewidth=0.95, alpha=0.55, zorder=2)
+            profile_ax.axhline(level, color=color, linewidth=1.0, alpha=0.58, zorder=2)
 
     visible_low, visible_high = ax.get_ylim()
     for level, _, label in gamma_concentrations:
         if visible_low <= level <= visible_high and level not in {
             walls.get("call"), walls.get("put"), walls.get("gamma")
         }:
-            profile_ax.axhline(level, color=PURPLE, linewidth=0.55, alpha=0.28, zorder=1)
+            profile_ax.axhline(level, color=PURPLE, linewidth=0.58, alpha=0.30, zorder=1)
+
     # ── Footer ──────────────────────────────────────────────────────────────
     footer_left = f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
     footer_right = (
