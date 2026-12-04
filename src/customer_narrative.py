@@ -610,6 +610,31 @@ def _liquidity_mechanism(state: dict[str, Any], current: float | None) -> str:
     return "ยังไม่มีเหตุการณ์กวาดสภาพคล่องที่ยืนยันได้ จึงยังไม่ใช้เป็นเหตุผลนำทิศทาง"
 
 
+def _primary_trade_context(ai_result: dict[str, Any]) -> dict[str, Any]:
+    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+    primary = execution.get("primary_setup") or {}
+    return primary if isinstance(primary, dict) else {}
+
+
+def _route_condition_text(primary: dict[str, Any]) -> str:
+    route = str(primary.get("route") or "").lower()
+    side = str(primary.get("side") or "").upper()
+    if route == "short_breakdown" or route == "sell_breakdown":
+        return "หลุดแนวรับ → เด้งกลับทดสอบระดับเดิมแล้วไม่ผ่าน → จังหวะสั้นทำโครงสร้างลงต่อ"
+    if route == "short_rejection" or route == "sell_rejection":
+        return "ขึ้นทดสอบแนวต้าน → ถูกปฏิเสธ → จังหวะสั้นทำโครงสร้างลงต่อ"
+    if route == "long_reclaim" or route == "buy_breakout":
+        return "ทะลุแนวต้าน → กลับมาทดสอบแล้วไม่หลุด → จังหวะสั้นทำโครงสร้างขึ้นต่อ"
+    if route == "long_support" or route == "buy_support":
+        return "ลงทดสอบแนวรับ → มีแรงรับ → จังหวะสั้นเปลี่ยนกลับขึ้น"
+    return "รอพฤติกรรมราคาตามเงื่อนไขของแผนก่อนเข้าเทรด"
+
+
+def _trade_target_text(primary: dict[str, Any]) -> str | None:
+    targets = [x for x in (primary.get("targets") or []) if _num(x) is not None]
+    return _show(_num(targets[0])) if targets else None
+
+
 def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     """Build the preferred desk-note narrative from state, change and cause.
 
@@ -721,33 +746,38 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
 
     if above and resistance is not None:
         structural = str(decision.get("structural_bias") or "MIXED").upper()
+        primary = _primary_trade_context(ai_result)
+        primary_side = str(primary.get("side") or "").upper()
+        route_condition = _route_condition_text(primary)
+        primary_target = _trade_target_text(primary)
+
         if structural == "BEARISH":
-            first = (
-                f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว แม้โครงสร้าง H4/H1 หลักยังเป็นขาลง; "
-                "ดังนั้นตอนนี้ต้องแยก โครงสร้างหลัก กับ จังหวะระยะสั้น ออกจากกัน — จังหวะระยะสั้นเปลี่ยนเป็นฝั่งขึ้น"
-            )
+            first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว แม้ H4/H1 หลักยังเป็นขาลง; ดังนั้นแรงขึ้นตอนนี้เป็นจังหวะสวนโครงสร้าง และต้องดูว่าตลาดยอมรับเหนือระดับนี้จริงหรือไม่"
         elif structural == "BULLISH":
-            first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และโครงสร้างหลักยังสอดคล้องกับฝั่งขึ้น; ตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
+            first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และ H4/H1 หลักยังหนุนขาขึ้น; จุดสำคัญตอนนี้คือการยืนเหนือ {_show(resistance)} ให้ได้ก่อนมองต่อ"
         else:
-            first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
+            first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว แต่โครงสร้างหลักยังไม่ชัด; {_show(resistance)} จึงเป็นเส้นแบ่งสำคัญของจังหวะระยะสั้น"
+
         evidence = _evidence_snapshot(parsed, state, current)
-        mechanism = _liquidity_mechanism(state, current)
-        second = (
-            f"สิ่งที่ต้องอ่านต่อไม่ใช่แค่การทะลุ {_show(resistance)} แต่คือราคา + Gamma + แรงซื้อขาย ที่เกิดพร้อมกัน"
-            + (f" | {evidence}" if evidence else "")
-        )
-        third = (
-            f"ถ้าราคายืนเหนือ {_show(resistance)} และ แรงซื้อขายยังหนุนการไปต่อ จะเปิดทางไปหา"
-            + (f" Gamma Wall ถัดไป {_show(next_up)}" if next_up is not None else " จุดสภาพคล่องถัดไป")
-            + f" โดย {mechanism}"
-        )
+        second = f"การทะลุอย่างเดียวไม่พอ: ถ้ากลับมาทดสอบ {_show(resistance)} แล้วรับอยู่ การขึ้นมีคุณภาพ; แต่ถ้ากลับต่ำกว่าเร็ว ให้มองเป็น failed breakout มากกว่าการไล่ราคา"
+        if evidence:
+            second += f" | {evidence}"
+
+        if primary_side.startswith("LONG"):
+            second += " สำหรับแผนฝั่งขึ้น ระบบต้องการการกวาดสภาพคล่องฝั่งขายก่อนเข้า แล้วตามด้วยการยืนเหนือระดับเดิม"
+
+        third = f"เงื่อนไขของแผนคือ {route_condition}"
+        if primary_target:
+            third += f" เป้าหมายแรกตามโครงสร้างที่เตรียมไว้คือ {_show(_num((primary.get('targets') or [None])[0]))}"
+        elif next_up is not None:
+            third += f" หากผ่านระดับแล้ว เป้าหมายโครงสร้างถัดไปคือ {_show(next_up)}"
+        else:
+            third += " และยังไม่มีเป้าหมายถัดไปที่ยืนยันจากข้อมูลต้นทาง"
+
         acceleration = _gamma_acceleration_read(parsed, current, direction="up")
+        fourth = "ดังนั้นไม่ควรใช้การแตะระดับเป็นสัญญาณเข้าเอง; รอพฤติกรรมราคาที่ระดับนั้นแล้วค่อยเปลี่ยนจากมุมมองเป็นการเทรด"
         if acceleration:
-            third += f" {acceleration}"
-        fourth = (
-            f"ถ้าราคากลับต่ำกว่า {_show(resistance)} ให้มองเป็นการ ทะลุแล้วแต่ยืนเหนือระดับไม่ได้ และระวังการกลับเข้ากรอบ; "
-            "โครงสร้างหลัก ยังไม่ควรถูกเปลี่ยนเพราะแท่งเดียว แต่ จังหวะระยะสั้น จะเสียเปรียบเมื่อ กลับมายืนระดับเดิม ไม่อยู่"
-        )
+            fourth += f" {acceleration}"
         event_sentence = _event_context_sentence(parsed)
         if event_sentence:
             fourth += " " + event_sentence
@@ -755,33 +785,50 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
 
     if below and support is not None:
         structural = str(decision.get("structural_bias") or "MIXED").upper()
+        primary = _primary_trade_context(ai_result)
+        route = str(primary.get("route") or "").lower()
+        primary_side = str(primary.get("side") or "").upper()
+        route_condition = _route_condition_text(primary)
+        primary_target = _trade_target_text(primary)
+
         if structural == "BULLISH":
             first = (
-                f"ราคาหลุด {_show(support)} ลงมาแล้ว แม้โครงสร้าง H4/H1 หลักยังเป็นขาขึ้น; "
-                "ดังนั้นตอนนี้ต้องแยก โครงสร้างหลัก กับ จังหวะระยะสั้น ออกจากกัน — จังหวะระยะสั้นเปลี่ยนเป็นฝั่งลง"
+                f"ราคาหลุด {_show(support)} ลงมาแล้ว แต่โครงสร้าง H4/H1 หลักยังเป็นขาขึ้น; "
+                f"ดังนั้นนี่คือการเสียระดับในระยะสั้น ยังไม่ใช่การกลับเทรนด์หลัก — ตอนนี้ฝั่งลงได้เปรียบเฉพาะจังหวะ"
             )
         elif structural == "BEARISH":
-            first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และโครงสร้างหลักยังสอดคล้องกับฝั่งลง; ตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
+            first = (
+                f"ราคาหลุด {_show(support)} ลงมาและโครงสร้าง H4/H1 หลักก็เป็นขาลง; "
+                f"ตอนนี้จึงเป็นการเดินทางไปตามโครงสร้างเดิม แต่จุดสำคัญคือราคาต้องยืนใต้ {_show(support)} ให้ได้"
+            )
         else:
-            first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
+            first = f"ราคาหลุด {_show(support)} ลงมา แต่โครงสร้างหลักยังไม่ชัด; ตอนนี้ให้ใช้ {_show(support)} เป็นเส้นแบ่งฝั่งระยะสั้น"
+
         evidence = _evidence_snapshot(parsed, state, current)
-        mechanism = _liquidity_mechanism(state, current)
         second = (
-            f"สิ่งที่ต้องอ่านต่อไม่ใช่แค่การหลุด {_show(support)} แต่คือราคา + Gamma + แรงซื้อขายที่เกิดพร้อมกัน"
-            + (f" | {evidence}" if evidence else "")
+            f"สิ่งที่ต้องดูต่อคือการยอมรับราคาต่ำกว่า {_show(support)}: "
+            f"ถ้าราคาหลุดแล้วเด้งกลับทดสอบระดับเดิมแต่ไม่ผ่าน แรงลงจะมีคุณภาพมากกว่าการไล่ Short ทันที"
         )
-        third = (
-            f"ถ้าราคายืนต่ำกว่า {_show(support)} และ แรงซื้อขายยังหนุนการไปต่อ จะเปิดทางไปหา"
-            + (f" Gamma Wall ถัดไป {_show(next_down)}" if next_down is not None else " liquidity node ถัดไป")
-            + f" โดย {mechanism}"
-        )
+        if evidence:
+            second += f" | {evidence}"
+
+        # The execution route, not the global liquidity preference, determines
+        # the event needed for this particular trade.
+        if primary_side.startswith("SHORT"):
+            second += " สำหรับแผนฝั่งลง ระบบต้องการการกวาดสภาพคล่องฝั่งซื้อก่อนเข้า แล้วตามด้วยการปฏิเสธระดับเดิม"
+
+        third = f"เงื่อนไขของแผนคือ {route_condition}"
+        if primary_target:
+            third += f" เป้าหมายแรกตามโครงสร้างที่เตรียมไว้คือ {_show(_num((primary.get('targets') or [None])[0]))}"
+        elif next_down is not None:
+            third += f" หากผ่านระดับแล้ว เป้าหมายโครงสร้างถัดไปคือ {_show(next_down)}"
+        else:
+            third += " และยังไม่มีเป้าหมายถัดไปที่ยืนยันจากข้อมูลต้นทาง"
+
         acceleration = _gamma_acceleration_read(parsed, current, direction="down")
+        fourth = "ยังไม่ควรตีความการหลุดระดับเดียวว่าเป็น Trend ใหม่; จุดตัดสินคือการรีเทสต์และการตอบสนองหลังรีเทสต์"
         if acceleration:
-            third += f" {acceleration}"
-        fourth = (
-            f"ถ้าราคากลับเหนือ {_show(support)} ให้มองเป็น ทะลุแล้วแต่ยืนเหนือระดับไม่ได้ และระวังการกลับเข้ากรอบ; "
-            "โครงสร้างหลัก ยังไม่ควรถูกเปลี่ยนเพราะแท่งเดียว แต่ จังหวะระยะสั้น จะเสียเปรียบเมื่อ กลับมายืนระดับเดิม ไม่อยู่"
-        )
+            fourth += f" {acceleration}"
         event_sentence = _event_context_sentence(parsed)
         if event_sentence:
             fourth += " " + event_sentence
