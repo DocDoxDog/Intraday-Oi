@@ -60,6 +60,7 @@ from src.run_policy import load_run_policy
 from src.runtime_guard import audit_runtime_payload
 from src.agentic_research import build_agentic_research
 from src.time_series_engine import build_time_series_context
+from src.macro_causality import build_macro_event_causality
 
 
 
@@ -592,6 +593,25 @@ def run():
             "status": "UNKNOWN", "macro_bias": "UNKNOWN",
             "limitations": ["Disabled by ENABLE_FRED_MACRO."],
         }
+
+    # Macro causality is evaluated after both the fresh event and the point-in-time
+    # time series exist. It explains the policy transmission but never creates
+    # an entry/SL/TP or overrides the execution engine.
+    try:
+        if news_event_actions:
+            for action in news_event_actions:
+                action["macro_causality"] = build_macro_event_causality(action, parsed)
+            if parsed.get("raw_series", {}).get("news_event"):
+                parsed["raw_series"]["news_event"]["actions"] = news_event_actions
+            print(
+                "    macro causality: events={} kinds={}".format(
+                    len(news_event_actions),
+                    ",".join(sorted({str((a.get("macro_causality") or {}).get("event_kind") or "UNKNOWN")
+                                     for a in news_event_actions})),
+                )
+            )
+    except Exception as e:
+        print(f"⚠️  Macro causality enrichment failed (event analysis continues): {e}", file=sys.stderr)
 
     # Historical memory is context only; it never creates a trade signal.
     try:
