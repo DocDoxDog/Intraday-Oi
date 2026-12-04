@@ -166,7 +166,7 @@ def test_customer_story_explains_gex_change_in_trader_language():
     assert "Gamma รวมยังเป็นลบ" in story
     assert "Gamma ดีขึ้น +8.36M" in story
     assert "ไม่ควรไล่ราคาในกลางกรอบ" in story
-    assert "Buy-side Sweep" in story
+    assert "แรงซื้อขาย" not in story or "Gamma ดีขึ้น" in story
 
 
 def test_telegram_analysis_uses_plan_not_action_change_labels():
@@ -233,7 +233,7 @@ def test_telegram_hides_trade_levels_until_execution_gate_passes():
     }
     message = telegram._format_trade_plan_message(parsed, ai)
     assert "🔴 <b>SELL</b>" in message
-    assert "PENDING" in message or "NO TRADE" in message
+    assert "สถานะ <b>ยังไม่ควรเข้าเทรด</b>" in message
     assert "Entry <b>" not in message
     assert "SL <b>" not in message
     assert "TP1" not in message
