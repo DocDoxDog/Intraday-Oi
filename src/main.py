@@ -62,6 +62,7 @@ from src.agentic_research import build_agentic_research
 from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
 from src.volatility_profile_chart import render_volatility_profile
+from src.utility_layer import build_utility_layer
 
 
 
@@ -694,6 +695,31 @@ def run():
                 len(multi_domain_context.get("strategy_candidates") or []),
             )
         )
+
+    # Canonical Utility Layer V1: one point-in-time packet shared by
+    # Telegram, four images, research and downstream decision context.
+    try:
+        utility_layer = build_utility_layer(parsed, hist_context)
+        parsed.setdefault("raw_series", {})["utility_layer"] = utility_layer
+        utility_snapshot = utility_layer.get("snapshot") or {}
+        utility_health = utility_layer.get("data_health") or {}
+        utility_session = utility_layer.get("session") or {}
+        print(
+            "    utility layer: session={} health={} missing={} stale={}".format(
+                utility_session.get("session"),
+                utility_health.get("overall"),
+                ",".join(utility_health.get("missing") or []) or "NONE",
+                ",".join(utility_health.get("stale") or []) or "NONE",
+            )
+        )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["utility_layer"] = {
+            "version": "utility-layer-v1",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  Utility Layer failed (analysis continues): {e}", file=sys.stderr)
+
     except Exception as e:
         # Multi-domain enrichment is additive. The canonical analysis pipeline
         # continues and the post-LLM normalizer can still rebuild its state.
