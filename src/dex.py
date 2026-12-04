@@ -1,7 +1,7 @@
 """Deterministic delta-exposure context for Gold options.
 
 Two views are kept separate:
-- observed_portfolio_dex: mechanically summed from published OI and option Delta;
+- aggregate_oi_dex: mechanically summed from published OI and option Delta;
 - modeled_dealer_dex: applies the explicit dealer inventory sign convention used
   by the GEX engine (call positive, put negative).
 
@@ -43,9 +43,9 @@ def calculate_dex(
         }
 
     output: list[dict[str, Any]] = []
-    observed_units_total = 0.0
+    aggregate_oi_units_total = 0.0
     modeled_units_total = 0.0
-    observed_seen = False
+    aggregate_oi_seen = False
     modeled_seen = False
 
     for raw in rows or []:
@@ -103,8 +103,8 @@ def calculate_dex(
             "put_delta": put_delta,
             "call_oi": call_oi,
             "put_oi": put_oi,
-            "observed_portfolio_dex_units": observed_units,
-            "observed_portfolio_dex_usd": observed_usd,
+            "aggregate_oi_dex_units": observed_units,
+            "aggregate_oi_dex_usd": observed_usd,
             "modeled_dealer_dex_units": modeled_units,
             "modeled_dealer_dex_usd": modeled_usd,
         })
