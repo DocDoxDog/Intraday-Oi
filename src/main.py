@@ -61,6 +61,7 @@ from src.runtime_guard import audit_runtime_payload
 from src.agentic_research import build_agentic_research
 from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
+from src.volatility_profile_chart import render_volatility_profile
 
 
 
@@ -227,6 +228,7 @@ def run():
     gamma_table_full_url = None
     gamma_table_bytes = None
     gamma_table_full_bytes = None
+    volatility_profile_bytes = None
     print("[5/9] Fetching history context (1H + 2H + today + yesterday)...")
     hist_context = history.get_context(contract=parsed.get("contract"))
     hr_ago_status = "พบ" if hist_context.get("hour_ago") else "ไม่พบ"
@@ -723,6 +725,16 @@ def run():
             "error": type(e).__name__,
         }
         print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
+
+    # Customer image #4: high-resolution CFD volatility + vertical OI profile.
+    # Render after canonical market state enrichment so walls/volatility are
+    # identical to the narrative and remain based on the same snapshot.
+    try:
+        volatility_profile_bytes = render_volatility_profile(parsed, timeframe="h1", sd_window=24)
+        print("    ✅ Image #4 rendered: CFD Volatility & Vertical OI Profile")
+    except Exception as e:
+        volatility_profile_bytes = None
+        print(f"⚠️  Volatility profile image failed (delivery continues with existing images): {e}", file=sys.stderr)
 
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
