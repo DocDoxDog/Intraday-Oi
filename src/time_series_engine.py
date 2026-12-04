@@ -247,8 +247,18 @@ def _news_event_windows(
 
         release_bar = _latest_at_or_before(final_bars, event_time)
         pre_bar = _latest_at_or_before(final_bars, event_time - timedelta(minutes=15))
-        post5 = _latest_at_or_before(final_bars, event_time + timedelta(minutes=5))
-        post30 = _latest_at_or_before(final_bars, event_time + timedelta(minutes=30))
+        post5_target = event_time + timedelta(minutes=5)
+        post30_target = event_time + timedelta(minutes=30)
+        post5 = (
+            _latest_at_or_before(final_bars, post5_target)
+            if as_of >= post5_target
+            else None
+        )
+        post30 = (
+            _latest_at_or_before(final_bars, post30_target)
+            if as_of >= post30_target
+            else None
+        )
 
         base = release_bar or pre_bar
         def ret(a: dict[str, Any] | None, b: dict[str, Any] | None) -> float | None:
