@@ -692,6 +692,10 @@ def run():
     else:
         print(f"    market_overview: {ai_result.get('market_overview', '')[:80]}...")
 
+    # Expose the deterministic point-in-time time series to every downstream
+    # renderer/validator without letting the LLM mutate its source values.
+    ai_result["time_series"] = (parsed.get("raw_series") or {}).get("time_series") or {}
+
     ai_failed = "error" in ai_result
     if ai_failed:
         # LLM failure must degrade analyst quality, not collapse the market read into a raw data dump.
