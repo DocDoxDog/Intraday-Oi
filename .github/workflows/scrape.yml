@@ -31,6 +31,10 @@ on:
         default: "true"
   repository_dispatch:
     types: [run-analysis]
+  # Safety-net scheduler: cronjob.org remains the preferred heartbeat,
+  # but GitHub can recover the bot if the external scheduler stops.
+  schedule:
+    - cron: '*/15 * * * *'
 
 concurrency:
   group: oi-live-analysis
@@ -77,7 +81,8 @@ jobs:
           QUIKSTRIKE_VALIDATE_ENV_URL: "0"
           SUPABOT_LLM_TIMEOUT_SECONDS: "60"
           QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS: "840"
-          # cronjob.org is the scheduler and should call this every 15 minutes.
+          # cronjob.org is the preferred scheduler and should call this every 15 minutes.
+          # The GitHub schedule above is a recovery heartbeat, not a second policy.
           # Every call updates the live state; full OI chain persistence is
           # reserved for the single daily checkpoint selected by the runtime.
           OI_BOT_NOTIFICATION_COOLDOWN_MINUTES: "0"
