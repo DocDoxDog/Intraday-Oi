@@ -866,6 +866,8 @@ def run():
             "Set OI_BOT_FORCE_NOTIFY=1 to force a test delivery."
         )
 
+    # Regular headline announcement and scheduled lifecycle events are separate
+    # channels. Event alerts are never gated by the analyst cooldown.
     if new_news_rows:
         news_text = format_news_announcement(new_news_rows, limit=3)
         try:
@@ -901,6 +903,47 @@ def run():
                 print("✅ Sent NEWS ANNOUNCEMENT to LINE")
             except Exception as e:
                 print(f"⚠️  LINE news announcement failed: {e}", file=sys.stderr)
+
+    event_actions = ((parsed.get("raw_series") or {}).get("news_event") or {}).get("actions") or []
+    if event_actions:
+        print(f"[8.5/9] Sending {len(event_actions)} NEWS EVENT lifecycle alert(s)...")
+        for action in event_actions:
+            event_phase = str(action.get("event_phase") or "NEWS").upper()
+            event_key = str(action.get("event_key") or action.get("external_id") or "event")
+            event_text = format_news_event_alert(action, parsed)
+            try:
+                telegram.send_news(
+                    event_text,
+                    chat_ids=chat_ids,
+                    audit_callback=_make_delivery_audit(
+                        f"{event_key}:event",
+                        "telegram_news_event",
+                    ),
+                )
+                print(f"✅ Sent NEWS EVENT {event_phase} to Telegram: {action.get('headline')}")
+            except Exception as e:
+                print(f"⚠️  Telegram NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
+
+            if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
+                try:
+                    line_user_ids = get_active_line_user_ids()
+                except Exception as e:
+                    print(f"❌ LINE authorization registry unavailable for event news: {e}", file=sys.stderr)
+                    line_user_ids = []
+                public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
+                try:
+                    line.send_news(
+                        event_text,
+                        recipient_ids=line_user_ids,
+                        public_broadcast=public_broadcast,
+                        audit_callback=_make_delivery_audit(
+                            f"{event_key}:event",
+                            "line_news_event",
+                        ),
+                    )
+                    print(f"✅ Sent NEWS EVENT {event_phase} to LINE")
+                except Exception as e:
+                    print(f"⚠️  LINE NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
 
     print("[9/9] Sending to LINE (authorization-gated push)...")
     if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
