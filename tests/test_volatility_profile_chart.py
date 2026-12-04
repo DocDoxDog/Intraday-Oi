@@ -37,7 +37,7 @@ def test_render_volatility_profile_png():
         },
     }
     image = render_volatility_profile(parsed, timeframe="h1", sd_window=24, dpi=100)
-    assert image[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+    assert image[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(image) > 10_000
 
 
