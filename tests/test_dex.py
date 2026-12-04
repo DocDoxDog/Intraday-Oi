@@ -15,9 +15,9 @@ def test_dex_keeps_observed_and_modeled_views_separate():
         4300,
     )
     row = result["rows"][0]
-    assert row["observed_portfolio_dex_units"] == 4000
+    assert row["aggregate_oi_dex_units"] == 4000
     assert row["modeled_dealer_dex_units"] == 8000
-    assert result["observed_portfolio_dex_usd"] == 17_200_000
+    assert result["aggregate_oi_dex_usd"] == 17_200_000
     assert result["modeled_dealer_dex_usd"] == 34_400_000
     assert result["convention"] == "dealer_call_positive_put_negative"
     assert result["inventory_assumption_class"] == "MODEL_ASSUMPTION"
