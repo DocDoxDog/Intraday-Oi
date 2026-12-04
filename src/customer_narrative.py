@@ -85,8 +85,6 @@ def _friendly_text(value: Any) -> str:
         text = text.replace(old, new)
     text = re.sub(r"\b(?:UNKNOWN|N/?A)\b", "—", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+", " ", text).strip()
-    text = re.sub(r"\b(?:UNKNOWN|N/?A)\b", "—", text, flags=re.IGNORECASE)
-    text = re.sub(r"\s+", " ", text).strip()
     return text
 
 
@@ -108,7 +106,7 @@ def _friendly_regime(value: Any) -> str:
         "MIXED": "โครงสร้างขัดกัน",
         "UNKNOWN": "ข้อมูลยังไม่พอ",
     }
-    return mapping.get(raw, raw or "ไม่ทราบจากข้อมูล")
+    return mapping.get(raw, raw or "ข้อมูลยังไม่พอ")
 
 
 def _friendly_decision_state(value: Any) -> str:
@@ -462,7 +460,7 @@ def _gamma_acceleration_read(
             if gex is not None else ""
         )
         return (
-            f"Gamma รวมเป็นลบ: {detail}{suffix}; ถ้าหลุดแล้ว Acceptance ใต้โซนได้ "
+            f"Gamma รวมเป็นลบ: {detail}{suffix}; ถ้าหลุดแล้วสามารถยืนต่ำกว่าโซนได้ "
             "มีโอกาสเกิดแรงเร่งของ Gamma ฝั่งลงจากการปรับความเสี่ยงตามราคา"
         )
     if current >= level:
@@ -474,7 +472,7 @@ def _gamma_acceleration_read(
         if gex is not None else ""
     )
     return (
-        f"Gamma รวมเป็นลบ: {detail}{suffix}; ถ้าทะลุและ Acceptance เหนือโซนได้ "
+        f"Gamma รวมเป็นลบ: {detail}{suffix}; ถ้าทะลุและสามารถยืนเหนือโซนได้ "
         "มีโอกาสเกิดแรงเร่งของ Gamma ฝั่งขึ้นจากการปรับความเสี่ยงตามราคา"
     )
 
@@ -661,7 +659,7 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         oi_put = _num((state.get("flow") or {}).get("oi_change_put"))
         oi_call = _num((state.get("flow") or {}).get("oi_change_call"))
         if oi_put is not None and oi_call is not None and oi_put > 0 and oi_call > 0:
-            change += f" OI เพิ่มทั้ง Put และ Call ({_show(oi_put, 0)} / {_show(oi_call, 0)}) จึงยังไม่ใช่ directional signal โดยตัวมันเอง"
+            change += f" OI เพิ่มทั้ง Put และ Call ({_show(oi_put, 0)} / {_show(oi_call, 0)}) จึงยังไม่ใช่สัญญาณบอกทิศทางโดยตัวมันเอง"
 
         third = (
             f"ตอนนี้จึงไม่ควรไล่ราคาในกลางกรอบ รอให้ราคาไปทดสอบขอบก่อน; "
@@ -786,7 +784,7 @@ def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     technical_llm = _friendly_text(ai_result.get("market_microstructure"))
     h4 = _clean_text((technical.get("h4") or {}).get("trend"))
     h1 = _clean_text((technical.get("h1") or {}).get("trend"))
-    technical_text = technical_llm or "รอบนี้ยังไม่มี Technical ที่ใช้ได้"
+    technical_text = technical_llm or "รอบนี้ยังไม่มีข้อมูลเทคนิคที่ใช้ได้"
     if h4 and h1 and h4.lower() != h1.lower():
         technical_text += " แต่กรอบเวลาหลักยังให้ภาพต่างกัน"
 
