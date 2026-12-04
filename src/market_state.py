@@ -20,40 +20,20 @@ BANGKOK_TZ = timezone(timedelta(hours=7))
 
 
 def desk_note_schedule(observed_at: Any = None) -> dict[str, str]:
-    """Return the active analyst desk-note slot and its deterministic expiry."""
+    """Return a rolling 15-minute analyst heartbeat window."""
     dt = _ts(observed_at) or datetime.now(timezone.utc)
     local = dt.astimezone(BANGKOK_TZ)
-    h = local.hour
-
-    if 10 <= h < 14:
-        slot = "10:00"
-        valid = local.replace(hour=14, minute=0, second=0, microsecond=0)
-    elif 14 <= h < 19:
-        slot = "14:00"
-        valid = local.replace(hour=19, minute=0, second=0, microsecond=0)
-    elif 19 <= h < 21:
-        slot = "19:00"
-        valid = local.replace(hour=21, minute=0, second=0, microsecond=0)
-    elif h >= 21 or h < 10:
-        slot = "21:00"
-        valid = (local + timedelta(days=1)).replace(hour=1, minute=0, second=0, microsecond=0)
-    else:
-        slot = "10:00"
-        valid = local.replace(hour=14, minute=0, second=0, microsecond=0)
+    minute = (local.minute // 15) * 15
+    slot_time = local.replace(minute=minute, second=0, microsecond=0)
+    valid = slot_time + timedelta(minutes=15)
 
     return {
-        "slot": slot,
+        "slot": slot_time.strftime("%H:%M"),
         "observed_at": local.isoformat(),
         "valid_until": valid.isoformat(),
         "valid_until_label": valid.strftime("%d %b %Y %H:%M"),
-        "comparison_priority": (
-            "D-1 + TODAY_OPEN" if slot == "10:00"
-            else "H-1 + D-1" if slot == "14:00"
-            else "H-1 + TODAY_OPEN + D-1" if slot == "19:00"
-            else "H-1 + CURRENT_SESSION"
-        ),
+        "comparison_priority": "H-1 + SESSION_OPEN + PREVIOUS_SESSION",
     }
-
 
 def _num(value: Any) -> float | None:
     if isinstance(value, bool):

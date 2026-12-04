@@ -444,6 +444,18 @@ def _gamma_acceleration_read(
     )
 
 
+def _event_context_sentence(parsed: dict[str, Any]) -> str:
+    """Add at most one high-relevance recent event to the market article."""
+    news = parsed.get("news_context") or []
+    for item in news:
+        if not isinstance(item, dict):
+            continue
+        freshness = str(item.get("freshness") or "").upper()
+        relevance = str(item.get("relevance") or "").upper()
+        headline = _clean_text(item.get("headline"))
+        if freshness in {"FRESH", "RECENT"} and relevance in {"HIGH", "CRITICAL"} and headline:
+            return f"ตอนนี้ยังมีปัจจัยข่าวที่ตลาดต้องระวัง: {headline}"
+    return ""
 def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     """Build the preferred desk-note narrative from state, change and cause.
 
@@ -546,7 +558,12 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         acceleration = _gamma_acceleration_read(parsed, current, direction=acceleration_direction)
         if acceleration and net_gex is not None and net_gex < 0:
             third += f" {acceleration}."
-        return "\n".join([first, change, third])
+
+        fourth = "มุมมองจึงไม่ได้อยู่ที่การทายราคาในอีกไม่กี่นาที แต่ดูว่าตลาดจะยอมรับราคานอกกรอบหรือไม่; ถ้ายังกลับเข้ากรอบทุกครั้ง การเล่นกลางกรอบจะเสียเปรียบ"
+        event_sentence = _event_context_sentence(parsed)
+        if event_sentence:
+            fourth += " " + event_sentence
+        return "\n\n".join([first, change, third, fourth])
 
     if above and resistance is not None:
         first = f"ราคาขึ้นเหนือ {_show(resistance)} แล้ว และตอนนี้กำลังทดสอบว่าจะยืนเหนือโซนนี้ได้หรือไม่"
@@ -558,7 +575,11 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         if acceleration:
             second += f" {acceleration}"
         third = f"แต่ถ้ากลับเข้า Range ให้ระวัง Failed Break และการกลับมาทดสอบ {_show(resistance)} อีกครั้ง"
-        return "\n".join([first, second, third])
+        fourth = "ดังนั้นฝั่งขึ้นจะได้เปรียบก็ต่อเมื่อราคาไม่เพียงผ่านระดับ แต่สามารถรักษาพื้นที่เหนือระดับนั้นไว้ได้"
+        event_sentence = _event_context_sentence(parsed)
+        if event_sentence:
+            fourth += " " + event_sentence
+        return "\n\n".join([first, second, third, fourth])
 
     if below and support is not None:
         first = f"ราคาหลุด {_show(support)} ลงมาแล้ว และตอนนี้กำลังทดสอบว่าจะยืนต่ำกว่าโซนนี้ได้หรือไม่"
@@ -570,7 +591,11 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         if acceleration:
             second += f" {acceleration}"
         third = f"แต่ถ้ากลับขึ้นเหนือ {_show(support)} ให้ระวัง Failed Break และการกลับเข้า Range"
-        return "\n".join([first, second, third])
+        fourth = "ดังนั้นฝั่งลงจะได้เปรียบก็ต่อเมื่อราคาสามารถรักษาพื้นที่ใต้ระดับนี้ไว้ได้ ไม่ใช่แค่แทงลงชั่วคราวแล้วเด้งกลับ"
+        event_sentence = _event_context_sentence(parsed)
+        if event_sentence:
+            fourth += " " + event_sentence
+        return "\n\n".join([first, second, third, fourth])
 
     gate = str(liquidity.get("gate") or "").upper()
     preferred = str(liquidity.get("preferred_event") or "").upper()
@@ -580,7 +605,10 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
     if why and why not in fallback:
         fallback = f"{fallback}\n{why}"
     if gate == "SWEEP_DETECTED" and event:
-        return fallback + f"\nเกิด {event} แล้ว"
+        fallback += f"\n\nเกิด {event} แล้ว"
+    event_sentence = _event_context_sentence(parsed)
+    if event_sentence:
+        fallback += "\n\n" + event_sentence
     return fallback
 
 def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, str]:
