@@ -170,8 +170,17 @@ def _fit_predict(
     from sklearn.pipeline import Pipeline
     from sklearn.preprocessing import StandardScaler
 
+    def _feature_dict(row: Any) -> dict[str, float]:
+        if isinstance(row, dict):
+            return row
+        if isinstance(row, (tuple, list)) and row and isinstance(row[0], dict):
+            return row[0]
+        raise TypeError(f"expected feature mapping, got {type(row).__name__}")
+
+    train_x = [_feature_dict(row) for row in train_x]
+    test_x = [_feature_dict(row) for row in test_x]
     matrix = [[row.get(name, float("nan")) for name in feature_names] for row in train_x]
-    test_matrix = [[row.get(name, float("nan")) for row in feature_names] for row in test_x]
+    test_matrix = [[row.get(name, float("nan")) for name in feature_names] for row in test_x]
 
     pipe = Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
