@@ -6,12 +6,12 @@ and never treats a headline bias as an observed market fact.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from math import isfinite
-from typing import Any, Iterable
+from typing import Any
 
 
-UTC = timezone.utc
 HORIZONS_MINUTES = (5, 30, 60, 240)
 
 
@@ -20,7 +20,7 @@ def _dt(value: Any) -> datetime | None:
         dt = value
     elif value:
         try:
-            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(str(value))
         except (TypeError, ValueError):
             return None
     else:
@@ -366,6 +366,6 @@ def build_news_reaction_research(
 
 __all__ = [
     "HORIZONS_MINUTES",
-    "measure_news_reaction",
     "build_news_reaction_research",
+    "measure_news_reaction",
 ]
