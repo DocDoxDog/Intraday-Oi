@@ -91,6 +91,18 @@ def run():
         flush=True,
     )
 
+    # Weekend reports are historical intelligence jobs. They do not scrape
+    # QuikStrike while the market is closed; they read persisted price/OI/news
+    # evidence and deliver a dedicated recap/plan.
+    if policy.mode in {"weekly_recap", "weekly_plan"}:
+        from src.weekly_intelligence import send_weekly_report
+        print(f"[weekly] building {policy.mode} ...", flush=True)
+        if policy.notify:
+            send_weekly_report(policy.mode)
+        else:
+            print("[weekly] notification disabled; report was not delivered", flush=True)
+        return
+
     print("[1/9] Resolving QuikStrike URL (self-healing)...")
     url_started = time.monotonic()
     try:
