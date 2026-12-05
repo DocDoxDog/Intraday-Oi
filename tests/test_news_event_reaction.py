@@ -15,7 +15,7 @@ def test_post_release_alert_renders_measured_reaction():
         "reaction": {
             "horizons": {
                 "t_plus_5m": {"price_return_from_release": 0.01},
-                "t_plus_30m": {"price_return_from_release": -0.005, "wall_state": "BELOW_PUT"},
+                "t_plus_30m": {"price_return_from_release": -0.005, "wall_state": "REJECT_PUT"},
                 "t_plus_60m": {"price_return_from_release": -0.008},
                 "t_plus_240m": {"price_return_from_release": -0.012},
             },
@@ -38,5 +38,5 @@ def test_post_release_alert_renders_measured_reaction():
     text = format_news_event_alert(action, parsed)
     assert "Measured response: T+5 +1.00% | T+30 -0.50% | T+1h -0.80% | T+4h -1.20%" in text
     assert "reversal detected" in text
-    assert "Gamma-wall response at T+30: BELOW_PUT" in text
+    assert "Gamma-wall response at T+30: REJECT_PUT" in text
     assert "Surprise: ABOVE_FORECAST" in text
