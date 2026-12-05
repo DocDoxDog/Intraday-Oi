@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from src.supabase_client import get_client
 from src.options_model_benchmark import evaluate_models
-from src.options_model_league import evaluate_league
+from src.options_model_league import evaluate_feature_ablation, evaluate_league
 
 
 def _dt(value: Any) -> datetime:
@@ -135,6 +135,9 @@ def main() -> int:
         "enhanced_league": {
             target: evaluate_league(dataset, target=target)
             for target in ("future_return_30m", "future_return_60m", "future_return_120m")
+        },
+        "feature_ablation": {
+            "future_return_60m": evaluate_feature_ablation(dataset, target="future_return_60m")
         },
     }
     (out_dir / "options_model_report.json").write_text(

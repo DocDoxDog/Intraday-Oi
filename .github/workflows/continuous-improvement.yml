@@ -1,0 +1,56 @@
+name: Continuous Improvement Loop
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 */12 * * *"
+  push:
+    paths:
+      - "src/options_model_*.py"
+      - "src/continuous_improvement.py"
+      - "scripts/run_options_model_research.py"
+      - "scripts/run_continuous_improvement.py"
+      - "scripts/options_model_smoke.py"
+      - "tests/test_options_model_league.py"
+      - "tests/test_continuous_improvement.py"
+      - "requirements-research.txt"
+      - ".github/workflows/continuous-improvement.yml"
+
+concurrency:
+  group: continuous-improvement
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install production dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Install research dependencies
+        run: python -m pip install -r requirements-research.txt
+      - name: Run targeted loop tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q tests/test_continuous_improvement.py tests/test_cleanup_storage.py tests/test_options_model_league.py
+      - name: Run continuous improvement iteration
+        env:
+          PYTHONPATH: .
+        run: python scripts/run_continuous_improvement.py
+      - name: Upload loop report
+        uses: actions/upload-artifact@v4
+        with:
+          name: continuous-improvement-report
+          path: |
+            research/output/continuous_improvement_report.json
+            research/output/options_model_report.json

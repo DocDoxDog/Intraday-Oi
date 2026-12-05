@@ -434,6 +434,7 @@ def evaluate_league(
     step_size: int = 100,
     embargo: int = 12,
     seeds: tuple[int, ...] = (7, 19, 42),
+    models: tuple[LeagueModel, ...] = LEAGUE,
 ) -> dict[str, Any]:
     prepared = []
     labels = []
@@ -472,7 +473,7 @@ def evaluate_league(
         "models": {},
     }
 
-    for model in LEAGUE:
+    for model in models:
         feature_names = features_for_families(*model.families)
         all_scores = []
         for seed in seeds:
@@ -592,12 +593,78 @@ def family_ablation_registry() -> dict[str, tuple[str, ...]]:
     return {key: tuple(value) for key, value in FEATURE_FAMILIES.items()}
 
 
+def evaluate_feature_ablation(
+    rows: list[dict[str, Any]],
+    *,
+    target: str = "future_return_60m",
+    threshold: float = 0.0005,
+    base_families: tuple[str, ...] = ("PRICE", "VOLATILITY", "GAMMA", "FLOW", "EXPOSURE", "BASIS"),
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Measure whether each feature family helps or hurts the full nonlinear model.
+
+    Every candidate uses the exact same chronological splits and seeds. The function
+    is research-only and never mutates the production LEAGUE registry.
+    """
+    results: dict[str, Any] = {}
+    full_model = LeagueModel("ABLATION_FULL_HGB", base_families, "HIST_GB")
+    full = evaluate_league(
+        rows,
+        target=target,
+        threshold=threshold,
+        models=(full_model,),
+        **kwargs,
+    )
+    full_metrics = (full.get("models") or {}).get(full_model.name) or {}
+    full_score = full_metrics.get("mean_composite")
+    results["FULL"] = {
+        "families": list(base_families),
+        "report": full,
+        "mean_composite": full_score,
+        "delta_vs_full": 0.0,
+    }
+
+    for family in base_families:
+        reduced_families = tuple(x for x in base_families if x != family)
+        model = LeagueModel(f"ABLATION_MINUS_{family}", reduced_families, "HIST_GB")
+        report = evaluate_league(
+            rows,
+            target=target,
+            threshold=threshold,
+            models=(model,),
+            **kwargs,
+        )
+        metrics = (report.get("models") or {}).get(model.name) or {}
+        score = metrics.get("mean_composite")
+        results[f"MINUS_{family}"] = {
+            "removed_family": family,
+            "families": list(reduced_families),
+            "report": report,
+            "mean_composite": score,
+            "delta_vs_full": (score - full_score) if isinstance(score, (int, float)) and isinstance(full_score, (int, float)) else None,
+        }
+
+    ranked = sorted(
+        results.items(),
+        key=lambda item: item[1].get("mean_composite") if isinstance(item[1].get("mean_composite"), (int, float)) else float("-inf"),
+        reverse=True,
+    )
+    return {
+        "status": "OK" if full.get("status") == "OK" else full.get("status"),
+        "target": target,
+        "baseline": "FULL_HGB",
+        "results": results,
+        "ranking": [name for name, _ in ranked],
+    }
+
+
 __all__ = [
     "FEATURE_FAMILIES",
     "LEAGUE",
     "LeagueModel",
     "features_for_families",
     "family_ablation_registry",
+    "evaluate_feature_ablation",
     "build_enhanced_feature_row",
     "evaluate_league",
     "tune_algorithm",

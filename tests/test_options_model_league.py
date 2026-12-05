@@ -9,6 +9,7 @@ from src.options_model_league import (
     FEATURE_FAMILIES,
     LEAGUE,
     build_enhanced_feature_row,
+    evaluate_feature_ablation,
     evaluate_league,
     features_for_families,
 )
@@ -116,3 +117,14 @@ def test_league_runs_oos_on_smoke_fixture():
     assert report["best_oos_model"] in {x.name for x in LEAGUE}
     assert report["ranking"]
     assert len(report["models"]) == len(LEAGUE)
+
+
+def test_feature_ablation_compares_full_vs_reduced_family_set():
+    report = evaluate_feature_ablation(
+        _rows(), target="future_return_60m", train_size=220,
+        validation_size=50, test_size=50, step_size=50, embargo=12, seeds=(7,),
+    )
+    assert report["status"] == "OK"
+    assert "FULL" in report["results"]
+    assert "MINUS_GAMMA" in report["results"]
+    assert len(report["ranking"]) == 7

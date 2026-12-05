@@ -135,3 +135,16 @@ Canonical standard: https://github.com/DocDoxDog/skill/blob/main/LLM_MARKET_INTE
 Canonical LLM gateway: https://github.com/DocDoxDog/supaBOT
 Intraday-Oi sends a governed request envelope with deterministic evidence and receives a verified human-readable narrative.
 Required CI secrets: SUPABOT_LLM_GATEWAY_URL and SUPABOT_LLM_GATEWAY_TOKEN.
+
+
+## Continuous Improvement Loop
+
+Research and infrastructure improvement now run as a deterministic loop instead of ad-hoc model tweaking.
+
+```text
+TEST → DATA/STORAGE → POINT-IN-TIME VALIDATION → MODEL LEAGUE → ABLATION → TUNE → OOS/ROBUSTNESS → SHADOW → PROMOTE → repeat
+```
+
+The loop runs every 12 hours and on research-code changes through `.github/workflows/continuous-improvement.yml`. It writes `research/output/continuous_improvement_report.json`. A synthetic smoke-test winner can never be treated as the live winner.
+
+Supabase Storage cleanup is manual-only and dry-run by default. The collector enumerates the full object set before deleting, then verifies the remaining count, preventing the previous offset-pagination deletion bug from silently leaving objects behind.
