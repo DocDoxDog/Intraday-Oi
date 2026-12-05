@@ -44,7 +44,7 @@ def test_news_reaction_excludes_event_bar_and_detects_reversal_and_wall_rejectio
     assert result["surprise"]["delta"] == 0.1
     assert result["hypothesis_direction"] == "DOWN"
     assert result["hypothesis_edge_t30"] is not None
-    assert result["horizons"]["t_plus_5m"]["wall_state"] == "ABOVE_CALL"
+    assert result["horizons"]["t_plus_5m"]["wall_state"] == "REJECT_CALL"
     assert result["horizons"]["t_plus_30m"]["wall_state"] == "BELOW_PUT"
     assert result["quality"]["event_bar_excluded_from_reaction"] is True
 
