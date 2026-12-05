@@ -459,11 +459,11 @@ def render_volatility_profile(
     profile_transform=blended_transform_factory(ax.transAxes,ax.transData)
 
     # Gentle shading only where the profile lives.
-    ax.fill_betweenx([low,high],profile_x0,profile_x1,transform=ax.transAxes,
+    ax.fill_betweenx([low,high],profile_x0,profile_x1,transform=profile_transform,
                      color="#08110d",alpha=0.46,zorder=1)
     ax.axvline(ax.get_xlim()[0],color="none")
     ax.vlines(0,0,1,color="none")
-    ax.plot([strike_x,strike_x],[low-pad,high+pad],transform=profile_transform,
+    ax.plot([strike_x,strike_x],[low,high],transform=profile_transform,
             color="#304039",linewidth=0.65,alpha=0.80,zorder=2)
 
     # Header row for the profile, matching a clean terminal ladder.

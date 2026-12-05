@@ -28,6 +28,11 @@ jobs:
           python-version: "3.12"
       - name: Install research dependencies
         run: python -m pip install -r requirements-research.txt
+      - name: Run options model smoke test
+        env:
+          PYTHONPATH: .
+        run: python scripts/options_model_smoke.py
+
       - name: Run options model research
         env:
           PYTHONPATH: .

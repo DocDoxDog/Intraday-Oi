@@ -60,7 +60,7 @@ def test_human_article_is_causal_and_two_sided():
     assert "ตอนนี้ทอง" in article
     assert "สิ่งที่เปลี่ยน" in article
     assert "Gamma" in article
-    assert "3950.00" in article
+    assert "3,950.00" in article
     assert "3850.00" in article
     assert "4000.00" in article
     assert "ยังไม่มีข้อสรุป" not in article

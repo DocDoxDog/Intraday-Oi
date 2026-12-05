@@ -84,11 +84,10 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     h1 = _thai_trend(_trend(state, "h1"))
 
     evidence_present = any([
-        current is not None,
         put_wall is not None,
         call_wall is not None,
         gex is not None,
-        iv is not None,
+        _n(vol.get("iv")) is not None,
         any(_trend(state, tf) for tf in ("h4", "h1", "m15", "m5")),
     ])
     if not evidence_present:
@@ -112,7 +111,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         elif current > call_wall:
             location = f"ตอนนี้ทองอยู่เหนือ {_f(call_wall)}"
         else:
-            location = f"ตอนนี้ทองยังอยู่ในกรอบ {_f(put_wall)}–{_f(call_wall)}"
+            location = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(put_wall)}–{_f(call_wall)}"
     elif current is not None:
         location = f"ตอนนี้ทองอยู่แถว {_f(current)}"
     else:
@@ -162,7 +161,13 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         gate = str(liquidity.get("gate") or "").upper()
         preferred = str(liquidity.get("preferred_event") or "").upper()
         if gate == "SWEEP_DETECTED":
-            mechanism.append("มีการกวาดสภาพคล่องที่ระบบตรวจพบแล้ว จึงให้น้ำหนักกับพฤติกรรมราคาหลังเหตุการณ์มากกว่าการไล่ตามแท่ง")
+            sweep_text = {
+                "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+                "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+            }.get(preferred, "กวาดสภาพคล่อง")
+            mechanism.append(
+                f"ตรวจพบ{sweep_text}แล้ว จึงให้น้ำหนักกับพฤติกรรมราคาหลังเหตุการณ์มากกว่าการไล่ตามแท่ง"
+            )
         elif preferred == "SELL_SIDE_SWEEP":
             mechanism.append("ฝั่งขึ้นยังต้องการการกวาดสภาพคล่องฝั่งขายก่อน เพื่อดูว่าราคาจะรับระดับได้จริงหรือไม่")
         elif preferred == "BUY_SIDE_SWEEP":
@@ -172,12 +177,13 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     if mechanism:
         paragraphs.append("ตัวที่ต้องอ่านให้ถูกคือกลไก ไม่ใช่แค่ตัวเลข: " + " ".join(mechanism))
 
-    legacy_why = _legacy_fallback({"why": ai_result.get("why")})
-    if legacy_why and ("H4/H1" in legacy_why or "bearish" in legacy_why.lower()):
-        if "bearish" in legacy_why.lower() and h1 == "ขาลง":
-            paragraphs.append("ภาพหลักยังเป็นขาลง แต่ระยะสั้นอาจเด้งสวนได้ จึงแยกโครงสร้างหลักออกจากจังหวะเข้าเทรด")
-        elif legacy_why not in " ".join(paragraphs):
-            paragraphs.append(legacy_why)
+    why_text = str(ai_result.get("why") or "")
+    if "H4/H1 bearish" in why_text:
+        paragraphs.append(
+            "ภาพหลักยังเป็นขาลง แต่ระยะสั้นอาจเด้งสวนได้ จึงแยกโครงสร้างหลักออกจากจังหวะเข้าเทรด"
+        )
+    elif why_text and "H4/H1" in why_text and why_text not in " ".join(paragraphs):
+        paragraphs.append(_legacy_fallback({"why": why_text}))
 
     # 4) Two-sided map: make the article useful even when there is no trade.
     paths: list[str] = []
