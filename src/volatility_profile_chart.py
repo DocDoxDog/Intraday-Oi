@@ -177,15 +177,15 @@ def _font_setup():
 def _profile_geometry() -> dict[str, float]:
     """Stable symmetric geometry for the right-side options profile."""
     return {
-        "call_text_x": 0.02,
-        "call_change_x": 0.13,
-        "call_bar_left": 0.22,
-        "call_bar_right": 0.465,
-        "strike_x": 0.50,
-        "put_bar_left": 0.535,
-        "put_bar_right": 0.78,
-        "put_text_x": 0.80,
-        "put_change_x": 0.90,
+        "call_text_x": 0.63,
+        "call_change_x": 0.77,
+        "call_bar_left": 0.64,
+        "call_bar_right": 0.755,
+        "strike_x": 0.79,
+        "put_bar_left": 0.825,
+        "put_bar_right": 0.94,
+        "put_text_x": 0.945,
+        "put_change_x": 0.96,
         "price_axis_x": 0.975,
     }
 

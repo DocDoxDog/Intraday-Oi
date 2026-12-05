@@ -12,6 +12,7 @@ from typing import Callable
 import requests
 
 from src.customer_narrative import build_customer_narrative
+from src.customer_narrative_writer import build_human_article
 from src.market_state import desk_note_schedule
 
 
@@ -183,7 +184,7 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     b = "BEARISH" if structural in {"SELL", "BEARISH"} else "BULLISH" if structural in {"BUY", "BULLISH"} else "MIXED"
 
     narrative = build_customer_narrative(parsed, ai_result)
-    story = str(narrative.get("market_read") or "").strip()
+    story = build_human_article(parsed, narrative, ai_result).strip()
     if not story:
         story = _single_line(
             ai_result.get("market_overview")
