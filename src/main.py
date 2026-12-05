@@ -65,6 +65,7 @@ from src.volatility_profile_chart import render_volatility_profile
 from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
+from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 
 
 
@@ -229,6 +230,26 @@ def run():
         )
     except Exception as e:
         print(f"⚠️  CME enrichment failed (analysis continues): {e}", file=sys.stderr)
+
+    print("[3.65/9] Fetching CME Gold daily Volume/OI reference...")
+    try:
+        parsed = enrich_parsed_with_cme_volume_oi(parsed)
+        cme_voi = (parsed.get("raw_series") or {}).get("cme_gold_volume_oi") or {}
+        voi_dominant = cme_voi.get("dominant_contract") or {}
+        print(
+            "    CME VOI trade_date={} status={} total_vol={} total_OI={} ΔOI={} dominant={} dom_OI={} dom_ΔOI={}".format(
+                cme_voi.get("trade_date") or "UNKNOWN",
+                cme_voi.get("data_status") or "UNKNOWN",
+                cme_voi.get("total_volume") if cme_voi.get("total_volume") is not None else "UNKNOWN",
+                cme_voi.get("total_open_interest") if cme_voi.get("total_open_interest") is not None else "UNKNOWN",
+                cme_voi.get("total_open_interest_change") if cme_voi.get("total_open_interest_change") is not None else "UNKNOWN",
+                voi_dominant.get("month") or "UNKNOWN",
+                voi_dominant.get("open_interest") if voi_dominant.get("open_interest") is not None else "UNKNOWN",
+                voi_dominant.get("oi_change") if voi_dominant.get("oi_change") is not None else "UNKNOWN",
+            )
+        )
+    except Exception as e:
+        print(f"⚠️  CME Volume/OI enrichment failed (analysis continues): {e}", file=sys.stderr)
 
     print("[3.7/9] Building hidden multi-timeframe technical confirmation...")
     if os.environ.get("TWELVEDATA_API_KEY"):
