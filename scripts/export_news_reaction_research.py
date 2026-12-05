@@ -26,7 +26,9 @@ def _client():
     return create_client(url, key)
 
 
-def _rows(client: Any, instrument: str, since: datetime) -> tuple[list[dict], list[dict]]:
+def _rows(
+    client: Any, instrument: str, since: datetime
+) -> tuple[list[dict], list[dict]]:
     news = (
         client.table("news_announcements")
         .select(
