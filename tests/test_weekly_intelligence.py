@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from src.weekly_intelligence import (
     _next_week_bounds,
@@ -11,15 +11,17 @@ from src.weekly_intelligence import (
 def test_completed_week_on_saturday_is_monday_to_friday():
     now = datetime(2026, 12, 5, 3, 0, tzinfo=timezone.utc)  # 10:00 ICT Saturday
     start, end = _week_bounds(now)
-    assert start.isoformat().startswith("2026-11-30T00:00:00")
-    assert end.isoformat().startswith("2026-12-05T00:00:00")
+    ict = timezone(timedelta(hours=7))
+    assert start.astimezone(ict).strftime("%Y-%m-%d %H:%M") == "2026-11-30 00:00"
+    assert end.astimezone(ict).strftime("%Y-%m-%d %H:%M") == "2026-12-05 00:00"
 
 
 def test_next_week_plan_on_sunday_starts_next_monday():
     now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)  # 19:00 ICT Sunday
     start, end = _next_week_bounds(now)
-    assert start.isoformat().startswith("2026-12-07T00:00:00")
-    assert end.isoformat().startswith("2026-12-12T00:00:00")
+    ict = timezone(timedelta(hours=7))
+    assert start.astimezone(ict).strftime("%Y-%m-%d %H:%M") == "2026-12-07 00:00"
+    assert end.astimezone(ict).strftime("%Y-%m-%d %H:%M") == "2026-12-12 00:00"
 
 
 def test_week_snapshot_metrics_are_source_derived():
