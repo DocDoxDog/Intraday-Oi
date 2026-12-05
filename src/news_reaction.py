@@ -82,7 +82,9 @@ def _strict_after(
     return [row for row in rows if row["event_time"] > timestamp]
 
 
-def _return(base: dict[str, Any] | None, target: dict[str, Any] | None) -> float | None:
+def _return(
+    base: dict[str, Any] | None, target: dict[str, Any] | None
+) -> float | None:
     if not base or not target:
         return None
     base_close = _num(base.get("close"))
@@ -163,9 +165,18 @@ def _wall_state(
         and price < call
     ):
         return "REJECT_CALL"
-    if put is not None and low_value is not None and low_value <= put and price > put:
+    if (
+        put is not None
+        and low_value is not None
+        and low_value <= put
+        and price > put
+    ):
         return "REJECT_PUT"
-    if put is not None and call is not None and put < price < call:
+    if (
+        put is not None
+        and call is not None
+        and put < price < call
+    ):
         return "INSIDE_WALLS"
     return "UNKNOWN"
 
@@ -392,7 +403,8 @@ def build_news_reaction_research(
         "limitations": [
             "News bias is a hypothesis; reaction metrics are observed outcomes.",
             "The event bar is excluded from post-event windows to avoid look-ahead.",
-            "OI/GEX do not imply participant direction unless independent trade-side evidence exists.",
+            "OI/GEX do not imply participant direction unless independent "
+            "trade-side evidence exists.",
         ],
     }
 
