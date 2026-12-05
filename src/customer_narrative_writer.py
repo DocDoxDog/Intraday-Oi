@@ -1,5 +1,7 @@
 """Human-readable desk article assembled from deterministic customer evidence.
 
+# presentation-v2: natural desk-note voice, two-sided map, source-bound evidence.
+
 This module changes presentation only. It never creates prices, signals, targets,
 or causal claims that are not already present in the canonical state.
 """
