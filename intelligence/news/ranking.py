@@ -18,6 +18,7 @@ _SOURCE_SCORE = {
     "BLS_PPI": 24,
     "BLS_JOLTS": 24,
     "BEA_RELEASES": 24,
+    "ECB": 24,
     "CME": 24,
     "Forex Factory": 18,
     "GDELT": 12,
@@ -30,6 +31,7 @@ _OFFICIAL_SOURCES = {
     "BLS_PPI",
     "BLS_JOLTS",
     "BEA_RELEASES",
+    "ECB",
     "CME",
 }
 
