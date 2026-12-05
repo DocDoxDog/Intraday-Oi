@@ -1,0 +1,28 @@
+name: CME Gold Reference Health
+
+on:
+  schedule:
+    - cron: "15 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cme-gold-reference-health
+  cancel-in-progress: false
+
+jobs:
+  cme-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install minimal runtime
+        run: |
+          python -m pip install --disable-pip-version-check "requests>=2.31.0"
+      - name: Scrape and validate CME Gold reference page
+        run: python scripts/check_cme_reference.py

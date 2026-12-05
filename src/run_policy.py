@@ -8,6 +8,7 @@ Modes:
 - reconcile = explicit daily OI checkpoint mode.
 - weekly_recap = Saturday completed-week recap.
 - weekly_plan = Sunday next-week plan.
+- daily_plan = daily market + event risk brief.
 - manual = operator/test mode.
 """
 
@@ -69,7 +70,7 @@ def load_run_policy(environ: Mapping[str, str] | None = None, now: datetime | No
         mode = "weekly_recap"
     elif mode in {"sunday_plan", "week_plan", "weekly_plan"}:
         mode = "weekly_plan"
-    elif mode not in {"desk", "manual", "reconcile", "weekly_recap", "weekly_plan"}:
+    elif mode not in {"desk", "manual", "reconcile", "weekly_recap", "weekly_plan", "daily_plan"}:
         mode = "desk"
 
     slot = str(env.get("OI_REPORT_SLOT") or "").strip() or _rolling_quarter(local)

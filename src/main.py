@@ -63,6 +63,9 @@ from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
 from src.volatility_profile_chart import render_volatility_profile
 from src.utility_layer import build_utility_layer
+from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
+from src.cme_market import enrich_parsed_with_cme
+from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 
 
 
@@ -209,6 +212,44 @@ def run():
             print(f"⚠️  Twelve Data enrichment failed; CFD/Basis remain UNKNOWN and CFD levels will not be fabricated: {e}", file=sys.stderr)
     else:
         print("    ⏭️  ข้าม Twelve Data (ไม่ได้ตั้งค่า TWELVEDATA_API_KEY) — CFD/Basis remain UNKNOWN")
+
+    print("[3.6/9] Fetching CME Gold reference snapshot...")
+    try:
+        parsed = enrich_parsed_with_cme(parsed)
+        cme = (parsed.get("raw_series") or {}).get("cme_gold") or {}
+        dominant = cme.get("dominant_contract") or {}
+        print(
+            "    CME dominant={} volume={} CVOL={} change={} curve={} anchor_diff={}".format(
+                dominant.get("symbol") or "UNKNOWN",
+                dominant.get("volume") if dominant.get("volume") is not None else "UNKNOWN",
+                cme.get("cvol") if cme.get("cvol") is not None else "UNKNOWN",
+                cme.get("cvol_change") if cme.get("cvol_change") is not None else "UNKNOWN",
+                cme.get("curve_regime") or "UNKNOWN",
+                cme.get("anchor_diff") if cme.get("anchor_diff") is not None else "UNKNOWN",
+            )
+        )
+    except Exception as e:
+        print(f"⚠️  CME enrichment failed (analysis continues): {e}", file=sys.stderr)
+
+    print("[3.65/9] Fetching CME Gold daily Volume/OI reference...")
+    try:
+        parsed = enrich_parsed_with_cme_volume_oi(parsed)
+        cme_voi = (parsed.get("raw_series") or {}).get("cme_gold_volume_oi") or {}
+        voi_dominant = cme_voi.get("dominant_contract") or {}
+        print(
+            "    CME VOI trade_date={} status={} total_vol={} total_OI={} ΔOI={} dominant={} dom_OI={} dom_ΔOI={}".format(
+                cme_voi.get("trade_date") or "UNKNOWN",
+                cme_voi.get("data_status") or "UNKNOWN",
+                cme_voi.get("total_volume") if cme_voi.get("total_volume") is not None else "UNKNOWN",
+                cme_voi.get("total_open_interest") if cme_voi.get("total_open_interest") is not None else "UNKNOWN",
+                cme_voi.get("total_open_interest_change") if cme_voi.get("total_open_interest_change") is not None else "UNKNOWN",
+                voi_dominant.get("month") or "UNKNOWN",
+                voi_dominant.get("open_interest") if voi_dominant.get("open_interest") is not None else "UNKNOWN",
+                voi_dominant.get("oi_change") if voi_dominant.get("oi_change") is not None else "UNKNOWN",
+            )
+        )
+    except Exception as e:
+        print(f"⚠️  CME Volume/OI enrichment failed (analysis continues): {e}", file=sys.stderr)
 
     print("[3.7/9] Building hidden multi-timeframe technical confirmation...")
     if os.environ.get("TWELVEDATA_API_KEY"):
@@ -949,6 +990,28 @@ def run():
             file=sys.stderr,
         )
 
+    if policy.mode == "daily_plan" and chat_ids:
+        try:
+            as_of = parsed.get("observed_at") or parsed.get("retrieved_at")
+            daily_plan = build_daily_market_plan(
+                parsed,
+                ai_result,
+                parsed.get("news_context") or [],
+                now=datetime.fromisoformat(str(as_of).replace("Z", "+00:00")) if as_of else None,
+            )
+            daily_text = format_daily_market_plan(daily_plan)
+            telegram.send_news(
+                daily_text,
+                chat_ids=chat_ids,
+                audit_callback=_make_delivery_audit(
+                    f"{as_of or 'unknown'}:daily",
+                    "telegram_daily",
+                ),
+            )
+            print("✅ Sent DAILY MARKET PLAN to Telegram")
+        except Exception as e:
+            print(f"⚠️  Telegram DAILY MARKET PLAN failed: {e}", file=sys.stderr)
+
     cooldown_minutes = max(0, int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")))
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
 
@@ -969,7 +1032,7 @@ def run():
             file=sys.stderr,
         )
 
-    if force_notify or telegram_allowed:
+    if policy.mode != "daily_plan" and (force_notify or telegram_allowed):
         try:
             telegram.send(
                 parsed,
@@ -999,10 +1062,13 @@ def run():
         except Exception as e:
             print(f"⚠️  Telegram send failed (data still saved to Supabase): {e}", file=sys.stderr)
     else:
-        print(
-            f"⏭️  Telegram cooldown active — skip delivery for ~{remaining / 60:.1f} min. "
-            "Set OI_BOT_FORCE_NOTIFY=1 to force a test delivery."
-        )
+        if policy.mode == "daily_plan":
+            print("⏭️  Standard analyst bundle skipped for daily_plan mode")
+        else:
+            print(
+                f"⏭️  Telegram cooldown active — skip delivery for ~{remaining / 60:.1f} min. "
+                "Set OI_BOT_FORCE_NOTIFY=1 to force a test delivery."
+            )
 
     # Regular headline announcement and scheduled lifecycle events are separate
     # channels. Event alerts are never gated by the analyst cooldown.
