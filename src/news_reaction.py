@@ -82,9 +82,7 @@ def _strict_after(
     return [row for row in rows if row["event_time"] > timestamp]
 
 
-def _return(
-    base: dict[str, Any] | None, target: dict[str, Any] | None
-) -> float | None:
+def _return(base: dict[str, Any] | None, target: dict[str, Any] | None) -> float | None:
     if not base or not target:
         return None
     base_close = _num(base.get("close"))
@@ -165,18 +163,9 @@ def _wall_state(
         and price < call
     ):
         return "REJECT_CALL"
-    if (
-        put is not None
-        and low_value is not None
-        and low_value <= put
-        and price > put
-    ):
+    if put is not None and low_value is not None and low_value <= put and price > put:
         return "REJECT_PUT"
-    if (
-        put is not None
-        and call is not None
-        and put < price < call
-    ):
+    if put is not None and call is not None and put < price < call:
         return "INSIDE_WALLS"
     return "UNKNOWN"
 
