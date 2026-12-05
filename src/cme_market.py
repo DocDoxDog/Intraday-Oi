@@ -109,7 +109,7 @@ def _parse_rows(html: str) -> list[CmeGoldContract]:
         if len(row) < 10:
             continue
         first = row[0].strip().upper()
-        symbol_match = re.search(r"\bGC[A-Z]\d\b", first)
+        symbol_match = re.search(r"GC[A-Z]\d", first)
         if not symbol_match:
             continue
         last = _num(row[3])
