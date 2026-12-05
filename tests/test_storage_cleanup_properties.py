@@ -2,6 +2,14 @@ import importlib.util
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import importlib.util
+
+import pytest
+
+
+if importlib.util.find_spec("hypothesis") is None:
+    pytest.skip("research-only Hypothesis dependency is not installed", allow_module_level=True)
+
 from hypothesis import given, strategies as st
 
 
