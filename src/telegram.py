@@ -14,6 +14,7 @@ import requests
 from src.customer_narrative import build_customer_narrative
 from src.customer_narrative_writer import build_human_article
 from src.market_state import desk_note_schedule
+from src.telegram_delivery import post_json_with_retry
 
 
 TELEGRAM_API = "https://api.telegram.org/bot{token}/sendMessage"
@@ -444,45 +445,20 @@ def format_message(parsed: dict, ai_result: dict) -> str:
     return _format_analysis_message(parsed, ai_result)
 
 def _post_with_retry(url: str, payload: dict, timeout: int = 20) -> None:
-    last_error: Exception | None = None
-    for attempt in range(3):
-        try:
-            response = requests.post(url, json=payload, timeout=timeout)
-            if response.status_code < 400:
-                return
-            if response.status_code == 429:
-                retry_after = 2
-                try:
-                    retry_after = int((response.json().get("parameters") or {}).get("retry_after", 2))
-                except Exception:
-                    pass
-                time.sleep(max(1, min(retry_after, 10)))
-                continue
-            if response.status_code >= 500:
-                time.sleep(1.0 * (attempt + 1))
-                continue
-            detail = (response.text or "").strip()
-            # Telegram HTML parsing is strict. If a dynamic field ever slips
-            # through the renderer, preserve delivery by retrying that message
-            # as plain text rather than losing the entire analyst bundle.
-            if response.status_code == 400 and payload.get("parse_mode") == "HTML":
-                plain_payload = dict(payload)
-                plain_payload.pop("parse_mode", None)
-                plain_payload["text"] = re.sub(r"<[^>]*>", "", str(plain_payload.get("text") or ""))
-                fallback = requests.post(url, json=plain_payload, timeout=timeout)
-                if fallback.status_code < 400:
-                    return
-                detail = (fallback.text or detail).strip()
-            raise RuntimeError(f"Telegram API HTTP {response.status_code}: {detail[:500]}")
-        except Exception as exc:
-            last_error = exc
-            if attempt < 2:
-                time.sleep(1.0 * (attempt + 1))
-                continue
+    """POST to Telegram with bounded retries and HTML-safe fallback."""
+    try:
+        post_json_with_retry(url, payload, timeout=timeout)
+        return
+    except RuntimeError as exc:
+        if payload.get("parse_mode") != "HTML" or "HTTP 400" not in str(exc):
             raise
-    if last_error:
-        raise last_error
-    raise RuntimeError("TELEGRAM_SEND_FAILED")
+
+    plain_payload = dict(payload)
+    plain_payload.pop("parse_mode", None)
+    plain_payload["text"] = re.sub(
+        r"<[^>]*>", "", str(plain_payload.get("text") or "")
+    )
+    post_json_with_retry(url, plain_payload, timeout=timeout)
 
 
 def send_news(

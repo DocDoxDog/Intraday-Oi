@@ -1,0 +1,55 @@
+name: Code Quality Audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "15 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install audit tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff pyright semgrep hypothesis pytest
+
+      - name: Ruff lint
+        run: ruff check src tests --output-format=github > ruff.txt 2>&1 || true
+
+      - name: Ruff format audit
+        run: ruff format --check src tests > ruff-format.txt 2>&1 || true
+
+      - name: Pyright audit
+        run: pyright src > pyright.txt 2>&1 || true
+
+      - name: Semgrep audit
+        run: semgrep scan --config p/python src > semgrep.txt 2>&1 || true
+
+      - name: Hypothesis property tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q tests/test_storage_cleanup_properties.py
+
+      - name: Upload audit reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-quality-audit
+          path: |
+            ruff.txt
+            ruff-format.txt
+            pyright.txt
+            semgrep.txt
