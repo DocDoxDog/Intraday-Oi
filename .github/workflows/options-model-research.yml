@@ -5,7 +5,10 @@ on:
     paths:
       - "src/options_surface_lab.py"
       - "src/options_model_benchmark.py"
+      - "src/options_model_league.py"
+      - "scripts/options_model_smoke.py"
       - "scripts/run_options_model_research.py"
+      - "tests/test_options_model_league.py"
       - "requirements-research.txt"
       - "docs/options_research.md"
       - ".github/workflows/options-model-research.yml"
