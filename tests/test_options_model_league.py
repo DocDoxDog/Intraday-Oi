@@ -1,3 +1,10 @@
+import importlib.util
+
+import pytest
+
+if importlib.util.find_spec("sklearn") is None:
+    pytest.skip("research-only sklearn dependency is not installed", allow_module_level=True)
+
 from src.options_model_league import (
     FEATURE_FAMILIES,
     LEAGUE,
