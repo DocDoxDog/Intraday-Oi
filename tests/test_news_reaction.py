@@ -3,8 +3,6 @@ from datetime import UTC, datetime
 from src.news_reaction import build_news_reaction_research, measure_news_reaction
 
 
-
-
 def _bars():
     return [
         {"datetime": "2026-12-06T00:00:00+00:00", "open": 4000, "high": 4002, "low": 3998, "close": 4000, "is_final": True},
