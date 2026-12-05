@@ -43,6 +43,8 @@ def build_daily_market_plan(parsed: dict[str, Any], ai_result: dict[str, Any], n
     vol=state.get("volatility") or {}
     cme=(parsed.get("raw_series") or {}).get("cme_gold") or {}
     cme_dominant=cme.get("dominant_contract") or {}
+    cme_voi=(parsed.get("raw_series") or {}).get("cme_gold_volume_oi") or {}
+    cme_voi_dominant=cme_voi.get("dominant_contract") or {}
     execution=((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
     primary=execution.get("primary_setup") or {}
     events=_next_events(news_rows,current)
@@ -64,6 +66,19 @@ def build_daily_market_plan(parsed: dict[str, Any], ai_result: dict[str, Any], n
             "cme_rollover_ratio":_num(cme.get("rollover_ratio")),
             "cme_price_vol_regime":str(cme.get("price_vol_regime") or "UNKNOWN").upper(),
             "cme_anchor_diff":_num(cme.get("anchor_diff")),
+            "cme_voi_status":str(cme_voi.get("data_status") or "UNKNOWN").upper(),
+            "cme_trade_date":cme_voi.get("trade_date"),
+            "cme_total_volume":_num(cme_voi.get("total_volume")),
+            "cme_total_oi":_num(cme_voi.get("total_open_interest")),
+            "cme_total_oi_change":_num(cme_voi.get("total_open_interest_change")),
+            "cme_voi_dominant_month":cme_voi_dominant.get("month"),
+            "cme_voi_dominant_oi":_num(cme_voi_dominant.get("open_interest")),
+            "cme_voi_dominant_oi_change":_num(cme_voi_dominant.get("oi_change")),
+            "cme_dominant_month_alignment":(
+                str(cme_dominant.get("month") or "").upper() == str(cme_voi_dominant.get("month") or "").upper()
+                if cme_dominant.get("month") and cme_voi_dominant.get("month") else None
+            ),
+            "cme_participation_regime":str(cme_voi.get("participation_regime") or "UNKNOWN").upper(),
         },
         "today":{"events":[{"headline":r.get("headline"),"source":r.get("source"),"event_time":r.get("event_time"),
             "event_time_ict":_thai_time(r.get("event_time")),"impact":r.get("impact_tier") or r.get("severity"),
@@ -99,6 +114,20 @@ def format_daily_market_plan(plan: dict[str,Any]) -> str:
             f"CVOL {cvol_text} ({change_text}) | Curve {curve_text} | Rollover {rollover_text}"
         )
         lines.append(f"CME regime: {market.get('cme_price_vol_regime') or 'UNKNOWN'}")
+    voi_oi=market.get("cme_total_oi")
+    voi_oi_change=market.get("cme_total_oi_change")
+    voi_dom_oi=market.get("cme_voi_dominant_oi")
+    voi_dom_change=market.get("cme_voi_dominant_oi_change")
+    if voi_oi is not None:
+        total_change_text=("+" if voi_oi_change is not None and voi_oi_change >= 0 else "") + _f(voi_oi_change,0) if voi_oi_change is not None else "—"
+        dom_change_text=("+" if voi_dom_change is not None and voi_dom_change >= 0 else "") + _f(voi_dom_change,0) if voi_dom_change is not None else "—"
+        align=market.get("cme_dominant_month_alignment")
+        align_text="MATCH" if align is True else "MISMATCH" if align is False else "UNKNOWN"
+        lines.append(
+            f"CME OI {voi_oi:,.0f} ({total_change_text}) | "
+            f"{market.get('cme_voi_dominant_month') or '—'} OI {_f(voi_dom_oi,0)} ({dom_change_text}) | "
+            f"Participation {market.get('cme_participation_regime') or 'UNKNOWN'} | Liquidity {align_text}"
+        )
     if str(analyst.get("market_overview") or "").strip(): lines.append(f"อ่านตลาด: {str(analyst['market_overview']).strip()}")
     lines+=["","<b>🔥 EVENT RISK — วันนี้</b>"]
     events=today.get("events") or []
