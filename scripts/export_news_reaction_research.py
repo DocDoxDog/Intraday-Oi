@@ -8,9 +8,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from supabase import create_client
-
 from src.news_reaction import build_news_reaction_research
+from supabase import create_client
 
 OUTPUT = Path("artifacts/news-reaction-research.json")
 
