@@ -2,3 +2,4 @@
 optuna>=4,<5
 scipy>=1.14,<2
 scikit-learn>=1.5,<2
+supabase>=2.18.1,<3
