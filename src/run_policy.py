@@ -7,7 +7,8 @@ Modes:
 - desk = customer-facing heartbeat analysis.
 - reconcile = explicit daily OI checkpoint mode.
 - weekly_recap = Saturday completed-week recap.
-- weekly_plan = Sunday next-week plan.\n- daily_plan = daily market + event risk brief.
+- weekly_plan = Sunday next-week plan.
+- daily_plan = daily market + event risk brief.
 - manual = operator/test mode.
 """
 
