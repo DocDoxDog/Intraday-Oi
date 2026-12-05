@@ -41,6 +41,8 @@ def build_daily_market_plan(parsed: dict[str, Any], ai_result: dict[str, Any], n
     levels=state.get("levels") or {}
     decision=state.get("decision") or {}
     vol=state.get("volatility") or {}
+    cme=(parsed.get("raw_series") or {}).get("cme_gold") or {}
+    cme_dominant=cme.get("dominant_contract") or {}
     execution=((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
     primary=execution.get("primary_setup") or {}
     events=_next_events(news_rows,current)
@@ -53,6 +55,15 @@ def build_daily_market_plan(parsed: dict[str, Any], ai_result: dict[str, Any], n
             "put_wall":_num(gamma.get("put_wall")) or _num(levels.get("support_current")),
             "call_wall":_num(gamma.get("call_wall")) or _num(levels.get("resistance_current")),
             "structural_bias":str(decision.get("structural_bias") or ai_result.get("structural_bias") or "MIXED").upper(),
+            "cme_symbol":cme_dominant.get("symbol"),
+            "cme_volume":_num(cme_dominant.get("volume")),
+            "cme_cvol":_num(cme.get("cvol")),
+            "cme_cvol_change":_num(cme.get("cvol_change")),
+            "cme_curve_regime":str(cme.get("curve_regime") or "UNKNOWN").upper(),
+            "cme_curve_delta":_num(cme.get("curve_delta")),
+            "cme_rollover_ratio":_num(cme.get("rollover_ratio")),
+            "cme_price_vol_regime":str(cme.get("price_vol_regime") or "UNKNOWN").upper(),
+            "cme_anchor_diff":_num(cme.get("anchor_diff")),
         },
         "today":{"events":[{"headline":r.get("headline"),"source":r.get("source"),"event_time":r.get("event_time"),
             "event_time_ict":_thai_time(r.get("event_time")),"impact":r.get("impact_tier") or r.get("severity"),
@@ -72,6 +83,22 @@ def format_daily_market_plan(plan: dict[str,Any]) -> str:
         f"CFD <b>{_f(market.get('cfd'))}</b> | FUT <b>{_f(market.get('futures'))}</b> | BASIS {_f(market.get('basis'))} | IV {_f(market.get('iv'))}%",
         f"Gamma {((_f(gex/1_000_000,2)+'M') if gex is not None else '—')} | Put Wall {_f(market.get('put_wall'))} | Call Wall {_f(market.get('call_wall'))}",
         f"โครงสร้างหลัก: <b>{market.get('structural_bias') or 'MIXED'}</b>"]
+    cvol=market.get("cme_cvol")
+    cvol_change=market.get("cme_cvol_change")
+    curve_delta=market.get("cme_curve_delta")
+    if market.get("cme_symbol") or cvol is not None:
+        cvol_text=_f(cvol,2) if cvol is not None else "—"
+        change_text=(("+" if cvol_change is not None and cvol_change >= 0 else "") + _f(cvol_change,2)) if cvol_change is not None else "—"
+        curve_text=str(market.get("cme_curve_regime") or "UNKNOWN")
+        if curve_delta is not None:
+            curve_text += f" {_f(curve_delta,1)}"
+        rollover=market.get("cme_rollover_ratio")
+        rollover_text=f"{rollover:.1%}" if isinstance(rollover,(int,float)) else "—"
+        lines.append(
+            f"CME {market.get('cme_symbol') or '—'} | Vol {_f(market.get('cme_volume'),0)} | "
+            f"CVOL {cvol_text} ({change_text}) | Curve {curve_text} | Rollover {rollover_text}"
+        )
+        lines.append(f"CME regime: {market.get('cme_price_vol_regime') or 'UNKNOWN'}")
     if str(analyst.get("market_overview") or "").strip(): lines.append(f"อ่านตลาด: {str(analyst['market_overview']).strip()}")
     lines+=["","<b>🔥 EVENT RISK — วันนี้</b>"]
     events=today.get("events") or []
