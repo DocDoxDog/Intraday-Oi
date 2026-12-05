@@ -190,6 +190,55 @@ def _profile_geometry() -> dict[str, float]:
     }
 
 
+def _price_window_from_hilo(
+    candles: list[dict[str, Any]],
+    current: float | None,
+    *,
+    target_range: float = 300.0,
+    min_range: float = 80.0,
+) -> tuple[float, float]:
+    """Build a readable price window from chart HI/LOW.
+
+    The number of option strikes must not decide the chart zoom. When the
+    observed candle H/L span is below $300 we zoom in to that real range;
+    otherwise we show a $300 window centered on the observed H/L midpoint,
+    shifted only when needed to keep the live price visible.
+    """
+    highs = [_n(row.get("high")) for row in candles]
+    lows = [_n(row.get("low")) for row in candles]
+    highs = [x for x in highs if x is not None]
+    lows = [x for x in lows if x is not None]
+    if not highs or not lows:
+        base = current if current is not None else 0.0
+        half = target_range / 2.0
+        return base - half, base + half
+
+    raw_low = min(lows)
+    raw_high = max(highs)
+    raw_span = max(raw_high - raw_low, 0.0)
+
+    if raw_span <= target_range:
+        pad = max(raw_span * 0.04, min_range * 0.03)
+        return raw_low - pad, raw_high + pad
+
+    center = (raw_low + raw_high) / 2.0
+    half = target_range / 2.0
+    low = center - half
+    high = center + half
+
+    if current is not None:
+        if current < low:
+            shift = current - low
+            low += shift
+            high += shift
+        elif current > high:
+            shift = current - high
+            low += shift
+            high += shift
+
+    return low, high
+
+
 def render_volatility_profile(
     parsed: dict[str, Any],
     *,
@@ -243,11 +292,31 @@ def render_volatility_profile(
     dte = _n(parsed.get("dte"))
 
     profile = _profile(parsed, anchor)
-    if current_cfd is not None and profile:
-        ladder = sorted(profile, key=lambda row: abs(row["strike"] - current_cfd))[:25]
-        ladder = sorted(ladder, key=lambda row: row["strike"])
+    visible_low, visible_high = _price_window_from_hilo(
+        candles, current_cfd, target_range=300.0
+    )
+    if profile:
+        in_window = [
+            row for row in profile
+            if visible_low <= row["strike"] <= visible_high
+        ]
+        if in_window:
+            ladder = sorted(in_window, key=lambda row: row["strike"])
+            # Up to 61 rows gives a practical $5-strike ladder across $300.
+            # If the source chain is denser, keep the nearest strikes to price.
+            if len(ladder) > 61 and current_cfd is not None:
+                ladder = sorted(
+                    sorted(ladder, key=lambda row: abs(row["strike"] - current_cfd))[:61],
+                    key=lambda row: row["strike"],
+                )
+        else:
+            ladder = sorted(
+                profile,
+                key=lambda row: abs(row["strike"] - (current_cfd or 0.0)),
+            )[:41]
+            ladder = sorted(ladder, key=lambda row: row["strike"])
     else:
-        ladder = profile[:25]
+        ladder = []
 
     # TradingView-style canvas: one price coordinate, with the OI profile
     # overlaid on the right edge of the chart rather than placed in a separate box.
@@ -316,16 +385,9 @@ def render_volatility_profile(
         ax.add_patch(Rectangle((i-0.30,bottom),0.60,body,facecolor=c,edgecolor=c,
                                linewidth=0.30,alpha=0.93,zorder=4))
 
-    all_prices=[p for row in candles for p in (row["low"],row["high"])]
-    ladder_prices=[row["strike"] for row in ladder]
-    combined=all_prices+ladder_prices
-    if not combined:
-        raise ValueError("VOL_PROFILE_NO_PRICE_RANGE")
-    low,high=min(combined),max(combined)
-    span=max(high-low,10.0)
-    pad=span*0.055
+    low,high = visible_low, visible_high
     ax.set_xlim(-1,len(candles))
-    ax.set_ylim(low-pad,high+pad)
+    ax.set_ylim(low,high)
     ax.set_axisbelow(True)
 
     # Calm TradingView-like grid.
@@ -421,7 +483,8 @@ def render_volatility_profile(
         strikes=[row["strike"] for row in ladder]
         gaps=[b-a for a,b in zip(strikes,strikes[1:]) if b>a]
         gap=min(gaps) if gaps else 1.0
-        bar_height=max(gap*0.30,0.20)
+        row_budget=max(len(ladder), 1)
+        bar_height=max(min(gap*0.34, (high-low) / row_budget * 0.72), 0.16)
         call_span=call_bar_right-call_bar_left
         put_span=put_bar_right-put_bar_left
 
@@ -460,13 +523,11 @@ def render_volatility_profile(
                 ax.text(put_bar_right+0.004,y,pchg_txt,transform=profile_transform,color=pchg_color,
                         fontsize=5.6,weight="bold",ha="left",va="center",zorder=7)
 
-        shown=[]
-        for idx,strike in enumerate(strikes):
-            if idx%2==0 or (current_cfd is not None and abs(strike-current_cfd)<gap*0.6):
-                shown.append(strike)
+        shown = list(strikes)
         # Keep TradingView's single right-side price scale as the only y labels.
         ax.set_yticks(shown)
-        ax.set_yticklabels([f"{v:,.2f}" for v in shown],color="#a8b3ad",fontsize=7.1,weight="bold")
+        label_size = 6.9 if len(shown) <= 45 else 5.9
+        ax.set_yticklabels([f"{v:,.2f}" for v in shown],color="#a8b3ad",fontsize=label_size,weight="bold")
         ax.yaxis.tick_right()
 
     # Current price marker and wall lines continue through the OI profile.

@@ -109,3 +109,29 @@ def test_profile_geometry_is_symmetric():
     assert abs(call_span - put_span) < 1e-9
     assert g["call_bar_right"] < g["strike_x"] < g["put_bar_left"]
     assert abs((g["call_bar_right"] + g["put_bar_left"]) / 2 - g["strike_x"]) < 1e-9
+
+
+
+def test_price_window_uses_hilo_and_zooms_when_hilo_is_tighter():
+    from src.volatility_profile_chart import _price_window_from_hilo
+
+    candles = [
+        {"low": 3800, "high": 3900},
+        {"low": 3820, "high": 3950},
+    ]
+    low, high = _price_window_from_hilo(candles, 3900, target_range=300)
+    assert low < 3820
+    assert high > 3950
+    assert high - low < 300
+
+
+def test_price_window_is_three_hundred_dollars_for_wide_hilo():
+    from src.volatility_profile_chart import _price_window_from_hilo
+
+    candles = [
+        {"low": 3600, "high": 4050},
+        {"low": 3650, "high": 4000},
+    ]
+    low, high = _price_window_from_hilo(candles, 3900, target_range=300)
+    assert round(high - low, 6) == 300.0
+    assert low <= 3900 <= high
