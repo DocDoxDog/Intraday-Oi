@@ -66,6 +66,7 @@ from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
+from src.news_reaction import build_news_reaction_research
 
 
 
@@ -694,6 +695,53 @@ def run():
             )
     except Exception as e:
         print(f"⚠️  Macro causality enrichment failed (event analysis continues): {e}", file=sys.stderr)
+
+    # Deterministic post-release reaction ledger. This is research/evidence only:
+    # it measures what happened after the headline and never creates execution.
+    try:
+        raw_series = parsed.setdefault("raw_series", {})
+        state = raw_series.get("market_state") or {}
+        gamma = state.get("gamma") or {}
+        news_reaction = build_news_reaction_research(
+            parsed.get("news_context") or [],
+            technical_context=parsed.get("technical_context") or {},
+            as_of=detected_at,
+            put_wall=gamma.get("put_wall"),
+            call_wall=gamma.get("call_wall"),
+            limit=50,
+        )
+        raw_series["news_reaction"] = news_reaction
+        by_id = {
+            str(row.get("event_id")): row
+            for row in news_reaction.get("events") or []
+            if row.get("event_id")
+        }
+        for action in news_event_actions:
+            event_id = str(action.get("external_id") or action.get("news_id") or "")
+            reaction = by_id.get(event_id)
+            if reaction:
+                action["reaction"] = reaction
+        if raw_series.get("news_event"):
+            raw_series["news_event"]["actions"] = news_event_actions
+        stats = news_reaction.get("stats") or {}
+        print(
+            "    news reaction: events={} ready={} T+5={} T+30={} T+4h={} reversals={}".format(
+                stats.get("events", 0),
+                stats.get("ready", 0),
+                stats.get("ready_5m", 0),
+                stats.get("ready_30m", 0),
+                stats.get("ready_4h", 0),
+                stats.get("reversal_5m_to_30m", 0),
+            )
+        )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["news_reaction"] = {
+            "version": "news-reaction-v1",
+            "status": "ERROR",
+            "as_of": detected_at.isoformat(),
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  News reaction ledger failed (analysis continues): {e}", file=sys.stderr)
 
     # Historical memory is context only; it never creates a trade signal.
     try:
