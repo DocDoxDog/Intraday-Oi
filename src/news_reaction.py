@@ -11,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Any
 
-
 HORIZONS_MINUTES = (5, 30, 60, 240)
 
 
