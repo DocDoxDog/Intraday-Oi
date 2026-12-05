@@ -63,6 +63,7 @@ from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
 from src.volatility_profile_chart import render_volatility_profile
 from src.utility_layer import build_utility_layer
+from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 
 
 
@@ -949,6 +950,28 @@ def run():
             file=sys.stderr,
         )
 
+    if policy.mode == "daily_plan" and chat_ids:
+        try:
+            as_of = parsed.get("observed_at") or parsed.get("retrieved_at")
+            daily_plan = build_daily_market_plan(
+                parsed,
+                ai_result,
+                parsed.get("news_context") or [],
+                now=datetime.fromisoformat(str(as_of).replace("Z", "+00:00")) if as_of else None,
+            )
+            daily_text = format_daily_market_plan(daily_plan)
+            telegram.send_news(
+                daily_text,
+                chat_ids=chat_ids,
+                audit_callback=_make_delivery_audit(
+                    f"{as_of or 'unknown'}:daily",
+                    "telegram_daily",
+                ),
+            )
+            print("✅ Sent DAILY MARKET PLAN to Telegram")
+        except Exception as e:
+            print(f"⚠️  Telegram DAILY MARKET PLAN failed: {e}", file=sys.stderr)
+
     cooldown_minutes = max(0, int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")))
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
 
@@ -969,7 +992,7 @@ def run():
             file=sys.stderr,
         )
 
-    if force_notify or telegram_allowed:
+    if policy.mode != "daily_plan" and (force_notify or telegram_allowed):
         try:
             telegram.send(
                 parsed,
@@ -999,10 +1022,13 @@ def run():
         except Exception as e:
             print(f"⚠️  Telegram send failed (data still saved to Supabase): {e}", file=sys.stderr)
     else:
-        print(
-            f"⏭️  Telegram cooldown active — skip delivery for ~{remaining / 60:.1f} min. "
-            "Set OI_BOT_FORCE_NOTIFY=1 to force a test delivery."
-        )
+        if policy.mode == "daily_plan":
+            print("⏭️  Standard analyst bundle skipped for daily_plan mode")
+        else:
+            print(
+                f"⏭️  Telegram cooldown active — skip delivery for ~{remaining / 60:.1f} min. "
+                "Set OI_BOT_FORCE_NOTIFY=1 to force a test delivery."
+            )
 
     # Regular headline announcement and scheduled lifecycle events are separate
     # channels. Event alerts are never gated by the analyst cooldown.
