@@ -3,9 +3,12 @@
 The external scheduler can call this workflow every 15 minutes. The runtime
 treats every invocation as a heartbeat and decides persistence/delivery.
 
-desk = customer-facing heartbeat analysis.
-reconcile = explicit daily OI checkpoint mode.
-manual = operator/test mode.
+Modes:
+- desk = customer-facing heartbeat analysis.
+- reconcile = explicit daily OI checkpoint mode.
+- weekly_recap = Saturday completed-week recap.
+- weekly_plan = Sunday next-week plan.
+- manual = operator/test mode.
 """
 
 from __future__ import annotations
@@ -62,7 +65,11 @@ def load_run_policy(environ: Mapping[str, str] | None = None, now: datetime | No
     mode = str(env.get("OI_RUN_MODE") or "desk").strip().lower()
     if mode in {"archive", "daily", "reconciliation"}:
         mode = "reconcile"
-    elif mode not in {"desk", "manual", "reconcile"}:
+    elif mode in {"saturday_recap", "week_recap", "weekly_recap"}:
+        mode = "weekly_recap"
+    elif mode in {"sunday_plan", "week_plan", "weekly_plan"}:
+        mode = "weekly_plan"
+    elif mode not in {"desk", "manual", "reconcile", "weekly_recap", "weekly_plan"}:
         mode = "desk"
 
     slot = str(env.get("OI_REPORT_SLOT") or "").strip() or _rolling_quarter(local)
@@ -72,6 +79,11 @@ def load_run_policy(environ: Mapping[str, str] | None = None, now: datetime | No
         persist_chain = _bool_env(env, "OI_PERSIST_CHAIN", False)
     else:
         persist_chain = mode == "reconcile" or auto_checkpoint
+
+    if mode == "weekly_recap":
+        slot = slot if slot != _rolling_quarter(local) else "WEEKLY_RECAP"
+    elif mode == "weekly_plan":
+        slot = slot if slot != _rolling_quarter(local) else "WEEKLY_PLAN"
 
     return RunPolicy(
         mode=mode,
