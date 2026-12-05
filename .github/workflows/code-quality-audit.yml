@@ -62,18 +62,18 @@ jobs:
       - name: Strict Ruff gate for changed files
         if: steps.changed.outputs.files != ''
         run: |
-          ruff check \${{ steps.changed.outputs.files }}
+          ruff check ${{ steps.changed.outputs.files }}
 
       - name: Strict Ruff format gate for changed files
         if: steps.changed.outputs.files != ''
         run: |
-          ruff format --check \${{ steps.changed.outputs.files }}
+          ruff format --check ${{ steps.changed.outputs.files }}
 
       - name: Strict Pyright gate for changed source files
         if: steps.changed.outputs.files != ''
         shell: bash
         run: |
-          source_files="$(printf '%s ' \${{ steps.changed.outputs.files }} | tr ' ' '\n' | grep '^src/' || true)"
+          source_files="$(printf '%s ' ${{ steps.changed.outputs.files }} | tr ' ' '\n' | grep '^src/' || true)"
           if [ -n "$source_files" ]; then
             pyright $source_files
           else
@@ -83,7 +83,7 @@ jobs:
       - name: Strict Semgrep gate for changed files
         if: steps.changed.outputs.files != ''
         run: |
-          semgrep scan --config p/python \${{ steps.changed.outputs.files }}
+          semgrep scan --config p/python ${{ steps.changed.outputs.files }}
 
       - name: Hypothesis property tests
         env:
