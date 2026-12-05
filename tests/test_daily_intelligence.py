@@ -10,4 +10,9 @@ def test_daily_plan_prioritizes_high_impact_future_events():
           {"headline":"CPI","event_time":"2026-12-06T05:30:00+00:00","impact_tier":"HIGH","gold_bias":"POTENTIALLY_NEGATIVE","forecast":"3.2%"}]
     plan=build_daily_market_plan(parsed,ai,rows,now=datetime(2026,12,6,1,0,tzinfo=timezone.utc))
     assert plan["today"]["event_count"]==1
-    assert "CPI" in format_daily_market_plan(plan)
+    formatted=format_daily_market_plan(plan)
+    assert "CPI" in formatted
+    assert "GCG7" in formatted
+    assert "CVOL 29.09" in formatted
+    assert "CONTANGO 31.4" in formatted
+    assert "UP_PRICE_UP" in formatted
