@@ -241,7 +241,7 @@ def fetch_cme_gold_snapshot(
     price_vol_regime = _regime(cvol, cvol_change, dominant.change)
 
     anchor_diff = (
-        dominant.last - float(observed_price)
+        round(dominant.last - float(observed_price), 6)
         if observed_price is not None and dominant.last is not None
         else None
     )
