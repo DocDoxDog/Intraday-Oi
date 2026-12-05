@@ -34,3 +34,16 @@ def test_scheduler_can_override_persistence_without_slot_payload():
     )
     assert policy.notify is False
     assert policy.persist_chain is True
+
+def test_weekly_recap_mode_is_normalized():
+    policy = load_run_policy({"OI_RUN_MODE": "saturday_recap"}, datetime(2026, 12, 5, 3, 0, tzinfo=timezone.utc))
+    assert policy.mode == "weekly_recap"
+    assert policy.slot == "WEEKLY_RECAP"
+    assert policy.persist_chain is False
+
+
+def test_weekly_plan_mode_is_normalized():
+    policy = load_run_policy({"OI_RUN_MODE": "sunday_plan"}, datetime(2026, 12, 6, 3, 0, tzinfo=timezone.utc))
+    assert policy.mode == "weekly_plan"
+    assert policy.slot == "WEEKLY_PLAN"
+    assert policy.persist_chain is False
