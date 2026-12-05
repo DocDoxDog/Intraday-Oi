@@ -42,16 +42,14 @@ def _thai_trend(value: str) -> str:
 def _legacy_fallback(ai_result: dict[str, Any]) -> str:
     """Keep legacy analyst evidence when the canonical state is too sparse."""
     parts = []
-    for key in ("what", "why"):
+    for key in ("market_overview", "what", "why"):
         value = str(ai_result.get(key) or "").strip()
         if value:
             parts.append(value)
     if not parts:
-        for key in ("market_overview", "liquidity_story"):
-            value = str(ai_result.get(key) or "").strip()
-            if value:
-                parts.append(value)
-                break
+        value = str(ai_result.get("liquidity_story") or "").strip()
+        if value:
+            parts.append(value)
     text = " | ".join(parts)
     if not text:
         return ""
