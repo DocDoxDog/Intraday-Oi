@@ -1,0 +1,57 @@
+from datetime import datetime, timezone
+
+from src.weekly_intelligence import (
+    _next_week_bounds,
+    _snapshot_metrics,
+    _trend_label,
+    _week_bounds,
+)
+
+
+def test_completed_week_on_saturday_is_monday_to_friday():
+    now = datetime(2026, 12, 5, 3, 0, tzinfo=timezone.utc)  # 10:00 ICT Saturday
+    start, end = _week_bounds(now)
+    assert start.isoformat().startswith("2026-11-30T00:00:00")
+    assert end.isoformat().startswith("2026-12-05T00:00:00")
+
+
+def test_next_week_plan_on_sunday_starts_next_monday():
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)  # 19:00 ICT Sunday
+    start, end = _next_week_bounds(now)
+    assert start.isoformat().startswith("2026-12-07T00:00:00")
+    assert end.isoformat().startswith("2026-12-12T00:00:00")
+
+
+def test_week_snapshot_metrics_are_source_derived():
+    rows = [
+        {
+            "captured_at": "2026-12-01T00:00:00+00:00",
+            "contract": "OGTEST",
+            "future_price": 3700,
+            "vol": 20,
+            "raw_series": {
+                "totals": {"open_interest_view_total": 1000},
+                "gex": {"net_gex": 10_000_000, "call_wall": 3750, "put_wall": 3650, "gamma_flip": 3705},
+            },
+        },
+        {
+            "captured_at": "2026-12-04T23:00:00+00:00",
+            "contract": "OGTEST",
+            "future_price": 3800,
+            "vol": 30,
+            "raw_series": {
+                "totals": {"open_interest_view_total": 1100},
+                "gex": {"net_gex": 12_000_000, "call_wall": 3820, "put_wall": 3720, "gamma_flip": 3760},
+            },
+        },
+    ]
+    metrics = _snapshot_metrics(rows)
+    assert metrics["open"] == 3700
+    assert metrics["close"] == 3800
+    assert metrics["high"] == 3800
+    assert metrics["low"] == 3700
+    assert metrics["oi_open"] == 1000
+    assert metrics["oi_close"] == 1100
+    assert metrics["gex_open"] == 10_000_000
+    assert metrics["gex_close"] == 12_000_000
+    assert _trend_label(metrics) == "ขาขึ้น"
