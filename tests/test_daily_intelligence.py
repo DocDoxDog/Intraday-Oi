@@ -1,0 +1,13 @@
+from datetime import datetime, timezone
+from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
+
+def test_daily_plan_prioritizes_high_impact_future_events():
+    parsed={"observed_at":"2026-12-06T01:00:00+00:00","cfd_price":4200,"future_price":4220,"basis_diff":20,"vol":18,
+            "raw_series":{"market_state":{"gamma":{"net_gex":-12000000,"put_wall":4180,"call_wall":4250},"decision":{"structural_bias":"BEARISH"}}}}
+    ai={"market_overview":"range","bull_case":"ผ่าน 4250","bear_case":"หลุด 4180","sideway_case":"อยู่ในกรอบ","structural_bias":"BEARISH",
+        "trade_plan":{"execution_plan":{"trade_permission":"WAIT","primary_setup":{}}}}
+    rows=[{"headline":"Low","event_time":"2026-12-06T05:00:00+00:00","impact_tier":"LOW"},
+          {"headline":"CPI","event_time":"2026-12-06T05:30:00+00:00","impact_tier":"HIGH","gold_bias":"POTENTIALLY_NEGATIVE","forecast":"3.2%"}]
+    plan=build_daily_market_plan(parsed,ai,rows,now=datetime(2026,12,6,1,0,tzinfo=timezone.utc))
+    assert plan["today"]["event_count"]==1
+    assert "CPI" in format_daily_market_plan(plan)

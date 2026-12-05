@@ -101,7 +101,7 @@ def _source_score(source: str) -> int:
 
 
 def _source_tier(source: str) -> str:
-    if source in _OFFICIAL_SOURCES or source.upper().endswith("_RELEASES") or source.upper().startswith("BLS_"):
+    if source in _OFFICIAL_SOURCES or source.upper().endswith("_RELEASES") or source.upper().startswith("BLS_") or source == "ECB":
         return "OFFICIAL"
     if "forex factory" in source.lower():
         return "CALENDAR"
