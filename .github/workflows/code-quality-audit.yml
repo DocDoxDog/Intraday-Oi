@@ -14,7 +14,6 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -28,16 +27,16 @@ jobs:
           pip install ruff pyright semgrep hypothesis pytest
 
       - name: Ruff lint
-        run: ruff check src tests --output-format=github > ruff.txt 2>&1 || true
+        run: ruff check src tests scripts --output-format=github > ruff.txt 2>&1
 
       - name: Ruff format audit
-        run: ruff format --check src tests > ruff-format.txt 2>&1 || true
+        run: ruff format --check src tests scripts > ruff-format.txt 2>&1
 
       - name: Pyright audit
-        run: pyright src > pyright.txt 2>&1 || true
+        run: pyright src > pyright.txt 2>&1
 
       - name: Semgrep audit
-        run: semgrep scan --config p/python src > semgrep.txt 2>&1 || true
+        run: semgrep scan --config p/python src scripts > semgrep.txt 2>&1
 
       - name: Hypothesis property tests
         env:
