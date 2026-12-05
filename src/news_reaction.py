@@ -170,6 +170,7 @@ def _wall_state(
     return "UNKNOWN"
 
 
+# Wall state uses the target bar; max_up/max_down retain whole-window excursion.
 def measure_news_reaction(
     event: dict[str, Any],
     *,
