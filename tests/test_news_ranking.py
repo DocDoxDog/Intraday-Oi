@@ -80,3 +80,18 @@ def test_news_intelligence_returns_primary_stories_only_once():
     assert len(intelligence["primary_stories"]) == 1
     assert intelligence["primary_stories"][0]["cross_source_count"] == 1
     assert intelligence["primary_stories"][0]["story_primary"] is True
+
+
+def test_ecb_is_treated_as_first_party_official_source():
+    rows = [{
+        "source": "ECB",
+        "external_id": "ecb-1",
+        "headline": "ECB interest rate decision",
+        "url": "https://www.ecb.europa.eu/example",
+        "published_at": "2026-11-13T00:30:00+00:00",
+        "category": "MONETARY_POLICY",
+        "severity": "HIGH",
+    }]
+    ranked = rank_news(rows, detected_at=NOW)
+    assert ranked[0]["source_tier"] == "OFFICIAL"
+    assert ranked[0]["source_quality_score"] == 24
