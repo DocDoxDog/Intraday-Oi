@@ -47,6 +47,11 @@ def build_daily_market_plan(parsed: dict[str, Any], ai_result: dict[str, Any], n
     cme_voi_dominant=cme_voi.get("dominant_contract") or {}
     execution=((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
     primary=execution.get("primary_setup") or {}
+    reaction_payload=(parsed.get("raw_series") or {}).get("news_reaction") or {}
+    recent_reactions=[
+        row for row in (reaction_payload.get("events") or [])
+        if row.get("status") in {"READY","PENDING"}
+    ][-5:]
     events=_next_events(news_rows,current)
     return {
         "version":"daily-market-plan-v1","as_of":parsed.get("observed_at") or parsed.get("retrieved_at"),
@@ -80,9 +85,23 @@ def build_daily_market_plan(parsed: dict[str, Any], ai_result: dict[str, Any], n
             ),
             "cme_participation_regime":str(cme_voi.get("participation_regime") or "UNKNOWN").upper(),
         },
-        "today":{"events":[{"headline":r.get("headline"),"source":r.get("source"),"event_time":r.get("event_time"),
-            "event_time_ict":_thai_time(r.get("event_time")),"impact":r.get("impact_tier") or r.get("severity"),
-            "gold_bias":r.get("gold_bias"),"actual":r.get("actual"),"forecast":r.get("forecast"),"previous":r.get("previous")} for r in events],
+        "today":{
+            "recent_reactions":[{
+                "headline":r.get("headline"),
+                "source":r.get("source"),
+                "event_time":r.get("event_time"),
+                "impact":r.get("impact_tier"),
+                "gold_bias":r.get("gold_bias"),
+                "t5_return":_num((r.get("horizons") or {}).get("t_plus_5m",{}).get("price_return_from_release")),
+                "t30_return":_num((r.get("horizons") or {}).get("t_plus_30m",{}).get("price_return_from_release")),
+                "t4h_return":_num((r.get("horizons") or {}).get("t_plus_240m",{}).get("price_return_from_release")),
+                "reversal":bool(r.get("reversal_5m_to_30m")),
+                "wall_30m":(r.get("horizons") or {}).get("t_plus_30m",{}).get("wall_state"),
+                "surprise_delta":_num((r.get("surprise") or {}).get("delta")),
+            } for r in recent_reactions],
+            "events":[{"headline":r.get("headline"),"source":r.get("source"),"event_time":r.get("event_time"),
+                "event_time_ict":_thai_time(r.get("event_time")),"impact":r.get("impact_tier") or r.get("severity"),
+                "gold_bias":r.get("gold_bias"),"actual":r.get("actual"),"forecast":r.get("forecast"),"previous":r.get("previous")} for r in events],
             "event_count":len(events)},
         "trade":{"permission":str(execution.get("trade_permission") or "NO_TRADE").upper(),
             "side":str(primary.get("side") or "").upper(),"execution_ready":bool(primary.get("execution_ready")),
@@ -129,6 +148,18 @@ def format_daily_market_plan(plan: dict[str,Any]) -> str:
             f"Participation {market.get('cme_participation_regime') or 'UNKNOWN'} | Liquidity {align_text}"
         )
     if str(analyst.get("market_overview") or "").strip(): lines.append(f"อ่านตลาด: {str(analyst['market_overview']).strip()}")
+    reactions=today.get("recent_reactions") or []
+    lines+=["","<b>🧪 POST-RELEASE REACTION</b>"]
+    if reactions:
+        for row in reversed(reactions[:5]):
+            t5=row.get("t5_return"); t30=row.get("t30_return"); t4h=row.get("t4h_return")
+            def pct(v):
+                return (("+" if v >= 0 else "") + _f(v*100,2) + "%") if v is not None else "—"
+            rev=" | REVERSAL" if row.get("reversal") else ""
+            lines.append(f"• {row.get('event_time') or '—'} | {row.get('headline') or '—'}")
+            lines.append(f"  T+5 {pct(t5)} | T+30 {pct(t30)} | T+4h {pct(t4h)} | Wall30 {row.get('wall_30m') or '—'}{rev}")
+    else:
+        lines.append("ยังไม่มี post-release reaction ที่มีข้อมูล bar เพียงพอ")
     lines+=["","<b>🔥 EVENT RISK — วันนี้</b>"]
     events=today.get("events") or []
     if events:
