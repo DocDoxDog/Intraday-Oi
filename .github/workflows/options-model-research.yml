@@ -33,6 +33,11 @@ jobs:
           PYTHONPATH: .
         run: python scripts/options_model_smoke.py
 
+      - name: Run enhanced options league tests
+        env:
+          PYTHONPATH: .
+        run: pytest -q tests/test_options_model_league.py
+
       - name: Run options model research
         env:
           PYTHONPATH: .

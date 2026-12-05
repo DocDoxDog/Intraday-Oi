@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from src.supabase_client import get_client
 from src.options_model_benchmark import evaluate_models
+from src.options_model_league import evaluate_league
 
 
 def _dt(value: Any) -> datetime:
@@ -43,7 +44,7 @@ def _load_all(table: str, columns: str, *, batch: int = 500):
 def build_dataset():
     snapshots = _load_all(
         "options_flow_snapshots",
-        "captured_at,future_price,cfd_price,basis_diff,vol,dte,future_chg,raw_series",
+        "captured_at,future_price,cfd_price,basis_diff,vol,dte,future_chg,technical_context,raw_series",
     )
     bars = _load_all(
         "market_bars",
@@ -83,6 +84,7 @@ def build_dataset():
             "dte": snapshot.get("dte"),
             "future_chg": snapshot.get("future_chg"),
             "market_state": state if isinstance(state, dict) else {},
+            "technical_context": snapshot.get("technical_context") or {},
             "raw_series": raw,
             "future_return_30m": f30 / current - 1.0,
             "future_return_60m": f60 / current - 1.0,
@@ -128,6 +130,10 @@ def main() -> int:
         },
         "benchmarks": {
             target: evaluate_models(dataset, target=target)
+            for target in ("future_return_30m", "future_return_60m", "future_return_120m")
+        },
+        "enhanced_league": {
+            target: evaluate_league(dataset, target=target)
             for target in ("future_return_30m", "future_return_60m", "future_return_120m")
         },
     }
