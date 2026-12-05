@@ -54,6 +54,16 @@ LLM ใน repository นี้เป็น downstream adapter เท่าน�
 
 CME อาจสร้าง image-map area ซ้ำสำหรับแท่งเดียวกันบนกราฟ บาง snapshot พบ strike ซ้ำ 10 จุด แต่ payload เหมือนกันทุกฟิลด์ parser จึง deduplicate เฉพาะรายการที่ payload เหมือนกันแบบครบถ้วน หากอนาคต payload ต่างกัน parser จะเก็บไว้ทั้งคู่เพื่อไม่ทิ้งข้อมูล
 
+## Weekend Weekly Intelligence
+
+The weekend layer is separate from the 15-minute intraday heartbeat and does not scrape QuikStrike while the market is closed.
+
+- Saturday 10:00 ICT — Weekly Recap: Monday-Friday price range/return, volatility, OI/GEX changes, key walls, and the highest-relevance released macro/news events from the completed week.
+- Sunday 19:00 ICT — Weekly Plan: next Monday-Friday baseline, current structural levels, upcoming macro/news calendar, bull/base/bear conditions, and the Monday checklist.
+
+Workflow: `.github/workflows/weekly-intelligence.yml`.
+
+The weekend jobs read persisted `options_flow_snapshots` and `news_announcements`; they fail without inventing numbers when the historical source is unavailable.
 ## GOLD OI BOT V3 runtime policy
 
 สถาปัตยกรรมใหม่แยก **Customer Analysis** ออกจาก **OI Data Reconciliation** เพื่อไม่เก็บ full option chain ซ้ำทุกครั้งที่ต้องส่งบทวิเคราะห์.
