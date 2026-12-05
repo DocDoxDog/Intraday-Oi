@@ -70,7 +70,8 @@ NEWS_SOURCES = (
     NewsSource("BLS_CPI", "https://www.bls.gov/feed/cpi.rss", "rss"),
     NewsSource("BLS_PPI", "https://www.bls.gov/feed/ppi.rss", "rss"),
     NewsSource("BLS_JOLTS", "https://www.bls.gov/feed/jolts.rss", "rss"),
-    NewsSource("BEA_RELEASES", "https://apps.bea.gov/rss/rss.xml", "rss"),\n    NewsSource("ECB", "https://www.ecb.europa.eu/rss/press.html", "rss"),
+    NewsSource("BEA_RELEASES", "https://apps.bea.gov/rss/rss.xml", "rss"),
+    NewsSource("ECB", "https://www.ecb.europa.eu/rss/press.html", "rss"),
 )
 
 _CATEGORY_KEYWORDS = {
