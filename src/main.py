@@ -64,6 +64,7 @@ from src.macro_causality import build_macro_event_causality
 from src.volatility_profile_chart import render_volatility_profile
 from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
+from src.cme_market import enrich_parsed_with_cme
 
 
 
@@ -210,6 +211,24 @@ def run():
             print(f"⚠️  Twelve Data enrichment failed; CFD/Basis remain UNKNOWN and CFD levels will not be fabricated: {e}", file=sys.stderr)
     else:
         print("    ⏭️  ข้าม Twelve Data (ไม่ได้ตั้งค่า TWELVEDATA_API_KEY) — CFD/Basis remain UNKNOWN")
+
+    print("[3.6/9] Fetching CME Gold reference snapshot...")
+    try:
+        parsed = enrich_parsed_with_cme(parsed)
+        cme = (parsed.get("raw_series") or {}).get("cme_gold") or {}
+        dominant = cme.get("dominant_contract") or {}
+        print(
+            "    CME dominant={} volume={} CVOL={} change={} curve={} anchor_diff={}".format(
+                dominant.get("symbol") or "UNKNOWN",
+                dominant.get("volume") if dominant.get("volume") is not None else "UNKNOWN",
+                cme.get("cvol") if cme.get("cvol") is not None else "UNKNOWN",
+                cme.get("cvol_change") if cme.get("cvol_change") is not None else "UNKNOWN",
+                cme.get("curve_regime") or "UNKNOWN",
+                cme.get("anchor_diff") if cme.get("anchor_diff") is not None else "UNKNOWN",
+            )
+        )
+    except Exception as e:
+        print(f"⚠️  CME enrichment failed (analysis continues): {e}", file=sys.stderr)
 
     print("[3.7/9] Building hidden multi-timeframe technical confirmation...")
     if os.environ.get("TWELVEDATA_API_KEY"):
