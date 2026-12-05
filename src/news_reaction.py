@@ -48,7 +48,9 @@ def _bars(
     out: list[dict[str, Any]] = []
     cutoff = as_of.astimezone(UTC)
     for raw in bars or []:
-        timestamp = _dt(raw.get("datetime") or raw.get("bar_time") or raw.get("event_time"))
+        timestamp = _dt(
+            raw.get("datetime") or raw.get("bar_time") or raw.get("event_time")
+        )
         close = _num(raw.get("close"))
         if timestamp is None or close is None or timestamp > cutoff:
             continue
@@ -67,12 +69,16 @@ def _bars(
     return list(dedup.values())
 
 
-def _at_or_before(rows: list[dict[str, Any]], timestamp: datetime) -> dict[str, Any] | None:
+def _at_or_before(
+    rows: list[dict[str, Any]], timestamp: datetime
+) -> dict[str, Any] | None:
     eligible = [row for row in rows if row["event_time"] <= timestamp]
     return eligible[-1] if eligible else None
 
 
-def _strict_after(rows: list[dict[str, Any]], timestamp: datetime) -> list[dict[str, Any]]:
+def _strict_after(
+    rows: list[dict[str, Any]], timestamp: datetime
+) -> list[dict[str, Any]]:
     return [row for row in rows if row["event_time"] > timestamp]
 
 
@@ -115,7 +121,11 @@ def _surprise(event: dict[str, Any]) -> dict[str, Any]:
         "previous": previous,
         "delta": delta,
         "relative_to_forecast": round(delta / denominator, 8),
-        "direction": "ABOVE_FORECAST" if delta > 0 else "BELOW_FORECAST" if delta < 0 else "AT_FORECAST",
+        "direction": "ABOVE_FORECAST"
+        if delta > 0
+        else "BELOW_FORECAST"
+        if delta < 0
+        else "AT_FORECAST",
     }
 
 
@@ -128,7 +138,13 @@ def _hypothesis_direction(gold_bias: Any) -> str | None:
     return None
 
 
-def _wall_state(close: float | None, high: float | None, low: float | None, put_wall: Any, call_wall: Any) -> str:
+def _wall_state(
+    close: float | None,
+    high: float | None,
+    low: float | None,
+    put_wall: Any,
+    call_wall: Any,
+) -> str:
     price = _num(close)
     high_value = _num(high)
     low_value = _num(low)
@@ -140,7 +156,12 @@ def _wall_state(close: float | None, high: float | None, low: float | None, put_
         return "ABOVE_CALL"
     if put is not None and price <= put:
         return "BELOW_PUT"
-    if call is not None and high_value is not None and high_value >= call and price < call:
+    if (
+        call is not None
+        and high_value is not None
+        and high_value >= call
+        and price < call
+    ):
         return "REJECT_CALL"
     if put is not None and low_value is not None and low_value <= put and price > put:
         return "REJECT_PUT"
@@ -262,7 +283,8 @@ def measure_news_reaction(
         hypothesis_edge = -t30_return
 
     ready_horizons = [
-        name for name, payload in (
+        name
+        for name, payload in (
             ("5m", t5),
             ("30m", t30),
             ("60m", t60),
@@ -285,7 +307,9 @@ def measure_news_reaction(
         "hypothesis_edge_t30": hypothesis_edge,
         "surprise": _surprise(event),
         "base_price": event_price,
-        "release_bar_time": release_bar.get("event_time").isoformat() if release_bar else None,
+        "release_bar_time": release_bar.get("event_time").isoformat()
+        if release_bar
+        else None,
         "gamma_walls": {
             "put_wall": _num(put_wall),
             "call_wall": _num(call_wall),
@@ -333,12 +357,16 @@ def build_news_reaction_research(
             put_wall=put_wall,
             call_wall=call_wall,
         )
-        if measured.get("status") in {"INVALID_EVENT_TIME", "FUTURE_EVENT", "NO_BASE_PRICE"}:
+        if measured.get("status") in {
+            "INVALID_EVENT_TIME",
+            "FUTURE_EVENT",
+            "NO_BASE_PRICE",
+        }:
             continue
         rows.append(measured)
 
     rows.sort(key=lambda row: row.get("event_time") or "")
-    rows = rows[-max(1, int(limit)):]
+    rows = rows[-max(1, int(limit)) :]
 
     ready = [row for row in rows if row.get("status") == "READY"]
     reversible = [row for row in ready if row.get("reversal_5m_to_30m")]
@@ -351,9 +379,15 @@ def build_news_reaction_research(
             "events": len(rows),
             "ready": len(ready),
             "reversal_5m_to_30m": len(reversible),
-            "ready_5m": sum(1 for row in ready if "5m" in row.get("ready_horizons", [])),
-            "ready_30m": sum(1 for row in ready if "30m" in row.get("ready_horizons", [])),
-            "ready_4h": sum(1 for row in ready if "240m" in row.get("ready_horizons", [])),
+            "ready_5m": sum(
+                1 for row in ready if "5m" in row.get("ready_horizons", [])
+            ),
+            "ready_30m": sum(
+                1 for row in ready if "30m" in row.get("ready_horizons", [])
+            ),
+            "ready_4h": sum(
+                1 for row in ready if "240m" in row.get("ready_horizons", [])
+            ),
         },
         "limitations": [
             "News bias is a hypothesis; reaction metrics are observed outcomes.",
