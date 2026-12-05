@@ -17,7 +17,7 @@ def test_daily_plan_prioritizes_high_impact_future_events():
                                           "t_plus_30m":{"price_return_from_release":-0.005,"wall_state":"BELOW_PUT"},
                                           "t_plus_240m":{"price_return_from_release":-0.012}},
                               "reversal_5m_to_30m":True
-                          }]}}
+                          }]}}}
     ai={"market_overview":"range","bull_case":"ผ่าน 4250","bear_case":"หลุด 4180","sideway_case":"อยู่ในกรอบ","structural_bias":"BEARISH",
         "trade_plan":{"execution_plan":{"trade_permission":"WAIT","primary_setup":{}}}}
     rows=[{"headline":"Low","event_time":"2026-12-06T05:00:00+00:00","impact_tier":"LOW"},
