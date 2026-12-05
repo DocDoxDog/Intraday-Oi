@@ -47,3 +47,14 @@ def test_weekly_plan_mode_is_normalized():
     assert policy.mode == "weekly_plan"
     assert policy.slot == "WEEKLY_PLAN"
     assert policy.persist_chain is False
+
+
+def test_daily_plan_mode_is_supported():
+    policy = load_run_policy(
+        {"OI_RUN_MODE": "daily_plan", "OI_REPORT_SLOT": "DAILY_PLAN"},
+        datetime(2026, 12, 6, 1, 30, tzinfo=timezone.utc),
+    )
+    assert policy.mode == "daily_plan"
+    assert policy.slot == "DAILY_PLAN"
+    assert policy.notify is True
+    assert policy.persist_chain is False
