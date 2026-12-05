@@ -218,8 +218,8 @@ def measure_news_reaction(
         max_down = (min(lows) - event_price) / event_price if lows else None
         state = _wall_state(
             target_bar.get("close"),
-            max(highs) if highs else None,
-            min(lows) if lows else None,
+            target_bar.get("high"),
+            target_bar.get("low"),
             put_wall,
             call_wall,
         )
