@@ -218,7 +218,11 @@ def fetch_cme_gold_snapshot(
         and _month_key(c.month) > key
     ]
     later = sorted(later, key=lambda c: _month_key(c.month) or (9999, 99))
-    curve_delta = later[0].last - dominant.last if later and dominant.last is not None else None
+    curve_delta = (
+        round(later[0].last - dominant.last, 6)
+        if later and dominant.last is not None
+        else None
+    )
     if curve_delta is None:
         curve_regime = "UNKNOWN"
     elif curve_delta > 0.05:
