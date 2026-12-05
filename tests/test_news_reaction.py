@@ -5,13 +5,62 @@ from src.news_reaction import build_news_reaction_research, measure_news_reactio
 
 def _bars():
     return [
-        {"datetime": "2026-12-06T00:00:00+00:00", "open": 4000, "high": 4002, "low": 3998, "close": 4000, "is_final": True},
-        {"datetime": "2026-12-06T00:05:00+00:00", "open": 4000, "high": 4050, "low": 3995, "close": 4040, "is_final": True},
-        {"datetime": "2026-12-06T00:10:00+00:00", "open": 4040, "high": 4060, "low": 4035, "close": 4050, "is_final": True},
-        {"datetime": "2026-12-06T00:15:00+00:00", "open": 4050, "high": 4055, "low": 4020, "close": 4030, "is_final": True},
-        {"datetime": "2026-12-06T00:30:00+00:00", "open": 4030, "high": 4040, "low": 3980, "close": 3990, "is_final": True},
-        {"datetime": "2026-12-06T01:00:00+00:00", "open": 3990, "high": 4010, "low": 3950, "close": 3960, "is_final": True},
-        {"datetime": "2026-12-06T04:00:00+00:00", "open": 3960, "high": 3975, "low": 3900, "close": 3920, "is_final": True},
+        {
+            "datetime": "2026-12-06T00:00:00+00:00",
+            "open": 4000,
+            "high": 4002,
+            "low": 3998,
+            "close": 4000,
+            "is_final": True,
+        },
+        {
+            "datetime": "2026-12-06T00:05:00+00:00",
+            "open": 4000,
+            "high": 4050,
+            "low": 3995,
+            "close": 4040,
+            "is_final": True,
+        },
+        {
+            "datetime": "2026-12-06T00:10:00+00:00",
+            "open": 4040,
+            "high": 4060,
+            "low": 4035,
+            "close": 4050,
+            "is_final": True,
+        },
+        {
+            "datetime": "2026-12-06T00:15:00+00:00",
+            "open": 4050,
+            "high": 4055,
+            "low": 4020,
+            "close": 4030,
+            "is_final": True,
+        },
+        {
+            "datetime": "2026-12-06T00:30:00+00:00",
+            "open": 4030,
+            "high": 4040,
+            "low": 3980,
+            "close": 3990,
+            "is_final": True,
+        },
+        {
+            "datetime": "2026-12-06T01:00:00+00:00",
+            "open": 3990,
+            "high": 4010,
+            "low": 3950,
+            "close": 3960,
+            "is_final": True,
+        },
+        {
+            "datetime": "2026-12-06T04:00:00+00:00",
+            "open": 3960,
+            "high": 3975,
+            "low": 3900,
+            "close": 3920,
+            "is_final": True,
+        },
     ]
 
 
@@ -66,9 +115,21 @@ def test_news_reaction_uses_four_hour_bar_only_when_available():
 
 def test_news_reaction_research_is_chronological_and_bounded():
     items = [
-        {"external_id": "a", "headline": "A", "event_time": "2026-12-06T00:00:00+00:00"},
-        {"external_id": "b", "headline": "B", "event_time": "2026-12-06T00:30:00+00:00"},
-        {"external_id": "future", "headline": "future", "event_time": "2026-12-06T08:00:00+00:00"},
+        {
+            "external_id": "a",
+            "headline": "A",
+            "event_time": "2026-12-06T00:00:00+00:00",
+        },
+        {
+            "external_id": "b",
+            "headline": "B",
+            "event_time": "2026-12-06T00:30:00+00:00",
+        },
+        {
+            "external_id": "future",
+            "headline": "future",
+            "event_time": "2026-12-06T08:00:00+00:00",
+        },
     ]
     result = build_news_reaction_research(
         items,
