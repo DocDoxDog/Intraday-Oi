@@ -27,16 +27,24 @@ jobs:
           pip install ruff pyright semgrep hypothesis pytest
 
       - name: Ruff lint
-        run: ruff check src tests scripts --output-format=github > ruff.txt 2>&1
+        run: |
+          set -o pipefail
+          ruff check src tests scripts --output-format=github 2>&1 | tee ruff.txt
 
       - name: Ruff format audit
-        run: ruff format --check src tests scripts > ruff-format.txt 2>&1
+        run: |
+          set -o pipefail
+          ruff format --check src tests scripts 2>&1 | tee ruff-format.txt
 
       - name: Pyright audit
-        run: pyright src > pyright.txt 2>&1
+        run: |
+          set -o pipefail
+          pyright src 2>&1 | tee pyright.txt
 
       - name: Semgrep audit
-        run: semgrep scan --config p/python src scripts > semgrep.txt 2>&1
+        run: |
+          set -o pipefail
+          semgrep scan --config p/python src scripts 2>&1 | tee semgrep.txt
 
       - name: Hypothesis property tests
         env:
@@ -44,6 +52,7 @@ jobs:
         run: python -m pytest -q tests/test_storage_cleanup_properties.py
 
       - name: Upload audit reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: code-quality-audit
