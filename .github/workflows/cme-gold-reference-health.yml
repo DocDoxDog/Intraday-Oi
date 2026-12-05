@@ -23,6 +23,6 @@ jobs:
           python-version: "3.11"
       - name: Install minimal runtime
         run: |
-          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check "requests>=2.31.0"
       - name: Scrape and validate CME Gold reference page
         run: python scripts/check_cme_reference.py
