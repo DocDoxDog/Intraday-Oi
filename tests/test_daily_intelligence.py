@@ -10,7 +10,7 @@ def test_daily_plan_prioritizes_high_impact_future_events():
                           "cme_gold_volume_oi":{"data_status":"PRELIMINARY","trade_date":"Friday, 04 Dec 2026",
                                                "total_volume":212598,"total_open_interest":350955,"total_open_interest_change":599,
                                                "dominant_contract":{"month":"FEB 2027","open_interest":261492,"oi_change":754},
-                                               "participation_regime":"O_ACTIVE_INCREASE"}}
+                                               "participation_regime":"O_ACTIVE_INCREASE"}}}
     ai={"market_overview":"range","bull_case":"ผ่าน 4250","bear_case":"หลุด 4180","sideway_case":"อยู่ในกรอบ","structural_bias":"BEARISH",
         "trade_plan":{"execution_plan":{"trade_permission":"WAIT","primary_setup":{}}}}
     rows=[{"headline":"Low","event_time":"2026-12-06T05:00:00+00:00","impact_tier":"LOW"},
