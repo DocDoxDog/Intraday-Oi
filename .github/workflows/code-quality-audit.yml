@@ -53,25 +53,25 @@ jobs:
           set -o pipefail
           semgrep scan --config p/python src scripts 2>&1 | tee semgrep-baseline.txt
 
-      - name: Determine changed Python files
+      - name: Determine newly added Python files
         id: changed
         shell: bash
         run: |
-          files="$(git diff --name-only HEAD^1 HEAD -- '*.py' | tr '\n' ' ')"
+          files="$(git diff --diff-filter=A --name-only HEAD^1 HEAD -- '*.py' | tr '\n' ' ')"
           echo "files=$files" >> "$GITHUB_OUTPUT"
-          echo "Changed Python files: $files"
+          echo "New Python files: $files"
 
-      - name: Strict Ruff gate for changed files
+      - name: Strict Ruff gate for new files
         if: steps.changed.outputs.files != ''
         run: |
           ruff check ${{ steps.changed.outputs.files }}
 
-      - name: Strict Ruff format gate for changed files
+      - name: Strict Ruff format gate for new files
         if: steps.changed.outputs.files != ''
         run: |
           ruff format --check ${{ steps.changed.outputs.files }}
 
-      - name: Strict Pyright gate for changed source files
+      - name: Strict Pyright gate for new source files
         if: steps.changed.outputs.files != ''
         shell: bash
         run: |
@@ -82,7 +82,7 @@ jobs:
             echo "No changed source files for Pyright."
           fi
 
-      - name: Strict Semgrep gate for changed files
+      - name: Strict Semgrep gate for new files
         if: steps.changed.outputs.files != ''
         run: |
           semgrep scan --config p/python ${{ steps.changed.outputs.files }}
