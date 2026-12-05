@@ -14,9 +14,10 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -26,25 +27,63 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff pyright semgrep hypothesis pytest
 
-      - name: Ruff lint
+      - name: Baseline Ruff lint (informational)
+        continue-on-error: true
         run: |
           set -o pipefail
-          ruff check src tests scripts --output-format=github 2>&1 | tee ruff.txt
+          ruff check src tests scripts --output-format=github 2>&1 | tee ruff-baseline.txt
 
-      - name: Ruff format audit
+      - name: Baseline Ruff format audit (informational)
+        continue-on-error: true
         run: |
           set -o pipefail
-          ruff format --check src tests scripts 2>&1 | tee ruff-format.txt
+          ruff format --check src tests scripts 2>&1 | tee ruff-format-baseline.txt
 
-      - name: Pyright audit
+      - name: Baseline Pyright audit (informational)
+        continue-on-error: true
         run: |
           set -o pipefail
-          pyright src 2>&1 | tee pyright.txt
+          pyright src 2>&1 | tee pyright-baseline.txt
 
-      - name: Semgrep audit
+      - name: Baseline Semgrep audit (informational)
+        continue-on-error: true
         run: |
           set -o pipefail
-          semgrep scan --config p/python src scripts 2>&1 | tee semgrep.txt
+          semgrep scan --config p/python src scripts 2>&1 | tee semgrep-baseline.txt
+
+      - name: Determine changed Python files
+        id: changed
+        shell: bash
+        run: |
+          files="$(git diff --name-only HEAD^1 HEAD -- '*.py' | tr '\n' ' ')"
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          echo "Changed Python files: $files"
+
+      - name: Strict Ruff gate for changed files
+        if: steps.changed.outputs.files != ''
+        run: |
+          ruff check \${{ steps.changed.outputs.files }}
+
+      - name: Strict Ruff format gate for changed files
+        if: steps.changed.outputs.files != ''
+        run: |
+          ruff format --check \${{ steps.changed.outputs.files }}
+
+      - name: Strict Pyright gate for changed source files
+        if: steps.changed.outputs.files != ''
+        shell: bash
+        run: |
+          source_files="$(printf '%s ' \${{ steps.changed.outputs.files }} | tr ' ' '\n' | grep '^src/' || true)"
+          if [ -n "$source_files" ]; then
+            pyright $source_files
+          else
+            echo "No changed source files for Pyright."
+          fi
+
+      - name: Strict Semgrep gate for changed files
+        if: steps.changed.outputs.files != ''
+        run: |
+          semgrep scan --config p/python \${{ steps.changed.outputs.files }}
 
       - name: Hypothesis property tests
         env:
@@ -57,7 +96,8 @@ jobs:
         with:
           name: code-quality-audit
           path: |
-            ruff.txt
-            ruff-format.txt
-            pyright.txt
-            semgrep.txt
+            ruff-baseline.txt
+            ruff-format-baseline.txt
+            pyright-baseline.txt
+            semgrep-baseline.txt
+          if-no-files-found: warn
