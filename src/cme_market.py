@@ -96,7 +96,7 @@ def _int(value: object) -> int | None:
 
 
 def _parse_contract_month(value: str) -> str:
-    match = re.search(r"\b([A-Z]{3})\s+(\d{4})\b", value.upper())
+    match = re.search(r"\b([A-Z]{3})\s+(\d{4})", value.upper())
     return f"{match.group(1)} {match.group(2)}" if match else value.strip()
 
 
