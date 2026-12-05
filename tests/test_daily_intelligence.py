@@ -4,7 +4,7 @@ from src.daily_intelligence import build_daily_market_plan, format_daily_market_
 def test_daily_plan_prioritizes_high_impact_future_events():
     parsed={"observed_at":"2026-12-06T01:00:00+00:00","cfd_price":4200,"future_price":4220,"basis_diff":20,"vol":18,
             "raw_series":{"market_state":{"gamma":{"net_gex":-12000000,"put_wall":4180,"call_wall":4250},"decision":{"structural_bias":"BEARISH"}},
-                          "cme_gold":{"dominant_contract":{"symbol":"GCG7","volume":191479},"cvol":29.0932,"cvol_change":1.5326,
+                          "cme_gold":{"dominant_contract":{"symbol":"GCG7","month":"FEB 2027","volume":191479},"cvol":29.0932,"cvol_change":1.5326,
                                       "curve_regime":"CONTANGO","curve_delta":31.4,"rollover_ratio":0.0015,
                                       "price_vol_regime":"UP_PRICE_UP","anchor_diff":1.1},
                           "cme_gold_volume_oi":{"data_status":"PRELIMINARY","trade_date":"Friday, 04 Dec 2026",
