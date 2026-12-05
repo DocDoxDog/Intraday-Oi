@@ -1,9 +1,8 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from src.news_reaction import build_news_reaction_research, measure_news_reaction
 
 
-UTC = timezone.utc
 
 
 def _bars():
