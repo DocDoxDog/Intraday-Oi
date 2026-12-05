@@ -41,13 +41,18 @@ def _thai_trend(value: str) -> str:
 
 def _legacy_fallback(ai_result: dict[str, Any]) -> str:
     """Keep legacy analyst evidence when the canonical state is too sparse."""
-    candidates = (
-        ai_result.get("market_overview"),
-        ai_result.get("liquidity_story"),
-        ai_result.get("what"),
-        ai_result.get("why"),
-    )
-    text = next((str(x).strip() for x in candidates if str(x or "").strip()), "")
+    parts = []
+    for key in ("what", "why"):
+        value = str(ai_result.get(key) or "").strip()
+        if value:
+            parts.append(value)
+    if not parts:
+        for key in ("market_overview", "liquidity_story"):
+            value = str(ai_result.get(key) or "").strip()
+            if value:
+                parts.append(value)
+                break
+    text = " | ".join(parts)
     if not text:
         return ""
     text = text.replace("บริเวณ UNKNOWN", "").replace("UNKNOWN", "—")
@@ -133,7 +138,9 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     if price_change is not None:
         changes.append(f"ราคาเปลี่ยนจากประมาณ 1 ชั่วโมงก่อน {_f(price_change, 2)}")
     if gex_change is not None:
-        changes.append(f"Net GEX เปลี่ยน {_f(gex_change / 1_000_000, 2)}M")
+        direction = "ดีขึ้น" if gex_change > 0 else "แย่ลง" if gex_change < 0 else "แทบไม่เปลี่ยน"
+        signed = f"{'+' if gex_change > 0 else ''}{_f(gex_change / 1_000_000, 2)}M"
+        changes.append(f"Gamma {direction} {signed}" if gex_change != 0 else "Gamma แทบไม่เปลี่ยน")
     if iv is not None:
         iv_text = f"IV {_f(iv)}%"
         if iv_change is not None:

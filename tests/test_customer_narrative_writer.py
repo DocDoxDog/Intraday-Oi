@@ -57,7 +57,7 @@ def test_human_article_is_causal_and_two_sided():
     parsed, ai = _sample()
     article = build_human_article(parsed, {}, ai)
 
-    assert "ตอนนี้ทอง" in article
+    assert "ตอนนี้ราคาทอง" in article
     assert "สิ่งที่เปลี่ยน" in article
     assert "Gamma" in article
     assert "3,950.00" in article

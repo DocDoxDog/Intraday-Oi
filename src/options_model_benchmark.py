@@ -233,14 +233,24 @@ def evaluate_models(
         }
 
     indexed = list(zip(prepared, labels, returns))
-    splits = walk_forward_splits(
-        indexed,
+    # Split on integer positions, then map back to observations. This keeps
+    # the CV splitter independent from tuple/dict observation representations.
+    index_splits = walk_forward_splits(
+        list(range(len(indexed))),
         train_size=train_size,
         validation_size=validation_size,
         test_size=test_size,
         step_size=step_size,
         embargo=embargo,
     )
+    splits = [
+        type(split)(
+            train=tuple(indexed[i] for i in split.train),
+            validation=tuple(indexed[i] for i in split.validation),
+            test=tuple(indexed[i] for i in split.test),
+        )
+        for split in index_splits
+    ]
     if not splits:
         return {"status": "NO_TIME_SPLITS", "usable_rows": len(prepared)}
 
