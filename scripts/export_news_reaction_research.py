@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +12,6 @@ from supabase import create_client
 
 from src.news_reaction import build_news_reaction_research
 
-UTC = timezone.utc
 OUTPUT = Path("artifacts/news-reaction-research.json")
 
 
