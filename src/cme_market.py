@@ -199,7 +199,7 @@ def fetch_cme_gold_snapshot(
     )
     response.raise_for_status()
     html = str(getattr(response, "text", "") or "")
-    if len(html) < 1000:
+    if len(html) < 200:
         raise ValueError("CME_PAGE_TOO_SHORT")
     contracts = _parse_rows(html)
     if not contracts:
