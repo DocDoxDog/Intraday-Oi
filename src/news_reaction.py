@@ -403,8 +403,10 @@ def build_news_reaction_research(
         "limitations": [
             "News bias is a hypothesis; reaction metrics are observed outcomes.",
             "The event bar is excluded from post-event windows to avoid look-ahead.",
-            "OI/GEX do not imply participant direction unless independent "
-            "trade-side evidence exists.",
+            (
+                "OI/GEX do not imply participant direction unless independent "
+                "trade-side evidence exists."
+            ),
         ],
     }
 
