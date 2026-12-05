@@ -450,15 +450,16 @@ def render_volatility_profile(
     # ── TradingView-style OI profile overlay ────────────────────────────────
     # The profile is drawn inside the same axes and shares the exact price axis.
     # This removes the artificial split-panel look from the previous version.
-    profile_x0,profile_x1=0.695,0.945
-    strike_x=0.820
-    call_bar_left,call_bar_right=0.705,0.810
-    put_bar_left,put_bar_right=0.830,0.935
-    price_axis_x=0.972
+    geometry = _profile_geometry()
+    profile_x0, profile_x1 = 0.625, 0.945
+    strike_x = geometry["strike_x"]
+    call_bar_left, call_bar_right = geometry["call_bar_left"], geometry["call_bar_right"]
+    put_bar_left, put_bar_right = geometry["put_bar_left"], geometry["put_bar_right"]
+    price_axis_x = geometry["price_axis_x"]
     profile_transform=blended_transform_factory(ax.transAxes,ax.transData)
 
     # Gentle shading only where the profile lives.
-    ax.fill_betweenx([low-pad,high+pad],profile_x0,profile_x1,transform=ax.transAxes,
+    ax.fill_betweenx([low,high],profile_x0,profile_x1,transform=ax.transAxes,
                      color="#08110d",alpha=0.46,zorder=1)
     ax.axvline(ax.get_xlim()[0],color="none")
     ax.vlines(0,0,1,color="none")

@@ -1,0 +1,38 @@
+name: Options Model Research
+
+on:
+  push:
+    paths:
+      - "src/options_surface_lab.py"
+      - "src/options_model_benchmark.py"
+      - "scripts/run_options_model_research.py"
+      - "requirements-research.txt"
+      - "docs/options_research.md"
+      - ".github/workflows/options-model-research.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install research dependencies
+        run: python -m pip install -r requirements-research.txt
+      - name: Run options model research
+        run: python scripts/run_options_model_research.py
+      - name: Upload research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: options-model-research-report
+          path: research/output/
+          if-no-files-found: error

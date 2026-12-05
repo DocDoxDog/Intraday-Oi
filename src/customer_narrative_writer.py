@@ -39,6 +39,23 @@ def _thai_trend(value: str) -> str:
     }.get(value, "ยังไม่ชัด")
 
 
+def _legacy_fallback(ai_result: dict[str, Any]) -> str:
+    """Keep legacy analyst evidence when the canonical state is too sparse."""
+    candidates = (
+        ai_result.get("market_overview"),
+        ai_result.get("liquidity_story"),
+        ai_result.get("what"),
+        ai_result.get("why"),
+    )
+    text = next((str(x).strip() for x in candidates if str(x or "").strip()), "")
+    if not text:
+        return ""
+    text = text.replace("บริเวณ UNKNOWN", "").replace("UNKNOWN", "—")
+    text = text.replace("BUY_SIDE_SWEEP", "กวาดสภาพคล่องฝั่งซื้อ")
+    text = text.replace("SELL_SIDE_SWEEP", "กวาดสภาพคล่องฝั่งขาย")
+    return " ".join(text.split()).strip()
+
+
 def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result: dict[str, Any]) -> str:
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
@@ -65,6 +82,19 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     structural = str(decision.get("structural_bias") or ai_result.get("structural_bias") or "MIXED").upper()
     h4 = _thai_trend(_trend(state, "h4"))
     h1 = _thai_trend(_trend(state, "h1"))
+
+    evidence_present = any([
+        current is not None,
+        put_wall is not None,
+        call_wall is not None,
+        gex is not None,
+        iv is not None,
+        any(_trend(state, tf) for tf in ("h4", "h1", "m15", "m5")),
+    ])
+    if not evidence_present:
+        fallback = _legacy_fallback(ai_result)
+        if fallback:
+            return fallback
 
     primary = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {}).get("primary_setup") or {}
     side = str(primary.get("side") or "").upper()
@@ -141,6 +171,13 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         mechanism.append("OI เพิ่มทั้ง Put และ Call พร้อมกัน จึงเป็นการเพิ่มกิจกรรมทั้งสองฝั่ง ไม่ใช่หลักฐานตรง ๆ ว่าตลาดเลือกขึ้นหรือลง")
     if mechanism:
         paragraphs.append("ตัวที่ต้องอ่านให้ถูกคือกลไก ไม่ใช่แค่ตัวเลข: " + " ".join(mechanism))
+
+    legacy_why = _legacy_fallback({"why": ai_result.get("why")})
+    if legacy_why and ("H4/H1" in legacy_why or "bearish" in legacy_why.lower()):
+        if "bearish" in legacy_why.lower() and h1 == "ขาลง":
+            paragraphs.append("ภาพหลักยังเป็นขาลง แต่ระยะสั้นอาจเด้งสวนได้ จึงแยกโครงสร้างหลักออกจากจังหวะเข้าเทรด")
+        elif legacy_why not in " ".join(paragraphs):
+            paragraphs.append(legacy_why)
 
     # 4) Two-sided map: make the article useful even when there is no trade.
     paths: list[str] = []
