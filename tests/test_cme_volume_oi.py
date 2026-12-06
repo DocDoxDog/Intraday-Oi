@@ -35,6 +35,10 @@ def test_cme_volume_oi_extracts_dominant_month_and_participation():
     assert data["dominant_contract"]["oi_change"] == 754
     assert 0.74 < data["dominant_oi_share"] < 0.75
     assert data["participation_regime"] == "O_ACTIVE_INCREASE"
+    assert data["derived"]["volume_oi_ratio"] > 0.6
+    assert data["derived"]["oi_change_pct"] > 0
+    assert data["derived"]["dominant_oi_change_pct"] > 0
+    assert data["derived"]["rollover_pressure"] == "ROLLING"
 
 
 def test_cme_volume_oi_fails_closed_on_missing_rows():
