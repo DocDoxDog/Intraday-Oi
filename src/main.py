@@ -62,6 +62,7 @@ from src.agentic_research import build_agentic_research
 from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
 from src.volatility_profile_chart import render_volatility_profile
+from src.psychology_chart import render_market_psychology_chart
 from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
@@ -283,6 +284,7 @@ def run():
     gamma_table_bytes = None
     gamma_table_full_bytes = None
     volatility_profile_bytes = None
+    psychology_chart_bytes = None
     print("[5/9] Fetching history context (1H + 2H + today + yesterday)...")
     hist_context = history.get_context(contract=parsed.get("contract"))
     hr_ago_status = "พบ" if hist_context.get("hour_ago") else "ไม่พบ"
@@ -807,6 +809,16 @@ def run():
         }
         print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
 
+    # Customer image #5: price-path + OI-positioning psychology map.
+    # It is rendered from the same deterministic state used by the narrative.
+    try:
+        psychology = ((parsed.get("raw_series") or {}).get("market_state") or {}).get("psychology") or {}
+        psychology_chart_bytes = render_market_psychology_chart(parsed, psychology, timeframe="m15")
+        print("    ✅ Image #5 rendered: Market Psychology / Price Path + OI Positioning")
+    except Exception as e:
+        psychology_chart_bytes = None
+        print(f"⚠️  Market psychology image failed (delivery continues): {e}", file=sys.stderr)
+
     # Customer image #4: high-resolution CFD volatility + vertical OI profile.
     # Render after canonical market state enrichment so walls/volatility are
     # identical to the narrative and remain based on the same snapshot.
@@ -1044,6 +1056,7 @@ def run():
                 gamma_table_bytes=gamma_table_bytes,
                 gamma_table_full_bytes=gamma_table_full_bytes,
                 volatility_profile_bytes=volatility_profile_bytes,
+                psychology_chart_bytes=psychology_chart_bytes,
                 chat_ids=chat_ids,
                 audit_callback=_make_delivery_audit(
                     parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
