@@ -132,6 +132,7 @@ def _price_journey(
                 "touch_count": reaction["touch_count"],
                 "time": reaction["last"]["time"],
             })
+    wall_events.sort(key=lambda item: str(item.get("time") or ""))
 
     break_side = None
     if call_wall is not None and end > call_wall:
