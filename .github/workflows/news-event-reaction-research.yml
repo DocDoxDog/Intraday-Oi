@@ -1,0 +1,49 @@
+name: News Reaction Research
+
+on:
+  schedule:
+    - cron: "15 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: news-reaction-research
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install runtime
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Compile research code
+        run: python -m compileall -q src scripts
+
+      - name: Export news reaction research
+        env:
+          SUPABASE_URL: \${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: \${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          OI_INSTRUMENT: XAU/USD
+          NEWS_REACTION_LOOKBACK_DAYS: "14"
+        run: python scripts/export_news_reaction_research.py
+
+      - name: Upload research artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: news-reaction-research
+          path: artifacts/news-reaction-research.json
+          if-no-files-found: error
+          retention-days: 14

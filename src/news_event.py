@@ -152,6 +152,37 @@ def _macro_reaction_lines(action: dict[str, Any]) -> list[str]:
         lines.append("⚠️ Reversal risk สูง: แรงแรกสวน macro thesis มีโอกาสเป็น liquidity/positioning มากกว่าทิศทางพื้นฐาน")
     return lines
 
+def _reaction_evidence_lines(action: dict[str, Any]) -> list[str]:
+    reaction = action.get("reaction")
+    if not isinstance(reaction, dict):
+        return []
+    horizons = reaction.get("horizons") or {}
+    def pct(key: str) -> str:
+        value = _num((horizons.get(key) or {}).get("price_return_from_release"))
+        if value is None:
+            return "—"
+        return f"{value * 100:+.2f}%"
+
+    lines = [
+        f"Measured response: T+5 {pct('t_plus_5m')} | T+30 {pct('t_plus_30m')} | "
+        f"T+1h {pct('t_plus_60m')} | T+4h {pct('t_plus_240m')}"
+    ]
+    reversal = reaction.get("reversal_5m_to_30m")
+    if reversal is True:
+        lines.append("⚠️ 5m→30m reversal detected: first impulse was not sustained.")
+    elif reversal is False:
+        lines.append("5m→30m path stayed in the same direction; no deterministic reversal flag.")
+    wall_30 = (horizons.get("t_plus_30m") or {}).get("wall_state")
+    if wall_30:
+        lines.append(f"Gamma-wall response at T+30: {wall_30}")
+    surprise = reaction.get("surprise") or {}
+    if surprise.get("status") == "AVAILABLE":
+        lines.append(
+            f"Surprise: {surprise.get('direction')} | ΔActual-Forecast {_show(surprise.get('delta'))}"
+        )
+    return lines
+
+
 def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> str:
     phase = str(action.get("event_phase") or "NEWS").upper()
     title = _phase_title(phase)
@@ -230,6 +261,7 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
         parts.append(
             f"Price response: {_reaction(snap)} | Structural {snap['structural']}"
         )
+        parts.extend(_reaction_evidence_lines(action))
         parts.extend(_macro_reaction_lines(action))
         parts.append(
             f"CFD {_show(snap['cfd'])} | IV {_show(snap['iv'])}% | "

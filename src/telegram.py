@@ -578,6 +578,7 @@ def send(
     gamma_table_bytes: bytes | None = None,
     gamma_table_full_bytes: bytes | None = None,
     volatility_profile_bytes: bytes | None = None,
+    market_psychology_bytes: bytes | None = None,
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
 ) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
@@ -598,6 +599,7 @@ def send(
                 (gamma_table_full_bytes, gamma_table_full_url, "GOLD GAMMA TABLE — FULL DATA"),
                 (screenshot_bytes, screenshot_url, "QUIKSTRIKE OI — Source Screenshot"),
                 (volatility_profile_bytes, None, "GOLD OI — Volatility & Vertical OI Profile"),
+                (market_psychology_bytes, None, "GOLD MARKET — Price Journey & Psychology"),
             ]
             photo_failures = []
             for image_bytes, image_url, caption in photo_jobs:

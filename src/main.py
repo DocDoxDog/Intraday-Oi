@@ -66,6 +66,8 @@ from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
+from src.news_reaction import build_news_reaction_research
+from src.market_psychology_chart import render_market_psychology_chart
 
 
 
@@ -283,6 +285,7 @@ def run():
     gamma_table_bytes = None
     gamma_table_full_bytes = None
     volatility_profile_bytes = None
+    market_psychology_bytes = None
     print("[5/9] Fetching history context (1H + 2H + today + yesterday)...")
     hist_context = history.get_context(contract=parsed.get("contract"))
     hr_ago_status = "พบ" if hist_context.get("hour_ago") else "ไม่พบ"
@@ -311,6 +314,7 @@ def run():
         from src.oi_intelligence import enrich as enrich_oi_intelligence
         previous = hist_context.get("hour_ago")
         parsed = enrich_oi_intelligence(parsed, previous)
+        parsed.setdefault("raw_series", {})["history_previous"] = previous or {}
         intel = (parsed.get("raw_series") or {})
         dex = intel.get("delta_exposure") or {}
         flow = intel.get("flow_hypotheses") or {}
@@ -695,6 +699,53 @@ def run():
     except Exception as e:
         print(f"⚠️  Macro causality enrichment failed (event analysis continues): {e}", file=sys.stderr)
 
+    # Deterministic post-release reaction ledger. This is research/evidence only:
+    # it measures what happened after the headline and never creates execution.
+    try:
+        raw_series = parsed.setdefault("raw_series", {})
+        state = raw_series.get("market_state") or {}
+        gamma = state.get("gamma") or {}
+        news_reaction = build_news_reaction_research(
+            parsed.get("news_context") or [],
+            technical_context=parsed.get("technical_context") or {},
+            as_of=detected_at,
+            put_wall=gamma.get("put_wall"),
+            call_wall=gamma.get("call_wall"),
+            limit=50,
+        )
+        raw_series["news_reaction"] = news_reaction
+        by_id = {
+            str(row.get("event_id")): row
+            for row in news_reaction.get("events") or []
+            if row.get("event_id")
+        }
+        for action in news_event_actions:
+            event_id = str(action.get("external_id") or action.get("news_id") or "")
+            reaction = by_id.get(event_id)
+            if reaction:
+                action["reaction"] = reaction
+        if raw_series.get("news_event"):
+            raw_series["news_event"]["actions"] = news_event_actions
+        stats = news_reaction.get("stats") or {}
+        print(
+            "    news reaction: events={} ready={} T+5={} T+30={} T+4h={} reversals={}".format(
+                stats.get("events", 0),
+                stats.get("ready", 0),
+                stats.get("ready_5m", 0),
+                stats.get("ready_30m", 0),
+                stats.get("ready_4h", 0),
+                stats.get("reversal_5m_to_30m", 0),
+            )
+        )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["news_reaction"] = {
+            "version": "news-reaction-v1",
+            "status": "ERROR",
+            "as_of": detected_at.isoformat(),
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  News reaction ledger failed (analysis continues): {e}", file=sys.stderr)
+
     # Historical memory is context only; it never creates a trade signal.
     try:
         instrument = ((parsed.get("technical_context") or {}).get("symbol") or parsed.get("symbol") or "XAU/USD")
@@ -806,6 +857,20 @@ def run():
             "error": type(e).__name__,
         }
         print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
+
+    # Customer image #5: price journey + positioning psychology.
+    try:
+        psychology = ((parsed.get("raw_series") or {}).get("multi_domain") or {}).get("psychology") or {}
+        market_psychology_bytes = render_market_psychology_chart(
+            parsed,
+            psychology=psychology,
+            timeframe="m5",
+            limit=72,
+        )
+        print("    ✅ Image #5 rendered: Market Psychology")
+    except Exception as e:
+        market_psychology_bytes = None
+        print(f"⚠️  Market psychology image failed (delivery continues): {e}", file=sys.stderr)
 
     # Customer image #4: high-resolution CFD volatility + vertical OI profile.
     # Render after canonical market state enrichment so walls/volatility are
@@ -1044,6 +1109,7 @@ def run():
                 gamma_table_bytes=gamma_table_bytes,
                 gamma_table_full_bytes=gamma_table_full_bytes,
                 volatility_profile_bytes=volatility_profile_bytes,
+                market_psychology_bytes=market_psychology_bytes,
                 chat_ids=chat_ids,
                 audit_callback=_make_delivery_audit(
                     parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",

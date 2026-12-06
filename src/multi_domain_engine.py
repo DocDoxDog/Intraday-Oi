@@ -4,6 +4,8 @@ from math import sqrt
 from statistics import mean, pstdev
 from typing import Any
 
+from src.market_psychology import build_market_psychology
+
 def _n(v: Any):
     try:
         return None if v is None or v == "" or isinstance(v, bool) else float(v)
@@ -675,7 +677,7 @@ def build_multi_domain_context(parsed,state,execution):
     macro=_macro(parsed,state)
     micro=_micro(state)
     microeconomics=_microeconomics(state)
-    psychology=_psych(state)
+    psychology=build_market_psychology(parsed, ((parsed.get("raw_series") or {}).get("history_previous") or None))
     candidates=rank_trade_candidates(state,execution,parsed)
     # Keep deterministic context available to the ranking layer and downstream
     # renderers without making the score a probability.
