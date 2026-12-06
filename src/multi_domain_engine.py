@@ -4,6 +4,8 @@ from math import sqrt
 from statistics import mean, pstdev
 from typing import Any
 
+from src.market_psychology import build_market_psychology
+
 def _n(v: Any):
     try:
         return None if v is None or v == "" or isinstance(v, bool) else float(v)
@@ -148,12 +150,25 @@ def _microeconomics(state):
     }
 
 
-def _psych(state):
-    f=state.get("flow") or {}; g=state.get("gamma") or {}; t=state.get("technical") or {}; m=[]
-    if any(str((t.get(x) or {}).get("sweep") or "none")!="none" for x in ("m5","m15","h1")): m.append("liquidity_sweep")
-    if _n(g.get("net_gex")) is not None and _n(g.get("net_gex"))<0: m.append("hedging_can_amplify_breaks")
-    if f.get("oi_change_put") is not None or f.get("oi_change_call") is not None: m.append("positioning_activity_without_aggressor_side")
-    return {"mechanisms":m,"interpretation":"behavior is inferred from observable liquidity/positioning mechanisms, not emotion"}
+def _psych(parsed, state):
+    """Expose detailed behavioural hypotheses while preserving evidence limits."""
+    psychology = build_market_psychology(parsed)
+    f = state.get("flow") or {}
+    mechanisms = []
+    if psychology.get("dealer", {}).get("regime") == "NEGATIVE_GAMMA":
+        mechanisms.append("hedging_can_amplify_breaks")
+    if psychology.get("dealer", {}).get("regime") == "POSITIVE_GAMMA":
+        mechanisms.append("hedging_can_dampen_moves")
+    if psychology.get("oi", {}).get("baseline_status") == "AVAILABLE":
+        mechanisms.append("positioning_activity_without_aggressor_side")
+    if any(str((state.get("technical") or {}).get(x, {}).get("sweep") or "none") != "none" for x in ("m5", "m15", "h1")):
+        mechanisms.append("liquidity_sweep")
+    psychology["mechanisms"] = mechanisms
+    psychology["interpretation"] = (
+        "behavior is inferred from observable liquidity/positioning mechanisms, "
+        "not emotion or hidden intent"
+    )
+    return psychology
 
 def _pattern_families(state, side):
     t=state.get("technical") or {}; m5=t.get("m5") or {}; m15=t.get("m15") or {}
@@ -675,7 +690,7 @@ def build_multi_domain_context(parsed,state,execution):
     macro=_macro(parsed,state)
     micro=_micro(state)
     microeconomics=_microeconomics(state)
-    psychology=_psych(state)
+    psychology=_psych(parsed,state)
     candidates=rank_trade_candidates(state,execution,parsed)
     # Keep deterministic context available to the ranking layer and downstream
     # renderers without making the score a probability.
