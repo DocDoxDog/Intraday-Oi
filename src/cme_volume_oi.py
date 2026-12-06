@@ -191,7 +191,7 @@ def fetch_cme_gold_volume_oi(
         total_open_interest_change = sum(x.oi_change or 0 for x in months)
 
     total_volume_change = None
-    dominant = max(
+    volume_oi_ratio = (\n        total_volume / total_open_interest\n        if total_volume is not None and total_open_interest not in (None, 0)\n        else None\n    )\n    oi_change_pct = (\n        total_open_interest_change / total_open_interest\n        if total_open_interest_change is not None and total_open_interest not in (None, 0)\n        else None\n    )\n    dominant = max(
         (m for m in months if (m.volume or 0) > 0),
         key=lambda m: m.volume or 0,
         default=None,
@@ -203,7 +203,7 @@ def fetch_cme_gold_volume_oi(
         else None
     )
 
-    return CmeGoldVolumeOI(
+    snapshot = CmeGoldVolumeOI(
         source="CME_GOLD_VOLUME_OI",
         fetched_at=fetched_at,
         data_status=_status(text),
@@ -218,6 +218,22 @@ def fetch_cme_gold_volume_oi(
         participation_regime=_participation_regime(total_volume, total_open_interest_change),
         months=[asdict(x) for x in months],
     ).as_dict()
+    snapshot["derived"] = {
+        "volume_oi_ratio": volume_oi_ratio,
+        "oi_change_pct": oi_change_pct,
+        "dominant_oi_change_pct": (
+            dominant.oi_change / dominant.open_interest
+            if dominant and dominant.oi_change is not None and dominant.open_interest not in (None, 0)
+            else None
+        ),
+        "rollover_pressure": (
+            "NEAR_CONTRACT_DOMINANT"
+            if dominant and dominant.month == months[0].month
+            else "ROLLING" if dominant else "UNKNOWN"
+        ),
+        "interpretation": "Participation/concentration context; not buyer/seller identity.",
+    }
+    return snapshot
 
 
 def enrich_parsed_with_cme_volume_oi(parsed: dict[str, Any]) -> dict[str, Any]:
