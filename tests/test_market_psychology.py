@@ -68,3 +68,39 @@ def test_market_psychology_does_not_claim_dealer_identity():
     assert "Dealer inventory is not directly observable" in " ".join(
         result["positioning"]["limitations"]
     )
+
+
+def test_market_psychology_builds_actor_map_and_squeeze_pressure():
+    parsed = {
+        "cfd_price": 125,
+        "technical_context": {
+            "ohlcv": {
+                "m5": [
+                    {"datetime": f"2026-12-06T00:{i:02d}:00Z", "open": 100 + i, "high": 102 + i, "low": 99 + i, "close": 101 + i}
+                    for i in range(20)
+                ],
+                "m15": [
+                    {"datetime": f"2026-12-06T01:{i:02d}:00Z", "open": 100 + i, "high": 103 + i, "low": 99 + i, "close": 102 + i}
+                    for i in range(6)
+                ],
+            }
+        },
+        "raw_series": {
+            "market_state": {"gamma": {"put_wall": 105, "call_wall": 118, "net_gex": -10}},
+            "strike_rows": [
+                {"strike": 130, "oiCall": 100, "oiPut": 10, "oiCallChange": 80},
+                {"strike": 110, "oiCall": 20, "oiPut": 100, "oiPutChange": 30},
+            ],
+            "cme_gold": {"cvol_change": 2.0, "dominant_contract": {"change": 10}},
+            "cme_gold_volume_oi": {
+                "total_open_interest_change": 1000,
+                "derived": {"volume_oi_ratio": 0.8, "oi_change_pct": 0.02, "rollover_pressure": "ROLLING"},
+            },
+        },
+    }
+    result = build_market_psychology(parsed)
+    assert result["actor_map"]["player_hypothesis"] == "UPSIDE_POSITIONING_PRESSURE"
+    assert result["squeeze"]["label"] in {"ELEVATED", "HIGH_PRESSURE"}
+    assert "wall-break" in result["squeeze"]["evidence"]
+    assert result["reaction_matrix"]["regime"] in {"UNSTABLE_EXPANSION", "UPSIDE_VOL_POSITIONING", "CONTROLLED_TREND"}
+    assert result["m15_journey"]["status"] == "VALID"
