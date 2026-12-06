@@ -15,12 +15,20 @@ def _n(v):
 
 
 def render_market_psychology_chart(parsed: dict[str, Any], psychology: dict[str, Any], timeframe: str = "m15") -> bytes:
+    """Create a compact desk chart: price path above, OI positioning below.
+
+    The two panels intentionally use different x-axes: candle index is time,
+    while the OI strip is strike/CFD price. Sharing x would create a visually
+    convincing but mathematically incorrect chart.
+    """
     bars = list((((parsed.get("technical_context") or {}).get("ohlcv") or {}).get(timeframe)) or [])
     if len(bars) < 8:
         raise ValueError(f"PSYCHOLOGY_CHART_INSUFFICIENT_{timeframe.upper()}_OHLC")
 
     bars = bars[-80:]
-    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(16, 9), gridspec_kw={"height_ratios": [3, 1]}, sharex=True)
+    fig, (ax, ax2) = plt.subplots(
+        2, 1, figsize=(16, 9), gridspec_kw={"height_ratios": [3, 1]}
+    )
 
     for i, row in enumerate(bars):
         o, h, l, c = (_n(row.get(k)) for k in ("open", "high", "low", "close"))
@@ -30,15 +38,22 @@ def render_market_psychology_chart(parsed: dict[str, Any], psychology: dict[str,
         body_low, body_high = min(o, c), max(o, c)
         width = 0.62
         if body_high == body_low:
-            ax.hlines(c, i-width/2, i+width/2, linewidth=2)
+            ax.hlines(c, i - width / 2, i + width / 2, linewidth=2)
         else:
-            ax.add_patch(Rectangle((i-width/2, body_low), width, body_high-body_low, fill=False, linewidth=1))
+            ax.add_patch(
+                Rectangle(
+                    (i - width / 2, body_low),
+                    width,
+                    body_high - body_low,
+                    fill=False,
+                    linewidth=1,
+                )
+            )
 
     raw = parsed.get("raw_series") or {}
     gex = raw.get("gex") or {}
     current = _n(parsed.get("cfd_price") or parsed.get("future_price"))
-    basis = _n(parsed.get("basis_diff"))
-    # Convert futures strike walls to CFD coordinates when both anchors exist.
+
     def cfd_level(v):
         x = _n(v)
         fut = _n(parsed.get("future_price"))
@@ -53,41 +68,63 @@ def render_market_psychology_chart(parsed: dict[str, Any], psychology: dict[str,
     for label, level in levels:
         if level is not None:
             ax.axhline(level, linewidth=1.4, linestyle="--")
-            ax.text(len(bars)-1, level, f" {label} {level:,.2f}", va="bottom", ha="right")
+            ax.text(
+                len(bars) - 1,
+                level,
+                f" {label} {level:,.2f}",
+                va="bottom",
+                ha="right",
+            )
 
     if current is not None:
         ax.axhline(current, linewidth=1.0, linestyle=":")
         ax.text(0, current, f" NOW {current:,.2f}", va="bottom")
 
     squeeze = psychology.get("squeeze") or {}
-    title = f"GOLD MARKET PSYCHOLOGY — {timeframe.upper()} | squeeze {squeeze.get('status')} score {squeeze.get('score', 0)}/5"
+    dealer = psychology.get("dealer") or {}
+    title = (
+        f"GOLD MARKET PSYCHOLOGY — {timeframe.upper()} | "
+        f"squeeze {squeeze.get('status')} {squeeze.get('score', 0)}/5 | "
+        f"dealer {dealer.get('regime', 'UNKNOWN')}"
+    )
     ax.set_title(title)
     ax.set_ylabel("CFD / normalized price")
+    ax.set_xlim(0, len(bars) - 1)
 
-    # Lower panel: per-strike OI change. Call changes above spot, put changes below.
+    # Lower panel: strike-level positioning. Call ΔOI is positive; Put ΔOI
+    # is plotted below zero. This is positioning, not traded volume.
     rows = raw.get("strike_rows") or raw.get("oi_positioning_rows") or []
-    current_fut = _n(parsed.get("future_price"))
+    xs, call_values, put_values = [], [], []
     for row in rows:
-        strike = _n(row.get("strike"))
+        strike = cfd_level(row.get("strike"))
         if strike is None:
             continue
         call_doi = _n(row.get("oi_delta_call"))
         put_doi = _n(row.get("oi_delta_put"))
-        if call_doi is not None:
-            ax2.bar(cfd_level(strike), call_doi, width=0.8, alpha=0.7)
-        if put_doi is not None:
-            ax2.bar(cfd_level(strike), -put_doi, width=0.8, alpha=0.7)
-    ax2.axhline(0, linewidth=0.8)
-    ax2.set_ylabel("ΔOI
-Call + / Put −")
-    ax2.set_xlabel("Strike / CFD-normalized price")
+        if call_doi is None and put_doi is None:
+            continue
+        xs.append(strike)
+        call_values.append(call_doi or 0.0)
+        put_values.append(-(put_doi or 0.0))
 
-    # Use strike coordinates for the OI panel, while the candlestick x-axis is time.
-    # This panel is intentionally a structural strip rather than a shared x-scale.
-    # Re-render the OI panel on a separate figure if we need strict coordinate semantics.
-    # For now, hide the misleading shared x labels and use a compact legend via text.
-    ax2.text(0.01, 0.9, "OI positioning strip (strike axis)", transform=ax2.transAxes)
-    ax.set_xlim(0, len(bars)-1)
+    if xs:
+        ax2.bar(xs, call_values, width=0.8, alpha=0.7, label="Call ΔOI")
+        ax2.bar(xs, put_values, width=0.8, alpha=0.7, label="Put ΔOI")
+        ax2.legend(loc="upper right", frameon=False)
+
+    for label, level in levels:
+        if level is not None:
+            ax2.axvline(level, linewidth=1.0, linestyle="--")
+            ax2.text(level, 0.96, label, transform=ax2.get_xaxis_transform(),
+                     rotation=90, va="top", ha="right")
+
+    ax2.axhline(0, linewidth=0.8)
+    ax2.set_ylabel("ΔOI")
+    ax2.set_xlabel("CFD-normalized strike")
+    ax2.set_title(
+        "Positioning: Call ΔOI above zero / Put ΔOI below zero — "
+        "OI change does not reveal aggressor side"
+    )
 
     fig.tight_layout()
     out = BytesIO()
