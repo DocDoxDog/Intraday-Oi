@@ -203,9 +203,10 @@ def build_market_psychology(parsed: dict[str, Any]) -> dict[str, Any]:
         squeeze["score"] += 1; squeeze["evidence"].append("m5_bos")
     if "bullish_bos" in str(m15.get("bos")) or "bearish_bos" in str(m15.get("bos")):
         squeeze["score"] += 1; squeeze["evidence"].append("m15_bos")
-    if current is not None and ((gex.get("call_wall") is not None and current >= gex["call_wall"]) or (gex.get("put_wall") is not None and current <= gex["put_wall"])):
-        squeeze["score"] += 1; squeeze["evidence"].append("wall_break_or_touch")
+    if current is not None and ((gex.get("call_wall") is not None and current > gex["call_wall"]) or (gex.get("put_wall") is not None and current < gex["put_wall"])):
+        squeeze["score"] += 1; squeeze["evidence"].append("wall_break")
     squeeze["status"] = "CONFIRMED_PROXY" if squeeze["score"] >= 4 else "DEVELOPING" if squeeze["score"] >= 2 else "NOT_CONFIRMED"
+    squeeze["already_broke_wall"] = "wall_break" in squeeze["evidence"]
 
     return {
         "version": "market-psychology-v1",
