@@ -312,6 +312,7 @@ def run():
         from src.oi_intelligence import enrich as enrich_oi_intelligence
         previous = hist_context.get("hour_ago")
         parsed = enrich_oi_intelligence(parsed, previous)
+        parsed.setdefault("raw_series", {})["history_previous"] = previous or {}
         intel = (parsed.get("raw_series") or {})
         dex = intel.get("delta_exposure") or {}
         flow = intel.get("flow_hypotheses") or {}
