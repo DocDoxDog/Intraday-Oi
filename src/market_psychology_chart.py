@@ -156,8 +156,10 @@ def render_market_psychology_chart(
     ladder.tick_params(axis="y", labelleft=False)
     ax.set_ylabel("CFD price", color="#9aa79f", fontsize=9)
 
-    squeeze = journey.get("squeeze_state") or "UNKNOWN"
+    squeeze = (psych.get("squeeze") or {}).get("label") or journey.get("squeeze_state") or "UNKNOWN"
     direction = journey.get("direction") or "UNKNOWN"
+    actor = (psych.get("actor_map") or {}).get("player_hypothesis") or "NEUTRAL"
+    regime = (psych.get("reaction_matrix") or {}).get("regime") or "UNKNOWN"
     fig.suptitle(
         "GOLD MARKET PSYCHOLOGY — PRICE JOURNEY × POSITIONING",
         color="#f1f5f2",
@@ -170,17 +172,17 @@ def render_market_psychology_chart(
         0.05,
         0.935,
         f"{timeframe.upper()} path {direction} | origin {origin if origin is not None else '—'} | "
-        f"squeeze {squeeze} | efficiency {journey.get('efficiency') if journey.get('efficiency') is not None else '—'}",
+        f"pressure {squeeze} | efficiency {journey.get('efficiency') if journey.get('efficiency') is not None else '—'} | regime {regime}",
         color="#9aa79f",
         fontsize=9,
         ha="left",
     )
     fig.text(
         0.705,
-        0.935,
-        "POSITIONING CHANGE",
+        0.915,
+        f"ACTOR MAP: {actor}",
         color="#f1f5f2",
-        fontsize=10,
+        fontsize=9,
         fontweight="bold",
         ha="center",
     )
