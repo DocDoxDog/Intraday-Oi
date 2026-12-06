@@ -677,7 +677,7 @@ def build_multi_domain_context(parsed,state,execution):
     macro=_macro(parsed,state)
     micro=_micro(state)
     microeconomics=_microeconomics(state)
-    psychology=build_market_psychology(parsed, state.get("history_previous"))
+    psychology=build_market_psychology(parsed, ((parsed.get("raw_series") or {}).get("history_previous") or None))
     candidates=rank_trade_candidates(state,execution,parsed)
     # Keep deterministic context available to the ranking layer and downstream
     # renderers without making the score a probability.
