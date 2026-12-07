@@ -15,6 +15,8 @@ import math
 from statistics import median
 from typing import Any, Iterable
 
+from .options_data_quality import assess_options_data
+
 
 def _n(value: Any) -> float | None:
     if isinstance(value, bool) or value in (None, ""):
@@ -248,8 +250,9 @@ def gex_price_profile(
         return {"status": "UNAVAILABLE", "points": []}
 
     clean = [row for row in rows if isinstance(row, dict) and _n(row.get("strike")) is not None]
-    if not clean:
-        return {"status": "INSUFFICIENT_DATA", "points": []}
+    quality = assess_options_data(clean)
+    if not quality["gates"]["gex"]:
+        return {"status": "INSUFFICIENT_DATA", "points": [], "data_quality": quality}
 
     if price_low is None:
         price_low = f - 150.0
@@ -274,8 +277,14 @@ def gex_price_profile(
             sigma = iv / 100.0
             d1 = (math.log(spot / strike) + 0.5 * sigma * sigma * t) / (sigma * math.sqrt(t))
             gamma = _norm_pdf(d1) / (spot * sigma * math.sqrt(t))
-            call_oi = _n(row.get("call_oi")) or _n(row.get("oiCall")) or 0.0
-            put_oi = _n(row.get("put_oi")) or _n(row.get("oiPut")) or 0.0
+            call_oi = _n(row.get("call_oi"))
+            if call_oi is None:
+                call_oi = _n(row.get("oiCall"))
+            put_oi = _n(row.get("put_oi"))
+            if put_oi is None:
+                put_oi = _n(row.get("oiPut"))
+            if call_oi is None or put_oi is None:
+                continue
             scale = multiplier * spot * spot * 0.01
             total += gamma * (call_oi - put_oi) * scale
         points.append({"price": spot, "net_gex": total})
@@ -307,6 +316,7 @@ def gex_price_profile(
         "price_window": [price_low, price_high],
         "convention": "call_positive_put_negative",
         "assumption_class": "MODEL_ASSUMPTION",
+        "data_quality": quality,
     }
 
 
