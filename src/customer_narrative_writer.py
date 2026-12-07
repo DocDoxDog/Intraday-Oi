@@ -81,7 +81,7 @@ def _oi_psychology(
     put_nodes = _closest_change_strikes(parsed, side="PUT", current=current)
 
     if call_change is None and put_change is None:
-        return "รอบนี้ยังไม่มี ΔOI จาก source ที่มากพอให้ใช้เป็นหลักฐานเรื่องการเปลี่ยนสถานะ"
+        return "ด้าน OI รอบนี้ยังไม่มี ΔOI จาก source ที่มากพอให้ใช้เป็นหลักฐานเรื่องการเปลี่ยนสถานะ"
 
     if call_change is not None and put_change is not None and call_change > 0 and put_change > 0:
         parts = [f"Put +{put_change:,.0f}", f"Call +{call_change:,.0f}"]
@@ -97,9 +97,10 @@ def _oi_psychology(
         loc_text = " และ ".join(location)
         if loc_text:
             return (
-                f"OI เพิ่มทั้งสองฝั่ง ({' / '.join(parts)}) โดยจุดที่ตลาดกำลังเพิ่มความสนใจคือ {loc_text}. "
-                "นี่ไม่ใช่สัญญาณซื้อหรือขายทันที; ฝั่ง Call อาจเป็นการวาง upside หรือขายเพื่อรับ premium ส่วน Put อาจเป็นทั้ง hedge และการเก็ง downside. "
-                "จุดตัดสินจริงคือเวลาที่ราคาชน strike นั้นแล้วตอบสนองอย่างไร"
+                f"ด้าน OI รอบนี้เพิ่มทั้งสองฝั่ง ({' / '.join(parts)}) โดยจุดที่ตลาดกำลังเพิ่มความสนใจคือ {loc_text}. "
+                "ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับตำแหน่ง strike, price reaction, Gamma และ IV. "
+                "OI อย่างเดียวบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย และเราไม่ได้เห็น inventory ของ dealer จริง. "
+                "ในมุม dealer การ hedge จะตอบสนองตาม exposure ที่เกิดขึ้น แต่ไม่ควรเอา hypothesis นี้ไปแทนพฤติกรรมราคาจริง"
             )
         return (
             f"OI เพิ่มทั้งสองฝั่ง ({' / '.join(parts)}) จึงมองเป็นการวางสถานะสองด้านมากกว่าการเลือกทางเดียว. "
@@ -109,16 +110,17 @@ def _oi_psychology(
     if call_change is not None and call_change > 0:
         target = _f(call_nodes[0][0]) if call_nodes else _f(call_wall)
         return (
-            f"Call เพิ่ม +{call_change:,.0f} และจุดที่น่าจับตาอยู่เหนือราคาแถว {target}. "
-            "ตอนนี้ยังมีได้สองความหมาย: มีคนเตรียมรับ upside หรือมีการวาง Call เพื่อกด/รับ premium. "
-            "ถ้าราคายืนเหนือโซนนี้ได้ ความหมายฝั่งกดราคาจะอ่อนลงทันที"
+            f"ด้าน OI รอบนี้ Call เพิ่ม +{call_change:,.0f} และจุดที่น่าจับตาอยู่เหนือราคาแถว {target}. "
+            "ความหมายของการเพิ่ม/ลด OI ยังต้องอ่านร่วมกับ strike และ price reaction; OI ยังไม่บอกว่าใครเป็นคนซื้อหรือขาย. "
+            "เราไม่ได้เห็น inventory ของ dealer จริง จึงมองในมุม dealer เป็นเพียง hypothesis"
         )
 
     if put_change is not None and put_change > 0:
         target = _f(put_nodes[0][0]) if put_nodes else _f(put_wall)
         return (
-            f"Put เพิ่ม +{put_change:,.0f} และจุดที่น่าจับตาอยู่ใต้ราคาแถว {target}. "
-            "มันอาจเป็นทั้งการป้องกันความเสี่ยงหรือการวาง downside; ตัวตัดสินไม่ใช่จำนวน OI แต่คือราคาหลุด/รับที่โซนนั้นอย่างไร"
+            f"ด้าน OI รอบนี้ Put เพิ่ม +{put_change:,.0f} และจุดที่น่าจับตาอยู่ใต้ราคาแถว {target}. "
+            "ความหมายของการเพิ่ม/ลด OI ยังต้องอ่านร่วมกับ strike และ price reaction; OI ยังไม่บอกว่าใครเป็นคนซื้อหรือขาย. "
+            "เราไม่ได้เห็น inventory ของ dealer จริง จึงมองในมุม dealer เป็นเพียง hypothesis"
         )
 
     if call_change is not None and put_change is not None:
@@ -196,9 +198,20 @@ def _human_article(
     else:
         structure = f"M15 {_direction_label(m15)} / M5 {_direction_label(m5)}"
 
-    opening = f"{primary}."
+    opening_prefix = "ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ "
+    opening = f"{opening_prefix}{primary}."
     if location:
         opening += f" {location} และ {structure}"
+
+    journey = ((raw.get("market_psychology") or {}).get("price_journey") or {}).get("timeframes", {}).get("m15") or {}
+    origin_close = _n(journey.get("origin_close"))
+    if origin_close is not None and current is not None:
+        opening += f" ราคาทองเดินจาก {_f(origin_close)} มาบริเวณ {_f(current)}"
+    if support is not None and resistance is not None:
+        opening += f" โดยกรอบตัดสินตอนนี้ {_f(support)}–{_f(resistance)}"
+
+    if put_wall is not None and call_wall is not None:
+        opening += f" ส่วน Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)}"
 
     # Paragraph 2: OI psychology, with strike placement.
     oi_text = _oi_psychology(
@@ -230,6 +243,16 @@ def _human_article(
     if m15_bos == "none" and m5_bos == "none":
         option_parts.append("M15 และ M5 ยังไม่มี BOS ใหม่ จึงยังไม่มี price confirmation ให้ตามทันที")
 
+    squeeze = (raw.get("market_psychology") or {}).get("squeeze") or {}
+    squeeze_status = str(squeeze.get("status") or "").replace("_", " ")
+    if squeeze_status:
+        option_parts.append(f"Squeeze {squeeze_status}; ยังไม่ใช่เหตุผลให้ไล่ราคาเอง")
+    skew = _n(vol.get("skew"))
+    if skew is not None:
+        option_parts.append(f"Skew {skew:.2f}")
+    dex = _n((state.get("dex") or {}).get("net_dex"))
+    if dex is not None:
+        option_parts.append(f"DEX {dex/1_000_000:+.2f}M")
     option_text = " ".join(option_parts) if option_parts else "ตอนนี้ price reaction ยังสำคัญกว่า indicator ตัวอื่น"
 
     # Paragraph 4: execution. Do not call a side before the route actually says it.
@@ -249,6 +272,11 @@ def _human_article(
             "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
             "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
         }.get(event)
+        if event_text is None and str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
+            if event == "SELL_SIDE_SWEEP":
+                event_text = "กวาดสภาพคล่องฝั่งขาย"
+            elif event == "BUY_SIDE_SWEEP":
+                event_text = "กวาดสภาพคล่องฝั่งซื้อ"
         if permission == "ENTER_CONDITION_SATISFIED" and stop is not None and targets:
             execution_text = (
                 f"จังหวะนี้เป็นแผน {action} ที่ {_f(trigger)}; execution ผ่านแล้ว "
@@ -263,8 +291,11 @@ def _human_article(
             else:
                 wait_bits.append("จากนั้น M5 ต้องทำโครงสร้างขึ้น/ยืนยัน acceptance")
             execution_text = " → ".join(wait_bits) + " ไม่เกิดครบก็ยังไม่เปิดสถานะ"
-            if route_state in {"WAIT_LIQUIDITY_SWEEP", "PENDING_LIQUIDITY_SWEEP"}:
-                execution_text = "ตอนนี้ยังไม่ขาย/ซื้อกลางทาง: " + execution_text
+            if route_state in {"WAIT_LIQUIDITY_SWEEP", "PENDING_LIQUIDITY_SWEEP"} or str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
+                if event_text:
+                    execution_text = f"ตอนนี้สภาพคล่องกำลังรอ{event_text}: " + execution_text
+                else:
+                    execution_text = "ตอนนี้สภาพคล่องยังไม่ให้ event เข้า: " + execution_text
     else:
         boundary = (
             f"ถ้าขึ้นเหนือ {_f(resistance)} แล้วรับอยู่ด้านบน ค่อยพิจารณาฝั่งขึ้น; "
@@ -273,9 +304,11 @@ def _human_article(
             else "ตอนนี้ยังไม่มีจุดที่ควรไล่ราคา"
         )
         execution_text = f"ตรงกลางกรอบยังไม่ใช่จุดเข้า. {boundary}"
+        if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
+            execution_text += " สภาพคล่องยังรอ event ก่อนเลือกฝั่ง"
 
     # Human close: one sentence, no generic "execution gate" lecture.
-    close = "ตอนนี้ผมจะไม่ไล่ราคากลางกรอบ; รอให้ราคาเลือกทางที่ระดับสำคัญแล้วค่อยตาม"
+    close = "สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ price acceptance/rejection ที่ระดับสำคัญ; ตอนนี้ผมจะไม่ไล่ราคากลางกรอบ"
     if route_state == "CONFIRMED" and permission == "ENTER_CONDITION_SATISFIED":
         close = "จังหวะนี้เงื่อนไขครบแล้ว จึงค่อยใช้แผนตามระดับที่กำหนด"
 
