@@ -144,3 +144,18 @@ def test_trade_plan_can_expose_squeeze_retest_as_pending_setup():
     assert plan["squeeze_setup"]["trigger"] == 3804.5
     assert plan["squeeze_setup"]["entry_mode"] == "PENDING_RETEST"
     assert plan["squeeze_setup"]["strategy"] == "GAMMA_SQUEEZE_RETEST"
+
+
+def test_canonical_bullish_bos_label_confirms_live_trade_route():
+    state = _state()
+    state["technical"]["m5"]["bos"] = "bullish_bos"
+    p = build_trade_execution_plan(state)
+    assert p["long"]["state"] == "CONFIRMED"
+
+
+def test_missing_liquidity_event_fails_closed_when_gate_not_detected():
+    state = _state()
+    state["liquidity"] = {"gate": "SWEEP_PENDING"}
+    p = build_trade_execution_plan(state)
+    assert p["long"]["state"] == "WAIT_LIQUIDITY_SWEEP"
+    assert p["long"]["execution_ready"] is False

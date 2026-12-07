@@ -86,8 +86,9 @@ _original_get_active_chat_ids = main.get_active_chat_ids
 def _get_active_chat_ids_with_emergency() -> list[str]:
     try:
         registry_recipients = _original_get_active_chat_ids()
-        hardcoded = _clean_chat_ids(list(HARDCODED_ACTIVE_TELEGRAM_CHAT_IDS))
-        recipients = _merge_recipient_sources(registry_recipients, hardcoded)
+        # Supabase is authoritative when available. The emergency allowlist
+        # must not bypass active-customer entitlement while the registry is healthy.
+        recipients = _clean_chat_ids(registry_recipients)
         try:
             save_authorized_chat_ids(recipients)
             print(
@@ -100,7 +101,7 @@ def _get_active_chat_ids_with_emergency() -> list[str]:
                 flush=True,
             )
         print(
-            f"    📣 Telegram customer delivery source=supabase+hardcoded recipients={len(recipients)}",
+            f"    📣 Telegram customer delivery source=supabase registry recipients={len(recipients)}",
             flush=True,
         )
         return recipients

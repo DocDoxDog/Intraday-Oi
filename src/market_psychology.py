@@ -744,7 +744,7 @@ def _positioning_intent_hypotheses(
     unwinds_put = [x for x in positioning if x.get("side") == "PUT" and (_n(x.get("delta_oi")) or 0) < 0]
 
     range_expansion = any(
-        _n(((journey.get("timeframes") or {}).get(tf) or {}).get("range_expansion")) or 0 >= 1.5
+        ((_n(((journey.get("timeframes") or {}).get(tf) or {}).get("range_expansion")) or 0.0) >= 1.5)
         for tf in ("m5", "m15")
     )
 
@@ -813,14 +813,18 @@ def _positioning_intent_hypotheses(
 
 
 def _attach_wall_outcomes(parsed: dict[str, Any], wall_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Link observed wall interactions to later OHLC outcomes without look-ahead."""
+    """Link observed wall interactions to later OHLC outcomes without look-ahead.
+
+    Each outcome is measured on its own timeframe. M5 means the next 15 minutes
+    of M5 bars; M15 means the next 15 minutes of M15 bars. Never mix the two
+    bar streams when determining a wall event's response horizon.
+    """
     try:
         from src.event_outcome_engine import measure_outcome
     except Exception:
         return wall_events
 
-    m5 = _bars(parsed, "m5")
-    m15 = _bars(parsed, "m15")
+    series_by_tf = {"m5": _bars(parsed, "m5"), "m15": _bars(parsed, "m15")}
     for event in wall_events:
         reaction = str(event.get("reaction") or "").upper()
         expected_direction = {
@@ -838,12 +842,10 @@ def _attach_wall_outcomes(parsed: dict[str, Any], wall_events: list[dict[str, An
             "direction": direction,
             "evidence": {"current_price": event.get("close")},
         }
-        outcome_m5 = measure_outcome(payload, m5, horizon_seconds=900)
-        outcome_m15 = measure_outcome(payload, m15, horizon_seconds=900)
-        if outcome_m5 is not None:
-            event["outcome_m5_15m"] = outcome_m5
-        if outcome_m15 is not None:
-            event["outcome_m15_15m"] = outcome_m15
+        for tf, bars in series_by_tf.items():
+            outcome = measure_outcome(payload, bars, horizon_seconds=900)
+            if outcome is not None:
+                event[f"outcome_{tf}_15m"] = outcome
     return wall_events
 
 
@@ -903,10 +905,10 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
     walls = _wall_levels(parsed)
     journey = _price_journey(parsed)
     structure = _structure_events(parsed)
-    wall_events = _recent_wall_interactions(
-        _bars(parsed, "m15") + _bars(parsed, "m5"),
-        walls,
-    )
+    # Wall events are calculated on M15 only. M5 remains a separate
+    # execution/confirmation timeframe and must not be merged into the
+    # structural wall-event stream.
+    wall_events = _recent_wall_interactions(_bars(parsed, "m15"), walls)
     wall_events = _attach_wall_outcomes(parsed, wall_events)
     positioning = _positioning_events(parsed, walls)
     squeeze = _squeeze_proxy(parsed, walls, journey)

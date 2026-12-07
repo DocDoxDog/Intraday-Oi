@@ -55,7 +55,7 @@ def _side_confirmation(state: dict[str, Any], side: str, current: float | None, 
     route_bias = str(direction_gate.get("execution_bias") or "MIXED").upper()
     if side == "LONG":
         aligned = htf == "bullish" and _trend(state, "m15") == "bullish" and _trend(state, "m5") == "bullish"
-        bos_ok = _bos(state, "m5") in {"bullish", "bull", "up", "bos_up", "break_up"}
+        bos_ok = _bos(state, "m5") in {"bullish", "bull", "up", "bos_up", "break_up", "bullish_bos"}
         momentum = _momentum(state, "m5")
         location = current >= trigger
         conditions = [
@@ -72,7 +72,7 @@ def _side_confirmation(state: dict[str, Any], side: str, current: float | None, 
         return {"state": "ARMED", "conditions": conditions, "momentum": momentum}
 
     aligned = htf == "bearish" and _trend(state, "m15") == "bearish" and _trend(state, "m5") == "bearish"
-    bos_ok = _bos(state, "m5") in {"bearish", "bear", "down", "bos_down", "break_down"}
+    bos_ok = _bos(state, "m5") in {"bearish", "bear", "down", "bos_down", "break_down", "bearish_bos"}
     momentum = _momentum(state, "m5")
     location = current <= trigger
     conditions = [
@@ -166,7 +166,12 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             else ""
         )
         gate = str(liquidity.get("gate") or "").upper()
-        if expected_event and preferred_event == expected_event and gate != "SWEEP_DETECTED":
+        liquidity_present = bool(preferred_event or gate)
+        if expected_event and liquidity_present and gate != "SWEEP_DETECTED":
+            # When liquidity evidence is explicitly present, it is an execution
+            # gate. Missing/unknown preferred_event therefore fails closed.
+            # With no liquidity object at all, absence of an optional evidence
+            # source does not itself create a failed execution gate.
             result["state"] = "WAIT_LIQUIDITY_SWEEP"
             result["confirmed"] = False
             result.setdefault("conditions", []).append(

@@ -112,7 +112,7 @@ def test_invalid_registry_values_are_discarded_when_supabase_is_reachable(monkey
     recipients = emergency._get_active_chat_ids_with_emergency()
     assert "registry-only" not in recipients
     assert "123456789" in recipients
-    assert len(recipients) == 9
+    assert len(recipients) == 1
 
 
 def test_clean_chat_ids_rejects_non_numeric_registry_values():

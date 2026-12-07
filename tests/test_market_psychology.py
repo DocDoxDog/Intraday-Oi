@@ -171,3 +171,31 @@ def test_positioning_unwind_is_risk_reduction_not_an_automatic_reversal():
     assert h["hypothesis"] == "PUT_RISK_REDUCTION"
     assert "ไม่" in h["our_action"]
     assert h["player_intent"] == "UNKNOWN"
+
+
+def test_wall_events_use_only_m15_structure_stream():
+    payload = _fixture()
+    payload["technical_context"]["ohlcv"]["m5"] = [
+        {"bar_time": "2026-12-07T00:10:00Z", "open": 3800, "high": 3805, "low": 3798, "close": 3804},
+    ]
+    out = build_market_psychology(payload)
+    assert out["wall_events"]
+    assert all(event["time"] in {row["bar_time"] for row in payload["technical_context"]["ohlcv"]["m15"]}
+               for event in out["wall_events"])
+
+
+def test_range_expansion_threshold_does_not_treat_any_nonzero_value_as_expansion():
+    payload = _fixture()
+    payload["technical_context"]["ohlcv"]["m5"] = [
+        {"bar_time": f"2026-12-07T00:{i:02d}:00Z", "open": 100, "high": 101.1, "low": 100, "close": 101}
+        for i in range(0, 120, 5)
+    ]
+    payload["technical_context"]["ohlcv"]["m15"] = [
+        {"bar_time": f"2026-12-07T00:{i:02d}:00Z", "open": 100, "high": 101.1, "low": 100, "close": 101}
+        for i in range(0, 120, 15)
+    ]
+    payload["raw_series"]["market_state"]["gamma"]["net_gex"] = 1000000
+    payload["technical_context"]["m5"]["bos"] = "none"
+    payload["technical_context"]["m15"]["bos"] = "none"
+    out = build_market_psychology(payload)
+    assert out["positioning_intent"]["market_game"]["hypothesis"] != "TWO_SIDED_VOLATILITY_DEMAND"
