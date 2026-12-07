@@ -103,6 +103,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           OI_EMERGENCY_DELIVERY: "1"
           OI_EMERGENCY_ADMIN_CHAT_IDS: ${{ secrets.OI_EMERGENCY_ADMIN_CHAT_IDS }}
+          OI_EMERGENCY_FALLBACK_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_GROUP_ID: ${{ secrets.LINE_GROUP_ID }}
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
