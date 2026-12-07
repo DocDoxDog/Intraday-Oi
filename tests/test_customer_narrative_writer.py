@@ -96,3 +96,24 @@ def test_article_does_not_claim_hidden_participant_identity():
     assert "ความหมายของการเพิ่ม/ลด OI" in article
     assert "TWO SIDED VOLATILITY DEMAND" not in article
     assert "ในมุม dealer" in article
+
+
+def test_article_leads_with_human_thesis_when_available():
+    parsed = _sample()
+    parsed["raw_series"]["market_state"]["thesis"] = {
+        "primary_thesis": "ภาพหลักยังเป็นขาลง แต่กำลังรีบาวด์สวนโครงสร้าง",
+        "regime": "RANGE",
+        "execution_state": "WAIT_TRIGGER",
+        "preferred_action": "รอ rejection ที่แนวต้านก่อนพิจารณา SHORT",
+        "contradictions": ["ระยะสั้นสวนโครงสร้างหลัก"],
+        "invalidation": {"condition": "ยืนเหนือแนวต้านแล้ว acceptance ต่อเนื่อง"},
+    }
+
+    article = build_human_article(parsed, {}, {})
+
+    assert article.startswith("มุมมองหลัก: ภาพหลักยังเป็นขาลง")
+    assert "อยู่ในโหมดกรอบ" in article
+    assert "รอ trigger" in article
+    assert "WAIT_TRIGGER" not in article
+    assert "RANGE" not in article
+    assert "จุดเปลี่ยนของมุมมอง" in article
