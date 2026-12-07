@@ -50,7 +50,20 @@ def _sample():
                     {"side": "CALL", "strike": 3797.58, "delta_oi": 66, "near_wall": True},
                     {"side": "PUT", "strike": 3782.58, "delta_oi": 113, "near_wall": True},
                 ],
-                "dealer": {"regime": "POSITIVE_GAMMA"},
+,
+                "positioning_intent": {
+                    "market_game": {
+                        "hypothesis": "TWO_SIDED_VOLATILITY_DEMAND",
+                        "read": "Call และ Put เพิ่มพร้อมกัน ขณะที่ IV/ช่วงราคาเร่งขึ้น",
+                        "dealer_mechanism": "Dealer hedge มีแนวโน้มต้านการเร่งของราคา",
+                        "our_action": "รอให้ราคาเลือกทางผ่าน Wall แล้วดู IV ว่าขยายต่อหรือยุบ",
+                    },
+                    "strongest": {
+                        "side": "CALL", "strike": 3797.58,
+                        "hypothesis": "CALL_POSITIONING_VALIDATED",
+                        "dealer_mechanism": "Dealer hedge มีแนวโน้มต้านการเร่งของราคา",
+                    },
+                }                "dealer": {"regime": "POSITIVE_GAMMA"},
                 "players": {"trapped_side": "UNKNOWN"},
                 "squeeze": {"status": "NOT_CONFIRMED", "score": 1, "direction": "UP"},
             },
@@ -80,3 +93,6 @@ def test_article_does_not_claim_hidden_participant_identity():
     article = build_human_article(_sample(), {}, {})
     assert "inventory ของ dealer จริง" in article
     assert "ใครเป็นคนซื้อหรือขาย" in article
+    assert "ความหมายของการเพิ่ม/ลด OI" in article
+    assert "TWO SIDED VOLATILITY DEMAND" not in article
+    assert "ในมุม dealer" in article
