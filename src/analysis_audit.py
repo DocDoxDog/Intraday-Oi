@@ -301,7 +301,10 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         covered = bool(available and token in article_lower)
         coverage[name] = {"available": bool(available), "covered": covered}
         if available and not covered:
-            warnings.append(f"NARRATIVE_MISSING_{name.upper()}")
+            # Optional telemetry such as Skew/DEX/Basis may be useful internally
+            # but is intentionally omitted from the compact customer article.
+            if name in {"gamma", "iv", "squeeze", "price_journey", "oi", "wall_response", "liquidity", "structure"}:
+                warnings.append(f"NARRATIVE_MISSING_{name.upper()}")
 
     core_missing = [
         name for name in ("gamma", "iv", "squeeze", "price_journey", "oi")
