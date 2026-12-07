@@ -144,6 +144,16 @@ def _regime(
     return "RANGE"
 
 
+def _latest_reaction(state: dict[str, Any]) -> tuple[str, float | None]:
+    """Return the latest observed wall reaction without inventing participant intent."""
+    psych = state.get("psychology") or {}
+    events = psych.get("wall_events") or []
+    if not isinstance(events, list) or not events:
+        return "", None
+    event = events[-1] or {}
+    return str(event.get("reaction") or "").upper(), _n(event.get("level"))
+
+
 def _primary_thesis(
     decision: dict[str, Any],
     state: dict[str, Any],
@@ -154,7 +164,34 @@ def _primary_thesis(
 ) -> tuple[str, str | None]:
     structural = str(decision.get("structural_bias") or "MIXED").upper()
     tactical = str(decision.get("tactical_direction") or "").upper()
-    location = str(decision.get("location") or "UNKNOWN").upper()
+    reaction, reaction_level = _latest_reaction(state)
+
+    # Observed wall reaction is more informative than repeating a generic
+    # "range" sentence. It tells the narrative what the tape actually did.
+    if reaction == "REJECT_UP" and reaction_level is not None and price is not None:
+        return (
+            f"ราคาขึ้นไปทดสอบ {_fmt(reaction_level)} แล้วไม่ผ่าน ก่อนถอยกลับมาที่ {_fmt(price)}; "
+            "ตอนนี้ฝั่งขายคุมจังหวะระยะสั้น แต่ยังไม่ถือว่าเป็นขาลงเต็มตัวจนกว่าจะหลุดแนวรับและยืนต่ำกว่าได้",
+            "RESISTANCE",
+        )
+    if reaction == "ACCEPT_UP" and reaction_level is not None:
+        return (
+            f"ราคาผ่าน {_fmt(reaction_level)} และเริ่มยอมรับเหนือระดับนั้น; "
+            "ภาพฝั่งขึ้นจะแข็งแรงขึ้นเมื่อรีเทสต์แล้วไม่หลุดกลับเข้าโซนเดิม",
+            "RESISTANCE",
+        )
+    if reaction == "REJECT_DOWN" and reaction_level is not None and price is not None:
+        return (
+            f"ราคาหลุดไปทดสอบ {_fmt(reaction_level)} แล้วถูกดึงกลับขึ้นมาแถว {_fmt(price)}; "
+            "ฝั่งรับยังป้องกันระดับนี้อยู่ จึงยังไม่ควรเรียก breakdown จนกว่าจะเห็นการยอมรับราคาด้านล่าง",
+            "SUPPORT",
+        )
+    if reaction == "ACCEPT_DOWN" and reaction_level is not None:
+        return (
+            f"ราคาหลุด {_fmt(reaction_level)} และเริ่มยอมรับต่ำกว่าระดับ; "
+            "ถ้ารีเทสต์แล้วไม่ผ่าน downside จะมีน้ำหนักเพิ่มขึ้น",
+            "SUPPORT",
+        )
 
     if price is not None and resistance is not None and price >= resistance:
         if structural == "BULLISH" and "AGAINST_STRUCTURE" not in tactical:
