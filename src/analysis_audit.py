@@ -51,6 +51,7 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
     levels = _levels(parsed)
     gamma = _gamma(parsed)
     psychology = _psychology(parsed)
+    flow = state.get("flow") or {}
 
     current = _n(parsed.get("cfd_price"))
     resistance = _n(levels.get("resistance_current"))
