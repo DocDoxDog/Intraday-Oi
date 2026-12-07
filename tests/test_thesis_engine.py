@@ -56,7 +56,7 @@ def test_thesis_puts_one_argument_above_indicators():
     assert out["regime"] == "RANGE"
     assert out["market_view"] == "BEARISH"
     assert "รีบาวด์สวนโครงสร้าง" in out["primary_thesis"]
-    assert out["preferred_action"].startswith("รอ rejection")
+    assert out["preferred_action"].startswith("รอขอบกรอบ")
 
 
 def test_thesis_exposes_contradiction_and_invalidation():
