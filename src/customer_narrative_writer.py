@@ -131,6 +131,95 @@ def _oi_psychology(
     return "OI เปลี่ยนฝั่งเดียว แต่หลักฐานยังไม่พอให้สรุปว่าเป็น directional positioning"
 
 
+def _oi_effect_story(parsed: dict[str, Any], current: float | None) -> str:
+    """Explain what the strongest per-strike OI changes are compatible with."""
+    raw = parsed.get("raw_series") or {}
+    psychology = raw.get("market_psychology") or {}
+    intent = psychology.get("positioning_intent") or {}
+    hypotheses = [
+        x for x in (intent.get("hypotheses") or [])
+        if isinstance(x, dict) and _n(x.get("strike")) is not None and _n(x.get("delta_oi")) not in (None, 0)
+    ]
+    if not hypotheses:
+        strongest = intent.get("strongest")
+        if isinstance(strongest, dict):
+            hypotheses = [strongest]
+    if not hypotheses:
+        return ""
+
+    def distance(item: dict[str, Any]) -> float:
+        strike = _n(item.get("strike"))
+        return abs(strike - current) if current is not None and strike is not None else 1e9
+
+    hypotheses = sorted(
+        hypotheses,
+        key=lambda item: (-float(item.get("confidence_score") or 0), distance(item)),
+    )
+    selected = []
+    for item in hypotheses:
+        strike = _n(item.get("strike"))
+        if current is not None and strike is not None and abs(strike - current) <= 35:
+            selected.append(item)
+        if len(selected) >= 3:
+            break
+    if not selected:
+        selected = hypotheses[:2]
+
+    lines: list[str] = []
+    for item in selected:
+        side = str(item.get("side") or "").upper()
+        strike = _n(item.get("strike"))
+        delta = _n(item.get("delta_oi"))
+        if side not in {"CALL", "PUT"} or strike is None or delta is None:
+            continue
+        hypothesis = str(item.get("hypothesis") or "")
+        if delta > 0:
+            sign_text = "เพิ่ม"
+            if side == "CALL":
+                if hypothesis in {"CALL_POSITIONING_VALIDATED", "UPSIDE_DEMAND_OR_HEDGE"}:
+                    effect = (
+                        "ถ้าราคาผ่านและยืนเหนือจุดนี้ได้ น้ำหนักฝั่งขึ้นจะเพิ่ม; "
+                        "ถ้าผ่านแล้วถูกตบกลับ จุดนี้มีโอกาสทำหน้าที่เป็นต้าน"
+                    )
+                elif hypothesis in {"CALL_BREAKOUT_TRAP_OR_SUPPLY", "CALL_SUPPLY_OR_OVERHEAD_HEDGE"}:
+                    effect = (
+                        "จุดนี้กำลังเป็นพื้นที่ต้านที่ต้องระวัง เพราะราคายังไม่ยอมผ่าน; "
+                        "ถ้ายืนเหนือได้จริง ค่อยลดน้ำหนักภาพต้าน"
+                    )
+                else:
+                    effect = "เป็นจุดตัดสินใจของฝั่ง Call ต้องดูว่าราคายืนเหนือหรือถูกกดกลับ"
+            else:
+                if hypothesis in {"PUT_POSITIONING_VALIDATED", "DOWNSIDE_DEMAND_OR_HEDGE"}:
+                    effect = (
+                        "ถ้าราคาหลุดและยืนใต้จุดนี้ได้ น้ำหนักฝั่งลงจะเพิ่ม; "
+                        "ถ้าหลุดไม่อยู่ จุดนี้ยังมีโอกาสช่วยรับราคา"
+                    )
+                elif hypothesis in {"PUT_BREAKDOWN_TRAP_OR_SUPPORT", "PUT_SUPPORT_OR_HEDGE"}:
+                    effect = (
+                        "จุดนี้กำลังเป็นฐานที่ต้องดูว่ารับอยู่หรือไม่; "
+                        "ถ้ารับไม่อยู่และยืนต่ำได้ ความเสี่ยงลงจะเพิ่ม"
+                    )
+                else:
+                    effect = "เป็นจุดตัดสินใจของฝั่ง Put ต้องดูว่าราคารับอยู่หรือหลุดลงจริง"
+        else:
+            sign_text = "ลด"
+            if side == "CALL":
+                effect = "แรงกด/สถานะฝั่ง Call ลดลงบางส่วน แต่ยังไม่ใช่สัญญาณกลับตัวอัตโนมัติ"
+            else:
+                effect = "สถานะฝั่ง Put ลดลงบางส่วน ซึ่งอาจเปิดพื้นที่ให้ราคาเดินได้มากขึ้น แต่ยังไม่ใช่สัญญาณกลับตัวอัตโนมัติ"
+
+        lines.append(f"{side} {sign_text} {abs(delta):,.0f} ที่ {_f(strike)} → {effect}")
+
+    if not lines:
+        return ""
+    return (
+        "จุดที่การเปลี่ยน OI มีผลต่อเกมตอนนี้คือ " +
+        " | ".join(lines) +
+        ". เรื่องนี้ใช้เป็นเกณฑ์ประกอบแผนได้ แต่ไม่ใช้ OI อย่างเดียวตัดสินทิศทาง "
+        "เพราะเราไม่เห็นว่าการเปลี่ยนนั้นเป็นการซื้อหรือเขียนออปชัน"
+    )
+
+
 def _human_article(
     parsed: dict[str, Any],
     narrative: dict[str, Any],
@@ -236,6 +325,8 @@ def _human_article(
         oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง. ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคา, Gamma และ IV. ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่ได้เห็น inventory ของ dealer จริง. ในมุม dealer ใช้เป็นเพียงสมมติฐานเรื่องการ hedge ไม่ใช่ข้อสรุปว่า dealer ตั้งใจดันหรือกดราคา."
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
+
+    oi_effect_text = _oi_effect_story(parsed, current)
 
     # Keep option walls explicit because they are execution landmarks, not generic support/resistance.
     if put_wall is not None and call_wall is not None:
@@ -366,7 +457,7 @@ def _human_article(
         context.append(f"DTE {_f(dte,2)}")
 
     footer = "บริบท: " + " • ".join(context) if context else ""
-    return "\n\n".join(x for x in (opening, oi_text, option_text, execution_text, footer) if x)
+    return "\n\n".join(x for x in (opening, oi_text, oi_effect_text, option_text, execution_text, footer) if x)
 
 def build_human_article(
     parsed: dict[str, Any],

@@ -148,12 +148,121 @@ def _microeconomics(state):
     }
 
 
+def _oi_hypotheses(state) -> list[dict[str, Any]]:
+    psychology = state.get("psychology") or {}
+    intent = psychology.get("positioning_intent") or {}
+    rows = [x for x in (intent.get("hypotheses") or []) if isinstance(x, dict)]
+    return rows if rows else ([intent.get("strongest")] if isinstance(intent.get("strongest"), dict) else [])
+
+
+def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | None) -> tuple[float, str | None, dict[str, Any] | None]:
+    """Use both Call and Put per-strike OI effects as a moderate criterion."""
+    hypotheses = [
+        x for x in _oi_hypotheses(state)
+        if str(x.get("side") or "").upper() in {"CALL", "PUT"} and _n(x.get("strike")) is not None
+    ]
+    if not hypotheses:
+        return 0.0, None, None
+
+    local_limit = _n((state.get("market_map") or {}).get("local_trade_max_distance"))
+    if local_limit is None:
+        local_limit = 20.0
+    local_limit = max(10.0, min(35.0, local_limit))
+
+    near = []
+    if entry is not None:
+        near = [x for x in hypotheses if abs((_n(x.get("strike")) or 0.0) - entry) <= local_limit]
+    near_match = bool(near)
+    pool = near or hypotheses
+    item = sorted(
+        pool,
+        key=lambda x: (
+            -float(x.get("confidence_score") or 0),
+            abs((_n(x.get("strike")) or 0.0) - entry) if entry is not None else 1e9,
+        ),
+    )[0]
+
+    option_side = str(item.get("side") or "").upper()
+    label = str(item.get("hypothesis") or "")
+    delta = _n(item.get("delta_oi")) or 0.0
+    trade_side = "LONG" if str(side).upper().startswith("LONG") else "SHORT"
+
+    supportive = {
+        "LONG": {
+            "CALL_POSITIONING_VALIDATED",
+            "UPSIDE_DEMAND_OR_HEDGE",
+            "PUT_SUPPORT_OR_HEDGE",
+        },
+        "SHORT": {
+            "PUT_POSITIONING_VALIDATED",
+            "DOWNSIDE_DEMAND_OR_HEDGE",
+            "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
+            "CALL_BREAKOUT_TRAP_OR_SUPPLY",
+        },
+    }
+    conflicting = {
+        "LONG": {
+            "CALL_BREAKOUT_TRAP_OR_SUPPLY",
+            "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
+            "PUT_BREAKDOWN_TRAP_OR_SUPPORT",
+            "PUT_POSITIONING_VALIDATED",
+            "DOWNSIDE_DEMAND_OR_HEDGE",
+        },
+        "SHORT": {
+            "PUT_BREAKDOWN_TRAP_OR_SUPPORT",
+            "PUT_SUPPORT_OR_HEDGE",
+            "CALL_BREAKOUT_TRAP_OR_SUPPLY",
+            "UPSIDE_DEMAND_OR_HEDGE",
+            "CALL_POSITIONING_VALIDATED",
+        },
+    }
+
+    if label in supportive[trade_side] and label not in conflicting[trade_side]:
+        score = 5.0 if near_match else 1.5
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} สนับสนุนฝั่งนี้" + (
+            " (อยู่ใกล้ trigger)" if near_match else " (อยู่ไกล trigger ใช้เป็นบริบท)"
+        )
+    elif label in conflicting[trade_side]:
+        score = -5.0 if near_match else -1.5
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} กำลังกด/ขวางฝั่งนี้" + (
+            " (อยู่ใกล้ trigger)" if near_match else " (อยู่ไกล trigger ใช้เป็นบริบท)"
+        )
+    elif label.endswith("RISK_REDUCTION"):
+        score = 1.0
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} ลดลง เป็นการลดสถานะ ไม่ใช่กลับตัวอัตโนมัติ"
+    elif delta != 0:
+        score = 1.0
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} เปลี่ยน แต่ผลยังไม่ชัด"
+    else:
+        score = 0.0
+        reason = None
+
+    return score, reason, item
+
 def _psych(state):
     f=state.get("flow") or {}; g=state.get("gamma") or {}; t=state.get("technical") or {}; m=[]
     if any(str((t.get(x) or {}).get("sweep") or "none")!="none" for x in ("m5","m15","h1")): m.append("liquidity_sweep")
     if _n(g.get("net_gex")) is not None and _n(g.get("net_gex"))<0: m.append("hedging_can_amplify_breaks")
     if f.get("oi_change_put") is not None or f.get("oi_change_call") is not None: m.append("positioning_activity_without_aggressor_side")
-    return {"mechanisms":m,"interpretation":"behavior is inferred from observable liquidity/positioning mechanisms, not emotion"}
+    hypotheses = _oi_hypotheses(state)
+    effects = []
+    for item in sorted(hypotheses, key=lambda x: float(x.get("confidence_score") or 0), reverse=True)[:6]:
+        if _n(item.get("strike")) is None or _n(item.get("delta_oi")) in (None, 0):
+            continue
+        effects.append({
+            "side": str(item.get("side") or "").upper(),
+            "strike": _n(item.get("strike")),
+            "delta_oi": _n(item.get("delta_oi")),
+            "hypothesis": item.get("hypothesis"),
+            "read": item.get("read"),
+            "our_action": item.get("our_action"),
+            "confidence_score": item.get("confidence_score"),
+        })
+    return {
+        "mechanisms": m,
+        "oi_effects": effects,
+        "interpretation": "behavior is inferred from observable liquidity/positioning mechanisms, not emotion; per-strike OI is a criterion alongside price, Gamma and IV",
+    }
 
 def _pattern_families(state, side):
     t=state.get("technical") or {}; m5=t.get("m5") or {}; m15=t.get("m15") or {}
@@ -525,6 +634,12 @@ def rank_trade_candidates(state, execution, parsed=None):
         if m5.get("fvg") or m15.get("fvg"):
             score += 3; reasons.append("FVG")
 
+        oi_score, oi_reason, oi_item = _oi_effect_for_candidate(state, side, e)
+        if oi_score:
+            score += oi_score
+        if oi_reason:
+            reasons.append(oi_reason)
+
         surface = ((state.get("quant") or {}).get("options_surface") or {})
         if surface.get("status") == "AVAILABLE":
             mp_futures = _n(((surface.get("max_pain") or {}).get("strike")))
@@ -549,7 +664,7 @@ def rank_trade_candidates(state, execution, parsed=None):
         if isinstance(rr, (int, float)):
             score += min(8.0, max(0.0, float(rr) * 2.0))
         name, features, families = _name(r, state)
-        return {
+        item = {
             "route": r.get("route"),
             "strategy": name,
             "side": side,
@@ -561,6 +676,14 @@ def rank_trade_candidates(state, execution, parsed=None):
             "features": features,
             "strategy_families": families,
         }
+        if oi_item:
+            item["oi_effect"] = {
+                "strike": _n(oi_item.get("strike")),
+                "delta_oi": _n(oi_item.get("delta_oi")),
+                "hypothesis": oi_item.get("hypothesis"),
+                "score": oi_score,
+            }
+        return item
 
     rows = []
     for r in routes:
