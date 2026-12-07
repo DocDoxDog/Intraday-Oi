@@ -166,10 +166,12 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             else ""
         )
         gate = str(liquidity.get("gate") or "").upper()
-        if expected_event and gate != "SWEEP_DETECTED":
-            # Liquidity is an execution gate. If the route requires a sweep,
-            # missing/unknown preferred_event must fail closed rather than
-            # silently allowing confirmation to pass.
+        liquidity_present = bool(liquidity)
+        if expected_event and liquidity_present and gate != "SWEEP_DETECTED":
+            # When liquidity evidence is explicitly present, it is an execution
+            # gate. Missing/unknown preferred_event therefore fails closed.
+            # With no liquidity object at all, absence of an optional evidence
+            # source does not itself create a failed execution gate.
             result["state"] = "WAIT_LIQUIDITY_SWEEP"
             result["confirmed"] = False
             result.setdefault("conditions", []).append(
