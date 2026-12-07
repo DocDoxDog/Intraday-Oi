@@ -34,8 +34,16 @@ def _rolling_quarter(dt: datetime) -> str:
 def _auto_daily_checkpoint(dt: datetime, env: Mapping[str, str]) -> bool:
     # cron-job.org runs every 15 minutes; 23:30 ICT is the single daily
     # reconciliation heartbeat. No special cron job is required.
-    hour = int(env.get("OI_DAILY_RECONCILE_HOUR", "23"))
-    minute = int(env.get("OI_DAILY_RECONCILE_MINUTE", "30"))
+    try:
+        hour = int(env.get("OI_DAILY_RECONCILE_HOUR", "23"))
+    except (TypeError, ValueError):
+        hour = 23
+    try:
+        minute = int(env.get("OI_DAILY_RECONCILE_MINUTE", "30"))
+    except (TypeError, ValueError):
+        minute = 30
+    hour = min(23, max(0, hour))
+    minute = min(59, max(0, minute))
     return dt.hour == hour and dt.minute == minute
 
 @dataclass(frozen=True)
