@@ -159,3 +159,31 @@ def test_missing_liquidity_event_fails_closed_when_gate_not_detected():
     p = build_trade_execution_plan(state)
     assert p["long"]["state"] == "WAIT_LIQUIDITY_SWEEP"
     assert p["long"]["execution_ready"] is False
+
+
+def test_mixed_market_does_not_force_a_direction_in_the_middle_of_range():
+    state = _state(price=4187.0)
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
+    state["levels"] = {"resistance_current": 4200.0, "support_current": 4175.0}
+    state["technical"]["m15"] = {"trend": "bearish", "bos": "none", "atr14": 10}
+    state["technical"]["m5"] = {"trend": "bearish", "bos": "none", "atr14": 5}
+    state["market_map"] = {
+        "long_reclaim_trigger": 4200.0,
+        "long_reclaim_stop": 4190.0,
+        "long_reclaim_trade_targets": [4230.0],
+        "long_support_trigger": 4175.0,
+        "long_support_invalidation": 4165.0,
+        "long_support_trade_targets": [4200.0],
+        "short_rejection_trigger": 4200.0,
+        "short_rejection_stop": 4210.0,
+        "short_rejection_trade_targets": [4175.0],
+        "short_breakdown_trigger": 4175.0,
+        "short_breakdown_stop": 4185.0,
+        "short_breakdown_trade_targets": [4145.0],
+    }
+    state["action_zones"] = {"setups": {}}
+    state["order_flow"] = {}
+    plan = build_trade_execution_plan(state)
+    assert plan["preferred_setup"] == "WAIT_RANGE"
+    assert plan["primary_setup"]["side"] == "WAIT"
+    assert plan["trade_permission"] == "WAIT_NO_ZONE"

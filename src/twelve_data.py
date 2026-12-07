@@ -155,11 +155,13 @@ def stabilize_basis(
     cutoff = anchor_time - timedelta(hours=window_hours)
 
     rows: list[dict[str, Any]] = []
+    unfiltered_history_rows: list[dict[str, Any]] = []
     for row in history or []:
         if not isinstance(row, dict):
             continue
         row_contract = str(row.get("contract") or "").strip()
         if expected_contract and row_contract and row_contract != expected_contract:
+            unfiltered_history_rows.append(row)
             continue
         captured = _parse_timestamp(row.get("captured_at"))
         if captured is not None and captured < cutoff:
@@ -178,6 +180,27 @@ def stabilize_basis(
             })
         except (TypeError, ValueError, AttributeError):
             continue
+
+    if not rows and unfiltered_history_rows:
+        # Contract labels can roll while the Futures-Spot basis remains the
+        # same relationship. Preserve recent basis evidence instead of
+        # resetting to raw whenever QuikStrike changes the option contract code.
+        for row in unfiltered_history_rows:
+            captured = _parse_timestamp(row.get("captured_at"))
+            try:
+                future = float(row["future_price"]) if row.get("future_price") is not None else None
+                spot = float(row["spot_price"]) if row.get("spot_price") is not None else None
+                value = future - spot if future is not None and spot is not None else row.get("basis_diff")
+                if value is None:
+                    continue
+                rows.append({
+                    "captured_at": captured,
+                    "basis_diff": float(value),
+                    "used_basis": float(row["used_basis"]) if row.get("used_basis") is not None else None,
+                    "future_price": future,
+                })
+            except (TypeError, ValueError, AttributeError):
+                continue
 
     rows.sort(key=lambda r: r["captured_at"] or datetime.min.replace(tzinfo=timezone.utc))
 

@@ -941,18 +941,24 @@ def _deterministic_trade_levels(
         except (TypeError, ValueError):
             minimum_rr = 1.0
 
-        # Only significant structural nodes are candidates. A target must be
-        # beyond the trigger and offer the configured minimum reward/risk.
-        # Missing targets remain UNKNOWN; never synthesize a fixed-price ladder
-        # or fill gaps with adjacent option strikes.
         qualified = []
         for level in structural:
             reward = level - anchor if side == "LONG" else anchor - level
             if reward <= 0 or reward / risk < minimum_rr:
                 continue
             qualified.append(level)
-        qualified = sorted(set(qualified), reverse=side == "SHORT")
-        return qualified[:5]
+        return sorted(set(qualified), reverse=side == "SHORT")[:5]
+
+    def pending_structural_targets(side: str, anchor: float | None, structural: list[float]) -> list[float]:
+        """Source-derived route targets for pending plans; risk gate still owns execution."""
+        if anchor is None:
+            return []
+        out = []
+        for level in structural:
+            reward = level - anchor if side == "LONG" else anchor - level
+            if reward > 0:
+                out.append(level)
+        return sorted(set(out), reverse=side == "SHORT")[:5]
 
     long_candidates = source_candidates("LONG", long_trigger)
     short_candidates = source_candidates("SHORT", short_trigger)
@@ -1053,40 +1059,32 @@ def _deterministic_trade_levels(
         nearest_source_level(long_reclaim_trigger, above=False)
         if long_reclaim_trigger is not None else None
     ) or nearest_canonical_level(long_reclaim_trigger, above=False)
-    long_reclaim_targets = trade_targets(
-        "LONG", long_reclaim_trigger, long_reclaim_stop,
-        structural_targets("LONG", long_reclaim_trigger)
-    )
+    long_reclaim_structural = structural_targets("LONG", long_reclaim_trigger)
+    long_reclaim_targets = pending_structural_targets("LONG", long_reclaim_trigger, long_reclaim_structural)
 
     long_support_trigger = local_action_support
     long_support_stop = (
         nearest_source_level(long_support_trigger, above=False)
         if long_support_trigger is not None else None
     ) or nearest_canonical_level(long_support_trigger, above=False)
-    long_support_targets = trade_targets(
-        "LONG", long_support_trigger, long_support_stop,
-        structural_targets("LONG", long_support_trigger)
-    )
+    long_support_structural = structural_targets("LONG", long_support_trigger)
+    long_support_targets = pending_structural_targets("LONG", long_support_trigger, long_support_structural)
 
     short_rejection_trigger = local_action_resistance
     short_rejection_stop = (
         nearest_source_level(short_rejection_trigger, above=True)
         if short_rejection_trigger is not None else None
     ) or nearest_canonical_level(short_rejection_trigger, above=True)
-    short_rejection_targets = trade_targets(
-        "SHORT", short_rejection_trigger, short_rejection_stop,
-        structural_targets("SHORT", short_rejection_trigger)
-    )
+    short_rejection_structural = structural_targets("SHORT", short_rejection_trigger)
+    short_rejection_targets = pending_structural_targets("SHORT", short_rejection_trigger, short_rejection_structural)
 
     short_breakdown_trigger = local_action_support
     short_breakdown_stop = (
         nearest_source_level(short_breakdown_trigger, above=True)
         if short_breakdown_trigger is not None else None
     ) or nearest_canonical_level(short_breakdown_trigger, above=True)
-    short_breakdown_targets = trade_targets(
-        "SHORT", short_breakdown_trigger, short_breakdown_stop,
-        structural_targets("SHORT", short_breakdown_trigger)
-    )
+    short_breakdown_structural = structural_targets("SHORT", short_breakdown_trigger)
+    short_breakdown_targets = pending_structural_targets("SHORT", short_breakdown_trigger, short_breakdown_structural)
 
     def tp_fields(values: list[float]) -> dict[str, float | None]:
         return {

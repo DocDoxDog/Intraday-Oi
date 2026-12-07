@@ -1,7 +1,7 @@
 from src.market_story_chart import render_market_story_chart
 
 
-def test_market_story_chart_renders_latest_light_layered_png():
+def test_market_story_chart_renders_latest_dark_layered_png():
     parsed = {
         "cfd_price": 3760.0,
         "future_price": 3780.0,
@@ -77,7 +77,7 @@ def test_market_story_chart_renders_latest_light_layered_png():
 
     image = Image.open(BytesIO(data)).convert("RGB")
     r, g, b = image.getpixel((20, 20))
-    assert r > 220 and g > 220 and b > 220
+    assert r < 40 and g < 50 and b < 45
 
 
 def test_market_story_chart_accepts_canonical_current_boundaries_and_psychology_events():

@@ -25,7 +25,6 @@ from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
 from src.basis_memory import load_basis_memory, append_basis_observation
 from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
 from src.technical_analysis import build_context
-from src.oi_positioning import enrich as enrich_oi_positioning
 from src.supabase_client import (
     insert_snapshot,
     insert_oi_intelligence,
@@ -311,6 +310,11 @@ def run():
         try:
             spot_data = fetch_spot()
             local_basis_memory = load_basis_memory(contract=parsed.get("contract"))
+            # Basis is an instrument relationship, not an OI snapshot. When a
+            # QuikStrike contract label rolls/changes, keep using the recent
+            # durable basis history rather than resetting to raw Futures-Spot.
+            if not local_basis_memory:
+                local_basis_memory = load_basis_memory()
             remote_basis_history = hist_context.get("option_series") or []
             basis_history = local_basis_memory or remote_basis_history
             enrich_with_basis(
@@ -416,22 +420,7 @@ def run():
     today_count = hist_context.get("today", {}).get("count", 0)
     yesterday_count = hist_context.get("yesterday", {}).get("count", 0)
     print(f"    1H: {hr_ago_status} | 2H: {two_hr_status} | today snapshots: {today_count} | yesterday snapshots: {yesterday_count}")
-    try:
-        parsed = enrich_oi_positioning(parsed, hist_context.get("oi_baseline"))
-    except Exception as e:
-        print(
-            f"⚠️  OI positioning enrichment failed (raw source OI remains available): {e}",
-            file=sys.stderr,
-        )
-        parsed.setdefault("raw_series", {}).setdefault("totals", {})[
-            "oi_baseline_available"
-        ] = False
     oi_totals = (parsed.get("raw_series") or {}).get("totals") or {}
-    print(
-        f"    OI positioning baseline={'yes' if oi_totals.get('oi_baseline_available') else 'no'} "
-        f"ΔOI put={oi_totals.get('oi_delta_put') if oi_totals.get('oi_delta_put') is not None else 'UNKNOWN'} "
-        f"call={oi_totals.get('oi_delta_call') if oi_totals.get('oi_delta_call') is not None else 'UNKNOWN'}"
-    )
     print(
         f"    QuikStrike OI CHANGE put={oi_totals.get('oi_change_put') if oi_totals.get('oi_change_put') is not None else 'UNKNOWN'} "
         f"call={oi_totals.get('oi_change_call') if oi_totals.get('oi_change_call') is not None else 'UNKNOWN'} "

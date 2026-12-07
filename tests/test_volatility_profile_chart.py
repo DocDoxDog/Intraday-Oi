@@ -135,3 +135,30 @@ def test_price_window_is_three_hundred_dollars_for_wide_hilo():
     low, high = _price_window_from_hilo(candles, 3900, target_range=300)
     assert round(high - low, 6) == 300.0
     assert low <= 3900 <= high
+
+
+def test_locked_oi_3sd_is_renderable():
+    from src.market_story_chart import _chart_oi_sd
+    live = {"status": "VALID", "std": 12.0, "levels": {"-3SD": 3650.0, "+3SD": 3725.0}}
+    parsed = {"raw_series": {"market_story_chart": {
+        "oi_sd_lock": {
+            "status": "LOCKED",
+            "source": "oi_weighted_current_snapshot",
+            "levels": {"-3SD": 3660.0, "+3SD": 3740.0},
+        }
+    }}}
+    out = _chart_oi_sd(parsed, live)
+    assert out["status"] == "LOCKED_3SD"
+    assert out["levels"]["-3SD"] == 3660.0
+    assert out["levels"]["+3SD"] == 3740.0
+
+
+def test_market_story_window_is_200_dollars_around_live_price():
+    from src.market_story_chart import _fixed_price_window
+    low, high = _fixed_price_window(
+        [{"low": 3600, "high": 3900}],
+        3760.0,
+        200.0,
+    )
+    assert low == 3660.0
+    assert high == 3860.0

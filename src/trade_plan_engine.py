@@ -460,6 +460,39 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     else:
         priority = [long_reclaim, long_support, short_rejection, short_breakdown]
 
+    # In mixed/transition structure, location wins over headline bias.
+    # Do not publish a SELL/BUY primary while price is sitting in the middle of
+    # the range with no boundary event. A pending route is only selected when
+    # price is actually working a decision boundary.
+    def _range_wait_setup() -> dict[str, Any]:
+        return {
+            "side": "WAIT",
+            "route": "WAIT_RANGE",
+            "strategy": "RANGE_OBSERVATION",
+            "entry_mode": "WAIT_FOR_BOUNDARY",
+            "entry_reference_role": "NO_FILL",
+            "execution_ready": False,
+            "title": "WAIT — ราคาอยู่กลางทาง",
+            "state": "WAIT",
+            "trigger": None,
+            "entry_reference": None,
+            "stop": None,
+            "targets": [],
+            "rr": [],
+            "risk_per_unit": None,
+            "minimum_rr1": 1.0,
+            "rr1_eligible": False,
+            "risk": {"status": "WAIT"},
+            "risk_blocked": True,
+            "action": "รอให้ราคาทดสอบระดับตัดสินก่อน ไม่เลือกฝั่งจาก bias อย่างเดียว",
+            "confirmation": [],
+            "event_required": "PRICE_AT_DECISION_BOUNDARY",
+            "zone_state": "OUTSIDE_DECISION_ZONE",
+            "cancel_if": "ราคาอยู่กลางกรอบต่อ",
+            "position_sizing": "NONE",
+            "execution_authority": "NONE",
+        }
+
     # Select the primary route from structural bias. Keep an alternative route
     # explicit, but never pretend it is simultaneously executable.
     def _pick_active(candidates: list[dict[str, Any]]) -> dict[str, Any]:
@@ -498,21 +531,43 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         primary = _pick_active([long_reclaim, long_support])
         alternative = _pick_active([short_rejection, short_breakdown])
     else:
-        # Transition/mixed structure: show the route closest to an observable
-        # event, but never promote it to a directional confirmation by itself.
-        primary = _pick_active([short_rejection, short_breakdown, long_reclaim, long_support])
+        # Mixed/transition: choose by live location first, short-term price
+        # behavior second. Otherwise stay WAIT instead of manufacturing a side.
+        distance_limit = max(1.0, (atr or 0.0) * 0.35)
+        near_resistance = current is not None and levels.get("resistance_current") is not None and abs(current - float(levels["resistance_current"])) <= distance_limit
+        near_support = current is not None and levels.get("support_current") is not None and abs(current - float(levels["support_current"])) <= distance_limit
+        m15_bear = _trend(state, "m15") == "bearish"
+        m5_bear = _trend(state, "m5") == "bearish"
+        m15_bull = _trend(state, "m15") == "bullish"
+        m5_bull = _trend(state, "m5") == "bullish"
+
+        if near_resistance:
+            primary = _pick_active([short_rejection, long_reclaim])
+            if m15_bull and m5_bull:
+                primary = _pick_active([long_reclaim, short_rejection])
+        elif near_support:
+            primary = _pick_active([short_breakdown, long_support])
+            if m15_bull and m5_bull:
+                primary = _pick_active([long_support, short_breakdown])
+        else:
+            primary = _range_wait_setup()
         alternative = (
-            long_reclaim
-            if str(primary.get("route")) in {"SELL_REJECTION", "SELL_BREAKDOWN"}
-            else short_rejection
+            long_reclaim if str(primary.get("route")) in {"SELL_REJECTION", "SELL_BREAKDOWN"}
+            else short_rejection if str(primary.get("route")) in {"BUY_BREAKOUT", "BUY_SUPPORT"}
+            else _range_wait_setup()
         )
 
     if primary is None:
         primary = _pick_active([short_rejection, short_breakdown, long_reclaim, long_support])
         alternative = _pick_active([long_reclaim, long_support, short_rejection, short_breakdown])
+
+    if str(primary.get("route") or "").upper() == "WAIT_RANGE":
+        overall = "WAIT"
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
-    if executable_primary:
+    if str(primary.get("route") or "").upper() == "WAIT_RANGE":
+        permission = "WAIT_NO_ZONE"
+    elif executable_primary:
         permission = "ENTER_CONDITION_SATISFIED"
     elif primary.get("risk_blocked"):
         permission = "WAIT_RISK"
