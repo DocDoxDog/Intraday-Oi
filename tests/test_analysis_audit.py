@@ -118,13 +118,14 @@ def test_unmatched_gamma_regime_is_caught():
     assert "PSYCHOLOGY_DEALER_GAMMA_MISMATCH" in out["issues"]
 
 
-def test_audit_blocks_boundaries_that_do_not_bracket_price():
+def test_audit_treats_price_above_boundary_as_breakout_state():
     parsed = _base_state()
-    parsed["raw_series"]["market_state"]["levels"]["support_current"] = 3775.0
-    parsed["raw_series"]["market_state"]["levels"]["resistance_current"] = 3780.0
+    parsed["raw_series"]["market_state"]["levels"]["support_current"] = 3750.0
+    parsed["raw_series"]["market_state"]["levels"]["resistance_current"] = 3760.0
     out = audit_analysis(parsed, _ready_ai())
-    assert "CURRENT_SUPPORT_NOT_BELOW_PRICE" in out["issues"]
-    assert "CURRENT_BOUNDARIES_DO_NOT_BRACKET_PRICE" in out["issues"]
+    assert "PRICE_ABOVE_REACTION_RESISTANCE" in out["warnings"]
+    assert "CURRENT_RESISTANCE_NOT_ABOVE_PRICE" not in out["issues"]
+    assert "CURRENT_BOUNDARIES_DO_NOT_BRACKET_PRICE" not in out["issues"]
 
 
 def test_audit_discloses_colliding_option_walls_without_blocking():
