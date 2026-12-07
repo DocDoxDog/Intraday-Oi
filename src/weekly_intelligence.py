@@ -374,19 +374,28 @@ def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
 
     report = build_weekly_report(mode, now=now)
 
+    registry_available = False
     try:
-        registry_ids = get_active_chat_ids()
+        registry_ids = clean_chat_ids(get_active_chat_ids())
+        registry_available = True
     except Exception:
         registry_ids = []
     cached_ids = load_cached_chat_ids()
     configured = clean_chat_ids(
         str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
     )
-    chat_ids = clean_chat_ids(
-        list(registry_ids or []) + list(cached_ids or []) + list(configured or [])
-    )
+    if registry_available:
+        chat_ids = clean_chat_ids(list(registry_ids or []) + list(configured or []))
+    else:
+        chat_ids = clean_chat_ids(list(cached_ids or []) + list(configured or []))
 
     if chat_ids:
+        # Keep the last known authorized set available for the next degraded run.
+        try:
+            from src.recipient_memory import save_authorized_chat_ids
+            save_authorized_chat_ids(chat_ids)
+        except Exception:
+            pass
         telegram.send_news(
             report,
             chat_ids=chat_ids,
