@@ -172,6 +172,7 @@ def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | No
     near = []
     if entry is not None:
         near = [x for x in hypotheses if abs((_n(x.get("strike")) or 0.0) - entry) <= local_limit]
+    near_match = bool(near)
     pool = near or hypotheses
     item = sorted(
         pool,
@@ -217,11 +218,15 @@ def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | No
     }
 
     if label in supportive[trade_side] and label not in conflicting[trade_side]:
-        score = 5.0
-        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} สนับสนุนฝั่งนี้"
+        score = 5.0 if near_match else 1.5
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} สนับสนุนฝั่งนี้" + (
+            " (อยู่ใกล้ trigger)" if near_match else " (อยู่ไกล trigger ใช้เป็นบริบท)"
+        )
     elif label in conflicting[trade_side]:
-        score = -5.0
-        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} กำลังกด/ขวางฝั่งนี้"
+        score = -5.0 if near_match else -1.5
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} กำลังกด/ขวางฝั่งนี้" + (
+            " (อยู่ใกล้ trigger)" if near_match else " (อยู่ไกล trigger ใช้เป็นบริบท)"
+        )
     elif label.endswith("RISK_REDUCTION"):
         score = 1.0
         reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} ลดลง เป็นการลดสถานะ ไม่ใช่กลับตัวอัตโนมัติ"
