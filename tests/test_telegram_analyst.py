@@ -526,4 +526,3 @@ def test_telegram_does_not_mark_recipient_notified_on_partial_image_bundle(monke
     )
     assert notified == []
     assert audits and audits[0][0] == "PARTIAL"
-)
