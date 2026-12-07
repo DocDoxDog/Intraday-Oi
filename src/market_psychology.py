@@ -14,6 +14,11 @@ from statistics import median
 from typing import Any
 
 
+def _fmt(value: Any) -> str:
+    n = _n(value)
+    return f"{n:,.2f}" if n is not None else "—"
+
+
 def _n(value: Any) -> float | None:
     if value in (None, "") or isinstance(value, bool):
         return None
@@ -511,6 +516,302 @@ def _positioning_flow_matrix(
     }
 
 
+def _positioning_intent_hypotheses(
+    parsed: dict[str, Any],
+    history: dict[str, Any] | None,
+    positioning: list[dict[str, Any]],
+    wall_events: list[dict[str, Any]],
+    squeeze: dict[str, Any],
+    journey: dict[str, Any],
+) -> dict[str, Any]:
+    """Infer what the current positioning is *compatible with*.
+
+    This is intentionally a hypothesis engine, not a participant classifier.
+    OI only tells us that the outstanding position changed; it does not reveal
+    whether the new position was bought or written. We therefore combine:
+    OI direction + price response + IV response + wall acceptance/rejection +
+    gamma regime, then emit a ranked hypothesis, dealer mechanism, and the
+    price event that would confirm or invalidate it.
+    """
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    gamma = state.get("gamma") or {}
+    volatility = state.get("volatility") or {}
+
+    price_now = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    iv_now = _n(parsed.get("vol")) or _n(volatility.get("iv"))
+    baseline = history.get("hour_ago") if isinstance(history, dict) else None
+    price_old = _n((baseline or {}).get("future_price"))
+    iv_old = _n((baseline or {}).get("vol"))
+    price_change = price_now - price_old if price_now is not None and price_old is not None else None
+    iv_change = iv_now - iv_old if iv_now is not None and iv_old is not None else None
+
+    net_gex = _n(gamma.get("net_gex"))
+    dealer_regime = (
+        "POSITIVE_GAMMA" if net_gex is not None and net_gex > 0
+        else "NEGATIVE_GAMMA" if net_gex is not None and net_gex < 0
+        else "UNKNOWN"
+    )
+
+    latest = {
+        "CALL": next((x for x in reversed(wall_events) if x.get("wall") == "CALL_WALL"), {}),
+        "PUT": next((x for x in reversed(wall_events) if x.get("wall") == "PUT_WALL"), {}),
+    }
+
+    hypotheses: list[dict[str, Any]] = []
+
+    for event in positioning:
+        side = str(event.get("side") or "").upper()
+        delta = _n(event.get("delta_oi"))
+        strike = _n(event.get("strike"))
+        if side not in {"CALL", "PUT"} or delta is None:
+            continue
+
+        reaction = str((latest.get(side) or {}).get("reaction") or "")
+        response_direction = str((latest.get(side) or {}).get("response_direction") or "")
+        building = delta > 0
+        action = "BUILD" if building else "UNWIND"
+
+        score = 0
+        evidence: list[str] = []
+        candidates: list[tuple[str, int, str]] = []
+
+        if side == "CALL" and price_change is not None:
+            if price_change > 0 and building:
+                candidates.append((
+                    "UPSIDE_DEMAND_OR_HEDGE",
+                    2,
+                    "ราคาเดินขึ้นพร้อม Call OI เพิ่ม ฝั่งขึ้นจึงมีหลักฐานเพิ่ม แต่ยังแยกไม่ได้ว่าเป็น Call ซื้อหรือ Call เขียน",
+                ))
+            elif price_change < 0 and building:
+                candidates.append((
+                    "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
+                    1,
+                    "Call OI เพิ่มแต่ราคาไม่เดินตาม ฝั่ง Call จึงอาจทำหน้าที่เป็นโซน supply/hedge มากกว่าจะเป็นแรงพาราคาขึ้น",
+                ))
+            elif not building and price_change is not None:
+                candidates.append((
+                    "CALL_RISK_REDUCTION",
+                    1,
+                    "Call OI ลดลง สะท้อนการลดสถานะบางส่วน แต่บอกไม่ได้ว่าเป็นการปิด Call short หรือขายทำกำไรของ Call long",
+                ))
+        elif side == "PUT" and price_change is not None:
+            if price_change < 0 and building:
+                candidates.append((
+                    "DOWNSIDE_DEMAND_OR_HEDGE",
+                    2,
+                    "ราคาลงพร้อม Put OI เพิ่ม ฝั่งลงจึงมีหลักฐานเพิ่ม แต่ยังแยกไม่ได้ว่าเป็น Put ซื้อหรือ Put เขียน",
+                ))
+            elif price_change > 0 and building:
+                candidates.append((
+                    "PUT_SUPPORT_OR_HEDGE",
+                    1,
+                    "Put OI เพิ่มแต่ราคายังไม่ลง ฝั่ง Put จึงอาจกำลังทำหน้าที่เป็น support/hedge มากกว่าจะเป็นแรงพาราคาลง",
+                ))
+            elif not building and price_change is not None:
+                candidates.append((
+                    "PUT_RISK_REDUCTION",
+                    1,
+                    "Put OI ลดลง สะท้อนการลดสถานะบางส่วน แต่บอกไม่ได้ว่าเป็นการปิด Put short หรือขายทำกำไรของ Put long",
+                ))
+
+        if reaction == "ACCEPT_UP" and side == "CALL" and building:
+            candidates.append((
+                "CALL_POSITIONING_VALIDATED",
+                3,
+                "Call OI เพิ่มและราคายอมรับเหนือ Call Wall",
+            ))
+            evidence.append("CALL_WALL_ACCEPTED")
+        elif reaction == "REJECT_UP" and side == "CALL" and building:
+            candidates.append((
+                "CALL_BREAKOUT_TRAP_OR_SUPPLY",
+                3,
+                "Call OI เพิ่มแต่ราคาถูกปฏิเสธเหนือ Call Wall",
+            ))
+            evidence.append("CALL_WALL_REJECTED")
+
+        if reaction == "ACCEPT_DOWN" and side == "PUT" and building:
+            candidates.append((
+                "PUT_POSITIONING_VALIDATED",
+                3,
+                "Put OI เพิ่มและราคายอมรับใต้ Put Wall",
+            ))
+            evidence.append("PUT_WALL_ACCEPTED")
+        elif reaction == "REJECT_DOWN" and side == "PUT" and building:
+            candidates.append((
+                "PUT_BREAKDOWN_TRAP_OR_SUPPORT",
+                3,
+                "Put OI เพิ่มแต่ราคาถูกปฏิเสธใต้ Put Wall",
+            ))
+            evidence.append("PUT_WALL_REJECTED")
+
+        if iv_change is not None:
+            if iv_change > 0:
+                evidence.append("IV_RISING")
+                score += 1
+            elif iv_change < 0:
+                evidence.append("IV_FALLING")
+
+        if event.get("near_wall"):
+            evidence.append("NEAR_WALL")
+            score += 1
+
+        if response_direction in {"UP", "DOWN"}:
+            evidence.append(f"WALL_RESPONSE_{response_direction}")
+
+        if not candidates:
+            candidates.append((
+                "POSITIONING_UNRESOLVED",
+                0,
+                "OI เปลี่ยนแล้ว แต่ราคา/IV/wall response ยังไม่พอแยกว่าตลาดกำลังเร่งหรือรับ premium อยู่",
+            ))
+
+        candidates.sort(key=lambda x: x[1], reverse=True)
+        label, base_score, read = candidates[0]
+        score += base_score
+
+        if squeeze.get("status") in {"CONFIRMED_PROXY", "DEVELOPING"} and building:
+            if (side == "CALL" and squeeze.get("direction") == "UP") or (
+                side == "PUT" and squeeze.get("direction") == "DOWN"
+            ):
+                evidence.append("SQUEEZE_DIRECTION_ALIGNS")
+                score += 1
+
+        if dealer_regime == "NEGATIVE_GAMMA":
+            dealer_mechanism = (
+                "ถ้าราคายืนยันทางเดียวกันต่อ การ hedge มีโอกาสช่วยขยาย move; "
+                "ถ้ากลับเข้ากรอบเร็ว ภาพ squeeze จะอ่อนลง"
+            )
+        elif dealer_regime == "POSITIVE_GAMMA":
+            dealer_mechanism = (
+                "การ hedge มีแนวโน้มต้านการเร่งของราคา จึงต้องการ acceptance ที่ชัดกว่าปกติก่อนเรียกว่า trend ใหม่"
+            )
+        else:
+            dealer_mechanism = "ยังระบุกลไก hedge จาก Net GEX ไม่ได้"
+
+        if label in {"CALL_POSITIONING_VALIDATED", "UPSIDE_DEMAND_OR_HEDGE"}:
+            confirm = f"ให้ราคาอยู่เหนือ {_fmt(strike)} และรีเทสต์แล้วยังรับได้" if strike is not None else "ให้ราคาเดินขึ้นต่อและยืนเหนือ node เดิม"
+            invalidate = f"ถ้ากลับต่ำกว่า {_fmt(strike)}" if strike is not None else "ถ้ากลับเข้าใต้ node"
+            our_action = "ไม่ไล่แท่งแรก; รอ acceptance/retest แล้วค่อยตาม"
+        elif label in {"CALL_BREAKOUT_TRAP_OR_SUPPLY", "CALL_SUPPLY_OR_OVERHEAD_HEDGE"}:
+            confirm = "ให้ราคาผ่าน Call Wall แล้วรับกลับได้"
+            invalidate = "ถ้ายังถูกปฏิเสธซ้ำและ IV ไม่ขยาย"
+            our_action = "มองเป็นจุดตัดสินใจ ไม่ chase; ถ้า failed breakout ให้ระวังแรงกลับลง"
+        elif label in {"PUT_POSITIONING_VALIDATED", "DOWNSIDE_DEMAND_OR_HEDGE"}:
+            confirm = f"ให้ราคาต่ำกว่า {_fmt(strike)} และรีเทสต์แล้วยังไม่ผ่าน" if strike is not None else "ให้ราคาเดินลงต่อและยืนใต้ node"
+            invalidate = f"ถ้ากลับเหนือ {_fmt(strike)}" if strike is not None else "ถ้ากลับเข้าเหนือ node"
+            our_action = "ไม่ไล่แท่งแรก; รอ acceptance/retest แล้วค่อยตาม"
+        elif label in {"PUT_BREAKDOWN_TRAP_OR_SUPPORT", "PUT_SUPPORT_OR_HEDGE"}:
+            confirm = "ให้ราคาหลุด Put Wall แล้วรับด้านล่างได้"
+            invalidate = "ถ้ายังถูกปฏิเสธลงและราคากลับเหนือ node"
+            our_action = "อย่า short เพียงเพราะ Put OI เพิ่ม; รอ breakdown + acceptance"
+        elif label.endswith("RISK_REDUCTION"):
+            confirm = "ต้องเห็นราคายืนยันหลังการลด OI ว่าการคลายสถานะกำลังช่วยให้ trend ไปต่อหรือจบ"
+            invalidate = "ราคากลับเข้าสู่ node เดิมอย่างรวดเร็ว"
+            our_action = "ใช้เป็นสัญญาณว่ากระสุนของฝั่งเดิมอาจลดลง ไม่ใช่สัญญาณกลับตัวทันที"
+        else:
+            confirm = "ต้องให้ราคา + IV + wall response ไปทางเดียวกัน"
+            invalidate = "ข้อมูลสามตัวไม่ไปในทางเดียวกัน"
+            our_action = "รอดูหลักฐานเพิ่ม ยังไม่เลือกฝั่ง"
+
+        hypotheses.append({
+            "side": side,
+            "strike": strike,
+            "delta_oi": delta,
+            "action": action,
+            "hypothesis": label,
+            "confidence_score": min(score, 6),
+            "evidence": evidence,
+            "read": read,
+            "dealer_regime": dealer_regime,
+            "dealer_mechanism": dealer_mechanism,
+            "player_intent": "UNKNOWN",
+            "player_intent_hypothesis": label,
+            "confirm_with": confirm,
+            "invalidate_with": invalidate,
+            "our_action": our_action,
+            "limitations": [
+                "OI alone does not reveal buyer vs writer.",
+                "Dealer/customer identity is not directly observed.",
+            ],
+        })
+
+    hypotheses.sort(key=lambda x: x.get("confidence_score", 0), reverse=True)
+
+    builds_call = [x for x in positioning if x.get("side") == "CALL" and (_n(x.get("delta_oi")) or 0) > 0]
+    builds_put = [x for x in positioning if x.get("side") == "PUT" and (_n(x.get("delta_oi")) or 0) > 0]
+    unwinds_call = [x for x in positioning if x.get("side") == "CALL" and (_n(x.get("delta_oi")) or 0) < 0]
+    unwinds_put = [x for x in positioning if x.get("side") == "PUT" and (_n(x.get("delta_oi")) or 0) < 0]
+
+    range_expansion = any(
+        _n(((journey.get("timeframes") or {}).get(tf) or {}).get("range_expansion")) or 0 >= 1.5
+        for tf in ("m5", "m15")
+    )
+
+    if builds_call and builds_put:
+        if iv_change is not None and iv_change > 0 and (range_expansion or squeeze.get("status") in {"DEVELOPING", "CONFIRMED_PROXY"}):
+            game_label = "TWO_SIDED_VOLATILITY_DEMAND"
+            game_read = "Call และ Put เพิ่มพร้อมกัน ขณะที่ IV/ช่วงราคาเร่งขึ้น ภาพนี้เข้ากับการเพิ่มความเสี่ยงต่อ volatility หรือ event มากกว่าการเลือกทิศทางข้างเดียว"
+            game_action = "รอให้ราคาเลือกทางผ่าน Wall แล้วดู IV ว่าขยายต่อหรือยุบ; อย่าแปล OI สองฝั่งเป็น bullish/bearish ตรง ๆ"
+        elif iv_change is not None and iv_change < 0 and not range_expansion:
+            game_label = "TWO_SIDED_PREMIUM_SUPPLY_OR_PIN"
+            game_read = "Call และ Put เพิ่มพร้อมกัน แต่ IV ลดและราคาไม่เร่ง ภาพนี้เข้ากับการวาง premium สองฝั่ง/ตลาดที่มีแรงกดให้อยู่ในกรอบมากกว่า"
+            game_action = "เล่นขอบกรอบมากกว่ากลางกรอบ และรอการหลุดที่มี IV รองรับ"
+        else:
+            game_label = "TWO_SIDED_POSITIONING_UNRESOLVED"
+            game_read = "Call และ Put เพิ่มพร้อมกัน จึงรู้ว่าความสนใจเพิ่มทั้งสองด้าน แต่ยังไม่รู้ว่าฝั่งไหนกำลังได้เปรียบ"
+            game_action = "ใช้ราคา + IV + Wall response เป็นตัวตัดสิน"
+    elif builds_call and unwinds_put and price_change is not None and price_change > 0:
+        game_label = "DIRECTIONAL_UPSHIFT"
+        game_read = "Call เพิ่มพร้อม Put ลดพร้อมกับราคาที่ขึ้น ภาพนี้ให้น้ำหนักกับการลดแรงฝั่ง Put และการเพิ่มความสนใจฝั่งขึ้น"
+        game_action = "ต้องเห็น Call Wall ถูกยอมรับและ Put support ไม่ถูก reclaim กลับลงมา"
+    elif builds_put and unwinds_call and price_change is not None and price_change < 0:
+        game_label = "DIRECTIONAL_DOWNSHIFT"
+        game_read = "Put เพิ่มพร้อม Call ลดพร้อมกับราคาที่ลง ภาพนี้ให้น้ำหนักกับการลดแรงฝั่ง Call และการเพิ่มความสนใจฝั่งลง"
+        game_action = "ต้องเห็น Put Wall ถูกยอมรับด้านล่างและ Call node กลายเป็น resistance"
+    else:
+        game_label = "SINGLE_SIDED_OR_MIXED_POSITIONING"
+        game_read = "การเปลี่ยน OI ยังไม่ให้ภาพ directional ที่ชัดพอ ต้องรอ price/IV/wall response เป็นตัวเฉลย"
+        game_action = "ไม่เลือกฝั่งจาก OI เพียงตัวเดียว"
+
+    if dealer_regime == "POSITIVE_GAMMA":
+        dealer_read = "Dealer hedge มีแนวโน้มต้านการเร่งของราคา จึงต้องการ acceptance ที่ชัดเพื่อให้ move หลุดจากกรอบ"
+    elif dealer_regime == "NEGATIVE_GAMMA":
+        dealer_read = "Dealer hedge มีแนวโน้มตามการเคลื่อนไหวเมื่อราคาเร่ง จึงต้องระวัง break ที่เปลี่ยนเป็น squeeze ได้เร็ว"
+    else:
+        dealer_read = "ยังไม่มีข้อมูลพอจะประเมินแรง hedge ของ dealer"
+
+    market_game = {
+        "hypothesis": game_label,
+        "read": game_read,
+        "dealer_mechanism": dealer_read,
+        "our_action": game_action,
+        "price_change": price_change,
+        "iv_change": iv_change,
+        "call_build_count": len(builds_call),
+        "put_build_count": len(builds_put),
+        "call_unwind_count": len(unwinds_call),
+        "put_unwind_count": len(unwinds_put),
+    }
+
+    return {
+        "market_game": market_game,
+        "hypotheses": hypotheses[:12],
+        "strongest": hypotheses[0] if hypotheses else None,
+        "interpretation_contract": {
+            "what_we_can_say": [
+                "A positioning change is observable.",
+                "A directional hypothesis can be strengthened by price/IV/wall response.",
+                "Dealer hedge mechanism can be discussed from gamma regime.",
+            ],
+            "what_we_cannot_say": [
+                "Who bought or wrote the option.",
+                "That a dealer intentionally defended or attacked a strike.",
+            ],
+        },
+    }
+
+
 def _attach_wall_outcomes(parsed: dict[str, Any], wall_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Link observed wall interactions to later OHLC outcomes without look-ahead."""
     try:
@@ -612,6 +913,7 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
     dealer = _dealer_hypothesis(parsed, walls, journey, squeeze)
     players = _player_hypotheses(parsed, positioning, wall_events, squeeze)
     positioning_context = _positioning_flow_matrix(parsed, history)
+    positioning_intent = _positioning_intent_hypotheses(parsed, history, positioning, wall_events, squeeze, journey)
     wall_migration = _wall_migration(parsed, history)
 
     last_wall = wall_events[-1] if wall_events else {}
@@ -644,6 +946,7 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         "players": players,
         "squeeze": squeeze,
         "positioning_context": positioning_context,
+        "positioning_intent": positioning_intent,
         "wall_migration": wall_migration,
         "evidence_contract": {
             "observable": [
