@@ -282,6 +282,33 @@ def _render_trade_setup(ax: Any, plan: dict[str, Any], low: float, high: float, 
                 ha='center', va='bottom', bbox=dict(boxstyle='round,pad=0.10', facecolor='#f8fafc', edgecolor=BORDER, linewidth=0.5), zorder=11)
     return {'side': label, 'trigger': trigger, 'stop': stop, 'targets': targets, 'state': str(setup.get('state') or 'UNKNOWN'), 'title': str(setup.get('title') or label)}
 
+
+
+def _chart_oi_sd(parsed: dict[str, Any], live_sd: dict[str, Any]) -> dict[str, Any]:
+    """Use an explicit locked 3SD snapshot when upstream provides one.
+
+    The chart never invents a locked level. If no snapshot is supplied, it
+    falls back to the current OI-weighted distribution.
+    """
+    raw = parsed.get("raw_series") or {}
+    cfg = raw.get("market_story_chart") or {}
+    locked = cfg.get("oi_sd_lock") or cfg.get("oi_3sd_lock")
+    if not isinstance(locked, dict):
+        return live_sd
+    levels = locked.get("levels") if isinstance(locked.get("levels"), dict) else locked
+    low = _n(levels.get("-3SD") or levels.get("low"))
+    high = _n(levels.get("+3SD") or levels.get("high"))
+    if low is None or high is None or low >= high:
+        return live_sd
+    out = dict(live_sd)
+    out["status"] = "LOCKED_3SD"
+    out_levels = dict(live_sd.get("levels") or {})
+    out_levels["-3SD"] = low
+    out_levels["+3SD"] = high
+    out["levels"] = out_levels
+    out["lock_source"] = str(locked.get("source") or "upstream_snapshot")
+    return out
+
 def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     _font_setup()
     options = _chart_options(parsed)
@@ -302,7 +329,8 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     walls = _walls(parsed, anchor)
     profile_all = _profile(parsed, anchor)
-    oi_sd = _oi_weighted_sd_levels(profile_all)
+    oi_sd_live = _oi_weighted_sd_levels(profile_all)
+    oi_sd = _chart_oi_sd(parsed, oi_sd_live)
     oi_mean_cfd = oi_sd.get("mean")
     oi_std_cfd = oi_sd.get("std")
 
@@ -362,7 +390,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     cluster = (call_wall + put_wall) / 2 if wall_cluster else None
 
     iv = _n(parsed.get("vol")) or _n(volatility.get("iv"))
-    basis = _n(parsed.get("basis_diff"))
+    basis = _n((parsed.get("price_conversion") or {}).get("used_diff")) or _n(parsed.get("basis_diff"))
     futures = _n(parsed.get("future_price"))
     dte = _n(parsed.get("dte"))
 
@@ -416,8 +444,8 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             ("OI -1SD", oi_sd["levels"]["-1SD"], CYAN, 0.55),
             ("OI +2SD", oi_sd["levels"]["+2SD"], PURPLE, 0.38),
             ("OI -2SD", oi_sd["levels"]["-2SD"], PURPLE, 0.38),
-            ("OI +3SD", oi_sd["levels"]["+3SD"], PURPLE, 0.28),
-            ("OI -3SD", oi_sd["levels"]["-3SD"], PURPLE, 0.28),
+            ("OI +3SD", oi_sd["levels"]["+3SD"], PINK if "PINK" in globals() else PURPLE, 0.55),
+            ("OI -3SD", oi_sd["levels"]["-3SD"], PINK if "PINK" in globals() else PURPLE, 0.55),
         ):
             if low <= level <= high:
                 ax.axhline(
@@ -665,6 +693,16 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
                 rendered_trade = _render_trade_setup(ax_m5, trade_plan, m5_low, m5_high, len(m5_candles))
             except Exception:
                 rendered_trade = None
+            if rendered_trade:
+                ax_m5.text(0.985, 0.10, f"READY • {rendered_trade[\"side\"]}", transform=ax_m5.transAxes,
+                            color=GREEN if rendered_trade["side"] == "LONG" else RED, fontsize=6.4,
+                            weight="bold", ha="right", va="bottom",
+                            bbox=dict(boxstyle="round,pad=0.14", facecolor="#ffffff", edgecolor=BORDER, linewidth=0.6))
+            else:
+                setup_state = str((trade_plan.get("primary_setup") or {}).get("state") or "WAIT").replace("_", " ")
+                ax_m5.text(0.985, 0.10, f"WAIT • {setup_state}", transform=ax_m5.transAxes,
+                            color=MUTED, fontsize=6.1, weight="bold", ha="right", va="bottom",
+                            bbox=dict(boxstyle="round,pad=0.14", facecolor="#f8fafc", edgecolor=BORDER, linewidth=0.5))
 
         ax_m5.text(
             0.015, 0.90, "M5 • EXECUTION",
