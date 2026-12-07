@@ -219,40 +219,98 @@ def _next_gamma_walls(parsed: dict[str, Any], *, above: bool, anchor: float | No
 
 
 def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
-    """Expose structural trigger anchors without manufacturing a price ladder."""
+    """Build a collision-safe market map in one CFD coordinate.
+
+    resistance_main/support_main are canonical call/put walls.
+    resistance_current/support_current are nearest relevant boundaries around
+    current price and must never be aliases for both walls.
+    """
     raw = parsed.get("raw_series") or {}
     gex = raw.get("gex") or {}
     future = _num(parsed.get("future_price"))
     cfd = _num(parsed.get("cfd_price"))
     if future is None or cfd is None:
         return {
+            "version": "levels-v2",
             "resistance_far": None,
             "resistance_main": None,
             "resistance_current": None,
             "support_current": None,
             "support_main": None,
             "support_deep": None,
+            "level_collision": False,
         }
 
     call_wall = _num(gex.get("call_wall"))
     put_wall = _num(gex.get("put_wall"))
     resistance_main = _cfd_level(call_wall, future, cfd)
     support_main = _cfd_level(put_wall, future, cfd)
-    next_up = _next_gamma_walls(parsed, above=True, anchor=resistance_main)
-    next_down = _next_gamma_walls(parsed, above=False, anchor=support_main)
+
+    zones = raw.get("multi_expiry_gamma_zones") or {}
+    above_nodes = [
+        _cfd_level(v, future, cfd)
+        for v in (zones.get("resistance_nodes") or [])
+        if _cfd_level(v, future, cfd) is not None
+    ]
+    below_nodes = [
+        _cfd_level(v, future, cfd)
+        for v in (zones.get("support_nodes") or [])
+        if _cfd_level(v, future, cfd) is not None
+    ]
+
+    for row in (gex.get("rows") or []):
+        if not isinstance(row, dict) or _num(row.get("strike")) is None:
+            continue
+        level = _cfd_level(row.get("strike"), future, cfd)
+        net_gex = _num(row.get("net_gex"))
+        if level is None or net_gex is None:
+            continue
+        if net_gex > 0:
+            above_nodes.append(level)
+        elif net_gex < 0:
+            below_nodes.append(level)
+
+    def nearest_above(values: list[float], price: float) -> float | None:
+        unique = sorted({round(v, 5) for v in values if v > price})
+        return unique[0] if unique else None
+
+    def nearest_below(values: list[float], price: float) -> float | None:
+        unique = sorted({round(v, 5) for v in values if v < price}, reverse=True)
+        return unique[0] if unique else None
+
+    resistance_candidates = list(above_nodes)
+    if resistance_main is not None:
+        resistance_candidates.append(resistance_main)
+    support_candidates = list(below_nodes)
+    if support_main is not None:
+        support_candidates.append(support_main)
+
+    resistance_current = nearest_above(resistance_candidates, cfd)
+    support_current = nearest_below(support_candidates, cfd)
+
+    next_up = _next_gamma_walls(parsed, above=True, anchor=resistance_current or cfd)
+    next_down = _next_gamma_walls(parsed, above=False, anchor=support_current or cfd)
+
+    level_collision = (
+        resistance_current is not None
+        and support_current is not None
+        and abs(resistance_current - support_current) < 1e-9
+    )
+
     return {
+        "version": "levels-v2",
         "resistance_far": next_up[0] if next_up else None,
         "resistance_main": resistance_main,
-        "resistance_current": resistance_main,
-        "support_current": support_main,
+        "resistance_current": resistance_current,
+        "support_current": support_current,
         "support_main": support_main,
         "support_deep": next_down[0] if next_down else None,
         "gamma_wall_up_next": next_up[0] if next_up else None,
         "gamma_wall_down_next": next_down[0] if next_down else None,
         "gamma_wall_up_chain": next_up[:5],
         "gamma_wall_down_chain": next_down[:5],
+        "level_collision": level_collision,
     }
-
 
 
 def _gamma_state(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, Any]:
