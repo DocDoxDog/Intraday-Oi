@@ -372,6 +372,52 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     routes = [long_reclaim, long_support, short_rejection, short_breakdown]
     states = [str(x.get("state") or "WAIT").upper() for x in routes]
 
+    # Squeeze is a conditional execution overlay. It never creates a market
+    # order by itself; it supplies a retest zone when the gamma/price gate is met.
+    squeeze = state.get("squeeze_playbook") or {}
+    squeeze_setup = None
+    squeeze_status = str(squeeze.get("status") or "").upper()
+    squeeze_direction = str(squeeze.get("direction") or "").upper()
+    squeeze_zone = squeeze.get("retest_zone") or {}
+    squeeze_trigger = _n(squeeze_zone.get("mid"))
+    squeeze_stop = _n(squeeze.get("invalidation"))
+    if (
+        squeeze_status in {"TRIGGERED", "DEVELOPING"}
+        and squeeze_direction in {"UP", "DOWN"}
+        and squeeze_trigger is not None
+    ):
+        source_route = long_reclaim if squeeze_direction == "UP" else short_breakdown
+        squeeze_targets = list(source_route.get("targets") or [])
+        if squeeze_stop is not None and squeeze_targets:
+            squeeze_side = "LONG" if squeeze_direction == "UP" else "SHORT"
+            zone_type = str(squeeze_zone.get("type") or "RETEST")
+            squeeze_setup = dict(source_route)
+            squeeze_setup.update({
+                "side": squeeze_side,
+                "route": "SQUEEZE_RETEST",
+                "strategy": "GAMMA_SQUEEZE_RETEST",
+                "entry_mode": "PENDING_RETEST",
+                "entry_reference_role": "RETEST_ZONE_NOT_FILL",
+                "trigger": squeeze_trigger,
+                "entry_reference": squeeze_trigger,
+                "stop": squeeze_stop,
+                "targets": squeeze_targets,
+                "state": "ARMED",
+                "execution_ready": False,
+                "action": (
+                    f"Squeeze → รอ retest {zone_type} → M5 continuation → "
+                    + ("BUY" if squeeze_direction == "UP" else "SELL")
+                ),
+                "event_required": "M5 acceptance/continuation after retest",
+                "squeeze_status": squeeze_status,
+                "squeeze_action": squeeze.get("action"),
+            })
+            squeeze_setup["cancel_if"] = "Squeeze invalidation / price re-enters old range"
+
+    if squeeze_setup is not None:
+        routes.append(squeeze_setup)
+        states.append("ARMED")
+
     aligned_confirmed = []
     if htf == "bullish":
         aligned_confirmed = [
@@ -424,7 +470,17 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         }
         return next((x for x in candidates if str(x.get("state") or "WAIT").upper() in active_states), candidates[0])
 
-    if route_bias == "BEARISH_TACTICAL_BREACH":
+    if squeeze_setup is not None and squeeze_status == "TRIGGERED":
+        if squeeze_direction == "UP" and route_bias != "BEARISH_TACTICAL_BREACH":
+            primary = squeeze_setup
+            alternative = _pick_active([short_rejection, short_breakdown, long_reclaim, long_support])
+        elif squeeze_direction == "DOWN" and route_bias != "BULLISH_TACTICAL_BREACH":
+            primary = squeeze_setup
+            alternative = _pick_active([long_reclaim, long_support, short_rejection, short_breakdown])
+        else:
+            primary = None
+            alternative = None
+    elif route_bias == "BEARISH_TACTICAL_BREACH":
         primary = _pick_active([short_breakdown, short_rejection])
         alternative = _pick_active([long_reclaim, long_support])
     elif route_bias == "BULLISH_TACTICAL_BREACH":
@@ -446,6 +502,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             else short_rejection
         )
 
+    if primary is None:
+        primary = _pick_active([short_rejection, short_breakdown, long_reclaim, long_support])
+        alternative = _pick_active([long_reclaim, long_support, short_rejection, short_breakdown])
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
     if executable_primary:
@@ -466,6 +525,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "route_bias": route_bias,
         "current_price": current,
         "preferred_setup": primary.get("route") if primary else None,
+        "squeeze_setup": squeeze_setup,
         "preferred_action": primary.get("action") if primary else "รอให้เกิด Action ที่โซน",
         "primary_setup": primary,
         "alternative_setup": alternative,
