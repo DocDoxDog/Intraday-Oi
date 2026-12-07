@@ -112,6 +112,18 @@ def _macro_causality(action: dict[str, Any]) -> dict[str, Any]:
     return row if isinstance(row, dict) else {}
 
 
+def _action_line(phase: str) -> str:
+    return {
+        "PRE_T90": "Action: เตรียม scenario จากระดับจริงก่อนข่าว และไม่ไล่ราคาในกลางกรอบ",
+        "PRE_T15": "Action: ลดการเปิดสถานะใหม่กลางทาง; เตรียมจุด trigger แต่รอ price reaction",
+        "LOCK": "Action: NEWS LOCK — รอ Actual/price response ก่อนเพิ่มขนาดหรือเปลี่ยน thesis",
+        "RELEASE": "Action: อย่า trade headline โดยตรง; ดู M5 + IV + Gamma ว่าราคายืนยันข่าวหรือไม่",
+        "POST_T5": "Action: เพิ่มน้ำหนักได้ต่อเมื่อราคาและระดับสำคัญยืนยัน reaction เดียวกัน",
+        "POST_T30": "Action: ถ้า reaction ยังถูกดึงกลับ ให้ลด conviction; ถ้ายืนเหนือ/ใต้ node ได้ค่อยใช้แผนเดิม",
+        "BREAKING": "Action: ห้ามเปลี่ยน bias จาก headline เดียว; รอ price/IV/liquidity confirmation",
+    }.get(str(phase), "Action: ใช้ข่าวเป็น context และให้ price confirmation คุม execution")
+
+
 def _macro_release_lines(action: dict[str, Any]) -> list[str]:
     macro = _macro_causality(action)
     if not macro:
@@ -165,10 +177,14 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
     why = _clean(action.get("why_it_matters"))
     snap = _market_snapshot(parsed)
 
+    news_score = _num(action.get("news_score"))
+    novelty = _clean(action.get("novelty"), "UNKNOWN")
     parts = [
         f"<b>{title}</b>",
         f"<b>{headline}</b>",
-        f"Impact {priority} | Source {source}",
+        f"Impact {priority} | Source {source}"
+        + (f" | Score {news_score:.0f}" if news_score is not None else "")
+        + f" | Novelty {novelty}",
     ]
 
     if event_time != "—":
@@ -269,4 +285,5 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
             f"{location}; ข่าวมีผลต่อราคาแล้ว แต่ thesis จะให้น้ำหนักต่อเมื่อ reaction อยู่เหนือ/ใต้ node และไม่ถูกดูดกลับ"
         )
 
+    parts.append(_action_line(phase))
     return "\n\n".join(parts)
