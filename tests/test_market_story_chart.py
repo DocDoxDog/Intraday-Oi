@@ -10,6 +10,16 @@ def test_market_story_chart_renders_dark_terminal_png():
         "dte": 0.47,
         "technical_context": {
             "ohlcv": {
+                "m15": [
+                    {
+                        "datetime": f"2026-12-0{5 + (i // 24)}T{(i * 15) % 60:02d}:00:00Z",
+                        "open": 3740 + i * 0.35,
+                        "high": 3744 + i * 0.35,
+                        "low": 3737 + i * 0.35,
+                        "close": 3742 + i * 0.35,
+                    }
+                    for i in range(0, 96)
+                ],
                 "h1": [
                     {
                         "datetime": f"2026-12-0{3 + (i // 24)}T{i % 24:02d}:00:00Z",
@@ -80,6 +90,16 @@ def test_market_story_chart_accepts_canonical_current_boundaries_and_psychology_
         "dte": 0.45,
         "technical_context": {
             "ohlcv": {
+                "m15": [
+                    {
+                        "datetime": f"2026-12-0{5 + (i // 24)}T{(i * 15) % 60:02d}:00:00Z",
+                        "open": 3740 + i * 0.35,
+                        "high": 3744 + i * 0.35,
+                        "low": 3737 + i * 0.35,
+                        "close": 3742 + i * 0.35,
+                    }
+                    for i in range(0, 96)
+                ],
                 "h1": [
                     {
                         "datetime": f"2026-12-0{3 + (i // 24)}T{i % 24:02d}:00:00Z",
@@ -122,3 +142,48 @@ def test_market_story_chart_accepts_canonical_current_boundaries_and_psychology_
     data = render_market_story_chart(parsed)
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(data) > 20_000
+
+
+def test_market_story_chart_prefers_m15_when_available():
+    parsed = {
+        "cfd_price": 3795.73,
+        "future_price": 3813.60,
+        "basis_diff": 17.87,
+        "vol": 22.35,
+        "dte": 0.41,
+        "technical_context": {
+            "ohlcv": {
+                "m15": [
+                    {
+                        "datetime": f"2026-12-07T{i // 4:02d}:{(i % 4) * 15:02d}:00Z",
+                        "open": 3780 + i * 0.15,
+                        "high": 3783 + i * 0.15,
+                        "low": 3778 + i * 0.15,
+                        "close": 3781 + i * 0.15,
+                    }
+                    for i in range(96)
+                ]
+            }
+        },
+        "raw_series": {
+            "market_state": {
+                "gamma": {"call_wall": 3820, "put_wall": 3782.13, "gamma_flip": 3767.13},
+                "levels": {"support_current": 3767.13, "resistance_current": 3782.13},
+            },
+            "market_psychology": {
+                "state": "BREAK_ACCEPT_UP",
+                "squeeze": {"status": "DEVELOPING"},
+                "wall_events": [{"time": "2026-12-07T08:45:00Z", "level": 3782.13, "reaction": "ACCEPT_UP"}],
+                "structure_events": [{"time": "2026-12-07T08:30:00Z", "level": 3790, "event": "BOS"}],
+            },
+            "strike_rows": [
+                {"strike": 3780, "oiCall": 244, "oiPut": 61, "oiCallChange": 84, "oiPutChange": 46},
+                {"strike": 3795, "oiCall": 68, "oiPut": 61, "oiCallChange": 66, "oiPutChange": 6},
+                {"strike": 3820, "oiCall": 244, "oiPut": 0, "oiCallChange": 84, "oiPutChange": 0},
+                {"strike": 3765, "oiCall": 20, "oiPut": 119, "oiCallChange": 4, "oiPutChange": 55},
+            ],
+        },
+    }
+    data = render_market_story_chart(parsed)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(data) > 25_000
