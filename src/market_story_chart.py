@@ -28,20 +28,20 @@ from src.volatility_profile_chart import (
 )
 from src.cfd_anchor import build_cfd_price_anchor
 
-DARK = "#09100d"
-PANEL = "#0c1511"
-PROFILE = "#09110e"
-GRID = "#1e2a24"
-BORDER = "#2b3a31"
-TEXT = "#edf4ef"
-MUTED = "#7e8d84"
-GREEN = "#65e35c"
-RED = "#ff5d5d"
-BLUE = "#4f9fff"
-GOLD = "#f2bd3d"
-PURPLE = "#b66cff"
-CYAN = "#48d9ff"
-ORANGE = "#ffb62d"
+DARK = "#ffffff"
+PANEL = "#ffffff"
+PROFILE = "#ffffff"
+GRID = "#d9dee3"
+BORDER = "#c7cdd3"
+TEXT = "#111827"
+MUTED = "#667085"
+GREEN = "#16a34a"
+RED = "#dc2626"
+BLUE = "#2563eb"
+GOLD = "#d97706"
+PURPLE = "#7c3aed"
+CYAN = "#0891b2"
+ORANGE = "#ea580c"
 
 
 def _n(v: Any) -> float | None:
@@ -267,11 +267,11 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         right=False,
         left=False,
         labelleft=False,
-        colors="#aeb9b2",
+        colors="#475467",
         labelsize=8,
         length=0,
     )
-    ax.tick_params(axis="x", colors="#78867e", labelsize=7, length=0, pad=6)
+    ax.tick_params(axis="x", colors="#667085", labelsize=7, length=0, pad=6)
 
     if oi_sd.get("status") == "VALID":
         for label, level, color, alpha in (
@@ -466,7 +466,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     for i in tick_idx:
         stamp = str(candles[i].get("datetime") or "")
         label = stamp[5:16].replace("T", " ") if len(stamp) >= 16 else stamp
-        ax.text(i, low, label, color="#77857d", fontsize=6.3, ha="center", va="top")
+        ax.text(i, low, label, color="#667085", fontsize=6.3, ha="center", va="top")
 
     # ──────────────── Right OI vertical profile ────────────────
     px.set_xlim(0, 1)
