@@ -116,9 +116,9 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     # 1) Human opening: where price is and what matters right now.
     if current is not None and support is not None and resistance is not None:
         if current < support:
-            location = f"ตอนนี้ทองอยู่ใต้แนวรับใกล้สุด {_f(support)}"
+            location = f"ตอนนี้ราคาทองอยู่ใต้แนวรับใกล้สุด {_f(support)}"
         elif current > resistance:
-            location = f"ตอนนี้ทองอยู่เหนือแนวต้านใกล้สุด {_f(resistance)}"
+            location = f"ตอนนี้ราคาทองอยู่เหนือแนวต้านใกล้สุด {_f(resistance)}"
         else:
             location = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}"
     elif current is not None:
