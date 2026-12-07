@@ -58,11 +58,6 @@ def _closest_change_strikes(parsed: dict[str, Any], *, side: str, current: float
         change = next((_n(row.get(k)) for k in keys if _n(row.get(k)) is not None), None)
         if change is None or change == 0:
             continue
-        if current is not None:
-            if side == "CALL" and strike <= current:
-                continue
-            if side == "PUT" and strike >= current:
-                continue
         out.append((strike, change))
     out.sort(key=lambda x: abs(x[1]), reverse=True)
     return out[:2]
@@ -172,43 +167,65 @@ def _oi_effect_story(parsed: dict[str, Any], current: float | None) -> str:
         delta = _n(item.get("delta_oi"))
         if side not in {"CALL", "PUT"} or strike is None or delta is None:
             continue
+
+        relation = ""
+        if current is not None:
+            relation = "เหนือราคา" if strike > current else "ใต้ราคา" if strike < current else "ตรงราคาปัจจุบัน"
+
         hypothesis = str(item.get("hypothesis") or "")
         if delta > 0:
             sign_text = "เพิ่ม"
             if side == "CALL":
-                if hypothesis in {"CALL_POSITIONING_VALIDATED", "UPSIDE_DEMAND_OR_HEDGE"}:
-                    effect = (
-                        "ถ้าราคาผ่านและยืนเหนือจุดนี้ได้ น้ำหนักฝั่งขึ้นจะเพิ่ม; "
-                        "ถ้าผ่านแล้วถูกตบกลับ จุดนี้มีโอกาสทำหน้าที่เป็นต้าน"
-                    )
-                elif hypothesis in {"CALL_BREAKOUT_TRAP_OR_SUPPLY", "CALL_SUPPLY_OR_OVERHEAD_HEDGE"}:
-                    effect = (
-                        "จุดนี้กำลังเป็นพื้นที่ต้านที่ต้องระวัง เพราะราคายังไม่ยอมผ่าน; "
-                        "ถ้ายืนเหนือได้จริง ค่อยลดน้ำหนักภาพต้าน"
-                    )
+                if relation == "เหนือราคา":
+                    if hypothesis in {"CALL_POSITIONING_VALIDATED", "UPSIDE_DEMAND_OR_HEDGE"}:
+                        effect = (
+                            "อยู่เหนือราคาและกำลังเป็นจุดที่ต้องพิสูจน์: ถ้าผ่านแล้วอยู่ได้ น้ำหนักฝั่งขึ้นเพิ่ม; "
+                            "ถ้าชนแล้วโดนกดกลับ จุดนี้มีโอกาสทำหน้าที่เป็นต้าน"
+                        )
+                    elif hypothesis in {"CALL_BREAKOUT_TRAP_OR_SUPPLY", "CALL_SUPPLY_OR_OVERHEAD_HEDGE"}:
+                        effect = (
+                            "อยู่เหนือราคาและมีน้ำหนักเป็นฝั่งกด/ต้านมากกว่า; "
+                            "ถ้าราคาผ่านแล้วอยู่ได้ ค่อยลดน้ำหนักฝั่งต้าน"
+                        )
+                    else:
+                        effect = "อยู่เหนือราคา จึงต้องดูว่าราคาจะผ่านได้จริงหรือถูกกดกลับ"
                 else:
-                    effect = "เป็นจุดตัดสินใจของฝั่ง Call ต้องดูว่าราคายืนเหนือหรือถูกกดกลับ"
+                    effect = (
+                        "อยู่ใต้ราคา จึงไม่ควรเรียกเป็นแนวต้านตรง ๆ; "
+                        "ให้ดูว่าราคายังยืนเหนือจุดนี้ได้หรือไหลกลับลง"
+                    )
             else:
-                if hypothesis in {"PUT_POSITIONING_VALIDATED", "DOWNSIDE_DEMAND_OR_HEDGE"}:
-                    effect = (
-                        "ถ้าราคาหลุดและยืนใต้จุดนี้ได้ น้ำหนักฝั่งลงจะเพิ่ม; "
-                        "ถ้าหลุดไม่อยู่ จุดนี้ยังมีโอกาสช่วยรับราคา"
-                    )
-                elif hypothesis in {"PUT_BREAKDOWN_TRAP_OR_SUPPORT", "PUT_SUPPORT_OR_HEDGE"}:
-                    effect = (
-                        "จุดนี้กำลังเป็นฐานที่ต้องดูว่ารับอยู่หรือไม่; "
-                        "ถ้ารับไม่อยู่และยืนต่ำได้ ความเสี่ยงลงจะเพิ่ม"
-                    )
+                if relation == "ใต้ราคา":
+                    if hypothesis in {"PUT_POSITIONING_VALIDATED", "DOWNSIDE_DEMAND_OR_HEDGE"}:
+                        effect = (
+                            "อยู่ใต้ราคาและอาจทำหน้าที่เป็นฐานของฝั่งลง/พื้นที่ hedge; "
+                            "ถ้าหลุดแล้วอยู่ต่ำได้ น้ำหนักฝั่งลงเพิ่ม"
+                        )
+                    elif hypothesis in {"PUT_BREAKDOWN_TRAP_OR_SUPPORT", "PUT_SUPPORT_OR_HEDGE"}:
+                        effect = (
+                            "อยู่ใต้ราคาและมีลักษณะเป็นฐานมากกว่า; "
+                            "ถ้ารับอยู่ ราคามีโอกาสเด้งกลับ; ถ้าหลุดแล้วอยู่ต่ำ ความเสี่ยงลงเพิ่ม"
+                        )
+                    else:
+                        effect = "อยู่ใต้ราคา ต้องดูว่ารับอยู่หรือหลุดลงจริง"
                 else:
-                    effect = "เป็นจุดตัดสินใจของฝั่ง Put ต้องดูว่าราคารับอยู่หรือหลุดลงจริง"
+                    effect = (
+                        "อยู่เหนือราคา จึงไม่ควรเรียกว่าแนวรับทันที; "
+                        "ให้ดูว่าราคาเข้าหาจุดนี้แล้วถูกกดหรือผ่านได้"
+                    )
         else:
-            sign_text = "ลด"
             if side == "CALL":
-                effect = "แรงกด/สถานะฝั่ง Call ลดลงบางส่วน แต่ยังไม่ใช่สัญญาณกลับตัวอัตโนมัติ"
+                effect = "ต้องดู price reaction ที่ strike นี้ว่าเป็นแรงผ่านหรือแรงกด"
             else:
-                effect = "สถานะฝั่ง Put ลดลงบางส่วน ซึ่งอาจเปิดพื้นที่ให้ราคาเดินได้มากขึ้น แต่ยังไม่ใช่สัญญาณกลับตัวอัตโนมัติ"
+                effect = "ต้องดู price reaction ที่ strike นี้ว่ารับอยู่หรือหลุด"
 
-        lines.append(f"{side} {sign_text} {abs(delta):,.0f} ที่ {_f(strike)} → {effect}")
+        if delta < 0:
+            sign_text = "ลด"
+            effect = (
+                f"{effect} การลด OI รอบนี้หมายถึงสถานะเดิมลดลงบางส่วน แต่ยังไม่ใช่สัญญาณกลับตัวอัตโนมัติ"
+            )
+
+        lines.append(f"{side} {sign_text} {abs(delta):,.0f} ที่ {_f(strike)} ({relation or 'เทียบกับราคาไม่ได้'}) → {effect}")
 
     if not lines:
         return ""
@@ -314,14 +331,16 @@ def _human_article(
             f"ด้าน OI รอบนี้เป็น {put_text} / {call_text}. "
             "แปลว่ามีการเพิ่มหรือลดสถานะในออปชัน แต่ OI อย่างเดียวบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย. "
         )
-        if put_change is not None and put_change > 0 and put_wall is not None:
-            oi_text += f"ฝั่ง Put กำลังจับตาแถว {_f(put_wall)}"
-        if call_change is not None and call_change > 0 and call_wall is not None:
-            if oi_text[-1] != " ":
-                oi_text += " และ "
-            else:
-                oi_text += ""
-            oi_text += f"ฝั่ง Call กำลังจับตาแถว {_f(call_wall)}"
+        if put_change is not None and put_change > 0:
+            put_target = _f(put_nodes[0][0]) if put_nodes else _f(put_wall)
+            if put_target != "—":
+                oi_text += f"ฝั่ง Put กำลังเปลี่ยนแถว {_f(put_target)}"
+        if call_change is not None and call_change > 0:
+            call_target = _f(call_nodes[0][0]) if call_nodes else _f(call_wall)
+            if call_target != "—":
+                if not oi_text.endswith(" "):
+                    oi_text += " และ "
+                oi_text += f"ฝั่ง Call กำลังเปลี่ยนแถว {_f(call_target)}"
         oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง. ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคา, Gamma และ IV. ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่ได้เห็น inventory ของ dealer จริง. ในมุม dealer ใช้เป็นเพียงสมมติฐานเรื่องการ hedge ไม่ใช่ข้อสรุปว่า dealer ตั้งใจดันหรือกดราคา."
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
