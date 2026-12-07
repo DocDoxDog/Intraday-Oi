@@ -526,7 +526,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     profile = _pick_profile_rows(
         profile_in_window or profile_all,
         current,
-        max_rows=18 if options["mobile"] else 42,
+        max_rows=16 if options["mobile"] else 22,
     )
 
     raw = parsed.get("raw_series") or {}
