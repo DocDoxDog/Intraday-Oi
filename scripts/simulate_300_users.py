@@ -174,6 +174,7 @@ def run_simulation() -> dict[str, Any]:
 
     scores: list[int] = []
     complaints = Counter()
+    requests = Counter()
     by_persona: dict[str, list[int]] = {}
 
     for user in users:
@@ -181,6 +182,14 @@ def run_simulation() -> dict[str, Any]:
         scores.append(score)
         by_persona.setdefault(user.kind, []).append(score)
         complaints.update(issues)
+        if user.priority == "execution":
+            requests["show pending order beside news risk"] += 1
+        if user.mobile:
+            requests["compact mobile-first news alert"] += 1
+        if user.priority == "oi":
+            requests["show strike-level OI change beside each wall"] += 1
+        if user.priority == "evidence":
+            requests["show source/evidence trail without extra prose"] += 1
 
     avg = sum(scores) / len(scores)
     result = {
@@ -192,6 +201,7 @@ def run_simulation() -> dict[str, Any]:
         "lowest": min(scores),
         "highest": max(scores),
         "top_complaints": complaints.most_common(10),
+        "feature_requests": requests.most_common(10),
         "persona_scores": {
             name: round(sum(values) / len(values), 2)
             for name, values in by_persona.items()
@@ -212,3 +222,6 @@ if __name__ == "__main__":
     print("\nTOP COMPLAINTS")
     for complaint, count in result["top_complaints"]:
         print(f"- {count} users: {complaint}")
+    print("\nFEATURE REQUESTS")
+    for request, count in result["feature_requests"]:
+        print(f"- {count} users: {request}")
