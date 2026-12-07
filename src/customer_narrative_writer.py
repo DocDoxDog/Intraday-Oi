@@ -221,6 +221,17 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     # 7. Liquidity and psychology: describe the game, not imaginary actors.
     m5_bos = str(m5.get("bos") or "")
     m15_bos = str(m15.get("bos") or "")
+    liquidity_gate = str(liquidity.get("gate") or "").upper()
+    preferred_event = str(liquidity.get("preferred_event") or "").upper()
+    if liquidity_gate == "SWEEP_DETECTED":
+        sweep_text = {
+            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+        }.get(preferred_event, "กวาดสภาพคล่อง")
+        paragraphs.append(
+            f"ช่วงสั้นมีการ{sweep_text}แล้ว จุดสำคัญหลังจากนั้นคือดูว่าราคายืนต่อได้หรือถูกดึงกลับเข้าโซนเดิม"
+        )
+
     m5_sweep = str(m5.get("sweep") or "")
     if m5_sweep.lower() not in {"", "none"}:
         paragraphs.append(
