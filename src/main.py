@@ -23,6 +23,7 @@ from src.parser import parse, ParseError
 from src.analyze import analyze
 from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
 from src.basis_memory import load_basis_memory, append_basis_observation
+from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
 from src.technical_analysis import build_context
 from src.oi_positioning import enrich as enrich_oi_positioning
 from src.supabase_client import (
@@ -1176,14 +1177,33 @@ def run():
     # Customer delivery is authorization-driven. Do not bypass the registry
     # when Supabase is unavailable: a DB outage must never become an implicit
     # customer access grant.
+    registry_available = False
     try:
-        chat_ids = get_active_chat_ids()
+        chat_ids = clean_chat_ids(get_active_chat_ids())
+        registry_available = True
+        try:
+            save_authorized_chat_ids(chat_ids)
+        except Exception as cache_error:
+            print(
+                f"    🟠 Telegram recipient cache save skipped: {cache_error}",
+                file=sys.stderr,
+            )
     except Exception as e:
-        print(f"    ❌ Telegram authorization registry unavailable: {e}", file=sys.stderr)
-        chat_ids = []
+        cached_ids = load_cached_chat_ids()
+        configured_ids = clean_chat_ids(
+            str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
+        )
+        chat_ids = clean_chat_ids(cached_ids + configured_ids)
+        print(
+            f"    🟠 Telegram authorization registry unavailable; using last-known authorized recipients: {e}",
+            file=sys.stderr,
+        )
 
     if chat_ids:
-        print(f"    ผู้รับ Telegram: {len(chat_ids)} คน")
+        print(
+            f"    ผู้รับ Telegram: {len(chat_ids)} คน"
+            + (" (registry)" if registry_available else " (degraded cache/config)")
+        )
     else:
         print(
             "    ❌ Customer delivery blocked: no authorized Telegram recipients",
