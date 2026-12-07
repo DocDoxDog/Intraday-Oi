@@ -103,18 +103,20 @@ def _oi_psychology(
         )
 
     if call_change is not None and call_change > 0:
-        target = _f(call_nodes[0][0]) if call_nodes else _f(call_wall)
+        target = _n(call_nodes[0][0]) if call_nodes else call_wall
+        relation = "เหนือราคา" if current is not None and target is not None and target > current else "ใต้ราคา" if current is not None and target is not None and target < current else "ใกล้ราคาปัจจุบัน"
         return (
-            f"ด้าน OI รอบนี้ Call เพิ่ม +{call_change:,.0f} และจุดที่น่าจับตาอยู่เหนือราคาแถว {target}. "
-            "ความหมายของการเพิ่ม/ลด OI ยังต้องอ่านร่วมกับ strike และ price reaction; OI ยังไม่บอกว่าใครเป็นคนซื้อหรือขาย. "
+            f"ด้าน OI รอบนี้ Call เพิ่ม +{call_change:,.0f} ที่ {_f(target)} ({relation}). "
+            "จุดนี้ต้องอ่านต่อว่าราคาเข้าหาแล้วผ่านได้หรือถูกกดกลับ; OI ยังไม่บอกว่าใครเป็นคนซื้อหรือขาย. "
             "เราไม่ได้เห็น inventory ของ dealer จริง จึงมองในมุม dealer เป็นเพียง hypothesis"
         )
 
     if put_change is not None and put_change > 0:
-        target = _f(put_nodes[0][0]) if put_nodes else _f(put_wall)
+        target = _n(put_nodes[0][0]) if put_nodes else put_wall
+        relation = "เหนือราคา" if current is not None and target is not None and target > current else "ใต้ราคา" if current is not None and target is not None and target < current else "ใกล้ราคาปัจจุบัน"
         return (
-            f"ด้าน OI รอบนี้ Put เพิ่ม +{put_change:,.0f} และจุดที่น่าจับตาอยู่ใต้ราคาแถว {target}. "
-            "ความหมายของการเพิ่ม/ลด OI ยังต้องอ่านร่วมกับ strike และ price reaction; OI ยังไม่บอกว่าใครเป็นคนซื้อหรือขาย. "
+            f"ด้าน OI รอบนี้ Put เพิ่ม +{put_change:,.0f} ที่ {_f(target)} ({relation}). "
+            "ถ้าอยู่ใต้ราคาให้ดูเป็นฐานก่อน; ถ้าอยู่เหนือราคาอย่ารีบเรียกว่าแนวรับ ต้องดูว่าราคาจะถูกกดหรือผ่านได้. "
             "เราไม่ได้เห็น inventory ของ dealer จริง จึงมองในมุม dealer เป็นเพียง hypothesis"
         )
 
