@@ -196,6 +196,7 @@ def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | No
             "PUT_POSITIONING_VALIDATED",
             "DOWNSIDE_DEMAND_OR_HEDGE",
             "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
+            "CALL_BREAKOUT_TRAP_OR_SUPPLY",
         },
     }
     conflicting = {
@@ -203,6 +204,7 @@ def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | No
             "CALL_BREAKOUT_TRAP_OR_SUPPLY",
             "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
             "PUT_BREAKDOWN_TRAP_OR_SUPPORT",
+            "PUT_POSITIONING_VALIDATED",
             "DOWNSIDE_DEMAND_OR_HEDGE",
         },
         "SHORT": {
