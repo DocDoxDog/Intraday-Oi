@@ -149,6 +149,9 @@ def _score(persona: Persona, news_text: str, parsed: dict[str, Any]) -> tuple[in
     if persona.priority == "news" and "M5" not in news_text:
         score -= 10
         complaints.append("news trader ต้องการ M5 reaction ชัดกว่านี้")
+    if persona.experience == "new" and "POTENTIALLY_" in news_text:
+        score -= 10
+        complaints.append("เห็น enum ภายในระบบแทนคำอธิบายภาษาคน")
     if persona.priority == "execution" and "Action:" not in news_text:
         score -= 10
         complaints.append("ต้องการ action ที่สั้นและชัด")
