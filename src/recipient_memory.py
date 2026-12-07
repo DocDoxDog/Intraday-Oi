@@ -6,6 +6,19 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+import re
+
+
+_TELEGRAM_CHAT_ID_RE = re.compile(r"^-?\d+$")
+
+
+def is_valid_chat_id(value: Any) -> bool:
+    value = str(value or "").strip()
+    return bool(value and _TELEGRAM_CHAT_ID_RE.fullmatch(value))
+
+
+def clean_chat_ids(values: list[str] | tuple[str, ...] | None) -> list[str]:
+    return sorted({str(item).strip() for item in (values or []) if is_valid_chat_id(item)})
 
 
 def recipient_cache_path() -> Path:
@@ -23,7 +36,7 @@ def save_authorized_chat_ids(
     path: str | os.PathLike[str] | None = None,
 ) -> None:
     target = Path(path) if path else recipient_cache_path()
-    clean = sorted({str(cid).strip() for cid in chat_ids if str(cid).strip()})
+    clean = clean_chat_ids(chat_ids)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
         json.dumps(
@@ -70,4 +83,4 @@ def load_cached_chat_ids(
     rows = payload.get("authorized_chat_ids")
     if not isinstance(rows, list):
         return []
-    return sorted({str(cid).strip() for cid in rows if str(cid).strip()})
+    return clean_chat_ids(rows)
