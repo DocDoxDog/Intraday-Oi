@@ -86,3 +86,27 @@ jobs:
 
       - name: Run weekly intelligence
         run: python -m src.main
+
+      - name: Encrypt recipient cache for durable restore
+        if: always()
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -s .runtime/telegram_recipients.json ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            openssl enc -aes-256-cbc -salt -pbkdf2 \
+              -in .runtime/telegram_recipients.json \
+              -out .runtime/telegram_recipients.enc \
+              -pass env:SUPABASE_SERVICE_ROLE_KEY
+            chmod 600 .runtime/telegram_recipients.enc
+            rm -f .runtime/telegram_recipients.json
+            echo "✅ Telegram recipient cache encrypted"
+          else
+            echo "🟠 No Telegram recipient cache to persist"
+          fi
+
+      - name: Save durable Telegram recipient cache
+        if: always() && hashFiles('.runtime/telegram_recipients.enc') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .runtime/telegram_recipients.enc
+          key: intraday-oi-state-main-${{ github.run_id }}
