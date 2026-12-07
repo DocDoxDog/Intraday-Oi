@@ -72,12 +72,19 @@ def _oi_delta(row: dict[str, Any], side: str) -> float | None:
     return None
 
 
-def _strike(row: dict[str, Any]) -> float | None:
-    for key in ("strike_cfd", "strike", "level"):
-        value = _n(row.get(key))
-        if value is not None:
-            return value
-    return None
+def _strike(row: dict[str, Any], parsed: dict[str, Any]) -> float | None:
+    value = _n(row.get("strike_cfd"))
+    if value is not None:
+        return value
+    raw = None
+    for key in ("strike", "level"):
+        raw = _n(row.get(key))
+        if raw is not None:
+            break
+    if raw is None:
+        return None
+    basis = _n(parsed.get("basis_diff"))
+    return raw - basis if basis is not None else raw
 
 
 def _recent_wall_interactions(
@@ -240,7 +247,7 @@ def _positioning_events(parsed: dict[str, Any], walls: dict[str, float | None]) 
 
     distances = []
     for row in rows:
-        strike = _strike(row)
+        strike = _strike(row, parsed)
         if strike is not None:
             distances.append(strike)
     strike_step = median(
