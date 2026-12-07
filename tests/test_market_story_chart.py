@@ -445,3 +445,76 @@ def test_oi_profile_font_sizes_adapt_to_dense_strike_ladders():
     assert _oi_profile_font_sizes(20) == (5.4, 5.8)
     assert _oi_profile_font_sizes(40) == (4.9, 5.3)
     assert _oi_profile_font_sizes(55) == (4.4, 4.9)
+
+
+def test_oi_wall_candidates_detect_multiple_local_concentrations():
+    from src.market_story_chart import _oi_wall_candidates
+
+    rows = [
+        {"strike": 3750.0, "call": 20, "put": 500},
+        {"strike": 3760.0, "call": 30, "put": 180},
+        {"strike": 3770.0, "call": 700, "put": 80},
+        {"strike": 3780.0, "call": 420, "put": 60},
+        {"strike": 3790.0, "call": 900, "put": 40},
+        {"strike": 3800.0, "call": 300, "put": 30},
+        {"strike": 3810.0, "call": 100, "put": 20},
+    ]
+    calls = _oi_wall_candidates(rows, 3765.0, "call", limit=5)
+    puts = _oi_wall_candidates(rows, 3765.0, "put", limit=5)
+
+    assert 3770.0 in calls
+    assert 3790.0 in calls
+    assert 3750.0 in puts
+
+
+def test_gamma_fallback_can_expose_negative_gex_without_prebuilt_concentrations():
+    from src.market_story_chart import _gamma_concentration_fallback
+
+    rows = {
+        "rows": [
+            {"strike": 3780.0, "net_gex": 50_000_000},
+            {"strike": 3760.0, "net_gex": -80_000_000},
+            {"strike": 3740.0, "net_gex": -30_000_000},
+        ]
+    }
+    negative = _gamma_concentration_fallback(rows, 3700.0, 3800.0, positive=False)
+    assert negative
+    assert negative[0]["strike_cfd"] == 3760.0
+
+
+def test_trade_plan_prepares_boundary_pending_orders_when_inside_range():
+    from src.trade_plan_engine import build_trade_execution_plan
+
+    state = {
+        "price": {"cfd": 3768.39},
+        "levels": {
+            "support_current": 3767.59,
+            "resistance_current": 3777.59,
+            "resistance_far": 3782.59,
+            "support_deep": 3762.59,
+            "gamma_wall_up_chain": [3782.59, 3802.59],
+            "gamma_wall_down_chain": [3762.59, 3702.59],
+        },
+        "decision": {"structural_bias": "MIXED"},
+        "technical": {
+            "m5": {"trend": "neutral", "atr14": 5.0},
+            "m15": {"trend": "neutral"},
+            "h1": {"trend": "neutral"},
+            "h4": {"trend": "neutral"},
+        },
+        "order_flow": {"book": {"spread": 0.5}},
+        "action_zones": {"setups": {}},
+    }
+
+    plan = build_trade_execution_plan(state)
+    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+    assert len(plan["pending_orders"]) == 2
+    assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
+    buy = next(x for x in plan["pending_orders"] if x["order_type"] == "BUY_STOP")
+    sell = next(x for x in plan["pending_orders"] if x["order_type"] == "SELL_STOP")
+    assert buy["entry"] == 3777.59
+    assert buy["stop"] == 3767.59
+    assert buy["targets"][:2] == [3782.59, 3802.59]
+    assert sell["entry"] == 3767.59
+    assert sell["stop"] == 3777.59
+    assert sell["targets"][:2] == [3702.59, 3762.59]
