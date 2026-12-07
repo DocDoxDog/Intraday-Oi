@@ -111,9 +111,9 @@ def test_article_leads_with_human_thesis_when_available():
 
     article = build_human_article(parsed, {}, {})
 
-    assert article.startswith("มุมมองหลัก: ภาพหลักยังเป็นขาลง")
-    assert "อยู่ในโหมดกรอบ" in article
-    assert "รอ trigger" in article
+    assert article.startswith("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ ภาพหลักยังเป็นขาลง")
+    assert "ภาพหลักยังเป็นขาลง" in article
+    assert "รอ rejection" in article
     assert "WAIT_TRIGGER" not in article
     assert "RANGE" not in article
-    assert "จุดเปลี่ยนของมุมมอง" in article
+    assert "สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ" in article
