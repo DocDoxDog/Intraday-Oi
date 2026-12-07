@@ -588,11 +588,11 @@ def _positioning_intent_hypotheses(
                     1,
                     "Call OI เพิ่มแต่ราคาไม่เดินตาม ฝั่ง Call จึงอาจทำหน้าที่เป็นโซน supply/hedge มากกว่าจะเป็นแรงพาราคาขึ้น",
                 ))
-            elif price_change > 0 and not building:
+            elif not building and price_change is not None:
                 candidates.append((
                     "CALL_RISK_REDUCTION",
                     1,
-                    "ราคาขึ้นขณะที่ Call OI ลดลง สะท้อนการลดสถานะบางส่วน แต่บอกไม่ได้ว่าเป็นการปิด Call short หรือขายทำกำไรของ Call long",
+                    "Call OI ลดลง สะท้อนการลดสถานะบางส่วน แต่บอกไม่ได้ว่าเป็นการปิด Call short หรือขายทำกำไรของ Call long",
                 ))
         elif side == "PUT" and price_change is not None:
             if price_change < 0 and building:
@@ -607,11 +607,11 @@ def _positioning_intent_hypotheses(
                     1,
                     "Put OI เพิ่มแต่ราคายังไม่ลง ฝั่ง Put จึงอาจกำลังทำหน้าที่เป็น support/hedge มากกว่าจะเป็นแรงพาราคาลง",
                 ))
-            elif price_change < 0 and not building:
+            elif not building and price_change is not None:
                 candidates.append((
                     "PUT_RISK_REDUCTION",
                     1,
-                    "ราคาลงขณะที่ Put OI ลดลง สะท้อนการลดสถานะบางส่วน แต่บอกไม่ได้ว่าเป็นการปิด Put short หรือขายทำกำไรของ Put long",
+                    "Put OI ลดลง สะท้อนการลดสถานะบางส่วน แต่บอกไม่ได้ว่าเป็นการปิด Put short หรือขายทำกำไรของ Put long",
                 ))
 
         if reaction == "ACCEPT_UP" and side == "CALL" and building:
@@ -725,6 +725,7 @@ def _positioning_intent_hypotheses(
             "dealer_regime": dealer_regime,
             "dealer_mechanism": dealer_mechanism,
             "player_intent": "UNKNOWN",
+            "player_intent_hypothesis": label,
             "confirm_with": confirm,
             "invalidate_with": invalidate,
             "our_action": our_action,
@@ -736,7 +737,67 @@ def _positioning_intent_hypotheses(
 
     hypotheses.sort(key=lambda x: x.get("confidence_score", 0), reverse=True)
 
+    builds_call = [x for x in positioning if x.get("side") == "CALL" and (_n(x.get("delta_oi")) or 0) > 0]
+    builds_put = [x for x in positioning if x.get("side") == "PUT" and (_n(x.get("delta_oi")) or 0) > 0]
+    unwinds_call = [x for x in positioning if x.get("side") == "CALL" and (_n(x.get("delta_oi")) or 0) < 0]
+    unwinds_put = [x for x in positioning if x.get("side") == "PUT" and (_n(x.get("delta_oi")) or 0) < 0]
+
+    range_expansion = False
+    for tf in ("m5", "m15"):
+        try:
+            if (((raw.get("market_psychology") or {}).get("price_journey") or {}).get("timeframes") or {}).get(tf, {}).get("range_expansion", 0) >= 1.5:
+                range_expansion = True
+        except Exception:
+            pass
+
+    if builds_call and builds_put:
+        if iv_change is not None and iv_change > 0 and (range_expansion or squeeze.get("status") in {"DEVELOPING", "CONFIRMED_PROXY"}):
+            game_label = "TWO_SIDED_VOLATILITY_DEMAND"
+            game_read = "Call และ Put เพิ่มพร้อมกัน ขณะที่ IV/ช่วงราคาเร่งขึ้น ภาพนี้เข้ากับการเพิ่มความเสี่ยงต่อ volatility หรือ event มากกว่าการเลือกทิศทางข้างเดียว"
+            game_action = "รอให้ราคาเลือกทางผ่าน Wall แล้วดู IV ว่าขยายต่อหรือยุบ; อย่าแปล OI สองฝั่งเป็น bullish/bearish ตรง ๆ"
+        elif iv_change is not None and iv_change < 0 and not range_expansion:
+            game_label = "TWO_SIDED_PREMIUM_SUPPLY_OR_PIN"
+            game_read = "Call และ Put เพิ่มพร้อมกัน แต่ IV ลดและราคาไม่เร่ง ภาพนี้เข้ากับการวาง premium สองฝั่ง/ตลาดที่มีแรงกดให้อยู่ในกรอบมากกว่า"
+            game_action = "เล่นขอบกรอบมากกว่ากลางกรอบ และรอการหลุดที่มี IV รองรับ"
+        else:
+            game_label = "TWO_SIDED_POSITIONING_UNRESOLVED"
+            game_read = "Call และ Put เพิ่มพร้อมกัน จึงรู้ว่าความสนใจเพิ่มทั้งสองด้าน แต่ยังไม่รู้ว่าฝั่งไหนกำลังได้เปรียบ"
+            game_action = "ใช้ราคา + IV + Wall response เป็นตัวตัดสิน"
+    elif builds_call and unwinds_put and price_change is not None and price_change > 0:
+        game_label = "DIRECTIONAL_UPSHIFT"
+        game_read = "Call เพิ่มพร้อม Put ลดพร้อมกับราคาที่ขึ้น ภาพนี้ให้น้ำหนักกับการลดแรงฝั่ง Put และการเพิ่มความสนใจฝั่งขึ้น"
+        game_action = "ต้องเห็น Call Wall ถูกยอมรับและ Put support ไม่ถูก reclaim กลับลงมา"
+    elif builds_put and unwinds_call and price_change is not None and price_change < 0:
+        game_label = "DIRECTIONAL_DOWNSHIFT"
+        game_read = "Put เพิ่มพร้อม Call ลดพร้อมกับราคาที่ลง ภาพนี้ให้น้ำหนักกับการลดแรงฝั่ง Call และการเพิ่มความสนใจฝั่งลง"
+        game_action = "ต้องเห็น Put Wall ถูกยอมรับด้านล่างและ Call node กลายเป็น resistance"
+    else:
+        game_label = "SINGLE_SIDED_OR_MIXED_POSITIONING"
+        game_read = "การเปลี่ยน OI ยังไม่ให้ภาพ directional ที่ชัดพอ ต้องรอ price/IV/wall response เป็นตัวเฉลย"
+        game_action = "ไม่เลือกฝั่งจาก OI เพียงตัวเดียว"
+
+    if dealer_regime == "POSITIVE_GAMMA":
+        dealer_read = "Dealer hedge มีแนวโน้มต้านการเร่งของราคา จึงต้องการ acceptance ที่ชัดเพื่อให้ move หลุดจากกรอบ"
+    elif dealer_regime == "NEGATIVE_GAMMA":
+        dealer_read = "Dealer hedge มีแนวโน้มตามการเคลื่อนไหวเมื่อราคาเร่ง จึงต้องระวัง break ที่เปลี่ยนเป็น squeeze ได้เร็ว"
+    else:
+        dealer_read = "ยังไม่มีข้อมูลพอจะประเมินแรง hedge ของ dealer"
+
+    market_game = {
+        "hypothesis": game_label,
+        "read": game_read,
+        "dealer_mechanism": dealer_read,
+        "our_action": game_action,
+        "price_change": price_change,
+        "iv_change": iv_change,
+        "call_build_count": len(builds_call),
+        "put_build_count": len(builds_put),
+        "call_unwind_count": len(unwinds_call),
+        "put_unwind_count": len(unwinds_put),
+    }
+
     return {
+        "market_game": market_game,
         "hypotheses": hypotheses[:12],
         "strongest": hypotheses[0] if hypotheses else None,
         "interpretation_contract": {
