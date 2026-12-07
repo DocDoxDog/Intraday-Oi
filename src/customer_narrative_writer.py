@@ -196,6 +196,8 @@ def _human_article(
         else:
             tape.append(f"ราคาทองแทบไม่เปลี่ยนจาก {_f(origin)} มาที่ {_f(current)} บน M15")
 
+    m5_bos = str(technical_m5.get("bos") or "").strip().lower()
+    m15_bos = str(technical_m15.get("bos") or "").strip().lower()
     m5_bos_label = {"bullish_bos": "BOS ขึ้น", "bearish_bos": "BOS ลง", "none": "ยังไม่มี BOS"}.get(m5_bos, "ยังไม่มี BOS")
     m15_bos_label = {"bullish_bos": "BOS ขึ้น", "bearish_bos": "BOS ลง", "none": "ยังไม่มี BOS"}.get(m15_bos, "ยังไม่มี BOS")
     if support is not None and resistance is not None:
