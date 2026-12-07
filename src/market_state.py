@@ -1617,7 +1617,7 @@ def normalize_analyst_output(
     # Thesis-first layer: one deterministic market argument sits above the
     # indicator packets. It never changes execution authority.
     from src.thesis_engine import build_market_thesis
-    state["thesis"] = build_market_thesis(state)
+    state["thesis"] = build_market_thesis(state, history)
 
     # Recompute actionability from the FINAL decision object. This prevents the
     # first pre-market-map decision from leaking into trade direction/status.
