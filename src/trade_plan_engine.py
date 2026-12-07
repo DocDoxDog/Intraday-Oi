@@ -55,7 +55,7 @@ def _side_confirmation(state: dict[str, Any], side: str, current: float | None, 
     route_bias = str(direction_gate.get("execution_bias") or "MIXED").upper()
     if side == "LONG":
         aligned = htf == "bullish" and _trend(state, "m15") == "bullish" and _trend(state, "m5") == "bullish"
-        bos_ok = _bos(state, "m5") in {"bullish", "bull", "up", "bos_up", "break_up"}
+        bos_ok = _bos(state, "m5") in {"bullish", "bull", "up", "bos_up", "break_up", "bullish_bos"}
         momentum = _momentum(state, "m5")
         location = current >= trigger
         conditions = [
@@ -72,7 +72,7 @@ def _side_confirmation(state: dict[str, Any], side: str, current: float | None, 
         return {"state": "ARMED", "conditions": conditions, "momentum": momentum}
 
     aligned = htf == "bearish" and _trend(state, "m15") == "bearish" and _trend(state, "m5") == "bearish"
-    bos_ok = _bos(state, "m5") in {"bearish", "bear", "down", "bos_down", "break_down"}
+    bos_ok = _bos(state, "m5") in {"bearish", "bear", "down", "bos_down", "break_down", "bearish_bos"}
     momentum = _momentum(state, "m5")
     location = current <= trigger
     conditions = [
@@ -166,7 +166,10 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             else ""
         )
         gate = str(liquidity.get("gate") or "").upper()
-        if expected_event and preferred_event == expected_event and gate != "SWEEP_DETECTED":
+        if expected_event and gate != "SWEEP_DETECTED":
+            # Liquidity is an execution gate. If the route requires a sweep,
+            # missing/unknown preferred_event must fail closed rather than
+            # silently allowing confirmation to pass.
             result["state"] = "WAIT_LIQUIDITY_SWEEP"
             result["confirmed"] = False
             result.setdefault("conditions", []).append(
