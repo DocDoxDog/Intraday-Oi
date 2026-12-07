@@ -234,23 +234,37 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
             f"Price response: {_reaction(snap)} | Structural {snap['structural']}"
         )
         parts.extend(_macro_reaction_lines(action))
-        parts.append(
-            f"CFD {_show(snap['cfd'])} | IV {_show(snap['iv'])}% | "
-            f"Option Walls: Put {_show(snap['put_wall'])} / Call {_show(snap['call_wall'])} | "
-            f"Reaction boundaries: S {_show(snap['support'])} / R {_show(snap['resistance'])}"
-        )
-        if snap["cfd"] is not None and snap["resistance"] is not None and snap["cfd"] >= snap["resistance"]:
-            location = "ราคายอมรับเหนือแนวต้านใกล้สุด"
-        elif snap["cfd"] is not None and snap["support"] is not None and snap["cfd"] <= snap["support"]:
-            location = "ราคายอมรับใต้แนวรับใกล้สุด"
-        elif (
+        walls_collide = (
             snap["put_wall"] is not None
             and snap["call_wall"] is not None
             and abs(snap["put_wall"] - snap["call_wall"]) < 1e-9
-        ):
-            location = "Option Walls ชนกัน; ใช้แนวรับ/แนวต้านปัจจุบันเป็น reaction gate"
+        )
+        wall_label = (
+            f"Wall Cluster {_show(snap['put_wall'])}"
+            if walls_collide
+            else f"Put {_show(snap['put_wall'])} / Call {_show(snap['call_wall'])}"
+        )
+        parts.append(
+            f"CFD {_show(snap['cfd'])} | IV {_show(snap['iv'])}% | "
+            f"Option Walls: {wall_label} | "
+            f"Reaction boundaries: S {_show(snap['support'])} / R {_show(snap['resistance'])}"
+        )
+        if snap["cfd"] is not None and snap["resistance"] is not None and snap["cfd"] > snap["resistance"]:
+            location = "ราคายอมรับเหนือ reaction resistance"
+        elif snap["cfd"] is not None and snap["support"] is not None and snap["cfd"] < snap["support"]:
+            location = "ราคายอมรับใต้ reaction support"
+        elif walls_collide:
+            location = "ราคาอยู่เหนือ/ใต้ Wall Cluster แต่ไม่ใช้ cluster เดียวกันเป็นทั้งแนวรับและแนวต้าน"
+            if snap["cfd"] is not None and snap["put_wall"] is not None:
+                location = (
+                    "ราคายืนเหนือ Wall Cluster"
+                    if snap["cfd"] > snap["put_wall"]
+                    else "ราคายืนใต้ Wall Cluster"
+                    if snap["cfd"] < snap["put_wall"]
+                    else "ราคาอยู่ที่ Wall Cluster"
+                )
         else:
-            location = "ราคายังอยู่ระหว่างแนวรับ/แนวต้านปัจจุบัน"
+            location = "ราคายังอยู่ระหว่าง reaction boundaries"
         parts.append(
             f"{location}; ข่าวมีผลต่อราคาแล้ว แต่ thesis จะให้น้ำหนักต่อเมื่อ reaction อยู่เหนือ/ใต้ node และไม่ถูกดูดกลับ"
         )
