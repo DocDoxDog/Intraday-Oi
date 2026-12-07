@@ -14,7 +14,7 @@ def test_simulation_exercises_customer_contract_and_finds_no_catastrophic_failur
     assert result["persona_types"] == 12
     assert result["pass_70"] >= 270
     assert result["lowest"] >= 60
-    assert result["top_complaints"]
+    assert result["feature_requests"]
 
 
 def test_simulation_keeps_news_inside_analysis_context():
