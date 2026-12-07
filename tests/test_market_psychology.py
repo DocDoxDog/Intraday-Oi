@@ -44,3 +44,26 @@ def test_psychology_does_not_claim_hidden_intent():
     limitations = " ".join(out["players"]["call"]["limitations"])
     assert "OI change alone" in limitations
     assert "customer identity" in " ".join(out["evidence_contract"]["not_observable"])
+
+
+def test_psychology_tracks_wall_migration_and_outcomes():
+    payload = _fixture()
+    payload["observed_at"] = "2026-12-07T02:00:00Z"
+    payload["raw_series"]["market_state"]["gamma"]["call_wall"] = 3758.0
+    previous = {
+        "captured_at": "2026-12-07T01:00:00Z",
+        "future_price": 3780.0,
+        "raw_series": {
+            "market_state": {
+                "gamma": {
+                    "call_wall": 3755.0,
+                    "put_wall": 3710.0,
+                    "gamma_flip": 3730.0,
+                }
+            }
+        },
+    }
+    out = build_market_psychology(payload, {"hour_ago": previous})
+    assert out["wall_migration"]["call_wall"]["status"] == "MOVED"
+    assert out["wall_migration"]["call_wall"]["change"] == 3.0
+    assert "outcome_m5_15m" in out["wall_events"][0] or "outcome_m15_15m" in out["wall_events"][0]
