@@ -68,17 +68,22 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
     else:
         checks["coordinate"] = "PASS"
 
-    if current is not None and resistance is not None and resistance <= current:
-        issues.append("CURRENT_RESISTANCE_NOT_ABOVE_PRICE")
-    if current is not None and support is not None and support >= current:
-        issues.append("CURRENT_SUPPORT_NOT_BELOW_PRICE")
-    if (
-        current is not None
-        and support is not None
-        and resistance is not None
-        and not (support < current < resistance)
-    ):
-        issues.append("CURRENT_BOUNDARIES_DO_NOT_BRACKET_PRICE")
+    # A boundary can be behind price after a real breakout/breakdown. That is
+    # a state transition, not an internal contradiction. Only flag a boundary
+    # when it is semantically impossible for the current market state.
+    if current is not None and resistance is not None and support is not None:
+        if support < current < resistance:
+            checks["location"] = "INSIDE_BOUNDARIES"
+        elif current > resistance:
+            checks["location"] = "ABOVE_RESISTANCE_BREAKOUT_STATE"
+            warnings.append("PRICE_ABOVE_REACTION_RESISTANCE")
+        elif current < support:
+            checks["location"] = "BELOW_SUPPORT_BREAKDOWN_STATE"
+            warnings.append("PRICE_BELOW_REACTION_SUPPORT")
+        else:
+            checks["location"] = "BOUNDARY_EDGE"
+    elif current is not None:
+        checks["location"] = "PARTIAL_BOUNDARIES"
 
     if levels.get("level_collision"):
         issues.append("LEVEL_COLLISION")
