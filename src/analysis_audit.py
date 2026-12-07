@@ -1,0 +1,287 @@
+"""Deterministic audit of analyst coherence.
+
+This module does not judge whether the market will go up or down. It verifies
+that the delivered story is internally consistent with the canonical evidence:
+coordinates, levels, psychology, squeeze state, and execution ordering.
+
+The goal is to catch the exact class of failures that produce a plausible-looking
+Telegram message while two different parts of the system describe different
+markets.
+"""
+
+from __future__ import annotations
+
+from math import isfinite
+from typing import Any
+
+
+def _n(value: Any) -> float | None:
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if isfinite(value) else None
+
+
+def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
+    return ((parsed.get("raw_series") or {}).get("market_state") or {}).get("levels") or {}
+
+
+def _gamma(parsed: dict[str, Any]) -> dict[str, Any]:
+    return ((parsed.get("raw_series") or {}).get("market_state") or {}).get("gamma") or {}
+
+
+def _psychology(parsed: dict[str, Any]) -> dict[str, Any]:
+    return (parsed.get("raw_series") or {}).get("market_psychology") or {}
+
+
+def _execution(ai_result: dict[str, Any]) -> dict[str, Any]:
+    return ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+
+
+def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, Any]:
+    issues: list[str] = []
+    warnings: list[str] = []
+    checks: dict[str, str] = {}
+
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    levels = _levels(parsed)
+    gamma = _gamma(parsed)
+    psychology = _psychology(parsed)
+
+    current = _n(parsed.get("cfd_price"))
+    resistance = _n(levels.get("resistance_current"))
+    support = _n(levels.get("support_current"))
+    main_resistance = _n(levels.get("resistance_main"))
+    main_support = _n(levels.get("support_main"))
+
+    # 1. Coordinate contract.
+    if current is None:
+        issues.append("CFD_PRICE_MISSING_FOR_ANALYSIS")
+        checks["coordinate"] = "BLOCK"
+    elif support is not None and resistance is not None and support >= resistance:
+        issues.append("SUPPORT_NOT_BELOW_RESISTANCE")
+        checks["coordinate"] = "BLOCK"
+    else:
+        checks["coordinate"] = "PASS"
+
+    # A boundary can be behind price after a real breakout/breakdown. That is
+    # a state transition, not an internal contradiction. Only flag a boundary
+    # when it is semantically impossible for the current market state.
+    if current is not None and resistance is not None and support is not None:
+        if support < current < resistance:
+            checks["location"] = "INSIDE_BOUNDARIES"
+        elif current > resistance:
+            checks["location"] = "ABOVE_RESISTANCE_BREAKOUT_STATE"
+            warnings.append("PRICE_ABOVE_REACTION_RESISTANCE")
+        elif current < support:
+            checks["location"] = "BELOW_SUPPORT_BREAKDOWN_STATE"
+            warnings.append("PRICE_BELOW_REACTION_SUPPORT")
+        else:
+            checks["location"] = "BOUNDARY_EDGE"
+    elif current is not None:
+        checks["location"] = "PARTIAL_BOUNDARIES"
+
+    if levels.get("level_collision"):
+        issues.append("LEVEL_COLLISION")
+    elif (
+        current is not None
+        and resistance is not None
+        and support is not None
+        and abs(resistance - support) < 1e-9
+    ):
+        issues.append("LEVEL_COLLISION")
+
+    # 2. Canonical gamma-to-CFD consistency.
+    future = _n(parsed.get("future_price"))
+    cfd = _n(parsed.get("cfd_price"))
+    for state_key, raw_key in (("call_wall", "call_wall"), ("put_wall", "put_wall")):
+        canonical = _n(gamma.get(state_key))
+        raw_value = _n((raw.get("gex") or {}).get(raw_key))
+        if canonical is None or raw_value is None or future is None or cfd is None:
+            continue
+        expected = raw_value - future + cfd
+        if abs(canonical - expected) > 0.25:
+            issues.append(f"GAMMA_COORDINATE_MISMATCH_{state_key.upper()}")
+
+    # 3. Main wall ordering and semantic role.
+    if main_resistance is not None and main_support is not None:
+        if main_support > main_resistance:
+            issues.append("OPTION_WALLS_REVERSED")
+        elif abs(main_support - main_resistance) < 1e-9:
+            warnings.append("OPTION_WALLS_COLLIDE_USE_REACTION_BOUNDARIES")
+    levels_sources = (
+        str(levels.get("support_current_source") or ""),
+        str(levels.get("resistance_current_source") or ""),
+    )
+    if levels_sources[0] == "PUT_WALL" and main_support is not None and support is not None:
+        if abs(main_support - support) > 1e-6:
+            warnings.append("PUT_WALL_SOURCE_DISTANCE_REVIEW")
+    if levels_sources[1] == "CALL_WALL" and main_resistance is not None and resistance is not None:
+        if abs(main_resistance - resistance) > 1e-6:
+            warnings.append("CALL_WALL_SOURCE_DISTANCE_REVIEW")
+
+    # 4. Psychology consistency.
+    p_dealer = psychology.get("dealer") or {}
+    dealer_regime = str(p_dealer.get("regime") or "UNKNOWN")
+    net_gex = _n(gamma.get("net_gex"))
+    expected_regime = (
+        "POSITIVE_GAMMA" if net_gex is not None and net_gex > 0
+        else "NEGATIVE_GAMMA" if net_gex is not None and net_gex < 0
+        else "UNKNOWN"
+    )
+    if expected_regime != "UNKNOWN" and dealer_regime != expected_regime:
+        issues.append("PSYCHOLOGY_DEALER_GAMMA_MISMATCH")
+
+    squeeze = psychology.get("squeeze") or {}
+    squeeze_status = str(squeeze.get("status") or "")
+    squeeze_score = _n(squeeze.get("score"))
+    squeeze_direction = str(squeeze.get("direction") or "")
+    if squeeze_status == "CONFIRMED_PROXY" and (
+        squeeze_score is None or squeeze_score < 4 or squeeze_direction == "MIXED"
+    ):
+        issues.append("SQUEEZE_CONFIRMED_WITHOUT_DIRECTIONAL_EVIDENCE")
+    if squeeze_status in {"CONFIRMED_PROXY", "DEVELOPING"} and squeeze_direction == "MIXED":
+        warnings.append("SQUEEZE_DIRECTION_UNRESOLVED")
+
+    wall_events = psychology.get("wall_events") or []
+    event_times = [str(x.get("time") or "") for x in wall_events if x.get("time")]
+    if event_times != sorted(event_times):
+        issues.append("WALL_EVENTS_NOT_CHRONOLOGICAL")
+
+    # 5. Positioning evidence must retain the OI limitation.
+    evidence = psychology.get("evidence_contract") or {}
+    limitations = " ".join(str(x) for x in evidence.get("not_observable") or [])
+    players = psychology.get("players") or {}
+    player_limitations = " ".join(
+        str(x)
+        for side in ("call", "put")
+        for x in (players.get(side) or {}).get("limitations") or []
+    )
+    if "aggressor" not in (limitations + player_limitations).lower():
+        issues.append("OI_AGGRESSOR_LIMITATION_MISSING")
+
+    positioning_context = psychology.get("positioning_context") or {}
+    if positioning_context and "buy/sell" in str(positioning_context.get("interpretation", "")).lower():
+        warnings.append("POSITIONING_CONTEXT_WORDING_REVIEW")
+
+    # 6. Execution ladder sanity.
+    execution = _execution(ai_result)
+    primary = execution.get("primary_setup")
+    if isinstance(primary, dict):
+        side = str(primary.get("side") or "").upper()
+        trigger = _n(primary.get("trigger") or primary.get("entry_reference"))
+        stop = _n(primary.get("stop"))
+        targets = [_n(x) for x in primary.get("targets") or [] if _n(x) is not None]
+        ready = bool(primary.get("execution_ready"))
+
+        if side.startswith("LONG") and trigger is not None and stop is not None and stop >= trigger:
+            issues.append("PRIMARY_LONG_STOP_NOT_BELOW_TRIGGER")
+        if side.startswith("SHORT") and trigger is not None and stop is not None and stop <= trigger:
+            issues.append("PRIMARY_SHORT_STOP_NOT_ABOVE_TRIGGER")
+        if targets:
+            for i, target in enumerate(targets):
+                if side.startswith("LONG") and trigger is not None and target <= trigger:
+                    issues.append(f"PRIMARY_LONG_TARGET_{i+1}_WRONG_SIDE")
+                if side.startswith("SHORT") and trigger is not None and target >= trigger:
+                    issues.append(f"PRIMARY_SHORT_TARGET_{i+1}_WRONG_SIDE")
+                if i and (
+                    (side.startswith("LONG") and target <= targets[i - 1])
+                    or (side.startswith("SHORT") and target >= targets[i - 1])
+                ):
+                    issues.append("PRIMARY_TARGETS_NOT_MONOTONIC")
+        if ready and str(execution.get("trade_permission") or "").upper() != "ENTER_CONDITION_SATISFIED":
+            warnings.append("PRIMARY_EXECUTION_READY_WITHOUT_PERMISSION")
+
+    # 7. Structural target chain must move away from the trigger boundary.
+    up_chain = [
+        _n(x) for x in (levels.get("structure_up_chain") or levels.get("gamma_wall_up_chain") or [])
+        if _n(x) is not None
+    ]
+    down_chain = [
+        _n(x) for x in (levels.get("structure_down_chain") or levels.get("gamma_wall_down_chain") or [])
+        if _n(x) is not None
+    ]
+    if resistance is not None:
+        if any(x <= resistance for x in up_chain):
+            issues.append("UP_STRUCTURE_CHAIN_NOT_ABOVE_RESISTANCE")
+        if up_chain and any(up_chain[i] <= up_chain[i - 1] for i in range(1, len(up_chain))):
+            issues.append("UP_STRUCTURE_CHAIN_NOT_MONOTONIC")
+    if support is not None:
+        if any(x >= support for x in down_chain):
+            issues.append("DOWN_STRUCTURE_CHAIN_NOT_BELOW_SUPPORT")
+        if down_chain and any(down_chain[i] >= down_chain[i - 1] for i in range(1, len(down_chain))):
+            issues.append("DOWN_STRUCTURE_CHAIN_NOT_MONOTONIC")
+
+    # 8. Narrative scenario coherence.
+    base_case = str(ai_result.get("base_case") or "")
+    alternative = str(ai_result.get("alternative_case") or "")
+    if base_case and alternative and base_case.strip() == alternative.strip():
+        warnings.append("BASE_AND_ALTERNATIVE_SCENARIO_IDENTICAL")
+
+    direction = str(
+        (ai_result.get("trade_plan") or {}).get("direction")
+        or ai_result.get("bias")
+        or ""
+    ).upper()
+    if direction not in {"", "BULLISH", "BEARISH", "MIXED", "WAIT"}:
+        warnings.append("UNKNOWN_ANALYST_DIRECTION_LABEL")
+
+    # 9. Data-quality awareness.
+    runtime = raw.get("runtime_quality") or {}
+    if runtime.get("status") == "BLOCKED":
+        issues.append("RUNTIME_QUALITY_BLOCKED")
+    if not (raw.get("news_context") or parsed.get("news_context")):
+        warnings.append("NO_NEWS_EVIDENCE_FOR_CATALYST_LAYER")
+
+    status = "BLOCKED" if issues else "WARN" if warnings else "PASS"
+    severity = "CRITICAL" if issues else "WARNING" if warnings else "NONE"
+
+    return {
+        "version": "analysis-audit-v2",
+        "status": status,
+        "severity": severity,
+        "issue_count": len(issues),
+        "warning_count": len(warnings),
+        "issues": issues,
+        "warnings": warnings,
+        "checks": checks,
+        "canonical": {
+            "current_cfd": current,
+            "resistance_current": resistance,
+            "support_current": support,
+            "resistance_main": main_resistance,
+            "support_main": main_support,
+        },
+        "policy": {
+            "blocked_means": "Do not publish executable Entry/SL/TP while a critical consistency error is unresolved.",
+            "warning_means": "Narrative may publish but remains conditional.",
+        },
+    }
+
+
+def downgrade_execution_on_audit_failure(ai_result: dict[str, Any], audit: dict[str, Any]) -> dict[str, Any]:
+    """Remove executable authority when the analyst map is internally inconsistent."""
+    if str(audit.get("status") or "") != "BLOCKED":
+        return ai_result
+
+    out = dict(ai_result)
+    out["analysis_status"] = "DATA_CONFLICT"
+    trade_plan = dict(out.get("trade_plan") or {})
+    trade_plan["status"] = "CONDITIONAL"
+    trade_plan["direction"] = "WAIT"
+    execution = dict(trade_plan.get("execution_plan") or {})
+    primary = dict(execution.get("primary_setup") or {})
+    primary["execution_ready"] = False
+    primary["state"] = "NO_TRADE"
+    execution["primary_setup"] = primary
+    execution["trade_permission"] = "HOLD_ANALYSIS_CONFLICT"
+    trade_plan["execution_plan"] = execution
+    out["trade_plan"] = trade_plan
+    return out
+
+
+__all__ = ["audit_analysis", "downgrade_execution_on_audit_failure"]

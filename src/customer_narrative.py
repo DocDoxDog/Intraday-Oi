@@ -233,11 +233,20 @@ def _flow_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     state = raw.get("market_state") or {}
     flow = state.get("flow") or {}
     gamma = state.get("gamma") or {}
+    levels = state.get("levels") or {}
     volatility = state.get("volatility") or {}
     technical = state.get("technical") or {}
     current = _num(parsed.get("cfd_price"))
-    put_wall = _num(gamma.get("put_wall"))
-    call_wall = _num(gamma.get("call_wall"))
+    # Customer narrative must use the same canonical current boundaries as
+    # decision/trade-plan logic. Raw Gamma walls remain structural context.
+    support = _num(levels.get("support_current"))
+    if support is None:
+        support = _num(gamma.get("put_wall"))
+    resistance = _num(levels.get("resistance_current"))
+    if resistance is None:
+        resistance = _num(gamma.get("call_wall"))
+    option_put_wall = _num(gamma.get("put_wall"))
+    option_call_wall = _num(gamma.get("call_wall"))
     net_gex = _num(gamma.get("net_gex"))
     parts = []
 
@@ -248,16 +257,24 @@ def _flow_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     else:
         parts.append("โครงสร้าง Gamma ยังไม่ชัดจากข้อมูลที่มี")
 
-    if current is not None and put_wall is not None and call_wall is not None:
-        if current <= put_wall:
-            parts.append(f"ราคาอยู่ที่หรือต่ำกว่า Put Wall {_show(put_wall)} ซึ่งเป็นระดับที่ควรจับตา")
-        elif current >= call_wall:
-            parts.append(f"ราคาอยู่ที่หรือสูงกว่า Call Wall {_show(call_wall)} ซึ่งเป็นระดับที่ควรจับตา")
+    if current is not None and support is not None and resistance is not None:
+        if current <= support:
+            parts.append(f"ราคาอยู่ที่หรือต่ำกว่าแนวรับใกล้สุด {_show(support)} ซึ่งเป็นระดับที่ควรจับตา")
+        elif current >= resistance:
+            parts.append(f"ราคาอยู่ที่หรือสูงกว่าแนวต้านใกล้สุด {_show(resistance)} ซึ่งเป็นระดับที่ควรจับตา")
         else:
             parts.append(
-                f"ราคาอยู่ระหว่าง Put Wall {_show(put_wall)} และ Call Wall {_show(call_wall)} "
+                f"ราคาอยู่ระหว่างแนวรับ {_show(support)} และแนวต้าน {_show(resistance)} "
                 "จึงยังอยู่ในพื้นที่ระหว่างแนวสำคัญ"
             )
+        if (
+            option_put_wall is not None
+            and option_call_wall is not None
+            and abs(option_put_wall - option_call_wall) < 1e-9
+        ):
+            parts.append(f"Option Walls ชนกันที่ {_show(option_put_wall)}; reaction gate ให้ใช้แนวรับ/แนวต้านปัจจุบัน")
+        elif option_put_wall is not None and option_call_wall is not None:
+            parts.append(f"Option Walls จริง: Put {_show(option_put_wall)} / Call {_show(option_call_wall)}")
     elif current is not None:
         parts.append(f"ราคาปัจจุบันอยู่ที่ {_show(current)} แต่ยังมีระดับโครงสร้างไม่ครบ")
 
@@ -654,8 +671,15 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         return _clean_text((technical.get(tf) or {}).get("trend")).lower()
 
     current = _num(parsed.get("cfd_price")) or _num((state.get("price") or {}).get("cfd"))
-    support = _num(gamma.get("put_wall")) or _num(levels.get("support_current"))
-    resistance = _num(gamma.get("call_wall")) or _num(levels.get("resistance_current"))
+    # Current narrative boundaries must come from the same canonical map as
+    # decision/trade-plan logic. Raw Gamma walls are structural references and
+    # are only a fallback when the current boundary is unavailable.
+    support = _num(levels.get("support_current"))
+    if support is None:
+        support = _num(gamma.get("put_wall"))
+    resistance = _num(levels.get("resistance_current"))
+    if resistance is None:
+        resistance = _num(gamma.get("call_wall"))
     net_gex = _num(gamma.get("net_gex"))
     gex_change = _gex_change_1h(parsed)
     price_change = _price_change_1h(parsed)
@@ -856,7 +880,18 @@ def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     technical = state.get("technical") or {}
 
     # Deterministic decision state remains the source of truth.
-    market_read = _human_price_story(parsed, ai_result)
+    # Live presentation now prefers the dedicated price-journey/psychology
+    # writer. The legacy story remains as a compatibility fallback only when
+    # the psychology packet is unavailable.
+    psychology = (parsed.get("raw_series") or {}).get("market_psychology") or {}
+    if psychology.get("status") in {"VALID", "PARTIAL"}:
+        try:
+            from src.customer_narrative_writer import build_human_article
+            market_read = build_human_article(parsed, {}, ai_result)
+        except Exception:
+            market_read = _human_price_story(parsed, ai_result)
+    else:
+        market_read = _human_price_story(parsed, ai_result)
 
     technical_llm = _friendly_text(ai_result.get("market_microstructure"))
     h4 = _clean_text((technical.get("h4") or {}).get("trend"))

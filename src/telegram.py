@@ -173,8 +173,10 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     iv = n(parsed.get("vol"))
     dte = n(parsed.get("dte"))
 
-    put_wall = n(gamma.get("put_wall")) or n(levels.get("support_current"))
-    call_wall = n(gamma.get("call_wall")) or n(levels.get("resistance_current"))
+    # Execution uses nearest structural boundaries; true option walls stay in
+    # the evidence layer and must not silently replace a collision-safe map.
+    put_wall = n(levels.get("support_current"))
+    call_wall = n(levels.get("resistance_current"))
 
     structural = str(
         decision.get("structural_bias")

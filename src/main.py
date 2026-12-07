@@ -68,6 +68,7 @@ from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
 from src.json_safety import to_json_safe
+from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_failure
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 
 
@@ -876,6 +877,45 @@ def run():
     # replace deterministic CFD levels, history coverage, or the requirement
     # to emit a conditional trade roadmap.
     ai_result = normalize_analyst_output(parsed, hist_context, ai_result)
+
+    # Final deterministic analyst audit: verify the text/trade plan is coherent
+    # with the same canonical levels and psychology packet used by the charts.
+    try:
+        analysis_audit = audit_analysis(parsed, ai_result)
+        parsed.setdefault("raw_series", {})["analysis_audit"] = analysis_audit
+        ai_result["analysis_audit"] = analysis_audit
+        ai_result = downgrade_execution_on_audit_failure(ai_result, analysis_audit)
+        print(
+            "    analysis audit: status={} issues={} warnings={}".format(
+                analysis_audit.get("status"),
+                len(analysis_audit.get("issues") or []),
+                len(analysis_audit.get("warnings") or []),
+            )
+        )
+        if analysis_audit.get("issues"):
+            print(
+                "    🛑 analysis consistency issues: "
+                + ", ".join(analysis_audit.get("issues") or []),
+                file=sys.stderr,
+            )
+        if analysis_audit.get("warnings"):
+            print(
+                "    🟡 analysis consistency warnings: "
+                + ", ".join(analysis_audit.get("warnings") or [])
+            )
+    except Exception as e:
+        # The audit is a safety layer; failure to audit must not mutate the
+        # market evidence or silently grant execution authority.
+        parsed.setdefault("raw_series", {})["analysis_audit"] = {
+            "version": "analysis-audit-v1",
+            "status": "ERROR",
+            "severity": "CRITICAL",
+            "issues": ["ANALYSIS_AUDIT_EXCEPTION"],
+            "warnings": [],
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
+
     runtime_quality = audit_runtime_payload(parsed)
     parsed.setdefault("raw_series", {})["runtime_quality"] = runtime_quality
     if runtime_quality.get("status") == "BLOCKED":

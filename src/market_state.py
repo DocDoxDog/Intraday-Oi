@@ -187,72 +187,155 @@ def _next_gamma_walls(parsed: dict[str, Any], *, above: bool, anchor: float | No
 
     zones = raw.get("multi_expiry_gamma_zones") or {}
     source = zones.get("resistance_nodes") if above else zones.get("support_nodes")
-    values: list[float] = []
+    # Combine multi-expiry structural nodes with single-chain GEX rows.
+    # The old fallback discarded chain rows whenever one multi-expiry node
+    # existed, which could create an artificial jump such as 3,767 -> 3,630.
+    candidates: list[tuple[float, float]] = []
     for value in source or []:
         level = _cfd_level(value, future, cfd)
         if level is not None and ((level > anchor) if above else (level < anchor)):
-            values.append(level)
+            candidates.append((level, 0.0))
 
-    if not values:
-        rows = [
-            row for row in (raw.get("gex") or {}).get("rows", [])
-            if isinstance(row, dict) and _num(row.get("strike")) is not None
-            and _num(row.get("net_gex")) is not None
-        ]
-        candidates: list[tuple[float, float]] = []
-        for row in rows:
-            gex = _num(row.get("net_gex"))
-            if gex is None:
-                continue
-            if above and gex <= 0:
-                continue
-            if not above and gex >= 0:
-                continue
-            level = _cfd_level(row.get("strike"), future, cfd)
-            if level is None or not ((level > anchor) if above else (level < anchor)):
-                continue
-            candidates.append((level, abs(gex)))
-        candidates.sort(key=lambda item: (abs(item[0] - anchor), -item[1]))
-        values = [level for level, _ in candidates[:5]]
+    for row in (raw.get("gex") or {}).get("rows", []):
+        if not isinstance(row, dict):
+            continue
+        gex = _num(row.get("net_gex"))
+        if gex is None:
+            continue
+        if above and gex <= 0:
+            continue
+        if not above and gex >= 0:
+            continue
+        level = _cfd_level(row.get("strike"), future, cfd)
+        if level is None or not ((level > anchor) if above else (level < anchor)):
+            continue
+        candidates.append((level, abs(gex)))
+
+    # Only expose the nearest structural nodes, then order them by price.
+    # Strength is a tie-breaker, never a reason to skip a closer level.
+    candidates.sort(key=lambda item: (abs(item[0] - anchor), -item[1]))
+    values = []
+    for level, _strength in candidates:
+        if all(abs(level - existing) > 1e-5 for existing in values):
+            values.append(level)
+        if len(values) >= 5:
+            break
 
     return _unique_sorted(values, reverse=not above)
 
 
 def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
-    """Expose structural trigger anchors without manufacturing a price ladder."""
+    """Build a collision-safe market map in one CFD coordinate.
+
+    resistance_main/support_main are canonical call/put walls.
+    resistance_current/support_current are nearest relevant boundaries around
+    current price and must never be aliases for both walls.
+    """
     raw = parsed.get("raw_series") or {}
     gex = raw.get("gex") or {}
     future = _num(parsed.get("future_price"))
     cfd = _num(parsed.get("cfd_price"))
     if future is None or cfd is None:
         return {
+            "version": None,
             "resistance_far": None,
             "resistance_main": None,
             "resistance_current": None,
             "support_current": None,
             "support_main": None,
             "support_deep": None,
+            "level_collision": None,
         }
 
     call_wall = _num(gex.get("call_wall"))
     put_wall = _num(gex.get("put_wall"))
     resistance_main = _cfd_level(call_wall, future, cfd)
     support_main = _cfd_level(put_wall, future, cfd)
-    next_up = _next_gamma_walls(parsed, above=True, anchor=resistance_main)
-    next_down = _next_gamma_walls(parsed, above=False, anchor=support_main)
+
+    zones = raw.get("multi_expiry_gamma_zones") or {}
+    above_nodes = [
+        _cfd_level(v, future, cfd)
+        for v in (zones.get("resistance_nodes") or [])
+        if _cfd_level(v, future, cfd) is not None
+    ]
+    below_nodes = [
+        _cfd_level(v, future, cfd)
+        for v in (zones.get("support_nodes") or [])
+        if _cfd_level(v, future, cfd) is not None
+    ]
+
+    for row in (gex.get("rows") or []):
+        if not isinstance(row, dict) or _num(row.get("strike")) is None:
+            continue
+        level = _cfd_level(row.get("strike"), future, cfd)
+        net_gex = _num(row.get("net_gex"))
+        if level is None or net_gex is None:
+            continue
+        if net_gex > 0:
+            above_nodes.append(level)
+        elif net_gex < 0:
+            below_nodes.append(level)
+
+    def nearest_above(values: list[tuple[float, str]], price: float) -> tuple[float, str] | None:
+        candidates = sorted(
+            ((round(v, 5), source) for v, source in values if v > price),
+            key=lambda item: item[0],
+        )
+        return candidates[0] if candidates else None
+
+    def nearest_below(values: list[tuple[float, str]], price: float) -> tuple[float, str] | None:
+        candidates = sorted(
+            ((round(v, 5), source) for v, source in values if v < price),
+            key=lambda item: item[0],
+            reverse=True,
+        )
+        return candidates[0] if candidates else None
+
+    resistance_candidates: list[tuple[float, str]] = [
+        (v, "MULTI_EXPIRY_GAMMA") for v in above_nodes
+    ]
+    if resistance_main is not None:
+        resistance_candidates.append((resistance_main, "CALL_WALL"))
+    support_candidates: list[tuple[float, str]] = [
+        (v, "MULTI_EXPIRY_GAMMA") for v in below_nodes
+    ]
+    if support_main is not None:
+        support_candidates.append((support_main, "PUT_WALL"))
+
+    resistance_pick = nearest_above(resistance_candidates, cfd)
+    support_pick = nearest_below(support_candidates, cfd)
+    resistance_current = resistance_pick[0] if resistance_pick else None
+    support_current = support_pick[0] if support_pick else None
+    resistance_source = resistance_pick[1] if resistance_pick else None
+    support_source = support_pick[1] if support_pick else None
+
+    next_up = _next_gamma_walls(parsed, above=True, anchor=resistance_current or cfd)
+    next_down = _next_gamma_walls(parsed, above=False, anchor=support_current or cfd)
+
+    level_collision = (
+        resistance_current is not None
+        and support_current is not None
+        and abs(resistance_current - support_current) < 1e-9
+    )
+
     return {
+        "version": "levels-v2",
         "resistance_far": next_up[0] if next_up else None,
         "resistance_main": resistance_main,
-        "resistance_current": resistance_main,
-        "support_current": support_main,
+        "resistance_current": resistance_current,
+        "support_current": support_current,
         "support_main": support_main,
         "support_deep": next_down[0] if next_down else None,
         "gamma_wall_up_next": next_up[0] if next_up else None,
         "gamma_wall_down_next": next_down[0] if next_down else None,
         "gamma_wall_up_chain": next_up[:5],
         "gamma_wall_down_chain": next_down[:5],
+        "structure_up_chain": next_up[:5],
+        "structure_down_chain": next_down[:5],
+        "resistance_current_source": resistance_source,
+        "support_current_source": support_source,
+        "level_collision": level_collision,
     }
-
 
 
 def _gamma_state(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, Any]:

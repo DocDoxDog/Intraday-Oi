@@ -293,3 +293,174 @@ def test_customer_evidence_reads_canonical_flow_schema():
     )
     assert "ΔOI ล่าสุด Put 120 / Call -45" in evidence
     assert "การหมุนสถานะ Put 19.95 / Call 18.91" in evidence
+
+
+def test_customer_story_uses_distinct_canonical_current_boundaries_when_raw_walls_collide():
+    parsed = {
+        "cfd_price": 3766.56,
+        "future_price": 3791.70,
+        "raw_series": {
+            "market_state": {
+                "decision": {
+                    "structural_bias": "BEARISH",
+                    "tactical_direction": "NEUTRAL",
+                    "confirmation_state": "NOT_CONFIRMED",
+                },
+                # Simulate the bad source case that previously produced the
+                # same number on both sides of the article.
+                "gamma": {
+                    "put_wall": 3774.86,
+                    "call_wall": 3774.86,
+                    "net_gex": 100.0,
+                },
+                "levels": {
+                    "support_current": 3746.86,
+                    "resistance_current": 3774.86,
+                },
+                "flow": {},
+                "volatility": {},
+                "technical": {},
+            }
+        },
+    }
+
+    story = build_customer_narrative(parsed, {})["market_read"]
+    assert "3,746.86" in story
+    assert "3,774.86" in story
+    assert "3,746.86–3,774.86" in story
+
+
+def test_human_article_does_not_mislabel_generic_boundary_as_option_wall():
+    from src.customer_narrative_writer import build_human_article
+
+    parsed = {
+        "cfd_price": 3775.0,
+        "future_price": 3794.3,
+        "vol": 22.31,
+        "dte": 0.44,
+        "raw_series": {
+            "market_state": {
+                "price": {"cfd": 3775.0},
+                "gamma": {
+                    "net_gex": 1000000.0,
+                    "put_wall": 3760.0,
+                    "call_wall": 3790.0,
+                },
+                "levels": {
+                    "support_current": 3770.0,
+                    "resistance_current": 3780.0,
+                    "gamma_wall_up_next": 3800.0,
+                    "gamma_wall_down_next": 3745.0,
+                },
+                "flow": {"oi_change_put": 660, "oi_change_call": 501},
+                "volatility": {"iv": 22.31},
+                "technical": {},
+                "decision": {},
+            }
+        },
+    }
+    story = build_human_article(parsed, {}, {
+        "trade_plan": {
+            "execution_plan": {
+                "trade_permission": "WAIT_CONFIRMATION",
+                "primary_setup": {"execution_ready": False},
+            }
+        }
+    })
+    assert "3,770.00–3,780.00" in story
+    assert "Option Walls จริงอยู่ที่ Put 3,760.00 / Call 3,790.00" in story
+    assert "Put Wall 3,770.00" not in story
+    assert "Call Wall 3,780.00" not in story
+
+
+def test_telegram_plan_uses_reaction_boundaries_when_option_walls_collide():
+    from src import telegram
+
+    parsed = {
+        "cfd_price": 3775.0,
+        "future_price": 3794.3,
+        "basis_diff": 19.3,
+        "vol": 22.31,
+        "dte": 0.44,
+        "observed_at": "2026-12-07T08:00:00+00:00",
+        "raw_series": {
+            "market_state": {
+                "gamma": {
+                    "put_wall": 3780.7,
+                    "call_wall": 3780.7,
+                    "net_gex": 1000000.0,
+                },
+                "levels": {
+                    "support_current": 3767.4,
+                    "resistance_current": 3780.7,
+                    "gamma_wall_down_next": 3745.0,
+                    "gamma_wall_up_next": 3800.0,
+                },
+                "decision": {},
+                "flow": {},
+                "volatility": {},
+                "technical": {},
+            }
+        },
+    }
+    message = telegram._format_analysis_message(parsed, {
+        "trade_plan": {
+            "execution_plan": {
+                "trade_permission": "WAIT_CONFIRMATION",
+                "primary_setup": {
+                    "side": "SHORT",
+                    "route": "SHORT_REJECTION",
+                    "state": "IN_ZONE",
+                    "execution_ready": False,
+                    "trigger": 3780.7,
+                },
+            }
+        }
+    })
+    assert "3,767.40–3,780.70" in message
+    assert "ยืนใต้ 3,767.40" not in message
+
+
+def test_news_post5_uses_reaction_boundaries_when_option_walls_collide():
+    from src.news_event import format_news_event_alert
+
+    parsed = {
+        "cfd_price": 3775.0,
+        "vol": 22.31,
+        "raw_series": {
+            "market_state": {
+                "gamma": {
+                    "put_wall": 3780.7,
+                    "call_wall": 3780.7,
+                    "net_gex": 1000000.0,
+                    "history": {},
+                },
+                "levels": {
+                    "support_current": 3767.4,
+                    "resistance_current": 3780.7,
+                },
+                "volatility": {},
+                "decision": {"structural_bias": "BEARISH"},
+            }
+        },
+        "technical_context": {
+            "timeframes": {
+                "m5": {"close": 3775.0, "previous_close": 3767.62}
+            }
+        },
+    }
+    text = format_news_event_alert(
+        {
+            "event_phase": "POST_T5",
+            "headline": "Test event",
+            "source": "Test",
+            "event_time": "2026-12-07T08:00:00+00:00",
+            "event_priority": "HIGH",
+            "actual": "1",
+            "forecast": "1",
+            "previous": "1",
+        },
+        parsed,
+    )
+    assert "Reaction boundaries: S 3,767.40 / R 3,780.70" in text
+    assert "Option Walls ชนกัน" in text
