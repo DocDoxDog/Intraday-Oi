@@ -23,7 +23,7 @@ except ImportError:
 BANGKOK_TZ = timezone(timedelta(hours=7))
 
 # ฟิลด์ที่ดึงมาใช้จริง — ไม่ดึง raw_series/screenshot_url เพราะหนักและไม่จำเป็นสำหรับ trend summary
-FIELDS = "captured_at,contract,dte,future_price,future_chg,put_volume,call_volume,vol,vol_chg,raw_series"
+FIELDS = "captured_at,contract,dte,future_price,future_chg,put_volume,call_volume,vol,vol_chg,basis_diff,raw_series"
 
 
 def _history_contract_prefix(contract: str | None) -> str | None:
@@ -129,6 +129,7 @@ def _summary_for_range(rows: list[dict]) -> dict:
     vols = [float(r["vol"]) for r in rows if r.get("vol") is not None]
     chg = [float(r["future_chg"]) for r in rows if r.get("future_chg") is not None]
     vol_chg = [float(r["vol_chg"]) for r in rows if r.get("vol_chg") is not None]
+    basis = [float(r["basis_diff"]) for r in rows if r.get("basis_diff") is not None]
 
     def last(field):
         vals = [r.get(field) for r in rows if r.get(field) is not None]
@@ -155,6 +156,11 @@ def _summary_for_range(rows: list[dict]) -> dict:
         "vol_first": vols[0] if vols else None,
         "vol_last": vols[-1] if vols else None,
         "vol_change_last": last("vol_chg"),
+        "basis_first": basis[0] if basis else None,
+        "basis_high": max(basis) if basis else None,
+        "basis_low": min(basis) if basis else None,
+        "basis_last": basis[-1] if basis else None,
+        "basis_change": basis[-1] - basis[0] if len(basis) >= 2 else None,
         "oi_first": first_totals,
         "oi_last": last_totals,
     }
@@ -267,7 +273,7 @@ def get_recent_option_series(contract: str | None = None, limit: int = 288) -> l
     client = get_client()
     query = (
         client.table("options_flow_snapshots")
-        .select("captured_at,contract,future_price,vol,raw_series")
+        .select("captured_at,contract,future_price,vol,basis_diff,raw_series")
         .order("captured_at", desc=False)
         .limit(max(1, int(limit)))
     )
