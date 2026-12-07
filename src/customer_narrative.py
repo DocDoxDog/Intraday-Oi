@@ -233,11 +233,18 @@ def _flow_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     state = raw.get("market_state") or {}
     flow = state.get("flow") or {}
     gamma = state.get("gamma") or {}
+    levels = state.get("levels") or {}
     volatility = state.get("volatility") or {}
     technical = state.get("technical") or {}
     current = _num(parsed.get("cfd_price"))
-    put_wall = _num(gamma.get("put_wall"))
-    call_wall = _num(gamma.get("call_wall"))
+    # Customer narrative must use the same canonical current boundaries as
+    # decision/trade-plan logic. Raw Gamma walls remain structural context.
+    put_wall = _num(levels.get("support_current"))
+    if put_wall is None:
+        put_wall = _num(gamma.get("put_wall"))
+    call_wall = _num(levels.get("resistance_current"))
+    if call_wall is None:
+        call_wall = _num(gamma.get("call_wall"))
     net_gex = _num(gamma.get("net_gex"))
     parts = []
 
