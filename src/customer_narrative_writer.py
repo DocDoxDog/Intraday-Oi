@@ -99,12 +99,12 @@ def _oi_psychology(
             return (
                 f"ด้าน OI รอบนี้เพิ่มทั้งสองฝั่ง ({' / '.join(parts)}) โดยจุดที่ตลาดกำลังเพิ่มความสนใจคือ {loc_text}. "
                 "ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับตำแหน่ง strike, price reaction, Gamma และ IV. "
-                "OI อย่างเดียวบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย และเราไม่ได้เห็น inventory ของ dealer จริง. "
+                "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่ได้เห็น inventory ของ dealer จริง. "
                 "ในมุม dealer การ hedge จะตอบสนองตาม exposure ที่เกิดขึ้น แต่ไม่ควรเอา hypothesis นี้ไปแทนพฤติกรรมราคาจริง"
             )
         return (
             f"OI เพิ่มทั้งสองฝั่ง ({' / '.join(parts)}) จึงมองเป็นการวางสถานะสองด้านมากกว่าการเลือกทางเดียว. "
-            "เรายังระบุไม่ได้ว่าเป็นคนซื้อหรือคนขายจาก OI อย่างเดียว ต้องให้ price reaction และ IV เป็นตัวเฉลย"
+            "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว ต้องให้ price reaction และ IV เป็นตัวเฉลย"
         )
 
     if call_change is not None and call_change > 0:
@@ -356,6 +356,18 @@ def _human_article(
     if dte is not None:
         context.append(f"DTE {_f(dte,2)}")
 
+    liquidity_footer = ""
+    if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
+        preferred = str(liquidity.get("preferred_event") or "").upper()
+        wait_event = {
+            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+        }.get(preferred)
+        if wait_event:
+            liquidity_footer = f"ตอนนี้กำลังรอ{wait_event}"
+        else:
+            liquidity_footer = "สภาพคล่องยังรอ event ก่อนเลือกฝั่ง"
+
     footer = "บริบท: " + " • ".join(context) if context else ""
     return "\n\n".join(
         block for block in (
@@ -363,6 +375,7 @@ def _human_article(
             oi_text,
             option_text,
             execution_text + " " + close,
+            liquidity_footer,
             footer,
         ) if block
     )
