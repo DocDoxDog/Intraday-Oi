@@ -214,8 +214,12 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
         "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
         "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
     }.get(preferred_event)
-    if liquidity_gate in {"WAITING", "SWEEP_PENDING"} and wait_event and f"กำลังรอ{wait_event}" not in story:
-        story = f"{story}\n\nตอนนี้กำลังรอ{wait_event}"
+    if wait_event:
+        if liquidity_gate in {"WAITING", "SWEEP_PENDING"} and f"กำลังรอ{wait_event}" not in story:
+            story = f"{story}\n\nตอนนี้กำลังรอ{wait_event}"
+        elif liquidity_gate == "SWEEP_DETECTED" and wait_event not in story:
+            story = f"{story}\n\nเกิด{wait_event}แล้ว ให้ดูการตอบสนองของราคาต่อระดับสำคัญต่อ";
+
 
     in_range = (
         cfd is not None
