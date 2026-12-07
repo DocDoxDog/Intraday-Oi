@@ -399,6 +399,7 @@ def _player_hypotheses(
     positioning: list[dict[str, Any]],
     wall_events: list[dict[str, Any]],
     squeeze: dict[str, Any],
+    journey: dict[str, Any],
 ) -> dict[str, Any]:
     """Convert positioning into competing hypotheses without fake participant IDs."""
     call_events = [x for x in positioning if x["side"] == "CALL"]
@@ -742,13 +743,10 @@ def _positioning_intent_hypotheses(
     unwinds_call = [x for x in positioning if x.get("side") == "CALL" and (_n(x.get("delta_oi")) or 0) < 0]
     unwinds_put = [x for x in positioning if x.get("side") == "PUT" and (_n(x.get("delta_oi")) or 0) < 0]
 
-    range_expansion = False
-    for tf in ("m5", "m15"):
-        try:
-            if (((raw.get("market_psychology") or {}).get("price_journey") or {}).get("timeframes") or {}).get(tf, {}).get("range_expansion", 0) >= 1.5:
-                range_expansion = True
-        except Exception:
-            pass
+    range_expansion = any(
+        _n(((journey.get("timeframes") or {}).get(tf) or {}).get("range_expansion")) or 0 >= 1.5
+        for tf in ("m5", "m15")
+    )
 
     if builds_call and builds_put:
         if iv_change is not None and iv_change > 0 and (range_expansion or squeeze.get("status") in {"DEVELOPING", "CONFIRMED_PROXY"}):
@@ -915,7 +913,7 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
     dealer = _dealer_hypothesis(parsed, walls, journey, squeeze)
     players = _player_hypotheses(parsed, positioning, wall_events, squeeze)
     positioning_context = _positioning_flow_matrix(parsed, history)
-    positioning_intent = _positioning_intent_hypotheses(parsed, history, positioning, wall_events, squeeze)
+    positioning_intent = _positioning_intent_hypotheses(parsed, history, positioning, wall_events, squeeze, journey)
     wall_migration = _wall_migration(parsed, history)
 
     last_wall = wall_events[-1] if wall_events else {}
