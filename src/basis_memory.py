@@ -22,7 +22,7 @@ def basis_state_path() -> Path:
 def load_basis_memory(
     path: str | os.PathLike[str] | None = None,
     *,
-    limit: int = 31,
+    limit: int = 49,
     contract: str | None = None,
 ) -> list[dict[str, Any]]:
     target = Path(path) if path else basis_state_path()
@@ -51,6 +51,8 @@ def load_basis_memory(
                 "contract": row_contract or None,
                 "basis_diff": value,
                 "used_basis": row.get("used_basis"),
+                "future_price": row.get("future_price"),
+                "spot_price": row.get("spot_price"),
             }
         )
     return clean
@@ -62,8 +64,10 @@ def append_basis_observation(
     used_basis: float | None = None,
     captured_at: str | None = None,
     contract: str | None = None,
+    future_price: float | None = None,
+    spot_price: float | None = None,
     path: str | os.PathLike[str] | None = None,
-    limit: int = 31,
+    limit: int = 49,
 ) -> None:
     target = Path(path) if path else basis_state_path()
     rows = load_basis_memory(target, limit=limit - 1)
@@ -76,6 +80,16 @@ def append_basis_observation(
             "used_basis": (
                 round(float(used_basis), 5)
                 if used_basis is not None
+                else None
+            ),
+            "future_price": (
+                round(float(future_price), 5)
+                if future_price is not None
+                else None
+            ),
+            "spot_price": (
+                round(float(spot_price), 5)
+                if spot_price is not None
                 else None
             ),
         }
