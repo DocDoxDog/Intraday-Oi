@@ -240,7 +240,7 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
             and abs(snap["put_wall"] - snap["call_wall"]) < 1e-9
         )
         wall_label = (
-            f"Wall Cluster {_show(snap['put_wall'])}"
+            f"Wall Cluster {_show(snap['put_wall'])} (Option Walls ชนกัน)"
             if walls_collide
             else f"Put {_show(snap['put_wall'])} / Call {_show(snap['call_wall'])}"
         )
