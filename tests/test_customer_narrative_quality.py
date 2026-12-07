@@ -421,3 +421,48 @@ def test_telegram_plan_uses_reaction_boundaries_when_option_walls_collide():
     assert "3767.40" in message
     assert "3780.70" in message
     assert "ยืนใต้ 3,767.40" not in message
+
+
+def test_news_post5_uses_reaction_boundaries_when_option_walls_collide():
+    from src.news_event import format_news_event_alert
+
+    parsed = {
+        "cfd_price": 3775.0,
+        "vol": 22.31,
+        "raw_series": {
+            "market_state": {
+                "gamma": {
+                    "put_wall": 3780.7,
+                    "call_wall": 3780.7,
+                    "net_gex": 1000000.0,
+                    "history": {},
+                },
+                "levels": {
+                    "support_current": 3767.4,
+                    "resistance_current": 3780.7,
+                },
+                "volatility": {},
+                "decision": {"structural_bias": "BEARISH"},
+            }
+        },
+        "technical_context": {
+            "timeframes": {
+                "m5": {"close": 3775.0, "previous_close": 3767.62}
+            }
+        },
+    }
+    text = format_news_event_alert(
+        {
+            "event_phase": "POST_T5",
+            "headline": "Test event",
+            "source": "Test",
+            "event_time": "2026-12-07T08:00:00+00:00",
+            "event_priority": "HIGH",
+            "actual": "1",
+            "forecast": "1",
+            "previous": "1",
+        },
+        parsed,
+    )
+    assert "Reaction boundaries: S 3,767.40 / R 3,780.70" in text
+    assert "Option Walls ชนกัน" not in text
