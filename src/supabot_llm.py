@@ -666,6 +666,12 @@ def _summarize_input(parsed: dict[str, Any], history: dict[str, Any] | None) -> 
             "previous": item.get("previous"),
             "category": item.get("category"),
             "relevance": item.get("relevance"),
+            "impact_tier": item.get("impact_tier"),
+            "news_score": item.get("news_score"),
+            "gold_bias": item.get("gold_bias"),
+            "gold_channel": item.get("gold_channel"),
+            "novelty": item.get("novelty"),
+            "event_type": item.get("event_type"),
             "market_channels": item.get("market_channels") or [],
             "freshness": item.get("freshness") or "UNKNOWN",
             "rights_status": item.get("rights_status"),
@@ -911,6 +917,12 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
                     "จากนั้นอธิบายว่า Gamma/OI/IV/DTE ทำไมทำให้โซนนั้นสำคัญ โดยห้ามตีความ OI เป็น aggressor. "
                     "จบด้วย liquidity sweep → reaction → entry และ external liquidity target. "
                     "ถ้า sweep ยังไม่เกิด ให้คง Bearish/Bullish thesis และบอกว่าไม่ไล่ราคา."
+                ),
+                "news_policy": (
+                    "News is a risk/context layer inside the same NOW→CHANGE→WHY→CONFLICT→ACTION story. "
+                    "Use impact_tier/news_score/event_type/novelty and Actual-vs-Forecast only when present. "
+                    "Upcoming high-impact events change execution risk; a released event must be checked against M5/IV/Gamma price response. "
+                    "gold_bias is a hypothesis, not directional proof. Never let a headline alone create an entry or override deterministic levels."
                 ),
                 "liquidity_policy": (
                     "Direction follows H4/H1 structure. For execution, BUY requires a sell-side liquidity sweep "
