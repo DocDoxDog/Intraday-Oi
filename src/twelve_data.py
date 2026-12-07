@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import requests
+from statistics import median
 
 from .price_memory import build_price_memory
 
@@ -93,25 +94,78 @@ def _convert(value: Any, diff: float) -> float | None:
         return None
 
 
-def enrich_with_basis(parsed: dict, spot_data: dict) -> dict:
-    """Add spot/basis and CFD equivalents while preserving CME Futures levels."""
+def stabilize_basis(
+    observed_basis: float,
+    history: list[dict[str, Any]] | None = None,
+    *,
+    window: int = 7,
+) -> dict[str, Any]:
+    """Stabilize Futures-Spot basis without hiding the raw observation."""
+    raw = float(observed_basis)
+    history_values = []
+    for row in history or []:
+        try:
+            value = row.get("basis_diff")
+            if value is not None:
+                history_values.append(float(value))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    history_values = history_values[-max(0, int(window) - 1):]
+    sample = history_values + [raw]
+    if len(sample) < 3:
+        return {
+            "raw_basis": raw, "used_basis": raw,
+            "status": "RAW_INSUFFICIENT_HISTORY", "method": "none",
+            "history_count": len(history_values), "median_basis": raw,
+        }
+    med = float(median(sample))
+    deviations = [abs(x - med) for x in sample]
+    mad = float(median(deviations))
+    threshold = max(1.5, 3.0 * mad)
+    outlier = abs(raw - med) > threshold
+    return {
+        "raw_basis": raw,
+        "used_basis": round(med, 5),
+        "status": "MEDIAN_CLAMP" if outlier else "ROLLING_MEDIAN",
+        "method": f"rolling_median_{len(sample)}",
+        "history_count": len(history_values),
+        "median_basis": round(med, 5),
+        "mad": round(mad, 5),
+        "threshold": round(threshold, 5),
+        "outlier": outlier,
+    }
+
+
+def enrich_with_basis(
+    parsed: dict,
+    spot_data: dict,
+    basis_history: list[dict[str, Any]] | None = None,
+) -> dict:
+    """Add spot/basis and CFD equivalents while preserving the raw observation."""
     futures = parsed.get("future_price")
     spot = spot_data.get("spot_price")
     if futures is None or spot is None:
         raise TwelveDataError("ขาด future_price หรือ spot_price สำหรับคำนวณ diff")
     futures = float(futures)
     spot = float(spot)
-    diff = round(futures - spot, 5)
-
+    raw_diff = round(futures - spot, 5)
+    basis_state = stabilize_basis(raw_diff, basis_history)
+    diff = float(basis_state["used_basis"])
     parsed["spot_price"] = spot
+    parsed["basis_observed_diff"] = raw_diff
     parsed["basis_diff"] = diff
-    parsed["cfd_price"] = spot
+    cfd_price = round(futures - diff, 5)
+    parsed["cfd_price"] = cfd_price
     parsed["price_conversion"] = {
-        "formula": "CFD = Futures level - (Futures price - Spot price)",
+        "formula": "CFD = Futures level - stabilized basis",
         "futures_price": futures,
         "spot_price": spot,
+        "raw_diff": raw_diff,
         "diff": diff,
-        "cfd_price": spot,
+        "used_diff": diff,
+        "basis_filter": basis_state,
+        "cfd_price": cfd_price,
+        "cfd_source": "futures_minus_stabilized_basis",
         "source": spot_data,
         "source_name": "twelve_data",
         "source_symbol": spot_data.get("symbol") or os.environ.get("TWELVEDATA_SYMBOL", DEFAULT_SYMBOL),

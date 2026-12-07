@@ -86,6 +86,31 @@ def _make_delivery_audit(ref_id: str, source: str):
         )
     return audit
 
+def _filter_telegram_recipients(
+    chat_ids: list[str],
+    cooldown_minutes: int,
+    *,
+    force_notify: bool,
+    can_notify_fn=can_notify,
+) -> tuple[list[str], list[tuple[str, float | None]]]:
+    """Apply analyst cooldown per recipient, not once for the whole Telegram channel."""
+    eligible: list[str] = []
+    skipped: list[tuple[str, float | None]] = []
+    for raw in chat_ids:
+        cid = str(raw or "").strip()
+        if not cid:
+            continue
+        if force_notify:
+            eligible.append(cid)
+            continue
+        allowed, remaining = can_notify_fn("telegram", cooldown_minutes, recipient_id=cid)
+        if allowed:
+            eligible.append(cid)
+        else:
+            skipped.append((cid, remaining))
+    return eligible, skipped
+
+
 def run():
     # External scheduling is intentionally kept outside the engine. cronjob.org
     # sends a repository_dispatch payload; the runtime policy decides what this
@@ -203,14 +228,37 @@ def run():
               "— ค่านี้อาจไม่แม่นยำ ควรเช็คหน้า QuikStrike ว่าโครง heading เปลี่ยนไปหรือไม่",
               file=sys.stderr)
 
+    print("[3.2/9] Fetching recent history for basis stabilization...")
+    try:
+        hist_context = history.get_context(contract=parsed.get("contract"))
+        print("    history loaded for basis: recent_option_series={}".format(
+            len(hist_context.get("option_series") or [])
+        ))
+    except Exception as e:
+        hist_context = {
+            "hour_ago": None, "two_hours_ago": None,
+            "today": {"count": 0}, "yesterday": {"count": 0},
+            "price_memory": {"timeframes": {}}, "oi_baseline": None,
+            "option_series": [],
+        }
+        print(f"⚠️  Early history unavailable; basis will use raw observation: {e}", file=sys.stderr)
+
     print("[3.5/9] Fetching XAU/USD spot and converting Futures levels to CFD...")
     if os.environ.get("TWELVEDATA_API_KEY"):
         try:
             spot_data = fetch_spot()
-            enrich_with_basis(parsed, spot_data)
+            enrich_with_basis(
+                parsed,
+                spot_data,
+                basis_history=hist_context.get("option_series") or [],
+            )
             print(
-                f"    spot={parsed['spot_price']} diff={parsed['basis_diff']} "
-                f"cfd={parsed['cfd_price']}"
+                "    basis observed={} used={} filter={} history_n={}".format(
+                    parsed.get("basis_observed_diff", "UNKNOWN"),
+                    parsed.get("basis_diff", "UNKNOWN"),
+                    (parsed.get("price_conversion") or {}).get("basis_filter", {}).get("status", "UNKNOWN"),
+                    (parsed.get("price_conversion") or {}).get("basis_filter", {}).get("history_count", 0),
+                )
             )
         except TwelveDataError as e:
             print(f"⚠️  Twelve Data enrichment failed; CFD/Basis remain UNKNOWN and CFD levels will not be fabricated: {e}", file=sys.stderr)
@@ -287,8 +335,7 @@ def run():
     gamma_table_bytes = None
     gamma_table_full_bytes = None
     volatility_profile_bytes = None
-    print("[5/9] Fetching history context (1H + 2H + today + yesterday)...")
-    hist_context = history.get_context(contract=parsed.get("contract"))
+    print("[5/9] Using history context already loaded before basis enrichment (1H + 2H + today + yesterday)...")
     hr_ago_status = "พบ" if hist_context.get("hour_ago") else "ไม่พบ"
     two_hr_status = "พบ" if hist_context.get("two_hours_ago") else "ไม่พบ"
     today_count = hist_context.get("today", {}).get("count", 0)
@@ -1083,66 +1130,54 @@ def run():
     cooldown_minutes = max(0, int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")))
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
 
-    telegram_allowed = False
-    try:
-        telegram_allowed, remaining = can_notify("telegram", cooldown_minutes)
-    except Exception as e:
-        # A failed cooldown state must fail closed for normal customers.
-        # The only fail-open path is the explicit owner-only emergency wrapper.
-        telegram_allowed = (
-            os.environ.get("OI_EMERGENCY_ACTIVE", "").strip().lower()
-            in {"1", "true", "yes", "on"}
-        )
-        remaining = None
-        print(
-            "🟠 Telegram cooldown state unavailable; "
-            + ("owner emergency delivery remains allowed" if telegram_allowed else "delivery blocked"),
-            file=sys.stderr,
-        )
-
-    if policy.mode != "daily_plan" and (force_notify or telegram_allowed):
+    if policy.mode != "daily_plan":
         try:
-            telegram.send(
-                parsed,
-                ai_result,
-                screenshot_url=screenshot_url,
-                gamma_table_url=gamma_table_url,
-                gamma_table_full_url=gamma_table_full_url,
-                screenshot_bytes=screenshot_bytes,
-                gamma_table_bytes=gamma_table_bytes,
-                gamma_table_full_bytes=gamma_table_full_bytes,
-                market_story_bytes=market_story_bytes,
-                chat_ids=chat_ids,
-                audit_callback=_make_delivery_audit(
-                    parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
-                    "telegram",
-                ),
+            eligible_chat_ids, skipped_recipients = _filter_telegram_recipients(
+                chat_ids,
+                cooldown_minutes,
+                force_notify=force_notify,
+                can_notify_fn=can_notify,
             )
-            # Telegram delivery is primary; cooldown persistence is secondary.
-            try:
-                mark_notified("telegram")
-            except Exception as state_error:
+            for cid, remaining in skipped_recipients:
                 print(
-                    f"⚠️ Telegram sent, but delivery-state persistence failed: {state_error}",
-                    file=sys.stderr,
+                    f"    ⏭️ Telegram recipient {cid} cooldown active — "
+                    f"skip for ~{(remaining or 0) / 60:.1f} min."
                 )
-            print("✅ Sent to Telegram")
         except Exception as e:
-            print(f"⚠️  Telegram send failed (data still saved to Supabase): {e}", file=sys.stderr)
-    else:
-        if policy.mode == "daily_plan":
-            print("⏭️  Standard analyst bundle skipped for daily_plan mode")
+            eligible_chat_ids = []
+            print(
+                f"🟠 Telegram recipient cooldown state unavailable; delivery blocked: {e}",
+                file=sys.stderr,
+            )
+
+        if eligible_chat_ids:
+            try:
+                telegram.send(
+                    parsed,
+                    ai_result,
+                    screenshot_url=screenshot_url,
+                    gamma_table_url=gamma_table_url,
+                    gamma_table_full_url=gamma_table_full_url,
+                    screenshot_bytes=screenshot_bytes,
+                    gamma_table_bytes=gamma_table_bytes,
+                    gamma_table_full_bytes=gamma_table_full_bytes,
+                    market_story_bytes=market_story_bytes,
+                    chat_ids=eligible_chat_ids,
+                    audit_callback=_make_delivery_audit(
+                        parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
+                        "telegram",
+                    ),
+                    recipient_success_callback=lambda cid: mark_notified(
+                        "telegram", recipient_id=cid
+                    ),
+                )
+                print("✅ Sent to Telegram (recipient-scoped cooldown)")
+            except Exception as e:
+                print(f"⚠️  Telegram send failed (data still saved to Supabase): {e}", file=sys.stderr)
         else:
-            if remaining is None:
-                print(
-                    "⏭️  Telegram delivery blocked — cooldown state unavailable "
-                    "and no emergency delivery recipient was configured."
-                )
-            else:
-                print(
-                    f"⏭️  Telegram cooldown active — skip delivery for ~{remaining / 60:.1f} min. "
-                    "Set OI_BOT_FORCE_NOTIFY=1 to force a test delivery."
-                )
+            print("⏭️ No Telegram recipients eligible for this analyst cycle")
+    else:
+        print("⏭️ Standard analyst bundle skipped for daily_plan mode")
 
     # Regular headline announcement and scheduled lifecycle events are separate
     # channels. Event alerts are never gated by the analyst cooldown.
