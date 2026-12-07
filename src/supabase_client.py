@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timezone
 from src.event_outcome_engine import HORIZONS_SECONDS, measure_outcome
 from supabase import create_client, Client
+from src.json_safety import to_json_safe
 
 SCREENSHOT_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", "oi-screenshots")
 # bucket เป็น private — ใช้ signed URL อายุสั้น (แค่พอให้ Telegram ดึงรูปทัน)
@@ -402,7 +403,15 @@ def insert_snapshot(
 ) -> dict:
     client = get_client()
     row = {
-        **{key: value for key, value in parsed.items() if key in SNAPSHOT_COLUMNS},
+        **{
+            key: (
+                to_json_safe(value)
+                if key in {"delta_levels", "raw_series", "price_conversion", "technical_context"}
+                else value
+            )
+            for key, value in parsed.items()
+            if key in SNAPSHOT_COLUMNS
+        },
         "dte_low_cofidence": parsed.get("dte_low_confidence"),
         "ai_summary": ai_summary,
         "screenshot_path": screenshot_path,
