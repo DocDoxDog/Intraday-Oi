@@ -505,6 +505,7 @@ def test_analysis_formatter_uses_canonical_pending_plan_instead_of_wall_fallback
     assert "รอขอบกรอบ" not in message
 
 
+# CI validation marker: exercises the post-merge main branch without changing runtime behavior.
 def test_telegram_does_not_mark_recipient_notified_on_partial_image_bundle(monkeypatch):
     from src import telegram
 
