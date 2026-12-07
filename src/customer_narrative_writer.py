@@ -122,7 +122,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         else:
             location = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}"
     elif current is not None:
-        location = f"ตอนนี้ทองอยู่แถว {_f(current)}"
+        location = f"ตอนนี้ราคาทองอยู่แถว {_f(current)}"
     else:
         location = "ตอนนี้ยังระบุตำแหน่งราคาปัจจุบันจากข้อมูลชุดนี้ไม่ได้"
 
