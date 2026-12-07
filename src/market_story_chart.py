@@ -41,6 +41,7 @@ RED = "#dc2626"
 BLUE = "#2563eb"
 GOLD = "#d97706"
 PURPLE = "#7c3aed"
+PINK = "#db2777"
 CYAN = "#0891b2"
 ORANGE = "#ea580c"
 
@@ -250,7 +251,9 @@ def _metric_profile_rows(parsed: dict[str, Any], anchor: dict[str, Any], profile
 
 def _render_trade_setup(ax: Any, plan: dict[str, Any], low: float, high: float, candle_count: int) -> dict[str, Any] | None:
     setup = plan.get('primary_setup') or {}
-    if not bool(setup.get('execution_ready')):
+    state = str(setup.get('state') or 'UNKNOWN').upper()
+    pending_states = {'PENDING', 'ARMED', 'TRIGGER_WAIT', 'WAITING', 'READY'}
+    if not bool(setup.get('execution_ready')) and state not in pending_states:
         return None
     trigger = _n(setup.get('entry_reference') or setup.get('trigger'))
     stop = _n(setup.get('stop'))
@@ -262,13 +265,15 @@ def _render_trade_setup(ax: Any, plan: dict[str, Any], low: float, high: float, 
     is_long = side.startswith('LONG')
     accent = GREEN if is_long else RED
     label = 'LONG' if is_long else 'SHORT'
+    is_pending = not bool(setup.get('execution_ready'))
     if low <= stop <= high:
         ax.axhline(stop, color=RED, linewidth=1.0, linestyle=(0, (3, 3)), alpha=0.9, zorder=8)
         ax.text(candle_count * 0.02, stop, f'SL {_fmt(stop)}', color=RED, fontsize=6.3, weight='bold', ha='left', va='bottom',
                 bbox=dict(boxstyle='round,pad=0.11', facecolor='#fff1f2', edgecolor='#fecdd3', linewidth=0.6), zorder=12)
     if low <= trigger <= high:
-        ax.axhline(trigger, color=accent, linewidth=1.35, alpha=0.96, zorder=9)
-        ax.text(candle_count * 0.02, trigger, f'ENTRY REF {label} {_fmt(trigger)}', color=accent, fontsize=7.0, weight='bold',
+        ax.axhline(trigger, color=accent, linewidth=1.35, linestyle=(0, (6, 4)) if is_pending else 'solid', alpha=0.96, zorder=9)
+        trigger_label = 'PENDING' if is_pending else 'ENTRY REF'
+        ax.text(candle_count * 0.02, trigger, f'{trigger_label} {label} {_fmt(trigger)}', color=accent, fontsize=7.0, weight='bold',
                 ha='left', va='bottom', bbox=dict(boxstyle='round,pad=0.12', facecolor='#ffffff', edgecolor=accent, linewidth=0.8), zorder=12)
     for idx, target in enumerate(targets, start=1):
         if not (low <= target <= high):
@@ -280,7 +285,47 @@ def _render_trade_setup(ax: Any, plan: dict[str, Any], low: float, high: float, 
         ax.axhline(target, color=color, linewidth=0.8, linestyle=(0, (4, 4)), alpha=0.78, zorder=7)
         ax.text(candle_count * 0.66, target, f'TP{idx} {_fmt(target)}{suffix}', color=color, fontsize=6.2, weight='bold',
                 ha='center', va='bottom', bbox=dict(boxstyle='round,pad=0.10', facecolor='#f8fafc', edgecolor=BORDER, linewidth=0.5), zorder=11)
-    return {'side': label, 'trigger': trigger, 'stop': stop, 'targets': targets, 'state': str(setup.get('state') or 'UNKNOWN'), 'title': str(setup.get('title') or label)}
+    return {'side': label, 'trigger': trigger, 'stop': stop, 'targets': targets, 'state': state, 'pending': is_pending, 'title': str(setup.get('title') or label)}
+
+def _chart_oi_sd(parsed: dict[str, Any], live_sd: dict[str, Any]) -> dict[str, Any]:
+    """Prefer an upstream locked OI 3SD snapshot so the chart does not jump between scrapes."""
+    raw = parsed.get("raw_series") or {}
+    cfg = raw.get("market_story_chart") or {}
+    locked = cfg.get("oi_sd_lock") or cfg.get("oi_3sd_lock")
+    if not isinstance(locked, dict):
+        return live_sd
+    levels = locked.get("levels") if isinstance(locked.get("levels"), dict) else locked
+    low = _n(levels.get("-3SD") or levels.get("low"))
+    high = _n(levels.get("+3SD") or levels.get("high"))
+    if low is None or high is None or low >= high:
+        return live_sd
+    out = dict(live_sd)
+    out["status"] = "LOCKED_3SD"
+    out_levels = dict(live_sd.get("levels") or {})
+    out_levels["-3SD"] = low
+    out_levels["+3SD"] = high
+    out["levels"] = out_levels
+    out["lock_source"] = str(locked.get("source") or "upstream_snapshot")
+    return out
+
+
+def _fixed_300_window(candles: list[dict[str, Any]], current: float | None) -> tuple[float, float]:
+    """Keep the customer chart at a stable $300 vertical context in full view."""
+    highs = [_n(row.get("high")) for row in candles]
+    lows = [_n(row.get("low")) for row in candles]
+    highs = [x for x in highs if x is not None]
+    lows = [x for x in lows if x is not None]
+    if not highs or not lows:
+        center = current if current is not None else 0.0
+    else:
+        center = (min(lows) + max(highs)) / 2.0
+        if current is not None and abs(current - center) > 120.0:
+            center = current
+    low, high = center - 150.0, center + 150.0
+    if current is not None:
+        if current < low or current > high:
+            low, high = current - 150.0, current + 150.0
+    return low, high
 
 def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     """Render the reference chart: ONE timeframe only (M15) + right-side OI profile."""
@@ -298,16 +343,11 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     walls = _walls(parsed, anchor)
     profile_all = _profile(parsed, anchor)
-    oi_sd = _oi_weighted_sd_levels(profile_all)
+    oi_sd_live = _oi_weighted_sd_levels(profile_all)
+    oi_sd = _chart_oi_sd(parsed, oi_sd_live)
     oi_std_cfd = oi_sd.get("std")
 
-    target_range = 120.0 if options["mobile"] else options["price_range"]
-    low, high = _price_window_from_hilo(
-        candles,
-        current,
-        target_range=target_range,
-        min_range=80.0 if options["mobile"] else 180.0,
-    )
+    low, high = _fixed_300_window(candles, current)
 
     profile_in_window = [r for r in profile_all if low <= r["strike"] <= high]
     profile = _pick_profile_rows(
@@ -336,7 +376,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     cluster = (call_wall + put_wall) / 2 if wall_cluster else None
 
     iv = _n(parsed.get("vol")) or _n(volatility.get("iv"))
-    basis = _n(parsed.get("basis_diff"))
+    basis = _n((parsed.get("price_conversion") or {}).get("used_diff")) or _n(parsed.get("basis_diff"))
     futures = _n(parsed.get("future_price"))
     dte = _n(parsed.get("dte"))
 
@@ -353,9 +393,9 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     )
 
     # Reference layout: large M15 price journey on the left, OI ladder on right.
-    left_width = 0.635 if options["mobile"] else 0.665
-    profile_left = 0.685 if options["mobile"] else 0.700
-    profile_width = 0.275 if options["mobile"] else 0.260
+    left_width = 0.600 if options["mobile"] else 0.610
+    profile_left = 0.655
+    profile_width = 0.320
     ax = fig.add_axes([0.045, 0.105, left_width, 0.775], facecolor=PANEL)
     px = fig.add_axes([profile_left, 0.105, profile_width, 0.775], sharey=ax, facecolor=PROFILE)
 
@@ -380,8 +420,8 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             ("OI -1SD", oi_sd["levels"]["-1SD"], CYAN, 0.55),
             ("OI +2SD", oi_sd["levels"]["+2SD"], PURPLE, 0.38),
             ("OI -2SD", oi_sd["levels"]["-2SD"], PURPLE, 0.38),
-            ("OI +3SD", oi_sd["levels"]["+3SD"], PURPLE, 0.28),
-            ("OI -3SD", oi_sd["levels"]["-3SD"], PURPLE, 0.28),
+            ("OI +3SD", oi_sd["levels"]["+3SD"], PINK, 0.55),
+            ("OI -3SD", oi_sd["levels"]["-3SD"], PINK, 0.55),
         ):
             if low <= level <= high:
                 ax.axhline(level, color=color, linewidth=0.65, alpha=alpha, linestyle=(0, (4, 5)), zorder=1)
@@ -605,7 +645,8 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     fig.text(0.955, 0.965, f"STATE {state_label} • SQUEEZE {squeeze_label}", color=MUTED, fontsize=6.2, weight="bold", ha="right", va="top")
 
     if rendered_trade:
-        plan_text = f"PLAN {rendered_trade['side']} • ENTRY {_fmt(rendered_trade['trigger'])} • SL {_fmt(rendered_trade['stop'])}"
+        plan_word = "PENDING" if rendered_trade.get("pending") else "READY"
+        plan_text = f"{plan_word} {rendered_trade['side']} • ENTRY {_fmt(rendered_trade['trigger'])} • SL {_fmt(rendered_trade['stop'])}"
         fig.text(
             0.955, 0.900, plan_text,
             color=GREEN if rendered_trade["side"]=="LONG" else RED,
