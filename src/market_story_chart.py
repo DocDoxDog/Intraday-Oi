@@ -137,9 +137,9 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     low, high = _price_window_from_hilo(candles, current, target_range=300.0)
     profile = [r for r in profile if low <= r["strike"] <= high]
-    if current is not None and len(profile) > 41:
+    if current is not None and len(profile) > 31:
         profile = sorted(
-            sorted(profile, key=lambda r: abs(r["strike"] - current))[:41],
+            sorted(profile, key=lambda r: abs(r["strike"] - current))[:31],
             key=lambda r: r["strike"],
         )
     else:
@@ -236,6 +236,54 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         if put_wall is None or abs(level - put_wall) > 0.35:
             ax.axhline(level, color=GOLD, linewidth=0.55, alpha=0.30, zorder=1)
 
+    # Price-journey event markers. These are tied to actual OHLC event timestamps,
+    # not invented annotations. They make the image explain what happened at a node.
+    psychology = (parsed.get("raw_series") or {}).get("market_psychology") or {}
+    wall_events = psychology.get("wall_events") or []
+    structure_events = psychology.get("structure_events") or []
+    candle_times = [str(row.get("bar_time") or row.get("datetime") or "") for row in candles]
+
+    def event_x(event_time: Any) -> float | None:
+        if not event_time or not candle_times:
+            return None
+        target = str(event_time)
+        idx = min(
+            range(len(candle_times)),
+            key=lambda i: abs(len(candle_times[i]) - len(target)) + (0 if candle_times[i][:16] == target[:16] else 1),
+        )
+        return (idx / max(1, len(candle_times) - 1)) * chart_x
+
+    for event in wall_events[-4:]:
+        level = _n(event.get("level"))
+        x = event_x(event.get("time"))
+        if level is None or x is None or not (low <= level <= high):
+            continue
+        reaction = str(event.get("reaction") or "")
+        label = {
+            "ACCEPT_UP": "ACCEPT",
+            "REJECT_UP": "REJECT",
+            "ACCEPT_DOWN": "ACCEPT",
+            "REJECT_DOWN": "REJECT",
+        }.get(reaction, "TOUCH")
+        marker_color = GREEN if "ACCEPT" in reaction else RED if "REJECT" in reaction else GOLD
+        ax.scatter([x], [level], s=24, marker="o", facecolor=marker_color,
+                   edgecolor=DARK, linewidth=0.8, zorder=18)
+        ax.text(x, level + (high-low)*0.012, label, color=marker_color, fontsize=6.2,
+                ha="center", va="bottom", fontweight="bold", zorder=19)
+
+    for event in structure_events[-4:]:
+        x = event_x(event.get("time"))
+        level = _n(event.get("level"))
+        if x is None or level is None or not (low <= level <= high):
+            continue
+        label = str(event.get("event") or "")
+        if label not in {"BOS", "CHoCH", "LIQUIDITY_SWEEP"}:
+            continue
+        ax.scatter([x], [level], s=20, marker="D", facecolor=CYAN,
+                   edgecolor=DARK, linewidth=0.7, zorder=17)
+        ax.text(x, level - (high-low)*0.012, label, color=CYAN, fontsize=5.8,
+                ha="center", va="top", fontweight="bold", zorder=18)
+
     # Live price.
     if current is not None and low <= current <= high:
         ax.axhline(current, color=GREEN, linewidth=1.05, alpha=0.95, zorder=8)
@@ -291,6 +339,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         call_change = _fmt_change(row.get("call_change"))
         if call_change:
             call_text += f" {call_change}"
+        put_change = _fmt_change(row.get("put_change"))
         put_text = f"P {row['put']:.0f}"
 
         ax.text(68.4, y, call_text, color=TEXT, fontsize=5.9,
@@ -304,6 +353,9 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
                 zorder=9)
         ax.text(91.0, y, put_text, color=GOLD, fontsize=5.9,
                 ha="left", va="center", zorder=8)
+        if put_change:
+            ax.text(95.3, y, put_change, color=GREEN if row["put_change"] >= 0 else RED,
+                    fontsize=5.4, ha="right", va="center", zorder=9)
 
     # Time labels only under the candle section.
     idxs = [0, len(candles)//4, len(candles)//2, 3*len(candles)//4, len(candles)-1]
@@ -323,7 +375,11 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "").replace("T", " ")
     observed = observed.split("+")[0].replace("Z", "")
 
+    story_state = str(psychology.get("state") or "OBSERVE").replace("_", " ")
+    squeeze_state = str((psychology.get("squeeze") or {}).get("status") or "NOT_CONFIRMED").replace("_", " ")
     fig.text(0.03, 0.958, "XAUUSD SPOT", color=TEXT, fontsize=17, weight="bold", va="top")
+    fig.text(0.03, 0.932, "PRICE JOURNEY / POSITIONING", color=MUTED, fontsize=7.2, weight="bold", va="top")
+
     fig.text(0.168, 0.958, _fmt(current), color=GREEN, fontsize=15, weight="bold", va="top")
     fig.text(0.285, 0.960, f"FUT {_fmt(futures)}", color=TEXT, fontsize=8.5, weight="bold", va="top")
     fig.text(0.39, 0.960, f"BASIS {basis:+.2f}" if basis is not None else "BASIS —",
@@ -338,7 +394,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     if current is not None:
         fig.text(0.03, 0.035, f"CFD {_fmt(current)}  •  Mean {_fmt(mean_cfd)}  •  1SD ±{_fmt(std_cfd)}",
                  color=MUTED, fontsize=6.5, va="bottom")
-    fig.text(0.97, 0.035, "OI POSITIONING • CFD COORDINATE • " + timeframe.upper(),
+    fig.text(0.97, 0.035, f"STATE {story_state} • SQUEEZE {squeeze_state} • OI POSITIONING • {timeframe.upper()}",
              color=MUTED, fontsize=6.5, ha="right", va="bottom")
 
     out = __import__("io").BytesIO()
