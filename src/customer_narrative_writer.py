@@ -291,9 +291,7 @@ def _human_article(
         context.append(f"DTE {_f(dte,2)}")
 
     footer = "บริบท: " + " • ".join(context) if context else ""
-    return "
-
-".join(
+    return "\n\n".join(
         block for block in (
             opening,
             oi_text,
