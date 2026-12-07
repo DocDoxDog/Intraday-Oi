@@ -113,7 +113,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         flow,
         liquidity,
     ))
-    fallback_overview = str(ai_result.get("market_overview") or "").strip()
+    fallback_overview = str(ai_result.get("market_overview") or ai_result.get("what") or "").strip()
     if evidence_dimensions < 2 and fallback_overview:
         fallback_why = str(ai_result.get("why") or "").strip()
         if fallback_why and fallback_why not in fallback_overview:
@@ -184,6 +184,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         paragraphs.append(wall_text + " ส่วนแนวรับ/แนวต้านสำหรับการตัดสินใจยังใช้ reaction boundaries แยกกัน")
 
     # 3. Gamma is the mechanism, not a directional signal.
+    gex_change_1h = _n(((state.get("history") or {}).get("1h") or {}).get("gex"))
     if gex is not None:
         if gex > 0:
             gamma_text = (
@@ -196,6 +197,9 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
                 "ดังนั้นถ้าราคาหลุดระดับสำคัญแล้วมีแรงตาม การ hedge มีโอกาสซ้ำเติมทิศทาง ทำให้ระยะวิ่งขยายเร็วขึ้น"
             )
         paragraphs.append(gamma_text + ".")
+    if gex_change_1h is not None and gex_change_1h != 0:
+        change_word = "ดีขึ้น" if gex_change_1h > 0 else "ลดลง"
+        paragraphs.append(f"Gamma {change_word} {_f(gex_change_1h / 1_000_000):s}M จากราว 1 ชั่วโมงก่อน")
     if dealer_regime:
         dealer_phrase = {
             "POSITIVE_GAMMA": "ภาพนี้สอดคล้องกับตลาดที่มีแรงดูดกลับมากกว่าการไล่ราคา",
@@ -235,7 +239,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         oi_sentence = "ด้าน OI รอบนี้ " + " / ".join(parts)
         if put_change is not None and call_change is not None and put_change > 0 and call_change > 0:
             oi_sentence += " เพิ่มพร้อมกัน จึงเห็นการวางสถานะสองฝั่งมากกว่าจะเรียกว่าตลาดเลือกทางใดทางหนึ่ง"
-        oi_sentence += " ตัวเลขนี้บอกว่าจุดไหนกำลังมีการเปลี่ยน positioning แต่บอกไม่ได้จากตัวมันเองว่าใครเป็นคนซื้อหรือขาย option ฝั่งนั้น ต้องใช้ price reaction และ IV มาช่วยแยกสมมติฐาน"
+        oi_sentence += " ตัวเลขนี้บอกว่าจุดไหนกำลังมีการเปลี่ยน positioning แต่ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI ตัวมันเอง ต้องใช้ price reaction และ IV มาช่วยแยกสมมติฐาน"
         paragraphs.append(oi_sentence + ".")
 
     if builds:
