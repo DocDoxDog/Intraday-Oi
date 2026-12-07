@@ -293,3 +293,38 @@ def test_customer_evidence_reads_canonical_flow_schema():
     )
     assert "ΔOI ล่าสุด Put 120 / Call -45" in evidence
     assert "การหมุนสถานะ Put 19.95 / Call 18.91" in evidence
+
+
+def test_customer_story_uses_distinct_canonical_current_boundaries_when_raw_walls_collide():
+    parsed = {
+        "cfd_price": 3766.56,
+        "future_price": 3791.70,
+        "raw_series": {
+            "market_state": {
+                "decision": {
+                    "structural_bias": "BEARISH",
+                    "tactical_direction": "NEUTRAL",
+                    "confirmation_state": "NOT_CONFIRMED",
+                },
+                # Simulate the bad source case that previously produced the
+                # same number on both sides of the article.
+                "gamma": {
+                    "put_wall": 3774.86,
+                    "call_wall": 3774.86,
+                    "net_gex": 100.0,
+                },
+                "levels": {
+                    "support_current": 3746.86,
+                    "resistance_current": 3774.86,
+                },
+                "flow": {},
+                "volatility": {},
+                "technical": {},
+            }
+        },
+    }
+
+    story = build_customer_narrative(parsed, {})["market_read"]
+    assert "3,746.86" in story
+    assert "3,774.86" in story
+    assert "3,746.86–3,774.86" in story
