@@ -1307,9 +1307,12 @@ def run():
                     f"skip for ~{(remaining or 0) / 60:.1f} min."
                 )
         except Exception as e:
-            eligible_chat_ids = []
+            # Cooldown state is advisory. We already have an authorized recipient
+            # set, so a Supabase/read outage must not become a Telegram outage.
+            # The next successful cycle will rebuild cooldown state.
+            eligible_chat_ids = list(chat_ids)
             print(
-                f"🟠 Telegram recipient cooldown state unavailable; delivery blocked: {e}",
+                f"🟠 Telegram cooldown state unavailable; fail-open for already-authorized recipients: {e}",
                 file=sys.stderr,
             )
 
@@ -1343,7 +1346,7 @@ def run():
 
     # Regular headline announcement and scheduled lifecycle events are separate
     # channels. Event alerts are never gated by the analyst cooldown.
-    if new_news_rows:
+    if delivery_enabled and chat_ids and new_news_rows:
         news_text = format_news_announcement(new_news_rows, limit=3)
         try:
             telegram.send_news(
