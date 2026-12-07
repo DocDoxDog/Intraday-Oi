@@ -26,7 +26,8 @@ from src.volatility_profile_chart import (
     _price_window_from_hilo,
     _oi_weighted_sd_levels,
 )
-from src.cfd_anchor import build_cfd_price_anchor
+from src.cfd_anchor import build_cfd_price_anchor, futures_to_cfd
+from src.trade_plan_engine import build_trade_execution_plan
 
 DARK = "#ffffff"
 PANEL = "#ffffff"
@@ -131,7 +132,7 @@ def _pick_profile_rows(
     profile: list[dict[str, float | None]],
     current: float | None,
     *,
-    max_rows: int = 29,
+    max_rows: int = 60,
 ) -> list[dict[str, float | None]]:
     if not profile:
         return []
@@ -179,6 +180,107 @@ def _profile_level_candidates(
             break
     return out
 
+
+def _split_layers(value: Any) -> set[str]:
+    if isinstance(value, (list, tuple, set)):
+        return {str(x).strip().lower() for x in value if str(x).strip()}
+    return {x.strip().lower() for x in str(value or '').split(',') if x.strip()}
+
+
+def _chart_options(parsed: dict[str, Any]) -> dict[str, Any]:
+    raw = parsed.get('raw_series') or {}
+    configured = raw.get('market_story_chart') or raw.get('chart_config') or {}
+
+    def pick(name: str, env_name: str, default: Any) -> Any:
+        if name in configured:
+            return configured.get(name)
+        import os
+        return os.environ.get(env_name, default)
+
+    try:
+        price_range = max(120.0, min(400.0, float(pick('price_range', 'OI_MARKET_STORY_PRICE_RANGE', 300))))
+    except (TypeError, ValueError):
+        price_range = 300.0
+
+    mode = str(pick('mode', 'OI_MARKET_STORY_MODE', 'full') or 'full').strip().lower()
+    mobile = mode in {'mobile', 'focus'}
+    layers = _split_layers(pick('layers', 'OI_MARKET_STORY_LAYERS', 'oi,sd,trade'))
+    profile_mode = str(pick('profile_mode', 'OI_MARKET_STORY_PROFILE_MODE', 'oi') or 'oi').strip().lower()
+    if profile_mode not in {'oi', 'gex', 'dex'}:
+        profile_mode = 'oi'
+
+    return {
+        'price_range': price_range,
+        'mobile': mobile,
+        'layers': layers,
+        'profile_mode': profile_mode,
+        'show_oi': 'oi' in layers,
+        'show_sd': 'sd' in layers,
+        'show_trade': 'trade' in layers,
+        'show_gex': 'gex' in layers or profile_mode == 'gex',
+        'show_dex': 'dex' in layers or profile_mode == 'dex',
+    }
+
+
+def _metric_profile_rows(parsed: dict[str, Any], anchor: dict[str, Any], profile: list[dict[str, float | None]], mode: str) -> list[tuple[float, float | None]]:
+    raw = parsed.get('raw_series') or {}
+    source = raw.get('gex') if mode == 'gex' else raw.get('dex')
+    rows = (source or {}).get('rows') or []
+    if not isinstance(rows, list):
+        return []
+    derived = []
+    for row in rows:
+        strike_cfd = futures_to_cfd(row.get('strike'), anchor)
+        if strike_cfd is None:
+            continue
+        value = _n(row.get('net_gex')) if mode == 'gex' else _n(row.get('aggregate_oi_dex_usd'))
+        derived.append((strike_cfd, value))
+    output = []
+    for row in profile:
+        strike = float(row['strike'])
+        nearest = None
+        distance = None
+        for level, value in derived:
+            dist = abs(level - strike)
+            if distance is None or dist < distance:
+                nearest, distance = value, dist
+        output.append((strike, nearest))
+    return output
+
+
+def _render_trade_setup(ax: Any, plan: dict[str, Any], low: float, high: float, candle_count: int) -> dict[str, Any] | None:
+    setup = plan.get('primary_setup') or {}
+    if not bool(setup.get('execution_ready')):
+        return None
+    trigger = _n(setup.get('entry_reference') or setup.get('trigger'))
+    stop = _n(setup.get('stop'))
+    targets = [_n(x) for x in (setup.get('targets') or [])[:3]]
+    targets = [x for x in targets if x is not None]
+    if trigger is None or stop is None or not targets:
+        return None
+    side = str(setup.get('side') or '').upper()
+    is_long = side.startswith('LONG')
+    accent = GREEN if is_long else RED
+    label = 'LONG' if is_long else 'SHORT'
+    if low <= stop <= high:
+        ax.axhline(stop, color=RED, linewidth=1.0, linestyle=(0, (3, 3)), alpha=0.9, zorder=8)
+        ax.text(candle_count * 0.02, stop, f'SL {_fmt(stop)}', color=RED, fontsize=6.3, weight='bold', ha='left', va='bottom',
+                bbox=dict(boxstyle='round,pad=0.11', facecolor='#fff1f2', edgecolor='#fecdd3', linewidth=0.6), zorder=12)
+    if low <= trigger <= high:
+        ax.axhline(trigger, color=accent, linewidth=1.35, alpha=0.96, zorder=9)
+        ax.text(candle_count * 0.02, trigger, f'ENTRY REF {label} {_fmt(trigger)}', color=accent, fontsize=7.0, weight='bold',
+                ha='left', va='bottom', bbox=dict(boxstyle='round,pad=0.12', facecolor='#ffffff', edgecolor=accent, linewidth=0.8), zorder=12)
+    for idx, target in enumerate(targets, start=1):
+        if not (low <= target <= high):
+            continue
+        rr_values = setup.get('rr') or []
+        rr = _n(rr_values[idx - 1]) if idx - 1 < len(rr_values) else None
+        suffix = f'  R:R {rr:.2f}' if rr is not None else ''
+        color = GREEN if is_long else BLUE
+        ax.axhline(target, color=color, linewidth=0.8, linestyle=(0, (4, 4)), alpha=0.78, zorder=7)
+        ax.text(candle_count * 0.66, target, f'TP{idx} {_fmt(target)}{suffix}', color=color, fontsize=6.2, weight='bold',
+                ha='center', va='bottom', bbox=dict(boxstyle='round,pad=0.10', facecolor='#f8fafc', edgecolor=BORDER, linewidth=0.5), zorder=11)
+    return {'side': label, 'trigger': trigger, 'stop': stop, 'targets': targets, 'state': str(setup.get('state') or 'UNKNOWN'), 'title': str(setup.get('title') or label)}
 
 def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     _font_setup()
