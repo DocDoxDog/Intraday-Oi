@@ -240,6 +240,15 @@ def _human_article(
             f"Gamma Flip อยู่ที่ {_f(gamma_flip)} และราคายังอยู่ "
             f"{'เหนือ' if current >= gamma_flip else 'ใต้'} ระดับนี้"
         )
+    next_up = _n(levels.get("gamma_wall_up_next"))
+    next_down = _n(levels.get("gamma_wall_down_next"))
+    if next_up is not None or next_down is not None:
+        nodes = []
+        if next_up is not None:
+            nodes.append(f"node ถัดขึ้นไป {_f(next_up)}")
+        if next_down is not None:
+            nodes.append(f"node ถัดลงมา {_f(next_down)}")
+        option_parts.append(" / ".join(nodes))
     if iv is not None:
         if iv_change is not None and abs(iv_change) >= 0.15:
             option_parts.append(f"IV {iv:.2f}% เปลี่ยน {iv_change:+.2f} จุดในรอบล่าสุด")
@@ -319,6 +328,17 @@ def _human_article(
                 execution_text += f" ตอนนี้กำลังรอ{wait_event}"
             else:
                 execution_text += " สภาพคล่องยังรอ event ก่อนเลือกฝั่ง"
+
+    if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
+        preferred = str(liquidity.get("preferred_event") or "").upper()
+        wait_event = {
+            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+        }.get(preferred)
+        if wait_event and f"กำลังรอ{wait_event}" not in execution_text:
+            execution_text += f" ตอนนี้กำลังรอ{wait_event}"
+        elif not wait_event and "สภาพคล่อง" not in execution_text:
+            execution_text += " สภาพคล่องยังรอ event ก่อนเลือกฝั่ง"
 
     # Human close: one sentence, no generic "execution gate" lecture.
     close = "สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ price acceptance/rejection ที่ระดับสำคัญ; ตอนนี้ผมจะไม่ไล่ราคากลางกรอบ"
