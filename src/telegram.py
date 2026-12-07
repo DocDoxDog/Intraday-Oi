@@ -214,7 +214,8 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     primary_state = str(primary_setup.get("state") or "").upper()
     primary_side = str(primary_setup.get("side") or "").upper()
     permission = str(execution.get("trade_permission") or "").upper()
-    primary_ready = bool(primary_setup.get("execution_ready")) and permission == "ENTER_CONDITION_SATISFIED"
+    primary_execution_ready = bool(primary_setup.get("execution_ready"))
+    primary_ready = primary_execution_ready and permission == "ENTER_CONDITION_SATISFIED"
 
     def _plan_numbers():
         trigger = n(primary_setup.get("trigger") or primary_setup.get("entry_reference") or primary_setup.get("entry"))
@@ -225,7 +226,7 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     trigger, stop, targets = _plan_numbers()
     if primary_setup and primary_side in {"LONG", "SHORT"}:
         action = "BUY" if primary_side == "LONG" else "SELL"
-        if primary_ready and trigger is not None and stop is not None and targets:
+        if primary_execution_ready and permission == "ENTER_CONDITION_SATISFIED" and trigger is not None and stop is not None and targets:
             plan = f"แผน: {action} {s(trigger)} | SL {s(stop)} | TP {s(targets[0])}"
         elif trigger is not None:
             pending_parts = [f"Pending {action} {s(trigger)}"]
