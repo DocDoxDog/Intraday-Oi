@@ -356,6 +356,11 @@ def _chart_oi_sd(parsed: dict[str, Any], live_sd: dict[str, Any]) -> dict[str, A
     return out
 
 
+def _fixed_300_window(candles: list[dict[str, Any]], current: float | None) -> tuple[float, float]:
+    """Backward-compatible test/helper API; live rendering uses 200-dollar focus."""
+    return _fixed_price_window(candles, current, 300.0)
+
+
 def _fixed_price_window(candles: list[dict[str, Any]], current: float | None, total_range: float = 200.0) -> tuple[float, float]:
     """Keep the chart focused on 100 dollars above and below live price."""
     try:
