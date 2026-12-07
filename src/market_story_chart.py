@@ -284,6 +284,7 @@ def _render_trade_setup(ax: Any, plan: dict[str, Any], low: float, high: float, 
 
 def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     _font_setup()
+    options = _chart_options(parsed)
     anchor = build_cfd_price_anchor(parsed)
 
     # M15 is the primary customer/execution map. H1 is fallback only when M15
@@ -304,22 +305,31 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     oi_mean_cfd = oi_sd.get("mean")
     oi_std_cfd = oi_sd.get("std")
 
-    # M15 needs a tighter camera than the H1 chart. Let observed price action
-    # determine the window first, with a 160-point target before expanding.
+    # Default full view is a 300$ evidence map. Mobile/focus is a tighter
+    # camera around the live CFD price.
+    target_range = 120.0 if options["mobile"] else options["price_range"]
     low, high = _price_window_from_hilo(
         candles,
         current,
-        target_range=160.0,
-        min_range=60.0,
+        target_range=target_range,
+        min_range=80.0 if options["mobile"] else 180.0,
     )
     profile_in_window = [r for r in profile_all if low <= r["strike"] <= high]
     # Always keep a usable ladder. Some sources can have strikes just outside
     # the M15 camera; fall back to the nearest chain rows instead of rendering
     # an empty right panel.
     if profile_in_window:
-        profile = _pick_profile_rows(profile_in_window, current, max_rows=29)
+        profile = _pick_profile_rows(
+            profile_in_window,
+            current,
+            max_rows=10 if options["mobile"] else 60,
+        )
     else:
-        profile = _pick_profile_rows(profile_all, current, max_rows=29)
+        profile = _pick_profile_rows(
+            profile_all,
+            current,
+            max_rows=10 if options["mobile"] else 60,
+        )
 
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
@@ -345,11 +355,24 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     futures = _n(parsed.get("future_price"))
     dte = _n(parsed.get("dte"))
 
-    fig = plt.figure(figsize=(18, 10), facecolor=DARK)
+    trade_plan = {}
+    if options["show_trade"]:
+        try:
+            trade_plan = build_trade_execution_plan(state)
+        except Exception:
+            trade_plan = {}
+
+    fig = plt.figure(
+        figsize=(14, 10) if options["mobile"] else (18, 10),
+        facecolor=DARK,
+    )
 
     # 68% price journey / 32% positioning profile.
-    ax = fig.add_axes([0.035, 0.095, 0.655, 0.805], facecolor=PANEL)
-    px = fig.add_axes([0.690, 0.095, 0.275, 0.805], sharey=ax, facecolor=PROFILE)
+    left_width = 0.625 if options["mobile"] else 0.655
+    profile_left = 0.655 if options["mobile"] else 0.690
+    profile_width = 0.320 if options["mobile"] else 0.275
+    ax = fig.add_axes([0.035, 0.095, left_width, 0.805], facecolor=PANEL)
+    px = fig.add_axes([profile_left, 0.095, profile_width, 0.805], sharey=ax, facecolor=PROFILE)
 
     # ──────────────── Main M15 price journey ────────────────
     _draw_candles(ax, candles)
@@ -375,7 +398,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     )
     ax.tick_params(axis="x", colors="#78867e", labelsize=7, length=0, pad=6)
 
-    if oi_sd.get("status") == "VALID":
+    if options["show_sd"] and oi_sd.get("status") == "VALID":
         for label, level, color, alpha in (
             ("OI +1SD", oi_sd["levels"]["+1SD"], CYAN, 0.55),
             ("OI -1SD", oi_sd["levels"]["-1SD"], CYAN, 0.55),
@@ -411,6 +434,10 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
                     ),
                     zorder=8,
                 )
+
+    if options["show_gex"] and gamma_flip is not None and low <= gamma_flip <= high:
+        ax.axhspan(gamma_flip, high, facecolor=GREEN, alpha=0.035, zorder=0)
+        ax.axhspan(low, gamma_flip, facecolor=RED, alpha=0.025, zorder=0)
 
     if gamma_flip is not None and low <= gamma_flip <= high:
         ax.axhline(gamma_flip, color=ORANGE, linewidth=1.15, alpha=0.92, zorder=2)
@@ -556,6 +583,21 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             va="top",
             zorder=13,
         )
+
+    # Trade setup is rendered only when the deterministic engine says the
+    # primary route is execution-ready. No fallback price is invented.
+    rendered_trade = None
+    if options["show_trade"]:
+        try:
+            rendered_trade = _render_trade_setup(
+                ax,
+                trade_plan,
+                low,
+                high,
+                len(candles),
+            )
+        except Exception:
+            rendered_trade = None
 
     # X labels show date/time only; no giant header overlays the candles.
     tick_idx = sorted(set([
