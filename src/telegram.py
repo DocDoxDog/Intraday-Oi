@@ -582,6 +582,7 @@ def send(
     volatility_profile_bytes: bytes | None = None,
     market_story_bytes: bytes | None = None,
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
+    recipient_success_callback: Callable[[str], None] | None = None,
 ) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
@@ -635,6 +636,14 @@ def send(
                     sent_messages,
                     " | ".join(photo_failures) if photo_failures else None,
                 )
+            if recipient_success_callback:
+                try:
+                    recipient_success_callback(cid)
+                except Exception as callback_error:
+                    print(
+                        f"⚠️ recipient success callback failed for {cid}: {callback_error}",
+                        flush=True,
+                    )
             if photo_failures:
                 print(
                     f"🟠 Telegram analyst bundle sent partially to {cid}; "
