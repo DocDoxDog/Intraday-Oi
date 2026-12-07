@@ -41,6 +41,7 @@ RED = "#dc2626"
 BLUE = "#2563eb"
 GOLD = "#d97706"
 PURPLE = "#7c3aed"
+PINK = "#db2777"
 CYAN = "#0891b2"
 ORANGE = "#ea580c"
 
@@ -444,7 +445,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             ("OI -1SD", oi_sd["levels"]["-1SD"], CYAN, 0.55),
             ("OI +2SD", oi_sd["levels"]["+2SD"], PURPLE, 0.38),
             ("OI -2SD", oi_sd["levels"]["-2SD"], PURPLE, 0.38),
-            ("OI +3SD", oi_sd["levels"]["+3SD"], PINK if "PINK" in globals() else PURPLE, 0.55),
+            ("OI +3SD", oi_sd["levels"]["+3SD"], PINK, 0.55),
             ("OI -3SD", oi_sd["levels"]["-3SD"], PINK if "PINK" in globals() else PURPLE, 0.55),
         ):
             if low <= level <= high:
