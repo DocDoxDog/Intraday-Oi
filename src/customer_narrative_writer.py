@@ -186,7 +186,7 @@ def _human_article(
         inside = support < current < resistance
         if inside:
             opening_core = (
-                f"ตอนนี้ทองอยู่แถว {_f(current)} และยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}. "
+                f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} และอยู่แถว {_f(current)}. "
                 f"H4 {h4} / H1 {h1} แต่ M15 {m15} / M5 {m5}. "
                 f"ระดับที่ต้องดูคือ {_f(resistance)} ด้านบน และ {_f(support)} ด้านล่าง."
             )
@@ -233,7 +233,7 @@ def _human_article(
             else:
                 oi_text += ""
             oi_text += f"ฝั่ง Call กำลังจับตาแถว {_f(call_wall)}"
-        oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง. เราไม่ได้เห็น inventory ของ dealer จริง จึงไม่ควรสรุปว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว."
+        oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง. ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคา, Gamma และ IV. ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่ได้เห็น inventory ของ dealer จริง."
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
 
@@ -274,8 +274,6 @@ def _human_article(
         option_bits.append("Squeeze (แรงบีบราคา) เริ่มทำงาน แต่ยังไม่ควรไล่ตามถ้ายังไม่มีการยืนยันจากราคา")
     elif squeeze_status:
         option_bits.append("Squeeze (แรงบีบราคา) ยังไม่มีหลักฐานว่าจะเร่งตลาดจริง")
-    option_text = " ".join(option_bits) if option_bits else "ตอนนี้ราคายังเป็นหลักฐานที่สำคัญที่สุด."
-
     if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
         preferred = str(liquidity.get("preferred_event") or "").upper()
         wait_event = {
@@ -293,6 +291,7 @@ def _human_article(
         option_bits.append(f"Skew {skew:.2f} เป็นข้อมูลเสริม ยังไม่ใช้ชี้ฝั่งคนเดียว")
     if dex is not None:
         option_bits.append(f"DEX {dex/1_000_000:+.2f}M เป็นข้อมูลเสริมของแรงซื้อขายออปชัน")
+    option_text = " ".join(option_bits) if option_bits else "ตอนนี้ราคายังเป็นหลักฐานที่สำคัญที่สุด."
 
     # 4) The live bot cannot watch every second, so the trade plan must be an order,
     # not a request to wait for another message.
@@ -348,12 +347,13 @@ def _human_article(
         legacy_parts = [
             str(ai_result.get("market_overview") or ai_result.get("what") or "").strip(),
             str(ai_result.get("why") or "").strip(),
-            str(ai_result.get("positioning") or "").strip(),
         ]
         legacy_parts = [x for x in legacy_parts if x]
         if legacy_parts:
             return "\n\n".join(legacy_parts)
 
+    execution_text += " สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือราคายืนเหนือ/ใต้ระดับสำคัญแล้วอยู่ได้จริง หรือกลับเข้ากรอบอย่างชัดเจน"
+    
     context = []
     futures = _n(parsed.get("future_price"))
     basis = _n((parsed.get("price_conversion") or {}).get("used_diff")) or _n(parsed.get("basis_diff"))
