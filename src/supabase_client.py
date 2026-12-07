@@ -604,7 +604,7 @@ def can_notify(
     result = (
         client.table("bot_delivery_state")
         .select("last_sent_at")
-        .eq("channel", channel)
+        .eq("channel", state_key)
         .limit(1)
         .execute()
     )
