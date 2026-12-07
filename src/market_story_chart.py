@@ -639,8 +639,14 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     px.tick_params(axis="x", bottom=False, labelbottom=False, length=0)
 
     # Clean right-side reference layout: labels first, bars second, price axis last.
-    px.text(0.02, high, "OI POSITIONING", color=TEXT, fontsize=7.4, weight="bold", ha="left", va="bottom")
-    px.text(0.02, high - (high - low) * 0.035, "C OI  +ΔOI  P OI", color=MUTED, fontsize=5.8, weight="bold", ha="left", va="top")
+    profile_title = {"oi": "OI POSITIONING", "gex": "GEX BY STRIKE", "dex": "DEX BY STRIKE"}[options["profile_mode"]]
+    px.text(0.02, high, profile_title, color=TEXT, fontsize=7.4, weight="bold", ha="left", va="bottom")
+    subtitle = (
+        "C OI  +ΔOI  P OI" if options["profile_mode"] == "oi"
+        else "NET GEX • MODELLED" if options["profile_mode"] == "gex"
+        else "OI × OPTION DELTA"
+    )
+    px.text(0.02, high - (high - low) * 0.035, subtitle, color=MUTED, fontsize=5.8, weight="bold", ha="left", va="top")
 
     label_x = 0.035
     bar_left = 0.43
@@ -659,115 +665,58 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     px.axvline(bar_left - 0.01, color=BORDER, linewidth=0.55, alpha=0.7)
 
+    metric_rows = _metric_profile_rows(parsed, anchor, profile, options['profile_mode']) if options['profile_mode'] in {'gex', 'dex'} else []
+    max_metric = max((abs(v or 0.0) for _, v in metric_rows), default=1.0)
+
     for row in profile:
-        y = float(row["strike"])
-        call = float(row.get("call") or 0.0)
-        put = float(row.get("put") or 0.0)
-        cdelta = _n(row.get("call_change"))
-        pdelta = _n(row.get("put_change"))
+        y = float(row['strike'])
+        if options['profile_mode'] == 'oi':
+            call = float(row.get('call') or 0.0)
+            put = float(row.get('put') or 0.0)
+            cdelta = _n(row.get('call_change'))
+            pdelta = _n(row.get('put_change'))
 
-        is_live = current is not None and abs(y - current) <= min_step * 0.52
-        is_wall = (
-            (call_wall is not None and abs(y - call_wall) <= min_step * 0.52)
-            or (put_wall is not None and abs(y - put_wall) <= min_step * 0.52)
-        )
-        if is_live:
-            px.axhspan(
-                y - bar_h * 0.75,
-                y + bar_h * 0.75,
-                color=GREEN,
-                alpha=0.075,
-                zorder=0,
+            is_live = current is not None and abs(y - current) <= min_step * 0.52
+            is_wall = (
+                (call_wall is not None and abs(y - call_wall) <= min_step * 0.52)
+                or (put_wall is not None and abs(y - put_wall) <= min_step * 0.52)
             )
-        elif is_wall:
-            px.axhspan(
-                y - bar_h * 0.75,
-                y + bar_h * 0.75,
-                color=GOLD,
-                alpha=0.045,
-                zorder=0,
-            )
+            if is_live:
+                px.axhspan(y - bar_h * 0.75, y + bar_h * 0.75, color=GREEN, alpha=0.075, zorder=0)
+            elif is_wall:
+                px.axhspan(y - bar_h * 0.75, y + bar_h * 0.75, color=GOLD, alpha=0.045, zorder=0)
 
-        # Two half-height bars at exactly the same strike = one vertical profile.
-        call_width = 0.51 * (call / max_oi)
-        put_width = 0.51 * (put / max_oi)
+            call_width = 0.51 * (call / max_oi)
+            put_width = 0.51 * (put / max_oi)
+            if options['show_oi'] and call_width > 0:
+                px.add_patch(Rectangle((bar_right - call_width, y), call_width, bar_h * 0.43, facecolor=BLUE, edgecolor='none', alpha=0.90, zorder=3))
+            if options['show_oi'] and put_width > 0:
+                px.add_patch(Rectangle((bar_right - put_width, y - bar_h * 0.43), put_width, bar_h * 0.43, facecolor=GOLD, edgecolor='none', alpha=0.90, zorder=3))
 
-        if call_width > 0:
-            px.add_patch(
-                Rectangle(
-                    (bar_right - call_width, y),
-                    call_width,
-                    bar_h * 0.43,
-                    facecolor=BLUE,
-                    edgecolor="none",
-                    alpha=0.90,
-                    zorder=3,
-                )
-            )
-        if put_width > 0:
-            px.add_patch(
-                Rectangle(
-                    (bar_right - put_width, y - bar_h * 0.43),
-                    put_width,
-                    bar_h * 0.43,
-                    facecolor=GOLD,
-                    edgecolor="none",
-                    alpha=0.90,
-                    zorder=3,
-                )
-            )
+            if options['show_oi']:
+                c_txt = f'C {call:,.0f}'
+                p_txt = f'P {put:,.0f}'
+                px.text(label_x, y, c_txt, color=BLUE, fontsize=5.2 if not options['mobile'] else 5.8, weight='bold', ha='left', va='center', zorder=6)
+                px.text(label_x + 0.145, y, _fmt_delta(cdelta), color=GREEN if (cdelta or 0) >= 0 else RED, fontsize=5.0 if not options['mobile'] else 5.5, weight='bold', ha='left', va='center', zorder=6)
+                px.text(label_x + 0.205, y, p_txt, color=GOLD, fontsize=5.2 if not options['mobile'] else 5.8, weight='bold', ha='left', va='center', zorder=6)
+                if pdelta is not None and abs(pdelta) > 0:
+                    px.text(label_x + 0.292, y, _fmt_delta(pdelta), color=GREEN if pdelta >= 0 else RED, fontsize=4.9 if not options['mobile'] else 5.4, weight='bold', ha='left', va='center', zorder=6)
 
-        c_txt = f"C {call:,.0f}" if call else "C 0"
-        c_delta = _fmt_delta(cdelta)
-        p_txt = f"P {put:,.0f}" if put else "P 0"
-
-        # Compact row label, matching the supplied reference style.
-        px.text(
-            label_x,
-            y,
-            c_txt,
-            color=BLUE,
-            fontsize=5.9,
-            weight="bold",
-            ha="left",
-            va="center",
-            zorder=6,
-        )
-        px.text(
-            label_x + 0.145,
-            y,
-            c_delta,
-            color=GREEN if (cdelta or 0) >= 0 else RED,
-            fontsize=5.7,
-            weight="bold",
-            ha="left",
-            va="center",
-            zorder=6,
-        )
-        px.text(
-            label_x + 0.205,
-            y,
-            p_txt,
-            color=GOLD,
-            fontsize=5.9,
-            weight="bold",
-            ha="left",
-            va="center",
-            zorder=6,
-        )
-        if pdelta is not None and abs(pdelta) > 0:
-            px.text(
-                label_x + 0.292,
-                y,
-                _fmt_delta(pdelta),
-                color=GREEN if pdelta >= 0 else RED,
-                fontsize=5.4,
-                weight="bold",
-                ha="left",
-                va="center",
-                zorder=6,
-            )
-
+        else:
+            value = next((v for strike, v in metric_rows if abs(strike - y) < 0.01), None)
+            signed = value or 0.0
+            half = 0.48 * (abs(signed) / max_metric) if max_metric else 0.0
+            baseline = 0.48
+            if signed >= 0:
+                x0 = baseline
+                bar_color = GREEN if options['profile_mode'] == 'gex' else BLUE
+            else:
+                x0 = baseline - half
+                bar_color = RED if options['profile_mode'] == 'gex' else GOLD
+            if half > 0:
+                px.add_patch(Rectangle((x0, y - bar_h * 0.34), half, bar_h * 0.68, facecolor=bar_color, edgecolor='none', alpha=0.82, zorder=3))
+            value_label = f'{signed/1_000_000:+.1f}M'
+            px.text(0.02, y, value_label, color=bar_color, fontsize=5.6 if not options['mobile'] else 6.0, weight='bold', ha='left', va='center', zorder=6)
     if current is not None and low <= current <= high:
         px.axhline(current, color=GREEN, linewidth=0.95, alpha=0.92, zorder=6)
         px.text(
