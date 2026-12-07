@@ -57,3 +57,18 @@ def test_week_snapshot_metrics_are_source_derived():
     assert metrics["gex_open"] == 10_000_000
     assert metrics["gex_close"] == 12_000_000
     assert _trend_label(metrics) == "ขาขึ้น"
+
+
+def test_weekly_report_fails_open_when_supabase_is_unavailable(monkeypatch):
+    import src.weekly_intelligence as weekly
+
+    def broken_client():
+        raise RuntimeError("exceed_storage_size_quota")
+
+    monkeypatch.setattr("src.supabase_client.get_client", broken_client)
+    report = weekly.build_weekly_report(
+        "weekly_recap",
+        now=datetime(2026, 12, 5, 3, 0, tzinfo=timezone.utc),
+    )
+    assert "GOLD WEEKLY RECAP" in report
+    assert "source unavailable" in report
