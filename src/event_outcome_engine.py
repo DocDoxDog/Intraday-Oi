@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-HORIZONS_SECONDS = (60, 300, 900, 1800, 3600)
+HORIZONS_SECONDS = (60, 300, 900, 1800, 3600, 14400, 86400)
 
 
 def _n(value: Any) -> float | None:
@@ -109,8 +109,19 @@ def measure_outcome(
             time_to_next = int((hit_bar[0] - event_time).total_seconds())
             break
 
+    horizon_label = {
+        60: "1m",
+        300: "5m",
+        900: "15m",
+        1800: "30m",
+        3600: "1h",
+        14400: "4h",
+        86400: "next_day",
+    }.get(int(horizon_seconds), f"{int(horizon_seconds)}s")
+
     return {
         "observed_at": last[0].isoformat(),
+        "horizon_label": horizon_label,
         "forward_return": forward_return,
         "forward_range": (max(highs) - min(lows)) if highs and lows else None,
         "mfe": mfe,

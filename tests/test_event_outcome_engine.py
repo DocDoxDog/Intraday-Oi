@@ -51,3 +51,9 @@ def test_conditional_path_keeps_source_bar_time_for_event_persistence():
     )
     assert path["observed_last_event"] == "BREAK_ACCEPT"
     assert path["observed_event_time"] == "2026-10-08T10:05:00+00:00"
+
+
+def test_event_horizon_set_includes_4h_and_next_day():
+    from src.event_outcome_engine import HORIZONS_SECONDS
+    assert 14400 in HORIZONS_SECONDS
+    assert 86400 in HORIZONS_SECONDS

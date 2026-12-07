@@ -60,3 +60,19 @@ def test_basis_memory_can_be_scoped_to_contract(tmp_path):
     assert len(rows) == 1
     assert rows[0]["basis_diff"] == 20.0
     assert rows[0]["contract"] == "GOLD-A"
+
+
+def test_basis_memory_preserves_futures_and_spot_legs(tmp_path):
+    path = Path(tmp_path) / "basis.json"
+    append_basis_observation(
+        22.0,
+        used_basis=21.8,
+        captured_at="2026-12-07T10:00:00Z",
+        contract="GOLD",
+        future_price=3850.0,
+        spot_price=3828.0,
+        path=path,
+    )
+    row = load_basis_memory(path)[0]
+    assert row["future_price"] == 3850.0
+    assert row["spot_price"] == 3828.0

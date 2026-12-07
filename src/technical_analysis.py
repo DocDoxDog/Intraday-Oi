@@ -95,6 +95,37 @@ def _rsi(closes: list[float], period: int = 14) -> float | None:
     return round(100.0 - (100.0 / (1.0 + avg_gain / avg_loss)), 5)
 
 
+def _bollinger(closes: list[float], period: int = 20, deviations: float = 2.0) -> dict[str, float | None]:
+    if len(closes) < period:
+        return {
+            "period": period,
+            "deviations": deviations,
+            "middle": None,
+            "upper": None,
+            "lower": None,
+            "bandwidth": None,
+            "percent_b": None,
+        }
+    window = closes[-period:]
+    mean = sum(window) / period
+    variance = sum((x - mean) ** 2 for x in window) / period
+    std = variance ** 0.5
+    upper = mean + deviations * std
+    lower = mean - deviations * std
+    bandwidth = ((upper - lower) / mean * 100.0) if mean else None
+    last = closes[-1]
+    percent_b = ((last - lower) / (upper - lower)) if upper != lower else None
+    return {
+        "period": period,
+        "deviations": deviations,
+        "middle": round(mean, 5),
+        "upper": round(upper, 5),
+        "lower": round(lower, 5),
+        "bandwidth": round(bandwidth, 5) if bandwidth is not None else None,
+        "percent_b": round(percent_b, 5) if percent_b is not None else None,
+    }
+
+
 def _pivot_sequence(candles: list[dict], left: int = 2, right: int = 2) -> dict:
     highs, lows = [], []
     for i in range(left, len(candles) - right):
@@ -176,12 +207,44 @@ def _structure(candles: list[dict]) -> dict:
         bos = "bearish_bos"
 
     fvg = None
+    order_block = None
     if len(candles) >= 3:
         a, _, c = candles[-3:]
         if a["high"] < c["low"]:
             fvg = {"side": "bullish", "low": a["high"], "high": c["low"]}
         elif a["low"] > c["high"]:
             fvg = {"side": "bearish", "low": c["high"], "high": a["low"]}
+
+    # Simple, source-bound order block: the last opposite candle before the
+    # most recent confirmed BOS. It is a retest zone, not an automatic entry.
+    bos = "none"
+    if last["close"] > prior_high:
+        bos = "bullish_bos"
+    elif last["close"] < prior_low:
+        bos = "bearish_bos"
+    lookback = candles[-13:-1]
+    if bos == "bullish_bos":
+        for row in reversed(lookback):
+            if row["close"] < row["open"]:
+                order_block = {
+                    "side": "BULLISH",
+                    "low": row["low"],
+                    "high": max(row["open"], row["close"]),
+                    "source": "LAST_BEARISH_CANDLE_BEFORE_BOS",
+                    "datetime": row.get("datetime"),
+                }
+                break
+    elif bos == "bearish_bos":
+        for row in reversed(lookback):
+            if row["close"] > row["open"]:
+                order_block = {
+                    "side": "BEARISH",
+                    "low": min(row["open"], row["close"]),
+                    "high": row["high"],
+                    "source": "LAST_BULLISH_CANDLE_BEFORE_BOS",
+                    "datetime": row.get("datetime"),
+                }
+                break
 
     swing_high = max(highs[-50:]) if highs else None
     swing_low = min(lows[-50:]) if lows else None
@@ -203,11 +266,34 @@ def _structure(candles: list[dict]) -> dict:
     momentum_5 = round(last["close"] - closes[-6], 5) if len(closes) >= 6 else None
     momentum_pct_5 = round((last["close"] / closes[-6] - 1) * 100, 5) if len(closes) >= 6 and closes[-6] else None
 
+    ema14 = _ema(closes, 14)
+    ema21 = _ema(closes, 21)
+    ema34 = _ema(closes, 34)
+    rsi21 = _rsi(closes, 21)
+    rsi34 = _rsi(closes, 34)
+    bollinger = _bollinger(closes, 20, 2.0)
+    ema_stack = "unknown"
+    if None not in (ema14, ema21, ema34):
+        if ema14 > ema21 > ema34:
+            ema_stack = "bullish"
+        elif ema14 < ema21 < ema34:
+            ema_stack = "bearish"
+        else:
+            ema_stack = "mixed"
+
     return {
         "timestamp": last.get("datetime"),
         "close": last["close"],
         "ema50": ema50,
         "ema200": ema200,
+        "ema14": ema14,
+        "ema21": ema21,
+        "ema34": ema34,
+        "ema_alignment": ema_stack,
+        "rsi14": _rsi(closes, 14),
+        "rsi21": rsi21,
+        "rsi34": rsi34,
+        "bollinger": bollinger,
         "trend": trend,
         "sweep": sweep,
         "bos": bos,
@@ -215,6 +301,7 @@ def _structure(candles: list[dict]) -> dict:
         "rsi14": _rsi(closes, 14),
         "divergence": _divergence(candles),
         "fvg": fvg,
+        "order_block": order_block,
         "fibonacci": fib,
         "previous_close": previous["close"],
         "prior_high": prior_high,

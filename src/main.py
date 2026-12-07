@@ -23,6 +23,7 @@ from src.parser import parse, ParseError
 from src.analyze import analyze
 from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
 from src.basis_memory import load_basis_memory, append_basis_observation
+from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
 from src.technical_analysis import build_context
 from src.oi_positioning import enrich as enrich_oi_positioning
 from src.supabase_client import (
@@ -62,9 +63,10 @@ from src.runtime_guard import audit_runtime_payload
 from src.agentic_research import build_agentic_research
 from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
-from src.volatility_profile_chart import render_volatility_profile
 from src.market_psychology import build_market_psychology
 from src.market_story_chart import render_market_story_chart
+from src.squeeze_engine import build_squeeze_playbook
+from src.oi_sd_memory import build_oi_sd_lock
 from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
@@ -276,6 +278,8 @@ def run():
                     used_basis=parsed.get("basis_diff"),
                     captured_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
                     contract=parsed.get("contract"),
+                    future_price=parsed.get("future_price"),
+                    spot_price=parsed.get("spot_price"),
                 )
             except Exception as memory_error:
                 print(f"⚠️  Basis memory save skipped: {memory_error}", file=sys.stderr)
@@ -827,6 +831,30 @@ def run():
         }
         print(f"⚠️  Market psychology enrichment failed (analysis continues): {e}", file=sys.stderr)
 
+    # Squeeze playbook is an execution context, not a permission to chase.
+    try:
+        squeeze_playbook = build_squeeze_playbook(
+            parsed,
+            psychology=market_psychology if isinstance(market_psychology, dict) else None,
+        )
+        parsed.setdefault("raw_series", {})["squeeze_playbook"] = squeeze_playbook
+        market_state["squeeze_playbook"] = squeeze_playbook
+        print(
+            "    squeeze playbook: status={} action={} direction={} score={}".format(
+                squeeze_playbook.get("status"),
+                squeeze_playbook.get("action"),
+                squeeze_playbook.get("direction"),
+                squeeze_playbook.get("evidence_score"),
+            )
+        )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["squeeze_playbook"] = {
+            "version": "squeeze-playbook-v1",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  Squeeze playbook unavailable (analysis continues): {e}", file=sys.stderr)
+
     # Final thesis pass: psychology/squeeze is now available, so the customer
     # thesis is recomposed from the complete deterministic evidence packet.
     try:
@@ -924,18 +952,28 @@ def run():
         }
         print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
 
-    # Customer image #4: desk-note price journey + positioning/psychology.
-    # The volatility profile remains a fallback if the new chart cannot render.
+    # Customer image #4: one M15 reference chart + right-side OI profile.
+    # Lock OI 3SD upstream so the evidence window does not jump every scrape.
+    try:
+        sd_lock = build_oi_sd_lock(parsed)
+        if sd_lock:
+            parsed.setdefault("raw_series", {}).setdefault("market_story_chart", {})["oi_sd_lock"] = sd_lock
+            print(
+                "    OI SD lock: {} contract={} locked_at={}".format(
+                    sd_lock.get("status", "UNKNOWN"),
+                    sd_lock.get("contract", "UNKNOWN"),
+                    sd_lock.get("locked_at", "UNKNOWN"),
+                )
+            )
+    except Exception as e:
+        print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
+
     market_story_bytes = None
     try:
         market_story_bytes = render_market_story_chart(parsed)
-        print("    ✅ Image #4 rendered: Price Journey + OI Positioning + Psychology")
+        print("    ✅ Image #4 rendered: M15 Price Journey + OI Positioning")
     except Exception as e:
-        try:
-            market_story_bytes = render_volatility_profile(parsed, timeframe="m15", sd_window=24)
-            print(f"🟡 Market story chart failed; using M15 volatility-profile fallback: {e}", file=sys.stderr)
-        except Exception as fallback_error:
-            print(f"⚠️  Image #4 render failed: {e}; fallback failed: {fallback_error}", file=sys.stderr)
+        print(f"⚠️  Image #4 render failed; no legacy chart fallback is allowed: {e}", file=sys.stderr)
 
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
@@ -1139,14 +1177,33 @@ def run():
     # Customer delivery is authorization-driven. Do not bypass the registry
     # when Supabase is unavailable: a DB outage must never become an implicit
     # customer access grant.
+    registry_available = False
     try:
-        chat_ids = get_active_chat_ids()
+        chat_ids = clean_chat_ids(get_active_chat_ids())
+        registry_available = True
+        try:
+            save_authorized_chat_ids(chat_ids)
+        except Exception as cache_error:
+            print(
+                f"    🟠 Telegram recipient cache save skipped: {cache_error}",
+                file=sys.stderr,
+            )
     except Exception as e:
-        print(f"    ❌ Telegram authorization registry unavailable: {e}", file=sys.stderr)
-        chat_ids = []
+        cached_ids = load_cached_chat_ids()
+        configured_ids = clean_chat_ids(
+            str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
+        )
+        chat_ids = clean_chat_ids(cached_ids + configured_ids)
+        print(
+            f"    🟠 Telegram authorization registry unavailable; using last-known authorized recipients: {e}",
+            file=sys.stderr,
+        )
 
     if chat_ids:
-        print(f"    ผู้รับ Telegram: {len(chat_ids)} คน")
+        print(
+            f"    ผู้รับ Telegram: {len(chat_ids)} คน"
+            + (" (registry)" if registry_available else " (degraded cache/config)")
+        )
     else:
         print(
             "    ❌ Customer delivery blocked: no authorized Telegram recipients",

@@ -264,23 +264,27 @@ def get_price_memory(instrument: str | None = None) -> dict:
 
 
 def get_recent_option_series(contract: str | None = None, limit: int = 288) -> list[dict]:
-    """Return a bounded point-in-time OI/GEX snapshot series for time-series features.
+    """Return the MOST RECENT bounded snapshot series, oldest first.
 
-    This is intentionally compact: raw option chains are not loaded. When the
-    database is unavailable, return an empty series so price time-series can
-    continue without pretending OI history exists.
+    Deliberately light: never select the whole raw_series for hundreds of rows.
+    Only compact totals JSON and scalar Net GEX are projected to protect the
+    Supabase free-plan egress budget.
     """
     client = get_client()
     query = (
         client.table("options_flow_snapshots")
-        .select("captured_at,contract,future_price,vol,basis_diff,raw_series")
-        .order("captured_at", desc=False)
+        .select(
+            "captured_at,contract,future_price,spot_price,vol,basis_diff,"
+            "totals:raw_series->totals,net_gex:raw_series->gex->>net_gex"
+        )
+        .order("captured_at", desc=True)
         .limit(max(1, int(limit)))
     )
     query = _apply_series_filter(query, contract)
     result = query.execute()
-    return result.data or []
-
+    rows = list(result.data or [])
+    rows.reverse()
+    return rows
 
 def get_context(contract: str | None = None) -> dict:
     """เรียกใช้ตัวเดียวจาก main.py — คืนทั้งสองก้อนพร้อม fail-safe

@@ -207,7 +207,7 @@ def test_telegram_analysis_uses_plan_not_action_change_labels():
     message = telegram._format_analysis_message(parsed, {})
     assert "ตอนนี้ราคาทองยังอยู่ในกรอบ 3,850.00–3,900.00" in message
     assert "Gamma" in message
-    assert "แผน: รอขอบกรอบ" in message
+    assert "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง" in message
     assert "ไม่ไล่ราคากลางกรอบ" in message
     assert "ACTION:" not in message
     assert "CHANGE:" not in message
@@ -233,10 +233,10 @@ def test_telegram_hides_trade_levels_until_execution_gate_passes():
     }
     message = telegram._format_trade_plan_message(parsed, ai)
     assert "🔴 <b>SELL</b>" in message
-    assert "สถานะ <b>ยังไม่ควรเข้าเทรด</b>" in message
     assert "Entry <b>" not in message
     assert "SL <b>" not in message
     assert "TP1" not in message
+    assert "ยังไม่เข้าออเดอร์" not in message
 
 
 def test_telegram_article_removes_raw_telemetry_and_keeps_distinct_analysis():

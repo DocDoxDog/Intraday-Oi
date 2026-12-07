@@ -303,7 +303,7 @@ def test_telegram_never_restores_rejected_targets_from_market_map():
 
 
 
-def test_telegram_does_not_show_entry_levels_before_execution_gate():
+def test_telegram_renders_canonical_pending_trade_levels():
     from src import telegram
     ai={"trade_plan":{"execution_plan":{
         "trade_permission":"WAIT_CONFIRMATION",
@@ -321,10 +321,10 @@ def test_telegram_does_not_show_entry_levels_before_execution_gate():
     message=telegram._format_trade_plan_message({},ai)
     assert "สถานะ <b>รอการกวาดสภาพคล่อง" in message
     assert "กวาดสภาพคล่องฝั่งซื้อ" in message
-    assert "โซนสำคัญ <b>3,900.00</b>" in message
-    assert "Entry <b>" not in message
-    assert "SL <b>" not in message
-    assert "TP1" not in message
+    assert "Pending Entry <b>3,900.00</b>" in message
+    assert "SL <b>3,910.00</b>" in message
+    assert "TP1 <b>3,850.00</b>" in message
+    assert "ยังไม่เข้าออเดอร์" in message
 
 def test_telegram_legacy_routes_render_one_primary_only():
     from src import telegram
@@ -354,6 +354,7 @@ def test_telegram_legacy_routes_render_one_primary_only():
     assert "SELL" in message
     assert "รอเงื่อนไขเข้า" in message
     assert "Entry <b>" not in message
+    assert "TP1" not in message
     assert "TOP 1" not in message
     assert "ICT FVG" not in message
 
@@ -464,3 +465,41 @@ def test_customer_narrative_reads_negative_gamma_acceleration_after_break():
     assert "แรงเร่งของ Gamma ฝั่งลง" in story
     assert "3,789.86" in story
     assert "3,739.86" in story
+
+
+def test_analysis_formatter_uses_canonical_pending_plan_instead_of_wall_fallback():
+    from src import telegram
+    parsed = {
+        "future_price": 3790,
+        "cfd_price": 3760,
+        "basis_diff": 30,
+        "dte": 0.25,
+        "vol": 22.0,
+        "raw_series": {
+            "market_state": {
+                "gamma": {"call_wall": 3800, "put_wall": 3720},
+                "levels": {"support_current": 3720, "resistance_current": 3800},
+            }
+        },
+    }
+    ai = {
+        "market_overview": "ราคายังรอทางออกจากกรอบ",
+        "trade_plan": {
+            "execution_plan": {
+                "trade_permission": "WAIT_CONFIRMATION",
+                "primary_setup": {
+                    "side": "SHORT",
+                    "state": "ARMED",
+                    "execution_ready": False,
+                    "trigger": 3795,
+                    "stop": 3810,
+                    "targets": [3760],
+                }
+            }
+        }
+    }
+    message = telegram._format_analysis_message(parsed, ai)
+    assert "Pending SELL 3,795.00" in message
+    assert "SL 3,810.00" in message
+    assert "TP 3,760.00" in message
+    assert "รอขอบกรอบ" not in message

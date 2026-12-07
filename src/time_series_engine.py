@@ -259,6 +259,7 @@ def _news_event_windows(
     *,
     as_of: datetime,
 ) -> list[dict[str, Any]]:
+    """Build a point-in-time event study around each verified news timestamp."""
     final_bars = _bar_rows(bars_5m, as_of=as_of, require_final=True)
     output = []
     for event in news or []:
@@ -266,44 +267,60 @@ def _news_event_windows(
         if event_time is None or event_time > as_of:
             continue
 
-        release_bar = _latest_at_or_before(final_bars, event_time)
-        pre_bar = _latest_at_or_before(final_bars, event_time - timedelta(minutes=15))
-        post5_target = event_time + timedelta(minutes=5)
-        post30_target = event_time + timedelta(minutes=30)
-        post5 = (
-            _latest_at_or_before(final_bars, post5_target)
-            if as_of >= post5_target
-            else None
-        )
-        post30 = (
-            _latest_at_or_before(final_bars, post30_target)
-            if as_of >= post30_target
-            else None
-        )
+        targets = {
+            "pre_90m": event_time - timedelta(minutes=90),
+            "pre_15m": event_time - timedelta(minutes=15),
+            "release": event_time,
+            "post_5m": event_time + timedelta(minutes=5),
+            "post_15m": event_time + timedelta(minutes=15),
+            "post_30m": event_time + timedelta(minutes=30),
+            "post_60m": event_time + timedelta(minutes=60),
+            "post_4h": event_time + timedelta(hours=4),
+            "next_day": event_time + timedelta(days=1),
+        }
 
-        base = release_bar or pre_bar
+        points = {
+            name: (
+                _latest_at_or_before(final_bars, target)
+                if as_of >= target
+                else None
+            )
+            for name, target in targets.items()
+        }
+
         def ret(a: dict[str, Any] | None, b: dict[str, Any] | None) -> float | None:
             if not a or not b or a["close"] in (None, 0):
                 return None
             return b["close"] / a["close"] - 1.0
 
+        release_bar = points["release"]
+        pre_15_bar = points["pre_15m"]
+        base = release_bar or pre_15_bar
         output.append({
             "external_id": event.get("external_id") or event.get("news_id"),
             "headline": event.get("headline"),
             "event_time": event_time.isoformat(),
             "impact_tier": event.get("impact_tier"),
             "phase": event.get("event_phase"),
-            "pre_15m_return": ret(pre_bar, release_bar),
-            "post_5m_return": ret(base, post5),
-            "post_30m_return": ret(base, post30),
+            "pre_90m_return": ret(points["pre_90m"], release_bar),
+            "pre_15m_return": ret(pre_15_bar, release_bar),
+            "post_5m_return": ret(base, points["post_5m"]),
+            "post_15m_return": ret(base, points["post_15m"]),
+            "post_30m_return": ret(base, points["post_30m"]),
+            "post_60m_return": ret(base, points["post_60m"]),
+            "post_4h_return": ret(base, points["post_4h"]),
+            "next_day_return": ret(base, points["next_day"]),
             "release_price": release_bar.get("close") if release_bar else None,
-            "post_5m_price": post5.get("close") if post5 else None,
-            "post_30m_price": post30.get("close") if post30 else None,
-            "response_ready": bool(post5),
+            "post_5m_price": points["post_5m"].get("close") if points["post_5m"] else None,
+            "post_15m_price": points["post_15m"].get("close") if points["post_15m"] else None,
+            "post_30m_price": points["post_30m"].get("close") if points["post_30m"] else None,
+            "post_60m_price": points["post_60m"].get("close") if points["post_60m"] else None,
+            "post_4h_price": points["post_4h"].get("close") if points["post_4h"] else None,
+            "next_day_price": points["next_day"].get("close") if points["next_day"] else None,
+            "response_ready": bool(points["post_5m"]),
+            "long_horizon_ready": bool(points["post_4h"] or points["next_day"]),
         })
     return output
-
-
 def _oi_series_summary(points: list[dict[str, Any]]) -> dict[str, Any]:
     if len(points) < 2:
         return {"status": "INSUFFICIENT", "points": len(points)}
@@ -399,7 +416,9 @@ def build_time_series_context(
             continue
         totals = row.get("totals") or row.get("raw_series", {}).get("totals") or {}
         oi = _n(totals.get("open_interest_view_total") or totals.get("open_interest_total"))
-        gex = _n((row.get("gex") or row.get("raw_series", {}).get("gex") or {}).get("net_gex"))
+        gex = _n(row.get("net_gex"))
+        if gex is None:
+            gex = _n((row.get("gex") or row.get("raw_series", {}).get("gex") or {}).get("net_gex"))
         if oi is None and gex is None:
             continue
         oi_points.append({

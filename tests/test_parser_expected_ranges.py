@@ -44,3 +44,25 @@ def test_legacy_parser_reads_ranges_from_chart_item():
     }
     parsed = parse(raw)
     assert parsed["raw_series"]["expected_ranges"][0]["upper"] == 3010
+
+
+def test_missing_oi_change_stays_unknown_in_totals():
+    raw = {
+        "chart_data": {
+            "charts": [{
+                "title": "Gold OI",
+                "series": [
+                    {"name": "Put", "data": [{"x": 3000, "y": 100}]},
+                    {"name": "Call", "data": [{"x": 3000, "y": 80}]},
+                ],
+                "plotLines": [{"label": "Future: 3000", "value": 3000}],
+            }]
+        },
+        "page_heading": "Gold (3 DTE)",
+        "page_text": "",
+    }
+    parsed = parse(raw)
+    totals = parsed["raw_series"]["totals"]
+    assert totals["oi_change_put"] is None
+    assert totals["oi_change_call"] is None
+    assert "oi_change_total" not in totals
