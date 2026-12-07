@@ -635,6 +635,7 @@ def send(
                 (market_story_bytes or volatility_profile_bytes, None, "GOLD MARKET STORY — Price Journey & Positioning"),
             ]
             photo_failures = []
+            photo_requested = any(image_bytes or image_url for image_bytes, image_url, _ in photo_jobs)
             for image_bytes, image_url, caption in photo_jobs:
                 if not (image_bytes or image_url):
                     photo_failures.append(f"{caption}: MISSING_SOURCE")
@@ -670,7 +671,7 @@ def send(
             # A recipient is "notified" only when the complete analyst
             # bundle is delivered. Text-only success after chart failure must
             # remain PARTIAL so the next cycle can retry the missing bundle.
-            if recipient_success_callback and not photo_failures:
+            if recipient_success_callback and (not photo_requested or not photo_failures):
                 try:
                     recipient_success_callback(cid)
                 except Exception as callback_error:
