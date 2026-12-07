@@ -841,8 +841,8 @@ def run():
         print("    ✅ Image #4 rendered: Price Journey + OI Positioning + Psychology")
     except Exception as e:
         try:
-            market_story_bytes = render_volatility_profile(parsed, timeframe="h1", sd_window=24)
-            print(f"🟡 Market story chart failed; using volatility profile fallback: {e}", file=sys.stderr)
+            market_story_bytes = render_volatility_profile(parsed, timeframe="m15", sd_window=24)
+            print(f"🟡 Market story chart failed; using M15 volatility-profile fallback: {e}", file=sys.stderr)
         except Exception as fallback_error:
             print(f"⚠️  Image #4 render failed: {e}; fallback failed: {fallback_error}", file=sys.stderr)
 
