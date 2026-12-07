@@ -276,6 +276,8 @@ def run():
                     used_basis=parsed.get("basis_diff"),
                     captured_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
                     contract=parsed.get("contract"),
+                    future_price=parsed.get("future_price"),
+                    spot_price=parsed.get("spot_price"),
                 )
             except Exception as memory_error:
                 print(f"⚠️  Basis memory save skipped: {memory_error}", file=sys.stderr)
