@@ -328,3 +328,47 @@ def test_customer_story_uses_distinct_canonical_current_boundaries_when_raw_wall
     assert "3,746.86" in story
     assert "3,774.86" in story
     assert "3,746.86–3,774.86" in story
+
+
+def test_human_article_does_not_mislabel_generic_boundary_as_option_wall():
+    from src.customer_narrative_writer import build_human_article
+
+    parsed = {
+        "cfd_price": 3775.0,
+        "future_price": 3794.3,
+        "vol": 22.31,
+        "dte": 0.44,
+        "raw_series": {
+            "market_state": {
+                "price": {"cfd": 3775.0},
+                "gamma": {
+                    "net_gex": 1000000.0,
+                    "put_wall": 3760.0,
+                    "call_wall": 3790.0,
+                },
+                "levels": {
+                    "support_current": 3770.0,
+                    "resistance_current": 3780.0,
+                    "gamma_wall_up_next": 3800.0,
+                    "gamma_wall_down_next": 3745.0,
+                },
+                "flow": {"oi_change_put": 660, "oi_change_call": 501},
+                "volatility": {"iv": 22.31},
+                "technical": {},
+                "decision": {},
+            }
+        },
+    }
+    story = build_human_article(parsed, {}, {
+        "trade_plan": {
+            "execution_plan": {
+                "trade_permission": "WAIT_CONFIRMATION",
+                "primary_setup": {"execution_ready": False},
+            }
+        }
+    })
+    assert "แนวรับใกล้สุด 3,770.00" in story
+    assert "แนวต้านใกล้สุด 3,780.00" in story
+    assert "Option Walls จริงอยู่ที่ Put 3,760.00 / Call 3,790.00" in story
+    assert "Put Wall 3,770.00" not in story
+    assert "Call Wall 3,780.00" not in story
