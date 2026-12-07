@@ -84,6 +84,8 @@ def test_levels_use_distinct_current_boundaries():
     assert levels["resistance_current"] == 3771.0
     assert levels["support_current"] == 3746.0
     assert levels["support_current"] < parsed["cfd_price"] < levels["resistance_current"]
+    assert levels["support_current_source"] == "PUT_WALL"
+    assert levels["resistance_current_source"] == "CALL_WALL"
 
 
 def test_analysis_audit_passes_coherent_payload():
