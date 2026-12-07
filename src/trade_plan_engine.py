@@ -264,13 +264,16 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 effective_state = "COUNTERTREND_CONFIRMED"
 
         order_type = _pending_order_type(key, side)
-        pending_order_ready = bool(
+        # A pending plan is allowed to exist before confirmation/risk PASS.
+        # The order is only a plan for manual/downstream placement; execution
+        # authority remains NONE. Risk status is carried as a warning, not used
+        # to erase the source-derived Entry/SL/TP.
+        pending_plan_ready = bool(
             trigger is not None
             and stop is not None
             and targets
-            and risk.get("status") == "PASS"
-            and not risk_blocked
         )
+        pending_order_ready = pending_plan_ready
         return {
             "side": side,
             "route": key,
@@ -295,6 +298,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "rr1_eligible": rr1_ok,
             "risk": risk,
             "risk_blocked": risk_blocked,
+            "pending_plan_ready": pending_plan_ready,
+            "risk_plan_status": "PASS" if not risk_blocked else "WARNING",
+            "risk_plan_warning": None if not risk_blocked else str(risk.get("reason") or risk.get("message") or risk.get("status") or "Risk Gate ยังไม่ผ่าน; แผนนี้เป็น pending scenario เท่านั้น"),
             "action": action,
             "confirmation": conf.get("conditions") or conf.get("checks") or [],
             "event_required": conf.get("event_required"),
@@ -607,6 +613,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     "rr": list(candidate.get("rr") or [])[:4],
                     "state": candidate.get("state"),
                     "cancel_if": candidate.get("cancel_if"),
+                    "risk_status": candidate.get("risk_plan_status"),
+                    "risk_warning": candidate.get("risk_plan_warning"),
                 })
 
     if str(primary.get("route") or "").upper() != "WAIT_RANGE" and bool(primary.get("pending_order_ready")):
@@ -621,6 +629,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "rr": list(primary.get("rr") or [])[:4],
             "state": primary.get("state"),
             "cancel_if": primary.get("cancel_if"),
+            "risk_status": primary.get("risk_plan_status"),
+            "risk_warning": primary.get("risk_plan_warning"),
         })
         if isinstance(alternative, dict) and bool(alternative.get("pending_order_ready")):
             pending_orders.append({
@@ -634,6 +644,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 "rr": list(alternative.get("rr") or [])[:4],
                 "state": alternative.get("state"),
                 "cancel_if": alternative.get("cancel_if"),
+                "risk_status": alternative.get("risk_plan_status"),
+                "risk_warning": alternative.get("risk_plan_warning"),
             })
 
     executable_primary = bool(primary.get("execution_ready"))
@@ -683,5 +695,6 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "Risk failure blocks execution and renders WAIT/NO_TRADE.",
             "Counter-trend confirmation never promotes the global directional state.",
             "Valid source-derived pending orders may be prepared before the next scrape; live execution remains downstream.",
+            "Pending-plan readiness requires only source-derived Entry/SL/TP geometry; a Risk Gate warning must be shown instead of deleting the scenario.",
         ],
     }

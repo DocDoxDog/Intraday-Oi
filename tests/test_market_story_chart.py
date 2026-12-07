@@ -403,3 +403,11 @@ def test_locked_oi_sd_chart_exposes_mean_and_all_bands():
     assert out["levels"]["+1SD"] is not None
     assert out["levels"]["+2SD"] is not None
     assert out["mean"] is not None
+
+def test_profile_rows_can_be_compacted_for_readability():
+    from src.market_story_chart import _pick_profile_rows
+
+    rows = [{"strike": 3700 + i * 5, "call": i, "put": 20 - i} for i in range(31)]
+    out = _pick_profile_rows(rows, 3775.0, max_rows=22)
+    assert len(out) == 22
+    assert out == sorted(out, key=lambda row: row["strike"])

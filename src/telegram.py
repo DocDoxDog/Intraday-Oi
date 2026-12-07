@@ -387,6 +387,12 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             rr = [x for x in (order.get("rr") or []) if x is not None]
             if rr:
                 lines.append(f"R:R1 <b>{_escape(_show(rr[0]))}</b>")
+            risk_status = str(order.get("risk_status") or "").upper()
+            risk_warning = str(order.get("risk_warning") or "").strip()
+            if risk_status == "WARNING":
+                lines.append("⚠️ <b>Risk Gate ยังไม่ผ่าน</b> — เป็นแผน Pending สำหรับวางล่วงหน้า ต้องตรวจ risk ก่อนส่งจริง")
+                if risk_warning:
+                    lines.append(f"เหตุผล: {_escape(risk_warning)}")
             if idx < min(2, len(pending_orders)):
                 lines.append("—")
         lines.append("ยกเลิกคำสั่งเมื่อโครงสร้างตามแผนถูกยกเลิก")

@@ -526,7 +526,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     profile = _pick_profile_rows(
         profile_in_window or profile_all,
         current,
-        max_rows=18 if options["mobile"] else 42,
+        max_rows=16 if options["mobile"] else 22,
     )
 
     raw = parsed.get("raw_series") or {}
@@ -568,9 +568,9 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     # Layout: price journey first, large visible Call/Put bars second,
     # compact OI positioning at the far right.
-    ax = fig.add_axes([0.045, 0.105, 0.585, 0.775], facecolor=PANEL)
-    bx = fig.add_axes([0.640, 0.105, 0.145, 0.775], sharey=ax, facecolor=PROFILE)
-    px = fig.add_axes([0.795, 0.105, 0.145, 0.775], sharey=ax, facecolor=PROFILE)
+    ax = fig.add_axes([0.045, 0.105, 0.565, 0.775], facecolor=PANEL)
+    bx = fig.add_axes([0.625, 0.105, 0.195, 0.775], sharey=ax, facecolor=PROFILE)
+    px = fig.add_axes([0.835, 0.105, 0.120, 0.775], sharey=ax, facecolor=PROFILE)
 
     _draw_candles(ax, candles)
     ax.set_xlim(-1, len(candles) - 0.1)
@@ -617,7 +617,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
                     alpha=alpha, linestyle=(0, (4, 5)) if "SD" in label else (0, (2, 3)), zorder=1,
                 )
                 ax.text(
-                    0.985, level, f"{label} {_fmt(level)}",
+                    0.58, level, f"{label} {_fmt(level)}",
                     transform=ax.get_yaxis_transform(), color=color, fontsize=5.8, weight="bold",
                     ha="right", va="bottom",
                     bbox=dict(boxstyle="round,pad=0.08", facecolor=DARK, edgecolor=color, linewidth=0.35, alpha=0.86),
@@ -629,7 +629,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     if gamma_flip is not None and low <= gamma_flip <= high:
         ax.axhline(gamma_flip, color=ORANGE, linewidth=1.15, alpha=0.92, zorder=2)
         ax.text(
-            0.985, gamma_flip, f"GAMMA FLIP  {_fmt(gamma_flip)}",
+            0.72, gamma_flip, f"GAMMA FLIP  {_fmt(gamma_flip)}",
             transform=ax.get_yaxis_transform(), color=ORANGE, fontsize=6.2, weight="bold",
             ha="right", va="bottom",
             bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK, edgecolor=ORANGE, linewidth=0.7, alpha=0.94),
@@ -642,9 +642,10 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     ):
         if level is not None and low <= level <= high:
             ax.axhline(level, color=color, linewidth=1.25, alpha=0.95, zorder=3)
+            wall_x = 0.78 if label == "CALL WALL" else 0.985
             ax.text(
-                0.985, level, f"{label}  {_fmt(level)}",
-                transform=ax.get_yaxis_transform(), color=color, fontsize=6.4, weight="bold",
+                wall_x, level, f"{label}  {_fmt(level)}",
+                transform=ax.get_yaxis_transform(), color=color, fontsize=6.25, weight="bold",
                 ha="right", va=va,
                 bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK, edgecolor=color, linewidth=0.55, alpha=0.94),
                 zorder=18,
@@ -656,7 +657,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         if level is not None and low <= level <= high:
             ax.axhline(level, color=color, linewidth=0.60, linestyle=(0, (2, 4)), alpha=0.55, zorder=1)
             ax.text(
-                0.985, level, f"{label} {_fmt(level)}",
+                0.90, level, f"{label} {_fmt(level)}",
                 transform=ax.get_yaxis_transform(), color=color, fontsize=5.2, ha="right", va="bottom",
                 bbox=dict(boxstyle="round,pad=0.07", facecolor=DARK, edgecolor=color, linewidth=0.3, alpha=0.78),
                 zorder=17,
@@ -736,39 +737,46 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             rendered_trades = []
 
     profile_in_window = [r for r in profile_all if low <= r["strike"] <= high]
-    profile = _pick_profile_rows(profile_in_window or profile_all, current, max_rows=32 if options["mobile"] else 34)
+    profile = _pick_profile_rows(profile_in_window or profile_all, current, max_rows=16 if options["mobile"] else 22)
     strikes = sorted(float(r["strike"]) for r in profile)
     min_step = min([b-a for a,b in zip(strikes, strikes[1:]) if b > a] or [5.0])
     bar_h = min(max(min_step*0.34, 0.46), (high-low)/max(len(profile),1)*0.72)
-    max_oi = max(
-        max((r.get("call") or 0.0) for r in profile),
-        max((r.get("put") or 0.0) for r in profile),
-        1.0,
-    )
 
-    bx.set_xlim(-1.05, 1.05)
+    # ── Call/Put OI bars: wide, readable, centered on exact strikes ────────
+    bx.set_xlim(-1.08, 1.08)
     bx.set_ylim(low, high)
     bx.set_axisbelow(True)
-    bx.grid(axis="y", color=GRID, linewidth=0.38, alpha=0.30)
+    bx.grid(axis="y", color=GRID, linewidth=0.42, alpha=0.34)
     bx.grid(axis="x", visible=False)
     for spine in bx.spines.values():
-        spine.set_color(BORDER); spine.set_linewidth(0.7)
-    bx.spines["left"].set_visible(False); bx.spines["top"].set_visible(False)
+        spine.set_color(BORDER)
+        spine.set_linewidth(0.7)
+    bx.spines["left"].set_visible(False)
+    bx.spines["top"].set_visible(False)
+    bx.spines["right"].set_visible(False)
     bx.tick_params(axis="y", left=False, labelleft=False)
-    bx.tick_params(axis="x", bottom=False, top=True, labeltop=True, colors=MUTED, labelsize=5.6, length=0, pad=4)
-    bx.set_xticks([-0.7, 0.7]); bx.set_xticklabels(["PUT OI", "CALL OI"])
-    bx.axvline(0.0, color=BORDER, linewidth=0.65, alpha=0.9)
+    bx.tick_params(axis="x", bottom=False, top=True, labeltop=True, colors=MUTED, labelsize=5.8, length=0, pad=4)
+    bx.set_xticks([-0.62, 0.0, 0.62])
+    bx.set_xticklabels(["PUT OI", "STRIKE", "CALL OI"])
+    bx.axvline(0.0, color=BORDER, linewidth=0.70, alpha=0.95)
 
+    # ── Far-right compact positioning table ───────────────────────────────
     px.set_xlim(0, 1)
     px.set_ylim(low, high)
     px.set_axisbelow(True)
-    px.grid(axis="y", color=GRID, linewidth=0.30, alpha=0.24)
+    px.grid(axis="y", color=GRID, linewidth=0.32, alpha=0.22)
     px.grid(axis="x", visible=False)
     for spine in px.spines.values():
-        spine.set_color(BORDER); spine.set_linewidth(0.7)
-    px.spines["left"].set_visible(False); px.spines["top"].set_visible(False)
-    px.tick_params(axis="y", right=True, labelright=True, left=False, labelleft=False, colors=MUTED, labelsize=6.6, length=2.5, pad=4)
+        spine.set_color(BORDER)
+        spine.set_linewidth(0.7)
+    px.spines["left"].set_visible(False)
+    px.spines["top"].set_visible(False)
+    px.tick_params(
+        axis="y", right=True, labelright=True, left=False, labelleft=False,
+        colors=MUTED, labelsize=6.2, length=2.5, pad=3
+    )
     px.tick_params(axis="x", bottom=False, labelbottom=False, length=0)
+
     try:
         from matplotlib.ticker import MultipleLocator, FormatStrFormatter
         px.yaxis.set_major_locator(MultipleLocator(5.0))
@@ -776,35 +784,73 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     except Exception:
         pass
 
-    px.text(0.02, high, "OI POSITIONING", color=TEXT, fontsize=6.7, weight="bold", ha="left", va="bottom")
-    px.text(0.02, high - (high-low)*0.035, "CALL OI   ΔCALL   STRIKE   PUT OI   ΔPUT", color=MUTED, fontsize=4.9, weight="bold", ha="left", va="top")
+    px.text(0.02, high, "OI POSITIONING", color=TEXT, fontsize=6.4, weight="bold", ha="left", va="bottom")
+    px.text(
+        0.02, high - (high-low)*0.034,
+        "C OI  ΔC   STRIKE   P OI  ΔP",
+        color=MUTED, fontsize=5.0, weight="bold", ha="left", va="top"
+    )
+
+    max_put = max((float(row.get("put") or 0.0) for row in profile), default=1.0) or 1.0
+    max_call = max((float(row.get("call") or 0.0) for row in profile), default=1.0) or 1.0
 
     for row in profile:
         y = float(row["strike"])
-        call = float(row.get("call") or 0.0); put = float(row.get("put") or 0.0)
-        cdelta = _n(row.get("call_change")); pdelta = _n(row.get("put_change"))
+        call = float(row.get("call") or 0.0)
+        put = float(row.get("put") or 0.0)
+        cdelta = _n(row.get("call_change"))
+        pdelta = _n(row.get("put_change"))
         is_live = current is not None and abs(y-current) <= min_step*0.52
-        is_wall = ((call_wall is not None and abs(y-call_wall) <= min_step*0.52) or
-                   (put_wall is not None and abs(y-put_wall) <= min_step*0.52))
+        is_wall = (
+            (call_wall is not None and abs(y-call_wall) <= min_step*0.52)
+            or (put_wall is not None and abs(y-put_wall) <= min_step*0.52)
+        )
+
         if is_live:
-            bx.axhspan(y-bar_h*0.92, y+bar_h*0.92, color=GREEN, alpha=0.07, zorder=0)
-            px.axhspan(y-bar_h*0.92, y+bar_h*0.92, color=GREEN, alpha=0.06, zorder=0)
+            bx.axhspan(y-bar_h*0.92, y+bar_h*0.92, color=GREEN, alpha=0.08, zorder=0)
+            px.axhspan(y-bar_h*0.92, y+bar_h*0.92, color=GREEN, alpha=0.07, zorder=0)
         elif is_wall:
-            bx.axhspan(y-bar_h*0.92, y+bar_h*0.92, color=GOLD, alpha=0.045, zorder=0)
-            px.axhspan(y-bar_h*0.92, y+bar_h*0.92, color=GOLD, alpha=0.04, zorder=0)
+            bx.axhspan(y-bar_h*0.92, y+bar_h*0.92, color=GOLD, alpha=0.055, zorder=0)
+            px.axhspan(y-bar_h*0.92, y+bar_h*0.92, color=GOLD, alpha=0.045, zorder=0)
 
-        put_width = 0.86 * (put/max_oi)
-        call_width = 0.86 * (call/max_oi)
+        put_width = 0.84 * (put / max_put)
+        call_width = 0.84 * (call / max_call)
+
         if options["show_oi"] and put_width > 0:
-            bx.add_patch(Rectangle((-put_width, y-bar_h*0.44), put_width, bar_h*0.88, facecolor=GOLD, edgecolor="none", alpha=0.90, zorder=3))
+            bx.add_patch(
+                Rectangle(
+                    (-0.94, y-bar_h*0.40), put_width, bar_h*0.80,
+                    facecolor=GOLD, edgecolor="none", alpha=0.92, zorder=3
+                )
+            )
         if options["show_oi"] and call_width > 0:
-            bx.add_patch(Rectangle((0.0, y-bar_h*0.44), call_width, bar_h*0.88, facecolor=BLUE, edgecolor="none", alpha=0.90, zorder=3))
+            bx.add_patch(
+                Rectangle(
+                    (0.10, y-bar_h*0.40), call_width, bar_h*0.80,
+                    facecolor=BLUE, edgecolor="none", alpha=0.92, zorder=3
+                )
+            )
 
-        px.text(0.03, y, f"{call:,.0f}", color=BLUE, fontsize=4.8, weight="bold", ha="left", va="center", zorder=6)
-        px.text(0.25, y, _fmt_delta(cdelta), color=GREEN if (cdelta or 0) >= 0 else RED, fontsize=4.6, weight="bold", ha="left", va="center", zorder=6)
-        px.text(0.51, y, f"{y:,.2f}", color=TEXT, fontsize=4.9, weight="bold", ha="center", va="center", zorder=8)
-        px.text(0.72, y, f"{put:,.0f}", color=GOLD, fontsize=4.8, weight="bold", ha="left", va="center", zorder=6)
-        px.text(0.93, y, _fmt_delta(pdelta), color=GREEN if (pdelta or 0) >= 0 else RED, fontsize=4.6, weight="bold", ha="right", va="center", zorder=6)
+        # Strike stays visually centered between the two bars.
+        bx.text(
+            0.0, y, f"{y:,.2f}", color=TEXT if not is_live else DARK,
+            fontsize=5.7 if is_live else 5.0, weight="bold", ha="center", va="center", zorder=8,
+            bbox=dict(
+                boxstyle="round,pad=0.08",
+                facecolor=GREEN if is_live else PROFILE,
+                edgecolor=GREEN if is_live else BORDER,
+                linewidth=0.4,
+                alpha=0.95 if is_live else 0.72,
+            ),
+        )
+
+        # Numeric positioning remains at the far right, intentionally separate
+        # from the visual OI bars.
+        px.text(0.01, y, f"{call:,.0f}", color=BLUE, fontsize=4.75, weight="bold", ha="left", va="center", zorder=6)
+        px.text(0.28, y, _fmt_delta(cdelta), color=GREEN if (cdelta or 0) >= 0 else RED, fontsize=4.55, weight="bold", ha="left", va="center", zorder=6)
+        px.text(0.50, y, f"{y:,.2f}", color=TEXT, fontsize=4.75, weight="bold", ha="center", va="center", zorder=8)
+        px.text(0.69, y, f"{put:,.0f}", color=GOLD, fontsize=4.75, weight="bold", ha="left", va="center", zorder=6)
+        px.text(0.99, y, _fmt_delta(pdelta), color=GREEN if (pdelta or 0) >= 0 else RED, fontsize=4.55, weight="bold", ha="right", va="center", zorder=6)
 
     if options["show_sd"] and oi_sd.get("status") in {"VALID", "LOCKED_3SD"}:
         sd_levels = [
@@ -817,17 +863,47 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             ("+3SD", oi_sd["levels"].get("+3SD"), PINK, (0, (5, 5))),
         ]
         for label, level, color, dash in sd_levels:
-            if level is None or not (low <= level <= high): continue
-            bx.axhline(level, color=color, linewidth=0.85 if label in {"MEAN","-3SD","+3SD"} else 0.45, alpha=0.72 if label in {"MEAN","-3SD","+3SD"} else 0.34, linestyle=dash, zorder=1)
-            px.axhline(level, color=color, linewidth=0.70 if label in {"MEAN","-3SD","+3SD"} else 0.40, alpha=0.66 if label in {"MEAN","-3SD","+3SD"} else 0.28, linestyle=dash, zorder=1)
-            px.text(0.02, level, f"{label} {_fmt(level)}", color=color, fontsize=4.6, weight="bold", ha="left", va="bottom",
-                    bbox=dict(boxstyle="round,pad=0.07", facecolor=PROFILE, edgecolor=color, linewidth=0.35, alpha=0.88))
+            if level is None or not (low <= level <= high):
+                continue
+            bx.axhline(
+                level, color=color,
+                linewidth=0.95 if label in {"MEAN", "-3SD", "+3SD"} else 0.50,
+                alpha=0.78 if label in {"MEAN", "-3SD", "+3SD"} else 0.34,
+                linestyle=dash, zorder=1
+            )
+            px.axhline(
+                level, color=color,
+                linewidth=0.72 if label in {"MEAN", "-3SD", "+3SD"} else 0.40,
+                alpha=0.70 if label in {"MEAN", "-3SD", "+3SD"} else 0.28,
+                linestyle=dash, zorder=1
+            )
+            px.text(
+                0.02, level, f"{label} {_fmt(level)}",
+                color=color, fontsize=4.65, weight="bold",
+                ha="left", va="bottom",
+                bbox=dict(boxstyle="round,pad=0.07", facecolor=PROFILE, edgecolor=color, linewidth=0.35, alpha=0.88)
+            )
 
     if current is not None and low <= current <= high:
-        bx.axhline(current, color=GREEN, linewidth=0.95, alpha=0.92, zorder=6)
+        bx.axhline(current, color=GREEN, linewidth=1.0, alpha=0.95, zorder=6)
         px.axhline(current, color=GREEN, linewidth=0.90, alpha=0.90, zorder=6)
-        px.text(0.51, current, f"{current:,.2f}", color=DARK, fontsize=6.1, weight="bold", ha="center", va="center",
-                bbox=dict(boxstyle="round,pad=0.10", facecolor=GREEN, edgecolor=GREEN), zorder=15)
+
+    # Compact footer labels stay aligned with the visual columns.
+    fig.text(
+        0.045, 0.035,
+        f"CFD {_fmt(current)} • TREND {chart_trend.upper()} • RANGE {_fmt(high-low,0)}$ • M15 {len(candles)}",
+        color=MUTED, fontsize=6.1, va="bottom"
+    )
+    fig.text(
+        0.625, 0.062,
+        "PUT OI  ←  STRIKE  →  CALL OI",
+        color=MUTED, fontsize=5.2, ha="left", va="bottom"
+    )
+    fig.text(
+        0.835, 0.062,
+        "C OI / ΔC • STRIKE • P OI / ΔP",
+        color=MUTED, fontsize=4.95, ha="left", va="bottom"
+    )
 
     # Main footer for the image geometry.
     fig.text(0.045, 0.035,
@@ -853,7 +929,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         ("IV", f"{iv:.2f}%" if iv is not None else "—", GREEN),
         ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),
     )
-    x = 0.38
+    x = 0.32
     for label, value, color in metrics:
         fig.text(x, 0.965, label, color=MUTED, fontsize=5.8, weight="bold", va="top")
         fig.text(x, 0.941, value, color=color, fontsize=10.6, weight="bold", va="top")
