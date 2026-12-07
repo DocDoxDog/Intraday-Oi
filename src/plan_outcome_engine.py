@@ -309,6 +309,24 @@ def evaluate_open_trade_plans(
             .data
             or []
         )
+        # Legacy journal rows may contain the Futures symbol (e.g. GC) while
+        # Twelve Data market bars are stored in the customer CFD coordinate.
+        # Fall back only when the primary instrument has no bars.
+        if not bars and plan_instrument != "XAU/USD":
+            bars = (
+                client.table("market_bars")
+                .select("bar_time,open,high,low,close")
+                .eq("source", "twelve_data")
+                .eq("instrument", "XAU/USD")
+                .eq("timeframe", "m5")
+                .gte("bar_time", start.isoformat())
+                .lte("bar_time", now_dt.isoformat())
+                .order("bar_time", desc=False)
+                .limit(2500)
+                .execute()
+                .data
+                or []
+            )
 
         for plan in group:
             result = evaluate_plan(
