@@ -46,8 +46,15 @@ def save_authorized_chat_ids(
 def load_cached_chat_ids(
     *,
     path: str | os.PathLike[str] | None = None,
-    max_age_hours: float = 24.0,
+    max_age_hours: float | None = None,
 ) -> list[str]:
+    if max_age_hours is None:
+        try:
+            max_age_hours = float(
+                os.environ.get("OI_TELEGRAM_RECIPIENT_CACHE_MAX_AGE_HOURS", "168")
+            )
+        except (TypeError, ValueError):
+            max_age_hours = 168.0
     target = Path(path) if path else recipient_cache_path()
     try:
         payload: dict[str, Any] = json.loads(target.read_text(encoding="utf-8"))
