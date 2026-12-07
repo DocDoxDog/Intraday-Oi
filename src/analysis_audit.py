@@ -69,9 +69,16 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         checks["coordinate"] = "PASS"
 
     if current is not None and resistance is not None and resistance <= current:
-        warnings.append("CURRENT_RESISTANCE_NOT_ABOVE_PRICE")
+        issues.append("CURRENT_RESISTANCE_NOT_ABOVE_PRICE")
     if current is not None and support is not None and support >= current:
-        warnings.append("CURRENT_SUPPORT_NOT_BELOW_PRICE")
+        issues.append("CURRENT_SUPPORT_NOT_BELOW_PRICE")
+    if (
+        current is not None
+        and support is not None
+        and resistance is not None
+        and not (support < current < resistance)
+    ):
+        issues.append("CURRENT_BOUNDARIES_DO_NOT_BRACKET_PRICE")
 
     if levels.get("level_collision"):
         issues.append("LEVEL_COLLISION")
@@ -95,9 +102,19 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         if abs(canonical - expected) > 0.25:
             issues.append(f"GAMMA_COORDINATE_MISMATCH_{state_key.upper()}")
 
-    # 3. Main wall ordering.
+    # 3. Main wall ordering and semantic role.
     if main_resistance is not None and main_support is not None and main_support >= main_resistance:
-        warnings.append("MAIN_WALL_ORDER_UNUSUAL")
+        issues.append("OPTION_WALLS_NOT_ORDERED")
+    levels_sources = (
+        str(levels.get("support_current_source") or ""),
+        str(levels.get("resistance_current_source") or ""),
+    )
+    if levels_sources[0] == "PUT_WALL" and main_support is not None and support is not None:
+        if abs(main_support - support) > 1e-6:
+            warnings.append("PUT_WALL_SOURCE_DISTANCE_REVIEW")
+    if levels_sources[1] == "CALL_WALL" and main_resistance is not None and resistance is not None:
+        if abs(main_resistance - resistance) > 1e-6:
+            warnings.append("CALL_WALL_SOURCE_DISTANCE_REVIEW")
 
     # 4. Psychology consistency.
     p_dealer = psychology.get("dealer") or {}
@@ -119,6 +136,8 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         squeeze_score is None or squeeze_score < 4 or squeeze_direction == "MIXED"
     ):
         issues.append("SQUEEZE_CONFIRMED_WITHOUT_DIRECTIONAL_EVIDENCE")
+    if squeeze_status in {"CONFIRMED_PROXY", "DEVELOPING"} and squeeze_direction == "MIXED":
+        warnings.append("SQUEEZE_DIRECTION_UNRESOLVED")
 
     wall_events = psychology.get("wall_events") or []
     event_times = [str(x.get("time") or "") for x in wall_events if x.get("time")]
@@ -169,7 +188,27 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         if ready and str(execution.get("trade_permission") or "").upper() != "ENTER_CONDITION_SATISFIED":
             warnings.append("PRIMARY_EXECUTION_READY_WITHOUT_PERMISSION")
 
-    # 7. Narrative scenario coherence.
+    # 7. Structural target chain must move away from the trigger boundary.
+    up_chain = [
+        _n(x) for x in (levels.get("structure_up_chain") or levels.get("gamma_wall_up_chain") or [])
+        if _n(x) is not None
+    ]
+    down_chain = [
+        _n(x) for x in (levels.get("structure_down_chain") or levels.get("gamma_wall_down_chain") or [])
+        if _n(x) is not None
+    ]
+    if resistance is not None:
+        if any(x <= resistance for x in up_chain):
+            issues.append("UP_STRUCTURE_CHAIN_NOT_ABOVE_RESISTANCE")
+        if up_chain and any(up_chain[i] <= up_chain[i - 1] for i in range(1, len(up_chain))):
+            issues.append("UP_STRUCTURE_CHAIN_NOT_MONOTONIC")
+    if support is not None:
+        if any(x >= support for x in down_chain):
+            issues.append("DOWN_STRUCTURE_CHAIN_NOT_BELOW_SUPPORT")
+        if down_chain and any(down_chain[i] >= down_chain[i - 1] for i in range(1, len(down_chain))):
+            issues.append("DOWN_STRUCTURE_CHAIN_NOT_MONOTONIC")
+
+    # 8. Narrative scenario coherence.
     base_case = str(ai_result.get("base_case") or "")
     alternative = str(ai_result.get("alternative_case") or "")
     if base_case and alternative and base_case.strip() == alternative.strip():
@@ -183,7 +222,7 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
     if direction not in {"", "BULLISH", "BEARISH", "MIXED", "WAIT"}:
         warnings.append("UNKNOWN_ANALYST_DIRECTION_LABEL")
 
-    # 8. Data-quality awareness.
+    # 9. Data-quality awareness.
     runtime = raw.get("runtime_quality") or {}
     if runtime.get("status") == "BLOCKED":
         issues.append("RUNTIME_QUALITY_BLOCKED")
@@ -194,7 +233,7 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
     severity = "CRITICAL" if issues else "WARNING" if warnings else "NONE"
 
     return {
-        "version": "analysis-audit-v1",
+        "version": "analysis-audit-v2",
         "status": status,
         "severity": severity,
         "issue_count": len(issues),
