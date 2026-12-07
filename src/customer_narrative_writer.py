@@ -412,8 +412,6 @@ def _human_article(
         option_wall_text += ". ระดับเหล่านี้เป็นจุดที่ควรดู reaction ไม่ได้แปลว่าทุกระดับจะหยุดราคาเสมอ"
     else:
         option_wall_text = ""
-    else:
-        option_wall_text = ""
 
     # 3) Explain Gamma/IV without jargon.
     option_bits = [option_wall_text] if option_wall_text else []
