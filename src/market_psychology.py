@@ -522,7 +522,15 @@ def _attach_wall_outcomes(parsed: dict[str, Any], wall_events: list[dict[str, An
     m15 = _bars(parsed, "m15")
     for event in wall_events:
         reaction = str(event.get("reaction") or "").upper()
-        direction = "UP" if "UP" in reaction or reaction == "CROSS_UP" else "DOWN"
+        expected_direction = {
+            "ACCEPT_UP": "UP",
+            "REJECT_UP": "DOWN",
+            "ACCEPT_DOWN": "DOWN",
+            "REJECT_DOWN": "UP",
+            "CROSS_UP": "UP",
+            "CROSS_DOWN": "DOWN",
+        }
+        direction = expected_direction.get(reaction, "UP" if "UP" in reaction else "DOWN")
         payload = {
             "event_time": event.get("time"),
             "level": event.get("level"),
