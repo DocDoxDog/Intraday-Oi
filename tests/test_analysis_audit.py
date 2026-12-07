@@ -129,8 +129,10 @@ def test_audit_blocks_boundaries_that_do_not_bracket_price():
 
 def test_audit_discloses_colliding_option_walls_without_blocking():
     parsed = _base_state()
-    parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3770.0
-    parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3770.0
+    parsed["raw_series"]["gex"]["call_wall"] = 3770.0
+    parsed["raw_series"]["gex"]["put_wall"] = 3770.0
+    parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3746.0
+    parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3746.0
     parsed["raw_series"]["market_state"]["levels"]["resistance_main"] = 3746.0
     parsed["raw_series"]["market_state"]["levels"]["support_main"] = 3746.0
     out = audit_analysis(parsed, _ready_ai())
