@@ -218,3 +218,27 @@ def test_mid_range_prepares_pending_breakout_orders_without_waiting_for_liquidit
     assert len(plan["pending_orders"]) == 2
     assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
     assert all(len(x["targets"]) >= 3 for x in plan["pending_orders"])
+
+
+def test_pending_plan_survives_risk_gate_warning():
+    state = _state(price=4190.0)
+    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_stop"] = 4175.0
+    state["market_map"]["short_rejection_trade_targets"] = [4195.0]
+    state["market_map"]["short_rejection_stop"] = 4205.0
+    state["order_flow"] = {}
+    plan = build_trade_execution_plan(state)
+    # The source-derived scenario is still published even when risk rejects it.
+    assert plan["long_reclaim"]["pending_order_ready"] is True
+    assert plan["long_reclaim"]["pending_plan_ready"] is True
+    assert plan["long_reclaim"]["risk_plan_status"] == "WARNING"
+    assert any(order["route"] == "BUY_BREAKOUT" for order in plan["pending_orders"])
+    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+
+
+def test_pending_order_types_map_to_route_intent():
+    state = _state(price=4190.0)
+    plan = build_trade_execution_plan(state)
+    by_route = {x["route"]: x["order_type"] for x in plan["pending_orders"]}
+    assert by_route["BUY_BREAKOUT"] == "BUY_STOP"
+    assert by_route["SELL_REJECTION"] == "SELL_LIMIT"
