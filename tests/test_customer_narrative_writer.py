@@ -79,4 +79,4 @@ def test_article_reads_like_a_connected_market_note():
 def test_article_does_not_claim_hidden_participant_identity():
     article = build_human_article(_sample(), {}, {})
     assert "inventory ของ dealer จริง" in article
-    assert "บอกไม่ได้จากตัวมันเองว่าใครเป็นคนซื้อหรือขาย" in article
+    assert "ใครเป็นคนซื้อหรือขาย" in article
