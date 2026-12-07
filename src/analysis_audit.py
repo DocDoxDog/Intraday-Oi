@@ -230,6 +230,69 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
     if direction not in {"", "BULLISH", "BEARISH", "MIXED", "WAIT"}:
         warnings.append("UNKNOWN_ANALYST_DIRECTION_LABEL")
 
+    # 9. Customer-story coverage audit. The engine may know Gamma/IV/squeeze/
+    # price journey/etc. while the prose still collapses to an OI-only note.
+    # When evidence exists, require the article to mention it. Omissions are
+    # warnings unless the core market story collapses across several dimensions.
+    try:
+        from src.customer_narrative_writer import build_human_article
+        article = build_human_article(parsed, {}, ai_result)
+    except Exception as exc:
+        article = ""
+        issues.append("CUSTOMER_ARTICLE_RENDER_EXCEPTION")
+        warnings.append(f"CUSTOMER_ARTICLE_RENDER_ERROR_{type(exc).__name__}")
+
+    flow = state.get("flow") or {}
+    volatility = state.get("volatility") or {}
+    technical = state.get("technical") or {}
+    coverage: dict[str, dict[str, bool]] = {}
+
+    available_items = {
+        "gamma": net_gex is not None or any(_n(gamma.get(k)) is not None for k in ("call_wall", "put_wall", "gamma_flip")),
+        "iv": _n(volatility.get("iv")) is not None or _n(parsed.get("vol")) is not None,
+        "squeeze": bool(psychology.get("squeeze")),
+        "price_journey": bool((psychology.get("price_journey") or {}).get("timeframes")),
+        "oi": bool(psychology.get("positioning_events")) or any(
+            _n(flow.get(k)) is not None for k in ("delta_oi_put", "delta_oi_call", "oi_change_put", "oi_change_call")
+        ),
+        "wall_response": bool(psychology.get("wall_events")),
+        "liquidity": bool(state.get("liquidity")),
+        "structure": any(
+            str(((technical.get(tf) or {}).get(k) or "")).lower() not in {"", "none"}
+            for tf in ("m5", "m15") for k in ("bos", "choch", "sweep")
+        ),
+        "skew": _n(volatility.get("skew")) is not None,
+        "dex": _n((state.get("dex") or {}).get("net_dex")) is not None,
+        "basis": _n(parsed.get("basis_diff")) is not None,
+    }
+    token_map = {
+        "gamma": "gamma",
+        "iv": "iv",
+        "squeeze": "squeeze",
+        "price_journey": "m15",
+        "oi": "oi",
+        "wall_response": "ระดับ",
+        "liquidity": "สภาพคล่อง",
+        "structure": "m5",
+        "skew": "skew",
+        "dex": "dex",
+        "basis": "basis",
+    }
+    article_lower = article.lower() if article else ""
+    for name, available in available_items.items():
+        token = token_map[name]
+        covered = bool(available and token in article_lower)
+        coverage[name] = {"available": bool(available), "covered": covered}
+        if available and not covered:
+            warnings.append(f"NARRATIVE_MISSING_{name.upper()}")
+
+    core_missing = [
+        name for name in ("gamma", "iv", "squeeze", "price_journey", "oi")
+        if coverage.get(name, {}).get("available") and not coverage.get(name, {}).get("covered")
+    ]
+    if len(core_missing) >= 3:
+        issues.append("NARRATIVE_CORE_COVERAGE_TOO_LOW")
+
     # 9. Data-quality awareness.
     runtime = raw.get("runtime_quality") or {}
     if runtime.get("status") == "BLOCKED":
@@ -249,6 +312,7 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         "issues": issues,
         "warnings": warnings,
         "checks": checks,
+        "coverage": coverage,
         "canonical": {
             "current_cfd": current,
             "resistance_current": resistance,

@@ -2,128 +2,81 @@ from src.customer_narrative_writer import build_human_article
 
 
 def _sample():
-    parsed = {
-        "cfd_price": 3900.0,
-        "future_price": 3920.0,
-        "basis_diff": 20.0,
-        "vol": 24.5,
-        "dte": 0.18,
+    return {
+        "cfd_price": 3794.18,
+        "future_price": 3811.60,
+        "basis_diff": 17.42,
+        "vol": 22.30,
+        "dte": 0.40,
         "raw_series": {
             "market_state": {
-                "price": {"cfd": 3900.0},
-                "technical": {
-                    "h4": {"trend": "bullish"},
-                    "h1": {"trend": "bullish"},
-                },
+                "price": {"cfd": 3794.18, "futures": 3811.60, "basis": 17.42, "dte": 0.40},
                 "gamma": {
-                    "put_wall": 3850.0,
-                    "call_wall": 3950.0,
-                    "net_gex": -12000000.0,
+                    "net_gex": 42000000,
+                    "call_wall": 3807.58,
+                    "put_wall": 3777.58,
+                    "gamma_flip": 3785.0,
                 },
-                "levels": {
-                    "gamma_wall_up_next": 4000.0,
-                    "gamma_wall_down_next": 3800.0,
+                "volatility": {"iv": 22.30, "iv_change_1h": -0.4, "skew": 1.2},
+                "flow": {"delta_oi_put": 556, "delta_oi_call": 587},
+                "levels": {"support_current": 3777.58, "resistance_current": 3807.58,
+                           "gamma_wall_up_next": 3832.58, "gamma_wall_down_next": 3732.58},
+                "technical": {
+                    "h4": {"trend": "mixed"},
+                    "h1": {"trend": "bullish"},
+                    "m15": {"trend": "bullish", "bos": "bullish_bos", "sweep": "sell_side_sweep"},
+                    "m5": {"trend": "bullish", "bos": "bullish_bos", "sweep": "none"},
                 },
-                "history": {"1h": {"price": 18.0, "gex": 1500000.0}},
-                "flow": {
-                    "oi_change_put": 120.0,
-                    "oi_change_call": 90.0,
-                },
-                "volatility": {"iv": 24.5, "iv_change_1h": 1.2},
                 "liquidity": {"preferred_event": "SELL_SIDE_SWEEP", "gate": "WAITING"},
-                "decision": {"structural_bias": "BULLISH"},
-            }
-        },
-        "news_context": [],
-    }
-    ai_result = {
-        "trade_plan": {
-            "execution_plan": {
-                "primary_setup": {
-                    "side": "LONG",
-                    "trigger": 3950.0,
-                    "stop": 3925.0,
-                    "targets": [4000.0],
-                    "execution_ready": False,
+                "dex": {"net_dex": 12000000},
+            },
+            "market_psychology": {
+                "status": "VALID",
+                "price_journey": {
+                    "timeframes": {
+                        "m15": {
+                            "origin_close": 3769.29,
+                            "move_from_origin": 24.89,
+                            "recent_high": 3798.95,
+                            "recent_low": 3753.19,
+                        }
+                    }
                 },
-                "trade_permission": "WAIT_CONFIRMATION",
-            }
-        }
+                "wall_events": [
+                    {"wall": "PUT_WALL", "level": 3777.58, "reaction": "REJECT_DOWN",
+                     "response_direction": "UP", "response_3bars": 3790.0}
+                ],
+                "positioning_events": [
+                    {"side": "CALL", "strike": 3797.58, "delta_oi": 66, "near_wall": True},
+                    {"side": "PUT", "strike": 3782.58, "delta_oi": 113, "near_wall": True},
+                ],
+                "dealer": {"regime": "POSITIVE_GAMMA"},
+                "players": {"trapped_side": "UNKNOWN"},
+                "squeeze": {"status": "NOT_CONFIRMED", "score": 1, "direction": "UP"},
+            },
+        },
     }
-    return parsed, ai_result
 
 
-def test_human_article_is_causal_and_two_sided():
-    parsed, ai = _sample()
-    article = build_human_article(parsed, {}, ai)
+def test_article_reads_like_a_connected_market_note():
+    article = build_human_article(_sample(), {}, {})
 
-    assert "ตอนนี้ราคาทอง" in article
-    assert "สิ่งที่เปลี่ยน" in article
+    assert "ราคาทองเดินจาก" in article
+    assert "M15" in article
     assert "Gamma" in article
-    assert "3,950.00" in article
-    assert "3,850.00" in article
-    assert "4,000.00" in article
-    assert "ยังไม่มีข้อสรุป" not in article
-    assert "UNKNOWN" not in article
-    assert "wait" not in article.lower()
+    assert "IV" in article
+    assert "OI" in article
+    assert "squeeze" in article.lower()
+    assert "3,807.58" in article
+    assert "3,777.58" in article
+    assert "3,832.58" in article
+    assert "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย" in article
+    assert "PRICE JOURNEY" not in article
+    assert "POSITIONING —" not in article
+    assert "DEALER MECHANISM" not in article
 
 
-def test_human_article_does_not_turn_oi_into_direction():
-    parsed, ai = _sample()
-    article = build_human_article(parsed, {}, ai)
-    assert "OI เพิ่มทั้ง Put และ Call พร้อมกัน" in article
-    assert "ไม่ใช่หลักฐานตรง ๆ ว่าตลาดเลือกขึ้นหรือลง" in article
-
-
-def test_market_story_uses_journey_and_never_duplicates_colliding_walls():
-    parsed, ai = _sample()
-    parsed["cfd_price"] = 3900.0
-    parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3900.0
-    parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3900.0
-    parsed["raw_series"]["market_state"]["levels"].update({
-        "support_current": 3890.0,
-        "resistance_current": 3915.0,
-        "gamma_wall_up_next": 3940.0,
-        "gamma_wall_down_next": 3860.0,
-    })
-    parsed["raw_series"]["market_psychology"] = {
-        "status": "VALID",
-        "price_journey": {
-            "timeframes": {
-                "m15": {
-                    "origin_close": 3860.0,
-                    "current_close": 3900.0,
-                    "move_from_origin": 40.0,
-                    "recent_low": 3850.0,
-                    "recent_high": 3920.0,
-                }
-            }
-        },
-        "wall_events": [{
-            "wall": "CALL_WALL",
-            "level": 3900.0,
-            "reaction": "REJECT_UP",
-            "response_direction": "DOWN",
-            "response_3bars": 3888.0,
-        }],
-        "structure_events": [{"event": "BOS", "timeframe": "M5"}],
-        "positioning_events": [{
-            "side": "CALL", "strike": 3900.0, "delta_oi": 120.0, "near_wall": True
-        }],
-        "dealer": {"mechanism": "Positive gamma is consistent with dampened moves."},
-        "squeeze": {"status": "NOT_CONFIRMED", "direction": "MIXED"},
-        "players": {
-            "call": {"read": "Call-side activity marks a decision area."},
-            "put": {"read": "Put-side activity marks a decision area."},
-            "counter_game": "Require acceptance/rejection.",
-        },
-    }
-    article = build_human_article(parsed, {}, ai)
-    assert "PRICE JOURNEY" in article
-    assert "WALL RESPONSE" in article
-    assert "OPTIONS MAP" in article
-    assert "POSITIONING" in article
-    assert "PSYCHOLOGY" in article
-    assert "Wall Cluster 3,900.00" in article
-    assert "Put Wall 3,900.00 / Call Wall 3,900.00" not in article
-    assert "3,900.00 ด้านล่าง กับ 3,900.00 ด้านบน" not in article
+def test_article_does_not_claim_hidden_participant_identity():
+    article = build_human_article(_sample(), {}, {})
+    assert "inventory ของ dealer จริง" in article
+    assert "ใครเป็นคนซื้อหรือขาย" in article
