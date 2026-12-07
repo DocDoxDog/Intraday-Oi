@@ -1,6 +1,32 @@
 from src.market_story_chart import render_market_story_chart
 
 
+def test_trend_price_window_is_asymmetric():
+    from src.market_story_chart import _trend_price_window
+
+    assert _trend_price_window(3760.0, "bullish") == (3710.0, 3860.0)
+    assert _trend_price_window(3760.0, "bearish") == (3660.0, 3810.0)
+    assert _trend_price_window(3760.0, "neutral") == (3685.0, 3835.0)
+
+
+def test_chart_trend_prefers_aligned_htf_then_m15():
+    from src.market_story_chart import _chart_trend_direction
+
+    parsed = {
+        "technical_context": {
+            "timeframes": {
+                "h4": {"trend": "bullish"},
+                "h1": {"trend": "bullish"},
+                "m15": {"trend": "bearish"},
+            }
+        }
+    }
+    assert _chart_trend_direction(parsed) == "bullish"
+
+    parsed["technical_context"]["timeframes"]["h1"]["trend"] = "bearish"
+    assert _chart_trend_direction(parsed) == "bearish"
+
+
 def test_market_story_chart_renders_latest_dark_layered_png():
     parsed = {
         "cfd_price": 3760.0,
