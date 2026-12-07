@@ -295,7 +295,18 @@ def _parse_legacy(raw):
     heading=raw.get("page_heading") or c.get("title") or ""
     future=next((p.get("value") for p in c.get("plotLines",[]) if str(p.get("label","")).startswith("Future:")),None)
     dte,low=_extract_dte(heading,raw.get("page_text"))
-    totals={"open_interest_view_put":sum(r["oiPut"] or 0 for r in rows),"open_interest_view_call":sum(r["oiCall"] or 0 for r in rows),"open_interest_view_total":sum(r["oiTotal"] or 0 for r in rows),"open_interest_put":sum(r["oiPut"] or 0 for r in rows),"open_interest_call":sum(r["oiCall"] or 0 for r in rows),"open_interest_total":sum(r["oiTotal"] or 0 for r in rows),"oi_change_put":sum(r.get("oiPutChange") or 0 for r in rows),"oi_change_call":sum(r.get("oiCallChange") or 0 for r in rows),"quikstrike_churn_put":sum(r.get("churnPut") or 0 for r in rows),"quikstrike_churn_call":sum(r.get("churnCall") or 0 for r in rows)}
+    totals={
+        "open_interest_view_put": sum(r["oiPut"] or 0 for r in rows),
+        "open_interest_view_call": sum(r["oiCall"] or 0 for r in rows),
+        "open_interest_view_total": sum(r["oiTotal"] or 0 for r in rows),
+        "open_interest_put": sum(r["oiPut"] or 0 for r in rows),
+        "open_interest_call": sum(r["oiCall"] or 0 for r in rows),
+        "open_interest_total": sum(r["oiTotal"] or 0 for r in rows),
+        "oi_change_put": summed("oiPutChange"),
+        "oi_change_call": summed("oiCallChange"),
+        "quikstrike_churn_put": summed("churnPut"),
+        "quikstrike_churn_call": summed("churnCall"),
+    }
     raw_series={"mode":"open_interest","dte":dte,"heading":heading,"strike_rows":rows,"oi_positioning_rows":rows,"expected_ranges":c.get("expected_ranges") or [],"secondary_views":list(secondary),"totals":totals,"series":[{"name":"Put OI","data":[{"x":r["strike"],"y":r["oiPut"]} for r in rows]},{"name":"Call OI","data":[{"x":r["strike"],"y":r["oiCall"]} for r in rows]},{"name":"Put OI Change","data":[{"x":r["strike"],"y":r.get("oiPutChange")} for r in rows if r.get("oiPutChange") is not None]},{"name":"Call OI Change","data":[{"x":r["strike"],"y":r.get("oiCallChange")} for r in rows if r.get("oiCallChange") is not None]},{"name":"Vol Settle","data":[{"x":r["strike"],"y":r.get("vol")} for r in rows if r.get("vol") is not None]}]}
     iv_values = [r.get("vol") for r in rows if isinstance(r.get("vol"), (int, float))]
     parsed = {
