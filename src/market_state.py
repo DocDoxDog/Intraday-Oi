@@ -1614,6 +1614,11 @@ def normalize_analyst_output(
     state["decision_framework"] = decision["legacy_framework"]
     decision_context = decision
 
+    # Thesis-first layer: one deterministic market argument sits above the
+    # indicator packets. It never changes execution authority.
+    from src.thesis_engine import build_market_thesis
+    state["thesis"] = build_market_thesis(state, history)
+
     # Recompute actionability from the FINAL decision object. This prevents the
     # first pre-market-map decision from leaking into trade direction/status.
     confirmed_long = bool((decision.get("confirmation") or {}).get("LONG", {}).get("confirmed"))

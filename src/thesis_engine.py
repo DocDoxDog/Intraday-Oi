@@ -1,0 +1,470 @@
+"""Deterministic market thesis layer for Intraday-Oi.
+
+The thesis is the single human-readable summary of the already-derived market
+state. It does not create new prices, probabilities, or hidden participant
+claims. It answers four questions in order:
+
+1. What is the market doing now?
+2. Why do we think that?
+3. What contradicts the thesis?
+4. What would confirm/invalidate it and what should execution do?
+
+This keeps Gamma/OI/IV/liquidity as evidence for one argument instead of a list
+of independent indicator paragraphs.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+
+def _n(value: Any) -> float | None:
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _trend(state: dict[str, Any], tf: str) -> str:
+    return str(((state.get("technical") or {}).get(tf) or {}).get("trend") or "").lower()
+
+
+def _decision(state: dict[str, Any]) -> dict[str, Any]:
+    value = state.get("decision") or {}
+    return value if isinstance(value, dict) else {}
+
+
+def _price(state: dict[str, Any]) -> float | None:
+    return _n((state.get("price") or {}).get("cfd"))
+
+
+def _boundaries(state: dict[str, Any]) -> tuple[float | None, float | None]:
+    levels = state.get("levels") or {}
+    support = _n(levels.get("support_current"))
+    resistance = _n(levels.get("resistance_current"))
+    if support is not None and resistance is not None and support >= resistance:
+        return None, None
+    return support, resistance
+
+
+def _inside(price: float | None, support: float | None, resistance: float | None) -> bool:
+    return (
+        price is not None
+        and support is not None
+        and resistance is not None
+        and support < price < resistance
+    )
+
+
+def _oi_phrase(state: dict[str, Any]) -> str | None:
+    activity = str(
+        (((state.get("decision") or {}).get("options_context") or {}).get("oi") or {}).get("activity")
+        or ""
+    ).upper()
+    if activity == "TWO_SIDED_BUILD":
+        return "Put และ Call OI เพิ่มพร้อมกัน จึงตีความเป็นการเพิ่มสถานะสองฝั่ง ไม่ใช่หลักฐานว่าใครกำลังไล่ซื้อ"
+    if activity == "TWO_SIDED_REDUCTION":
+        return "Put และ Call OI ลดลงพร้อมกัน จึงมองว่าแรงคงค้างกำลังถูกลด มากกว่าจะเป็นสัญญาณทิศทางใหม่"
+    if activity == "MIXED_ACTIVITY":
+        return "การเปลี่ยน OI ยังผสมกัน จึงยังใช้ OI เพียงตัวเดียวเลือกฝั่งไม่ได้"
+    return None
+
+
+def _gamma_phrase(state: dict[str, Any]) -> str | None:
+    gamma = state.get("gamma") or {}
+    gex = _n(gamma.get("net_gex"))
+    if gex is None:
+        return None
+    if gex > 0:
+        return "Gamma เป็นบวก จึงมีบริบทของการชะลอการแกว่งและการย้อนกลับเข้าหาโซน"
+    if gex < 0:
+        return "Gamma เป็นลบ จึงมีบริบทว่าการหลุดระดับสำคัญอาจถูกขยายเมื่อราคาเร่ง"
+    return "Gamma ใกล้ศูนย์ จึงไม่ให้พลังฝั่งใดเด่นชัดจาก Gamma"
+
+
+def _iv_phrase(state: dict[str, Any]) -> str | None:
+    vol = state.get("volatility") or {}
+    change = _n(vol.get("iv_change_1h"))
+    if change is None:
+        return None
+    if change > 0:
+        return "IV กำลังขยาย จึงสอดคล้องกับการที่ตลาดกำลังรับความเสี่ยงด้านการแกว่งมากขึ้น"
+    if change < 0:
+        return "IV กำลังลด จึงยังไม่ช่วยยืนยันว่าการเคลื่อนไหวกำลังเร่งตัว"
+    return "IV ทรงตัว จึงยังไม่มีการยืนยันจาก volatility"
+
+
+def _liquidity_phrase(state: dict[str, Any]) -> str | None:
+    liquidity = state.get("liquidity") or {}
+    gate = str(liquidity.get("gate") or "").upper()
+    preferred = str(liquidity.get("preferred_event") or "").upper()
+    if gate == "SWEEP_DETECTED":
+        if preferred == "BUY_SIDE_SWEEP":
+            return "มีการกวาดสภาพคล่องฝั่งซื้อแล้ว ตอนนี้ต้องดูว่าราคายืนเหนือจุดกวาดได้จริงหรือถูกดึงกลับ"
+        if preferred == "SELL_SIDE_SWEEP":
+            return "มีการกวาดสภาพคล่องฝั่งขายแล้ว ตอนนี้ต้องดูว่าราคายืนกลับขึ้นได้จริงหรือถูกดึงกลับ"
+        return "มี liquidity sweep แล้ว จึงต้องอ่าน acceptance/rejection หลังการกวาดเป็นหลัก"
+    if gate == "SWEEP_PENDING":
+        return "จังหวะนี้ยังรอ liquidity sweep เป็น execution gate จึงไม่ควรไล่ราคากลางทาง"
+    return None
+
+
+def _regime(
+    decision: dict[str, Any],
+    state: dict[str, Any],
+    inside: bool,
+) -> str:
+    structural = str(decision.get("structural_bias") or "MIXED").upper()
+    tactical = str(decision.get("tactical_direction") or "").upper()
+    gamma = _n((state.get("gamma") or {}).get("net_gex"))
+    iv_change = _n((state.get("volatility") or {}).get("iv_change_1h"))
+    squeeze = str(((state.get("psychology") or {}).get("squeeze") or {}).get("status") or "").upper()
+    h4, h1 = _trend(state, "h4"), _trend(state, "h1")
+
+    if structural == "MIXED" or (h4 and h1 and h4 != h1):
+        return "TRANSITION"
+    if (
+        structural in {"BULLISH", "BEARISH"}
+        and tactical in {f"{structural}_ALIGNED"}
+        and gamma is not None
+        and gamma < 0
+        and iv_change is not None
+        and iv_change > 0
+        and squeeze in {"DEVELOPING", "CONFIRMED_PROXY"}
+    ):
+        return "EXPANSION"
+    if inside and structural in {"BULLISH", "BEARISH"}:
+        return "RANGE"
+    if structural in {"BULLISH", "BEARISH"} and tactical in {
+        f"{structural}_ALIGNED",
+        f"{structural}_AGAINST_STRUCTURE",
+    }:
+        return "TREND"
+    return "RANGE"
+
+
+def _primary_thesis(
+    decision: dict[str, Any],
+    state: dict[str, Any],
+    regime: str,
+    support: float | None,
+    resistance: float | None,
+    price: float | None,
+) -> tuple[str, str | None]:
+    structural = str(decision.get("structural_bias") or "MIXED").upper()
+    tactical = str(decision.get("tactical_direction") or "").upper()
+    location = str(decision.get("location") or "UNKNOWN").upper()
+
+    if price is not None and resistance is not None and price >= resistance:
+        if structural == "BULLISH" and "AGAINST_STRUCTURE" not in tactical:
+            return (
+                f"ตลาดกำลังทดสอบการยอมรับเหนือ {_fmt(resistance)}; "
+                "ถ้ายืนได้จริง upside จะมีน้ำหนักมากขึ้น แต่ถ้ากลับเข้ากรอบให้ระวัง failed break",
+                "RESISTANCE",
+            )
+        return (
+            f"ราคาขึ้นเหนือ {_fmt(resistance)} แล้ว แต่ยังต้องพิสูจน์ว่าเป็น acceptance จริงหรือแค่กวาดสภาพคล่องด้านบน",
+            "RESISTANCE",
+        )
+
+    if price is not None and support is not None and price <= support:
+        if structural == "BEARISH" and "AGAINST_STRUCTURE" not in tactical:
+            return (
+                f"ตลาดกำลังทดสอบการยอมรับต่ำกว่า {_fmt(support)}; "
+                "ถ้ายืนต่ำกว่าได้จริง downside จะมีน้ำหนักมากขึ้น แต่ถ้า reclaim กลับเหนือระดับนี้ให้ระวัง failed break",
+                "SUPPORT",
+            )
+        return (
+            f"ราคาหลุดต่ำกว่า {_fmt(support)} แล้ว แต่ยังต้องพิสูจน์ว่าเป็น acceptance จริงหรือแค่กวาดสภาพคล่องด้านล่าง",
+            "SUPPORT",
+        )
+
+    if regime == "TRANSITION":
+        return (
+            "ตลาดอยู่ในช่วงเปลี่ยนผ่าน เพราะโครงสร้างหลักและพฤติกรรมระยะสั้นยังไม่ให้คำตอบเดียวกัน",
+            "TRANSITION",
+        )
+
+    if structural == "BEARISH" and "AGAINST_STRUCTURE" in tactical:
+        level = resistance or support
+        if level is not None:
+            return (
+                f"ภาพหลักยังเป็นขาลง แต่ตอนนี้กำลังรีบาวด์สวนโครงสร้าง; "
+                f"ตลาดจะเปลี่ยนเกมก็ต่อเมื่อยืนเหนือ {_fmt(level)} ได้อย่างมี acceptance",
+                "RESISTANCE" if resistance is not None else "SUPPORT",
+            )
+        return ("ภาพหลักยังเป็นขาลง แต่ระยะสั้นกำลังรีบาวด์สวนโครงสร้าง จึงยังไม่ควรไล่ short ตามราคาที่กำลังเด้ง", None)
+
+    if structural == "BULLISH" and "AGAINST_STRUCTURE" in tactical:
+        level = support or resistance
+        if level is not None:
+            return (
+                f"ภาพหลักยังเป็นขาขึ้น แต่ตอนนี้กำลังย่อตัวสวนโครงสร้าง; "
+                f"ตลาดจะอ่อนจริงก็ต่อเมื่อหลุด {_fmt(level)} แล้ว reclaim ไม่ได้",
+                "SUPPORT" if support is not None else "RESISTANCE",
+            )
+        return ("ภาพหลักยังเป็นขาขึ้น แต่ระยะสั้นกำลังย่อตัว จึงไม่ควรตีความว่ากลับเป็นขาลงทันที", None)
+
+    if regime == "RANGE" and support is not None and resistance is not None:
+        side = "ขาขึ้น" if structural == "BULLISH" else "ขาลง" if structural == "BEARISH" else "กลาง"
+        return (
+            f"ตลาดยังแกว่งอยู่ในกรอบ {_fmt(support)}–{_fmt(resistance)} "
+            f"แม้โครงสร้างหลักจะเอนไปทาง{side}; ตอนนี้ขอบกรอบสำคัญกว่าการไล่ราคาในกลางกรอบ",
+            "RANGE",
+        )
+
+    if structural == "BULLISH":
+        return ("โครงสร้างหลักยังเป็นขาขึ้น และตอนนี้รอให้ราคาแสดง acceptance ที่ระดับสำคัญก่อนเพิ่มน้ำหนักฝั่งขึ้น", None)
+    if structural == "BEARISH":
+        return ("โครงสร้างหลักยังเป็นขาลง และตอนนี้รอให้ราคาแสดง rejection/acceptance ที่ระดับสำคัญก่อนเพิ่มน้ำหนักฝั่งลง", None)
+    return ("ตลาดยังไม่มี thesis เดียวที่แข็งแรงพอ จึงให้น้ำหนักกับการรอราคาเลือกทางมากกว่าการเดาทิศ", None)
+
+
+def _evidence(state: dict[str, Any], decision: dict[str, Any]) -> list[str]:
+    technical = state.get("technical") or {}
+    evidence: list[str] = []
+    h4 = _trend(state, "h4")
+    h1 = _trend(state, "h1")
+    m15 = _trend(state, "m15")
+    m5 = _trend(state, "m5")
+    if h4 or h1:
+        evidence.append(f"โครงสร้าง H4={h4 or '—'} / H1={h1 or '—'} และระยะสั้น M15={m15 or '—'} / M5={m5 or '—'}")
+
+    gamma = _gamma_phrase(state)
+    if gamma:
+        evidence.append(gamma)
+
+    iv = _iv_phrase(state)
+    if iv:
+        evidence.append(iv)
+
+    oi = _oi_phrase(state)
+    if oi:
+        evidence.append(oi)
+
+    liquidity = _liquidity_phrase(state)
+    if liquidity:
+        evidence.append(liquidity)
+
+    squeeze = (state.get("psychology") or {}).get("squeeze") or {}
+    status = str(squeeze.get("status") or "").upper()
+    if status == "CONFIRMED_PROXY":
+        evidence.append("โครงสร้าง squeeze เข้าเงื่อนไขค่อนข้างครบแล้ว")
+    elif status == "DEVELOPING":
+        evidence.append("เงื่อนไข squeeze เริ่มก่อตัว แต่ยังไม่ครบ")
+    elif status == "SQUEEZE_FAILURE":
+        evidence.append("squeeze ก่อนหน้าถูกยกเลิกเพราะราคายืนต่อไม่ได้")
+
+    return evidence[:5]
+
+
+def _contradictions(state: dict[str, Any], decision: dict[str, Any], regime: str) -> list[str]:
+    contradictions: list[str] = [str(x) for x in (decision.get("conflicts") or []) if str(x).strip()]
+    structural = str(decision.get("structural_bias") or "MIXED").upper()
+    tactical = str(decision.get("tactical_direction") or "").upper()
+    if tactical.endswith("_AGAINST_STRUCTURE"):
+        contradictions.append("ระยะสั้นกำลังสวนโครงสร้างหลัก")
+    iv_change = _n((state.get("volatility") or {}).get("iv_change_1h"))
+    if structural in {"BULLISH", "BEARISH"} and iv_change is not None and iv_change < 0:
+        contradictions.append("IV ยังไม่ยืนยันการเร่งตัว")
+    if regime == "RANGE":
+        contradictions.append("ราคายังไม่หลุดขอบกรอบและยังไม่มี acceptance นอกกรอบ")
+    if structural == "MIXED":
+        contradictions.append("โครงสร้าง H4/H1 ยังไม่ให้ทิศเดียวกัน")
+    # Preserve order but remove duplicates.
+    seen: set[str] = set()
+    return [x for x in contradictions if not (x in seen or seen.add(x))][:4]
+
+
+def _confirmations(
+    decision: dict[str, Any],
+    state: dict[str, Any],
+    support: float | None,
+    resistance: float | None,
+) -> tuple[list[str], list[str]]:
+    structural = str(decision.get("structural_bias") or "MIXED").upper()
+    bull = list((decision.get("what_would_confirm") or {}).get("BULLISH") or [])
+    bear = list((decision.get("what_would_confirm") or {}).get("BEARISH") or [])
+    if not bull:
+        bull = ["ราคายืนเหนือแนวต้านสำคัญและรีเทสต์รับได้", "M5 ทำ bullish BOS"]
+    if not bear:
+        bear = ["ราคาหลุดแนวรับสำคัญและรีเทสต์ไม่ผ่าน", "M5 ทำ bearish BOS"]
+
+    if structural == "BULLISH":
+        bull = bull[:3]
+    elif structural == "BEARISH":
+        bear = bear[:3]
+    return bull[:3], bear[:3]
+
+
+def _execution_state(decision: dict[str, Any], state: dict[str, Any]) -> str:
+    confirmation = str(decision.get("confirmation_state") or "NOT_CONFIRMED").upper()
+    liquidity_gate = str((state.get("liquidity") or {}).get("gate") or "UNKNOWN").upper()
+    if confirmation == "CONFIRMED":
+        return "CONFIRMED"
+    if confirmation == "TRIGGERED_WAIT_CONFIRMATION":
+        return "WAIT_CONFIRMATION"
+    if liquidity_gate == "SWEEP_PENDING":
+        return "WAIT_LIQUIDITY"
+    if decision.get("structural_bias") in {"BULLISH", "BEARISH"}:
+        return "WAIT_TRIGGER"
+    return "WAIT"
+
+
+def _preferred_action(
+    decision: dict[str, Any],
+    regime: str,
+    execution_state: str,
+    support: float | None,
+    resistance: float | None,
+) -> str:
+    structural = str(decision.get("structural_bias") or "MIXED").upper()
+    if regime == "RANGE" and support is not None and resistance is not None:
+        return f"รอขอบกรอบ {_fmt(support)} / {_fmt(resistance)}; ไม่ไล่ราคากลางกรอบ"
+    if execution_state == "CONFIRMED":
+        return "ใช้แผนตาม setup ที่ยืนยันแล้ว โดยให้ M5 เป็น execution gate"
+    if structural == "BULLISH":
+        return "รอ acceptance/retest ฝั่งขึ้น หรือ reaction ที่แนวรับก่อนพิจารณา LONG"
+    if structural == "BEARISH":
+        return "รอ rejection ที่แนวต้าน หรือ breakdown/retest ฝั่งลงก่อนพิจารณา SHORT"
+    return "รอให้ราคาเลือกทางแล้วค่อยตาม confirmation"
+
+
+def _fmt(value: float | None) -> str:
+    return f"{value:,.2f}" if value is not None else "ระดับสำคัญ"
+
+
+def _thesis_change(
+    current: dict[str, Any],
+    history: dict[str, Any] | None,
+) -> dict[str, Any]:
+    previous = ((history or {}).get("hour_ago") or {}).get("raw_series") or {}
+    previous_state = previous.get("market_state") or {}
+    previous_thesis = previous_state.get("thesis") or {}
+    if not isinstance(previous_thesis, dict) or not previous_thesis:
+        return {
+            "status": "NO_BASELINE",
+            "headline": "ยังไม่มี baseline thesis จากรอบก่อนที่เชื่อมได้",
+            "previous_view": None,
+            "current_view": current.get("market_view"),
+        }
+
+    prev_view = str(previous_thesis.get("market_view") or "MIXED").upper()
+    curr_view = str(current.get("market_view") or "MIXED").upper()
+    prev_regime = str(previous_thesis.get("regime") or "").upper()
+    curr_regime = str(current.get("regime") or "").upper()
+    prev_execution = str(previous_thesis.get("execution_state") or "").upper()
+    curr_execution = str(current.get("execution_state") or "").upper()
+
+    if prev_view != curr_view:
+        view_map = {
+            "BULLISH": "ขาขึ้น",
+            "BEARISH": "ขาลง",
+            "MIXED": "ยังไม่เลือกทาง",
+        }
+        headline = (
+            f"มุมมองเปลี่ยนจาก{view_map.get(prev_view, prev_view)} "
+            f"เป็น{view_map.get(curr_view, curr_view)}"
+        )
+        status = "VIEW_SHIFT"
+    elif prev_regime != curr_regime:
+        headline = f"regime เปลี่ยนจาก {prev_regime or 'UNKNOWN'} เป็น {curr_regime or 'UNKNOWN'}"
+        status = "REGIME_SHIFT"
+    elif prev_execution != curr_execution:
+        headline = f"จังหวะ execution เปลี่ยนจาก {prev_execution or 'UNKNOWN'} เป็น {curr_execution or 'UNKNOWN'}"
+        status = "EXECUTION_SHIFT"
+    else:
+        headline = "thesis หลักยังไม่เปลี่ยน เพียงแต่หลักฐานรอบล่าสุดอาจทำให้น้ำหนักเพิ่มหรือลด"
+        status = "STABLE"
+
+    return {
+        "status": status,
+        "headline": headline,
+        "previous_view": prev_view,
+        "previous_regime": prev_regime,
+        "previous_execution_state": prev_execution,
+        "current_view": curr_view,
+        "current_regime": curr_regime,
+        "current_execution_state": curr_execution,
+    }
+
+
+def build_market_thesis(state: dict[str, Any], history: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build one deterministic thesis packet from the canonical market state."""
+    decision = _decision(state)
+    price = _price(state)
+    support, resistance = _boundaries(state)
+    inside = _inside(price, support, resistance)
+    regime = _regime(decision, state, inside)
+    primary, key_side = _primary_thesis(decision, state, regime, support, resistance, price)
+    execution = _execution_state(decision, state)
+    bull, bear = _confirmations(decision, state, support, resistance)
+    contradictions = _contradictions(state, decision, regime)
+
+    structural = str(decision.get("structural_bias") or "MIXED").upper()
+    invalidation = None
+    if structural == "BULLISH":
+        invalidation = {
+            "condition": "หลุดแนวรับสำคัญแล้ว reclaim ไม่ได้",
+            "level": support,
+        }
+    elif structural == "BEARISH":
+        invalidation = {
+            "condition": "ยืนเหนือแนวต้านสำคัญแล้ว acceptance ได้ต่อเนื่อง",
+            "level": resistance,
+        }
+    else:
+        invalidation = {
+            "condition": "ตลาดเลือกทางด้วย acceptance นอกกรอบและ M5 confirmation",
+            "level": resistance if price is not None and resistance is not None and price < resistance else support,
+        }
+
+    status = "VALID"
+    missing = []
+    if price is None:
+        missing.append("current_price")
+    if not decision:
+        missing.append("decision")
+    if missing:
+        status = "PARTIAL"
+
+    result = {
+        "version": "market-thesis-v1",
+        "status": status,
+        "regime": regime,
+        "market_view": structural,
+        "execution_state": execution,
+        "primary_thesis": primary,
+        "key_level": {
+            "side": key_side,
+            "support": support,
+            "resistance": resistance,
+            "current": price,
+        },
+        "evidence": _evidence(state, decision),
+        "contradictions": contradictions,
+        "bull_case": {
+            "confirm": bull,
+            "action": "เพิ่มน้ำหนัก LONG หลัง acceptance + retest ไม่หลุด",
+        },
+        "bear_case": {
+            "confirm": bear,
+            "action": "เพิ่มน้ำหนัก SHORT หลัง rejection/breakdown + retest ไม่ผ่าน",
+        },
+        "invalidation": invalidation,
+        "preferred_action": _preferred_action(decision, regime, execution, support, resistance),
+        "rules": [
+            "One thesis before indicator detail.",
+            "Market view is separate from execution.",
+            "OI/Delta OI never identifies aggressor identity.",
+            "Gamma/IV/liquidity explain the mechanism; price confirmation controls execution.",
+            "Every thesis exposes confirmation and invalidation.",
+        ],
+        "missing": missing,
+    }
+    result["thesis_change"] = _thesis_change(result, history)
+    return result
+
+
+__all__ = ["build_market_thesis"]

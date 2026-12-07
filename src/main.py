@@ -827,6 +827,22 @@ def run():
         }
         print(f"⚠️  Market psychology enrichment failed (analysis continues): {e}", file=sys.stderr)
 
+    # Final thesis pass: psychology/squeeze is now available, so the customer
+    # thesis is recomposed from the complete deterministic evidence packet.
+    try:
+        from src.thesis_engine import build_market_thesis
+        market_state["thesis"] = build_market_thesis(market_state, hist_context)
+        parsed.setdefault("raw_series", {})["market_state"] = market_state
+        print(
+            "    thesis: regime={} view={} execution={}".format(
+                (market_state["thesis"] or {}).get("regime"),
+                (market_state["thesis"] or {}).get("market_view"),
+                (market_state["thesis"] or {}).get("execution_state"),
+            )
+        )
+    except Exception as e:
+        print(f"⚠️  Thesis recomposition failed (analysis continues): {e}", file=sys.stderr)
+
 
     # Build the same deterministic multi-domain evidence before the LLM call.
     # The model can explain the evidence, but the ranker still owns the plans.
@@ -1037,6 +1053,10 @@ def run():
         ai_result["structural_path"] = flow_context.get("path") or {}
         ai_result["price_memory"] = flow_context.get("price_memory") or {}
         ai_result["structural_nodes"] = flow_context.get("nodes") or []
+    # Expose the same deterministic thesis to all renderers/persistence.
+    # It is explanatory context only; execution authority remains in trade_plan.
+    ai_result["market_thesis"] = (parsed.get("raw_series") or {}).get("market_state", {}).get("thesis") or {}
+
     print(
         f"    analyst guardrails: status={ai_result.get('analysis_status')} "
         f"trade_plan={((ai_result.get('trade_plan') or {}).get('status') or 'UNKNOWN')} "

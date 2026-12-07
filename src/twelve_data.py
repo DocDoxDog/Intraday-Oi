@@ -98,11 +98,16 @@ def stabilize_basis(
     observed_basis: float,
     history: list[dict[str, Any]] | None = None,
     *,
-    window: int = 7,
+    window: int = 11,
     contract: str | None = None,
     max_step: float | None = None,
 ) -> dict[str, Any]:
-    """Stabilize Futures-Spot basis without hiding the raw observation."""
+    """Stabilize basis without hiding raw noise or chasing stale snapshots.
+
+    The displayed basis is an anchor, not a live tick. A robust median removes
+    short-lived timestamp/venue mismatch, while a bounded step prevents CFD
+    conversion from jumping several dollars between 15-minute runs.
+    """
     raw = float(observed_basis)
     expected_contract = str(contract or "").strip()
     rows = []
@@ -141,7 +146,7 @@ def stabilize_basis(
             step_limit = (
                 float(max_step)
                 if max_step is not None
-                else float(os.environ.get("OI_BASIS_MAX_STEP", "2.0"))
+                else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
             )
             step = max(0.0, step_limit)
             delta = target - previous_used
@@ -163,7 +168,7 @@ def stabilize_basis(
     med = float(median(sample))
     deviations = [abs(x - med) for x in sample]
     mad = float(median(deviations))
-    threshold = max(1.5, 3.0 * mad)
+    threshold = max(1.0, 3.0 * mad)
     outlier = abs(raw - med) > threshold
 
     target = med
@@ -176,7 +181,7 @@ def stabilize_basis(
         step_limit = (
             float(max_step)
             if max_step is not None
-            else float(os.environ.get("OI_BASIS_MAX_STEP", "2.0"))
+            else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
         )
         step = max(0.0, step_limit)
         delta = target - previous_used

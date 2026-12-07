@@ -89,6 +89,10 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     squeeze_score = _n(squeeze.get("score"))
     squeeze_direction = str(squeeze.get("direction") or "MIXED").lower()
 
+    # Thesis-first customer layer. The deep evidence below remains available,
+    # but readers now see one argument + action before the indicator detail.
+    thesis = state.get("thesis") or {}
+
     wall_events = list(psych.get("wall_events") or [])
     last_wall = wall_events[-1] if wall_events else {}
     last_reaction = str(last_wall.get("reaction") or "")
@@ -143,7 +147,41 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         opening += f" โดย H4 ยังอยู่ฝั่ง{h4} ส่วน H1 อยู่ฝั่ง{h1}"
     if recent_low is not None and recent_high is not None:
         opening += f" ช่วงที่เพิ่งผ่านอยู่ประมาณ {_f(recent_low)}–{_f(recent_high)}"
-    paragraphs = [opening + "."]
+    paragraphs = []
+    if isinstance(thesis, dict) and thesis.get("primary_thesis"):
+        primary = str(thesis.get("primary_thesis")).strip()
+        execution_key = str(thesis.get("execution_state") or "WAIT").upper().strip()
+        regime_key = str(thesis.get("regime") or "").upper().strip()
+        execution_labels = {
+            "CONFIRMED": "ยืนยันจังหวะแล้ว",
+            "WAIT_CONFIRMATION": "รอการยืนยันจากราคา",
+            "WAIT_LIQUIDITY": "รอ liquidity gate",
+            "WAIT_TRIGGER": "รอ trigger",
+            "WAIT": "รอดู",
+        }
+        regime_labels = {
+            "RANGE": "กรอบ",
+            "TREND": "เทรนด์",
+            "TRANSITION": "เปลี่ยนผ่าน",
+            "EXPANSION": "กำลังขยายตัว",
+        }
+        execution = execution_labels.get(execution_key, "รอดู")
+        regime = regime_labels.get(regime_key)
+        action = str(thesis.get("preferred_action") or "").strip()
+        lead = f"มุมมองหลัก: {primary}"
+        if regime:
+            lead += f" ตอนนี้อยู่ในโหมด{regime}"
+        lead += f" และ{execution}"
+        if action:
+            lead += f" แผนคือ {action}"
+        paragraphs.append(lead + ".")
+        contradictions = [str(x).strip() for x in (thesis.get("contradictions") or []) if str(x).strip()]
+        invalidation = thesis.get("invalidation") or {}
+        if contradictions:
+            paragraphs.append("สิ่งที่ยังขัดกับมุมมองนี้: " + " / ".join(contradictions[:2]) + ".")
+        if isinstance(invalidation, dict) and invalidation.get("condition"):
+            paragraphs.append("จุดเปลี่ยนของมุมมอง: " + str(invalidation.get("condition")) + ".")
+    paragraphs.append(opening + ".")
 
     # 2. Explain why the current area matters.
     structure = []
