@@ -193,11 +193,13 @@ def _human_article(
             + " / "
             + (f"Call {_f(call_wall)}" if call_wall is not None else "Call —")
         )
-    if last_wall_level is not None and last_reaction:
-        if last_reaction in {"ACCEPT_UP", "REJECT_UP"} and next_up is not None:
-            tape_bits.append(f"ถ้าฝั่งบนผ่านแล้ว จะดู {_f(next_up)} เป็นระดับถัดไป")
-        elif last_reaction in {"ACCEPT_DOWN", "REJECT_DOWN"} and next_down is not None:
-            tape_bits.append(f"ถ้าฝั่งล่างผ่านแล้ว จะดู {_f(next_down)} เป็นระดับถัดไป")
+    next_nodes = []
+    if next_up is not None and (resistance is None or abs(next_up - resistance) > 1e-9):
+        next_nodes.append(f"ด้านบน {_f(next_up)}")
+    if next_down is not None and (support is None or abs(next_down - support) > 1e-9):
+        next_nodes.append(f"ด้านล่าง {_f(next_down)}")
+    if next_nodes:
+        tape_bits.append("node ถัดไปคือ " + " / ".join(next_nodes))
     if tape_bits:
         paragraphs.append("สิ่งที่ทำให้มุมมองนี้มีน้ำหนักคือ " + " และ ".join(tape_bits) + ".")
 
@@ -337,6 +339,9 @@ def _human_article(
         context_bits.append(f"DTE {_f(dte, 2)} วัน")
     if skew is not None:
         context_bits.append(f"skew {_f(skew)}")
+    dex = _n((state.get("dex") or {}).get("net_dex"))
+    if dex is not None:
+        context_bits.append(f"DEX {_f(dex / 1_000_000)}M")
     if futures is not None and basis is not None:
         context_bits.append(f"FUT {_f(futures)}")
     if context_bits:
