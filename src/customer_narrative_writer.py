@@ -128,7 +128,14 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
             f"เป็นการเดินทางฝั่ง{direction}ประมาณ {_f(abs(move))} จุดบน M15"
         )
     elif current is not None:
-        opening = f"ตอนนี้ราคาทองอยู่แถว {_f(current)}"
+        if support is not None and resistance is not None and support < current < resistance:
+            opening = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}"
+        elif resistance is not None and current > resistance:
+            opening = f"ตอนนี้ราคาทองอยู่เหนือแนวต้านใกล้สุด {_f(resistance)}"
+        elif support is not None and current < support:
+            opening = f"ตอนนี้ราคาทองอยู่ใต้แนวรับใกล้สุด {_f(support)}"
+        else:
+            opening = f"ตอนนี้ราคาทองอยู่แถว {_f(current)}"
     else:
         opening = "รอบนี้ข้อมูลราคายังไม่พอสำหรับเล่าเส้นทางของตลาด"
 
