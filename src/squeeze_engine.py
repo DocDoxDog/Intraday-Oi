@@ -125,7 +125,16 @@ def build_squeeze_playbook(
         }
 
     direction = _score_direction(current, call_wall, put_wall)
-    negative_gamma = net_gex is not None and net_gex < 0
+    positive_zone = _n(gamma.get("positive_zone"))
+    negative_zone = _n(gamma.get("negative_zone"))
+    in_negative_zone = (
+        negative_zone is not None and abs(current - negative_zone) <= 10.0
+    )
+    in_positive_zone = (
+        positive_zone is not None and abs(current - positive_zone) <= 10.0
+    )
+    negative_gamma = (net_gex is not None and net_gex < 0) or in_negative_zone
+    gamma_regime = "NEGATIVE" if negative_gamma else "POSITIVE" if (net_gex is not None and net_gex > 0) or in_positive_zone else "UNKNOWN"
 
     m5_range = _n(((psychology or {}).get("price_journey") or {}).get("timeframes", {}).get("m5", {}).get("range_expansion"))
     m15_range = _n(((psychology or {}).get("price_journey") or {}).get("timeframes", {}).get("m15", {}).get("range_expansion"))
@@ -229,6 +238,9 @@ def build_squeeze_playbook(
         "evidence_score": evidence_score,
         "reason_codes": squeeze_reasons,
         "negative_gamma": negative_gamma,
+        "gamma_regime": gamma_regime,
+        "in_negative_gamma_zone": in_negative_zone,
+        "in_positive_gamma_zone": in_positive_zone,
         "wall_broken": wall_broken,
         "acceptance": acceptance,
         "range_expansion": range_expansion,
