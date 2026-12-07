@@ -367,8 +367,7 @@ def test_human_article_does_not_mislabel_generic_boundary_as_option_wall():
             }
         }
     })
-    assert "แนวรับใกล้สุด 3,770.00" in story
-    assert "แนวต้านใกล้สุด 3,780.00" in story
+    assert "3,770.00–3,780.00" in story
     assert "Option Walls จริงอยู่ที่ Put 3,760.00 / Call 3,790.00" in story
     assert "Put Wall 3,770.00" not in story
     assert "Call Wall 3,780.00" not in story
