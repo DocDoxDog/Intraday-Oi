@@ -323,41 +323,49 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
     from src.supabase_client import get_client
 
     current = now or datetime.now(UTC)
-    client = get_client()
+    try:
+        client = get_client()
 
-    if mode == "weekly_recap":
-        start, end = _week_bounds(current)
-        rows = _fetch_snapshots(client, start, end)
-        metrics = _snapshot_metrics(rows)
-        news = _fetch_news(client, start, end)
-        if not rows:
-            return (
-                "<b>🗓 GOLD WEEKLY RECAP</b>\n\n"
-                "ยังไม่มีข้อมูลสัปดาห์ที่ปิดล่าสุดในฐานข้อมูล จึงไม่สร้างตัวเลขประมาณค่า"
-            )
-        return _week_recap_text(metrics, news, current)
+        if mode == "weekly_recap":
+            start, end = _week_bounds(current)
+            rows = _fetch_snapshots(client, start, end)
+            metrics = _snapshot_metrics(rows)
+            news = _fetch_news(client, start, end)
+            if not rows:
+                return (
+                    "<b>🗓 GOLD WEEKLY RECAP</b>\\n\\n"
+                    "ยังไม่มีข้อมูลสัปดาห์ที่ปิดล่าสุดในฐานข้อมูล จึงไม่สร้างตัวเลขประมาณค่า"
+                )
+            return _week_recap_text(metrics, news, current)
 
-    if mode == "weekly_plan":
-        previous_start, previous_end = _week_bounds(current)
-        rows = _fetch_snapshots(client, previous_start, previous_end)
-        latest = _fetch_latest_snapshot(client)
-        metrics = _snapshot_metrics(rows)
-        if latest:
-            latest_metrics = _snapshot_metrics([latest])
-            for key in ("close", "call_wall", "put_wall", "gamma_flip", "contract"):
-                if latest_metrics.get(key) is not None:
-                    metrics[key] = latest_metrics[key]
-        start, end = _next_week_bounds(current)
-        upcoming = _fetch_upcoming_news(client, start, end)
-        if not metrics.get("close"):
-            return (
-                "<b>🧭 GOLD WEEKLY PLAN</b>\n\n"
-                "ยังไม่มีข้อมูล closing state ที่เพียงพอสำหรับวางแผนสัปดาห์ใหม่"
-            )
-        return _upcoming_plan_text(metrics, upcoming, current)
+        if mode == "weekly_plan":
+            previous_start, previous_end = _week_bounds(current)
+            rows = _fetch_snapshots(client, previous_start, previous_end)
+            latest = _fetch_latest_snapshot(client)
+            metrics = _snapshot_metrics(rows)
+            if latest:
+                latest_metrics = _snapshot_metrics([latest])
+                for key in ("close", "call_wall", "put_wall", "gamma_flip", "contract"):
+                    if latest_metrics.get(key) is not None:
+                        metrics[key] = latest_metrics[key]
+            start, end = _next_week_bounds(current)
+            upcoming = _fetch_upcoming_news(client, start, end)
+            if not metrics.get("close"):
+                return (
+                    "<b>🧭 GOLD WEEKLY PLAN</b>\\n\\n"
+                    "ยังไม่มีข้อมูล closing state ที่เพียงพอสำหรับวางแผนสัปดาห์ใหม่"
+                )
+            return _upcoming_plan_text(metrics, upcoming, current)
 
-    raise ValueError(f"UNKNOWN_WEEKLY_MODE:{mode}")
-
+        raise ValueError(f"UNKNOWN_WEEKLY_MODE:{mode}")
+    except Exception as exc:
+        label = "GOLD WEEKLY RECAP" if mode == "weekly_recap" else "GOLD WEEKLY PLAN"
+        return (
+            f"<b>🟠 {label}</b>\\n\\n"
+            "ฐานข้อมูลสรุปรายสัปดาห์ใช้ไม่ได้ในรอบนี้ จึงไม่สร้างตัวเลขจากข้อมูลที่ไม่ยืนยัน "
+            f"(source unavailable: {type(exc).__name__})\\n\\n"
+            "Telegram delivery ยังทำงานผ่าน recipient registry / cache ตามที่มีอยู่"
+        )
 
 def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
     from src.supabase_client import get_active_chat_ids, get_active_line_user_ids, record_delivery_event
@@ -377,6 +385,7 @@ def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
     chat_ids = clean_chat_ids(
         list(registry_ids or []) + list(cached_ids or []) + list(configured or [])
     )
+
     if chat_ids:
         telegram.send_news(
             report,
@@ -391,7 +400,11 @@ def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
                 source="weekly_intelligence",
             ),
         )
-    line_ids = get_active_line_user_ids()
+
+    try:
+        line_ids = get_active_line_user_ids()
+    except Exception:
+        line_ids = []
     if line_ids:
         line.send_news(
             report,
@@ -406,6 +419,7 @@ def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
                 source="weekly_intelligence",
             ),
         )
+
 
 
 __all__ = ["build_weekly_report", "send_weekly_report"]
