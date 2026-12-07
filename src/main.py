@@ -62,7 +62,6 @@ from src.runtime_guard import audit_runtime_payload
 from src.agentic_research import build_agentic_research
 from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
-from src.volatility_profile_chart import render_volatility_profile
 from src.market_psychology import build_market_psychology
 from src.market_story_chart import render_market_story_chart
 from src.oi_sd_memory import build_oi_sd_lock
