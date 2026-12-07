@@ -315,6 +315,16 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         target_range=target_range,
         min_range=80.0 if options["mobile"] else 180.0,
     )
+    if m5_candles:
+        m5_low, m5_high = _price_window_from_hilo(
+            m5_candles,
+            current,
+            target_range=90.0 if options["mobile"] else 110.0,
+            min_range=50.0 if options["mobile"] else 70.0,
+        )
+    else:
+        m5_low, m5_high = low, high
+
     profile_in_window = [r for r in profile_all if low <= r["strike"] <= high]
     # Always keep a usable ladder. Some sources can have strikes just outside
     # the M15 camera; fall back to the nearest chain rows instead of rendering
@@ -802,7 +812,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     px.set_yticks([t for t in px.get_yticks() if low <= t <= high])
 
     # ──────────────── Compact terminal header ────────────────
-    fig.text(0.035, 0.968, "XAUUSD SPOT", color=TEXT, fontsize=15 if options["mobile"] else 18, weight="bold", va="top")
+    fig.text(0.035, 0.968, "XAUUSD MARKET STORY", color=TEXT, fontsize=15 if options["mobile"] else 18, weight="bold", va="top")
     fig.text(0.132, 0.968, "M15 STRUCTURE • M5 EXECUTION", color=GREEN, fontsize=7.6, weight="bold", va="top")
 
     metrics = (
@@ -813,7 +823,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         ("IV", f"{iv:.2f}%" if iv is not None else "—", GREEN),
         ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),
     )
-    x = 0.23
+    x = 0.31
     for label, value, color in metrics:
         fig.text(x, 0.968, label, color=MUTED, fontsize=5.8, weight="bold", va="top")
         fig.text(x, 0.944, value, color=color, fontsize=10.6, weight="bold", va="top")
