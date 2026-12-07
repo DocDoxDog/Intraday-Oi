@@ -131,7 +131,12 @@ def _human_article(
     dealer_mechanism = str(((psych.get("positioning_intent") or {}).get("market_game") or {}).get("dealer_mechanism") or "").strip()
 
     # One thesis: identify the level currently controlling price before reading indicators.
-    primary = str(thesis.get("primary") or "").strip()
+    primary = str(
+        thesis.get("primary")
+        or thesis.get("primary_thesis")
+        or thesis.get("market_read")
+        or ""
+    ).strip()
     if not primary:
         primary = str(narrative.get("market_read") or ai_result.get("market_overview") or ai_result.get("what") or "").strip()
     if not primary:
@@ -191,6 +196,7 @@ def _human_article(
             else:
                 oi_meaning = "สองฝั่งเคลื่อนไหวคนละทาง จึงต้องดูตำแหน่ง strike และ price reaction ประกอบ"
             option_bits.append("OI รอบนี้ " + " / ".join(flow_parts) + f" ซึ่ง {oi_meaning}")
+            option_bits.append("ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับตำแหน่ง strike, price reaction, Gamma และ IV ไม่ใช่ใช้ OI เดี่ยวเพื่อบอกทิศทาง")
         else:
             option_bits.append("OI รอบนี้ " + " / ".join(flow_parts) + " แต่ข้อมูลยังไม่ครบพอจะสรุป aggressor")
 
@@ -231,6 +237,10 @@ def _human_article(
         if hotspots:
             option_bits.append("จุดที่ OI ขยับเด่นคือ " + " และ ".join(hotspots))
 
+    if next_up is not None:
+        option_bits.append(f"ถ้าผ่านระดับต้านนี้ node ถัดไปอยู่ที่ {_f(next_up)}")
+    if next_down is not None:
+        option_bits.append(f"ถ้าหลุดระดับรับนี้ node ถัดไปอยู่ที่ {_f(next_down)}")
     if dealer_mechanism:
         option_bits.append(f"ในมุม dealer มีสมมติฐานว่า{dealer_mechanism} แต่ไม่ถือเป็นหลักฐาน inventory จริง")
 
