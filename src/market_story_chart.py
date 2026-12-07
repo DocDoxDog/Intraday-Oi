@@ -28,21 +28,21 @@ from src.volatility_profile_chart import (
 from src.cfd_anchor import build_cfd_price_anchor, futures_to_cfd
 from src.trade_plan_engine import build_trade_execution_plan
 
-DARK = "#ffffff"
-PANEL = "#ffffff"
-PROFILE = "#fbfcfd"
-GRID = "#d9dee3"
-BORDER = "#c7cdd3"
-TEXT = "#111827"
-MUTED = "#667085"
-GREEN = "#16a34a"
-RED = "#dc2626"
-BLUE = "#2563eb"
-GOLD = "#d97706"
-PURPLE = "#7c3aed"
-PINK = "#db2777"
-CYAN = "#0891b2"
-ORANGE = "#ea580c"
+DARK = "#07100c"
+PANEL = "#0b1511"
+PROFILE = "#0f1915"
+GRID = "#1d2a24"
+BORDER = "#334238"
+TEXT = "#f1f5f2"
+MUTED = "#9aa79f"
+GREEN = "#65e35c"
+RED = "#ff5d5d"
+BLUE = "#4c9cff"
+GOLD = "#f4bd3b"
+PURPLE = "#b56cff"
+PINK = "#ff5da2"
+CYAN = "#45c7e8"
+ORANGE = "#ff8a3d"
 
 
 def _n(v: Any) -> float | None:
@@ -194,7 +194,7 @@ def _draw_gamma_blocks(ax: Any, gamma: dict[str, Any], low: float, high: float) 
                 va="center",
                 bbox=dict(
                     boxstyle="round,pad=0.10",
-                    facecolor="#ffffff",
+                    facecolor=PANEL,
                     edgecolor=color,
                     linewidth=0.5,
                     alpha=0.88,
@@ -246,7 +246,7 @@ def _chart_options(parsed: dict[str, Any]) -> dict[str, Any]:
         return os.environ.get(env_name, default)
 
     try:
-        price_range = max(120.0, min(400.0, float(pick('price_range', 'OI_MARKET_STORY_PRICE_RANGE', 300))))
+        price_range = max(120.0, min(300.0, float(pick('price_range', 'OI_MARKET_STORY_PRICE_RANGE', 200))))
     except (TypeError, ValueError):
         price_range = 300.0
 
@@ -356,23 +356,22 @@ def _chart_oi_sd(parsed: dict[str, Any], live_sd: dict[str, Any]) -> dict[str, A
     return out
 
 
-def _fixed_300_window(candles: list[dict[str, Any]], current: float | None) -> tuple[float, float]:
-    """Keep the customer chart at a stable $300 vertical context in full view."""
-    highs = [_n(row.get("high")) for row in candles]
-    lows = [_n(row.get("low")) for row in candles]
-    highs = [x for x in highs if x is not None]
-    lows = [x for x in lows if x is not None]
-    if not highs or not lows:
-        center = current if current is not None else 0.0
-    else:
-        center = (min(lows) + max(highs)) / 2.0
-        if current is not None and abs(current - center) > 120.0:
-            center = current
-    low, high = center - 150.0, center + 150.0
-    if current is not None:
-        if current < low or current > high:
-            low, high = current - 150.0, current + 150.0
-    return low, high
+def _fixed_price_window(candles: list[dict[str, Any]], current: float | None, total_range: float = 200.0) -> tuple[float, float]:
+    """Keep the chart focused on 100 dollars above and below live price."""
+    try:
+        total_range = max(100.0, min(300.0, float(total_range)))
+    except (TypeError, ValueError):
+        total_range = 200.0
+    center = current
+    if center is None:
+        highs = [_n(row.get("high")) for row in candles if _n(row.get("high")) is not None]
+        lows = [_n(row.get("low")) for row in candles if _n(row.get("low")) is not None]
+        if highs and lows:
+            center = (min(lows) + max(highs)) / 2.0
+        else:
+            center = 0.0
+    half = total_range / 2.0
+    return center - half, center + half
 
 def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     """Render the reference chart: ONE timeframe only (M15) + right-side OI profile."""
@@ -394,7 +393,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     oi_sd = _chart_oi_sd(parsed, oi_sd_live)
     oi_std_cfd = oi_sd.get("std")
 
-    low, high = _fixed_300_window(candles, current)
+    low, high = _fixed_price_window(candles, current, options['price_range'])
 
     profile_in_window = [r for r in profile_all if low <= r["strike"] <= high]
     profile = _pick_profile_rows(
@@ -462,7 +461,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     ax.tick_params(axis="y", left=False, labelleft=False, colors=MUTED, labelsize=8, length=0)
     ax.tick_params(axis="x", colors=MUTED, labelsize=7, length=0, pad=6)
 
-    if options["show_sd"] and oi_sd.get("status") == "VALID":
+    if options["show_sd"] and oi_sd.get("status") in {"VALID", "LOCKED_3SD"}:
         for label, level, color, alpha in (
             ("OI +3SD", oi_sd["levels"]["+3SD"], PINK, 0.55),
             ("OI -3SD", oi_sd["levels"]["-3SD"], PINK, 0.55),
@@ -482,33 +481,29 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     if gamma_flip is not None and low <= gamma_flip <= high:
         ax.axhline(gamma_flip, color=ORANGE, linewidth=1.15, alpha=0.92, zorder=2)
         ax.text(
-            len(candles) * 0.18, gamma_flip, f"FIX  {_fmt(gamma_flip)}",
+            len(candles) * 0.18, gamma_flip, f"GAMMA FLIP  {_fmt(gamma_flip)}",
             color=ORANGE, fontsize=6.7, weight="bold", ha="center", va="bottom",
             bbox=dict(boxstyle="round,pad=0.12", facecolor=DARK, edgecolor=ORANGE, linewidth=0.7, alpha=0.92),
             zorder=9,
         )
 
+    # Always show Call Wall and Put Wall separately, even when they overlap.
+    # A cluster is context, not a reason to hide the individual option walls.
+    for label, level, color, xfrac, va in (
+        ("CALL WALL", call_wall, BLUE, 0.40, "bottom"),
+        ("PUT WALL", put_wall, GOLD, 0.58, "top"),
+    ):
+        if level is not None and low <= level <= high:
+            ax.axhline(level, color=color, linewidth=1.20, alpha=0.94, zorder=3)
+            ax.text(
+                len(candles) * xfrac, level, f"{label}  {_fmt(level)}",
+                color=color, fontsize=6.8, weight="bold", ha="center", va=va,
+                bbox=dict(boxstyle="round,pad=0.11", facecolor=DARK, edgecolor=color, linewidth=0.5, alpha=0.92),
+                zorder=10,
+            )
     if wall_cluster and cluster is not None and low <= cluster <= high:
-        ax.axhline(cluster, color=GOLD, linewidth=1.55, alpha=0.96, zorder=3)
-        ax.text(
-            len(candles) * 0.46, cluster, f"WALL CLUSTER  {_fmt(cluster)}",
-            color=GOLD, fontsize=7.5, weight="bold", ha="center", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.13", facecolor=DARK, edgecolor="none", alpha=0.88),
-            zorder=10,
-        )
-    else:
-        for label, level, color, va in (
-            ("CALL WALL", call_wall, BLUE, "bottom"),
-            ("PUT WALL", put_wall, GOLD, "top"),
-        ):
-            if level is not None and low <= level <= high:
-                ax.axhline(level, color=color, linewidth=1.05, alpha=0.88, zorder=3)
-                ax.text(
-                    len(candles) * 0.46, level, f"{label}  {_fmt(level)}",
-                    color=color, fontsize=6.8, weight="bold", ha="center", va=va,
-                    bbox=dict(boxstyle="round,pad=0.11", facecolor=DARK, edgecolor="none", alpha=0.82),
-                    zorder=10,
-                )
+        ax.axhline(cluster, color=GOLD, linewidth=0.45, alpha=0.35, zorder=2)
+
 
     for label, level, color in (("SUP", support, GOLD), ("RES", resistance, BLUE)):
         if level is not None and low <= level <= high:
@@ -529,7 +524,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         ax.text(
             len(candles) * 0.985, current, f" LIVE {_fmt(current)}",
             color=GREEN, fontsize=7.2, weight="bold", ha="right", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.12", facecolor="#f0fdf4", edgecolor=GREEN, linewidth=0.7),
+            bbox=dict(boxstyle="round,pad=0.12", facecolor="#102414", edgecolor=GREEN, linewidth=0.7),
             zorder=15,
         )
 
@@ -676,7 +671,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         ("PRICE", _fmt(current), GREEN),
         ("FUT", _fmt(futures), TEXT),
         ("BASIS", f"{basis:+.2f}" if basis is not None else "—", GOLD),
-        ("OI 1SD", f"±{oi_std_cfd:.2f}" if oi_std_cfd is not None else "—", CYAN),
+        ("OI 3SD", f"{oi_sd.get("levels", {}).get("-3SD", 0):,.1f} / {oi_sd.get("levels", {}).get("+3SD", 0):,.1f}" if oi_sd.get("levels", {}).get("-3SD") is not None and oi_sd.get("levels", {}).get("+3SD") is not None else "—", PINK),
         ("IV", f"{iv:.2f}%" if iv is not None else "—", GREEN),
         ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),
     )
@@ -697,7 +692,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             0.955, 0.900, plan_text,
             color=GREEN if rendered_trade["side"]=="LONG" else RED,
             fontsize=7.0, weight="bold", ha="right", va="top",
-            bbox=dict(boxstyle="round,pad=0.18", facecolor="#f8fafc", edgecolor=BORDER, linewidth=0.7),
+            bbox=dict(boxstyle="round,pad=0.18", facecolor=PANEL, edgecolor=BORDER, linewidth=0.7),
         )
 
     observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "").replace("T"," ").replace("Z","")
