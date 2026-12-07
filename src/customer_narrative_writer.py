@@ -116,7 +116,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         opening += f" โดย H4 ยังอยู่ฝั่ง{h4} ส่วน H1 อยู่ฝั่ง{h1}"
     if recent_low is not None and recent_high is not None:
         opening += f" ช่วงที่เพิ่งผ่านอยู่ประมาณ {_f(recent_low)}–{_f(recent_high)}"
-    paragraphs = [opening + "."
+    paragraphs = [opening + "."]
 
     # 2. Explain why the current area matters.
     structure = []
