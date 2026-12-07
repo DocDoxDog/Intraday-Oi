@@ -57,6 +57,7 @@ from intelligence.news.free_feed import collect_free_news
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
 from intelligence.news.event_clock import select_event_actions, build_event_state
 from src.news_event import format_news_event_alert
+from src.news_event_memory import filter_unsent_actions, load_sent_event_keys, remember_sent_event, save_sent_event_keys
 from src.run_policy import load_run_policy
 from src.runtime_guard import audit_runtime_payload
 from src.agentic_research import build_agentic_research
@@ -139,6 +140,7 @@ def run():
     # buffered in memory and flushed by the final best-effort persistence stage.
     pending_delivery_events: list[dict] = []
     pending_notified: dict[str, set[str]] = {"telegram": set(), "line": set()}
+    sent_news_event_keys = load_sent_event_keys()
 
     # External scheduling is intentionally kept outside the engine. cronjob.org
     # sends a repository_dispatch payload; the runtime policy decides what this
@@ -611,7 +613,12 @@ def run():
         # Event clock is the new delivery authority for scheduled high-impact
         # events and genuinely new breaking headlines.
         news_event_actions = select_event_actions(news_dicts, now=detected_at, limit=5)
+        news_event_alert_actions = filter_unsent_actions(news_event_actions, sent_news_event_keys)
         news_event_state = build_event_state(news_event_actions, now=detected_at)
+        news_event_state["alert_actions"] = news_event_alert_actions
+        news_event_state["alert_suppressed_count"] = max(
+            0, len(news_event_actions) - len(news_event_alert_actions)
+        )
 
         # Regular one-off news announcements are restricted to very recent
         # NEW/UPDATE stories so a 15m heartbeat cannot repeat an old headline.
@@ -665,6 +672,8 @@ def run():
             f"    news candidates={len(news_dicts)} "
             f"(governed={len(governed_items)} free={len(free_items)}) "
             f"| regular alerts={len(new_news_rows)} | event actions={len(news_event_actions)} "
+            f"| lifecycle alerts={len(news_event_alert_actions)} "
+            f"| suppressed={news_event_state.get('alert_suppressed_count', 0)} "
             f"| phases={','.join(news_event_state.get('phases') or []) or 'NONE'}"
         )
     except Exception as e:
@@ -1384,13 +1393,14 @@ def run():
             except Exception as e:
                 print(f"⚠️  LINE news announcement failed: {e}", file=sys.stderr)
 
-    event_actions = ((parsed.get("raw_series") or {}).get("news_event") or {}).get("actions") or []
+    event_actions = ((parsed.get("raw_series") or {}).get("news_event") or {}).get("alert_actions") or []
     if delivery_enabled and chat_ids and event_actions:
         print(f"[8.5/9] Sending {len(event_actions)} NEWS EVENT lifecycle alert(s)...")
         for action in event_actions:
             event_phase = str(action.get("event_phase") or "NEWS").upper()
             event_key = str(action.get("event_key") or action.get("external_id") or "event")
             event_text = format_news_event_alert(action, parsed)
+            delivered_any = False
             try:
                 telegram.send_news(
                     event_text,
@@ -1402,6 +1412,7 @@ def run():
                     ),
                 )
                 print(f"✅ Sent NEWS EVENT {event_phase} to Telegram: {action.get('headline')}")
+                delivered_any = True
             except Exception as e:
                 print(f"⚠️  Telegram NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
 
@@ -1424,8 +1435,12 @@ def run():
                         ),
                     )
                     print(f"✅ Sent NEWS EVENT {event_phase} to LINE")
+                    delivered_any = True
                 except Exception as e:
                     print(f"⚠️  LINE NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
+
+            if delivered_any:
+                remember_sent_event(action, sent_news_event_keys)
 
     # ------------------------------------------------------------------
     # FINAL NON-BLOCKING PERSISTENCE
@@ -1609,6 +1624,12 @@ def run():
             print("    ⏭️  ข้าม LINE (ไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN)")
     
     
+
+    # Persist local lifecycle-alert memory separately from Supabase. It records
+    # only events that actually reached at least one configured delivery sink.
+    if sent_news_event_keys:
+        if not save_sent_event_keys(sent_news_event_keys):
+            print("⚠️  News event delivery memory could not be saved; next run may repeat an alert.", file=sys.stderr)
 
     # Final flush: all customer sends are complete. This is the only remaining
     # Supabase work for delivery audit/notified state.

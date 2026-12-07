@@ -14,6 +14,7 @@ of independent indicator paragraphs.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -93,6 +94,132 @@ def _iv_phrase(state: dict[str, Any]) -> str | None:
     if change < 0:
         return "IV กำลังลด จึงยังไม่ช่วยยืนยันว่าการเคลื่อนไหวกำลังเร่งตัว"
     return "IV ทรงตัว จึงยังไม่มีการยืนยันจาก volatility"
+
+
+def _news_context(state: dict[str, Any]) -> dict[str, Any]:
+    """Convert current news evidence into a deterministic risk/context layer.
+
+    News can change execution conditions, but it never creates a direction by
+    itself. The function only uses fields already present in market_state.news.
+    """
+    rows = [row for row in (state.get("news") or []) if isinstance(row, dict)]
+    observed_raw = state.get("observed_at")
+    now = None
+    try:
+        now = (
+            observed_raw
+            if isinstance(observed_raw, datetime)
+            else datetime.fromisoformat(str(observed_raw).replace("Z", "+00:00"))
+        )
+        if now.tzinfo is None:
+            now = None
+        else:
+            now = now.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        now = None
+
+    candidates: list[tuple[float, dict[str, Any], str, float | None]] = []
+    for row in rows:
+        impact = str(row.get("impact_tier") or row.get("priority") or "").upper()
+        priority = 3 if impact == "CRITICAL" else 2 if impact == "HIGH" else 1 if impact == "MEDIUM" else 0
+        if priority == 0:
+            continue
+
+        event_dt = None
+        try:
+            raw_time = row.get("event_time") or row.get("published_at")
+            event_dt = (
+                raw_time
+                if isinstance(raw_time, datetime)
+                else datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            )
+            if event_dt.tzinfo is None:
+                event_dt = None
+            elif now is not None:
+                event_dt = event_dt.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            event_dt = None
+
+        minutes_to_event = None
+        phase = "CONTEXT"
+        if now is not None and event_dt is not None:
+            minutes_to_event = (event_dt - now).total_seconds() / 60.0
+            if 0 <= minutes_to_event <= 90:
+                phase = "UPCOMING"
+            elif -45 <= minutes_to_event < 0 and row.get("actual") not in (None, ""):
+                phase = "RELEASED"
+        elif row.get("actual") not in (None, ""):
+            phase = "RELEASED"
+
+        score = (
+            float(row.get("news_score") or 0)
+            + priority * 25
+            + (80.0 - abs(minutes_to_event) if minutes_to_event is not None and abs(minutes_to_event) <= 80 else 0.0)
+        )
+        candidates.append((score, row, phase, minutes_to_event))
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    if not candidates:
+        return {
+            "status": "NONE",
+            "risk_level": "LOW",
+            "headline": None,
+            "event_time": None,
+            "minutes_to_event": None,
+            "gold_bias": "UNKNOWN",
+            "phase": None,
+            "count": 0,
+            "note": None,
+        }
+
+    _, row, phase, minutes_to_event = candidates[0]
+    impact = str(row.get("impact_tier") or row.get("priority") or "").upper()
+    risk_level = "CRITICAL" if impact == "CRITICAL" else "HIGH" if impact == "HIGH" else "MEDIUM"
+    if phase == "RELEASED":
+        status = "RELEASED"
+    elif phase == "UPCOMING":
+        status = "UPCOMING"
+    else:
+        status = "CONTEXT"
+
+    headline = str(row.get("headline") or "").strip() or None
+    gold_bias = str(row.get("gold_bias") or "UNKNOWN").upper()
+    if phase == "UPCOMING" and minutes_to_event is not None:
+        note = (
+            f"มีข่าว {risk_level} ใกล้เวลา {headline or 'ไม่ทราบชื่อ'} "
+            f"(T-{max(0.0, minutes_to_event):.0f}); ข่าวเป็น risk/context layer "
+            "จึงไม่เปลี่ยน directional thesis จนกว่าราคาและ volatility จะตอบสนอง"
+        )
+    elif phase == "RELEASED":
+        note = (
+            f"ข่าว {risk_level} เพิ่งออก: {headline or 'ไม่ทราบชื่อ'}; "
+            "ต้องแยก headline จาก price response และดู M5/IV/Gamma ก่อนเพิ่มน้ำหนัก execution"
+        )
+    else:
+        note = (
+            f"มีข่าว {risk_level} ใน context: {headline or 'ไม่ทราบชื่อ'}; "
+            "ยังไม่มีหลักฐานพอให้ข่าวเป็นตัวกำหนดทิศทาง"
+        )
+
+    return {
+        "status": status,
+        "risk_level": risk_level,
+        "headline": headline,
+        "event_time": row.get("event_time"),
+        "minutes_to_event": round(minutes_to_event, 2) if minutes_to_event is not None else None,
+        "gold_bias": gold_bias,
+        "phase": phase,
+        "count": len(candidates),
+        "news_score": row.get("news_score"),
+        "novelty": row.get("novelty"),
+        "event_type": row.get("event_type"),
+        "source": row.get("source"),
+        "actual": row.get("actual"),
+        "forecast": row.get("forecast"),
+        "previous": row.get("previous"),
+        "macro_causality": row.get("macro_causality") or {},
+        "note": note,
+    }
 
 
 def _liquidity_phrase(state: dict[str, Any]) -> str | None:
@@ -286,6 +413,13 @@ def _evidence(state: dict[str, Any], decision: dict[str, Any]) -> list[str]:
     if h4 or h1:
         evidence.append(f"โครงสร้าง H4={h4 or '—'} / H1={h1 or '—'} และระยะสั้น M15={m15 or '—'} / M5={m5 or '—'}")
 
+    # Active high-impact news is an execution-risk layer, not decoration.
+    # Insert it before secondary indicator prose so the final five evidence
+    # lines cannot silently drop a live event.
+    news = _news_context(state)
+    if news.get("status") in {"UPCOMING", "RELEASED"}:
+        evidence.append(str(news.get("note") or "มีข่าวสำคัญในช่วงเวลาเดียวกันกับตลาด"))
+
     gamma = _gamma_phrase(state)
     if gamma:
         evidence.append(gamma)
@@ -325,6 +459,12 @@ def _contradictions(state: dict[str, Any], decision: dict[str, Any], regime: str
         contradictions.append("IV ยังไม่ยืนยันการเร่งตัว")
     if regime == "RANGE":
         contradictions.append("ราคายังไม่หลุดขอบกรอบและยังไม่มี acceptance นอกกรอบ")
+    news = _news_context(state)
+    if news.get("status") == "RELEASED":
+        contradictions.append("ข่าวเพิ่งออกและ price response ยังต้องยืนยันก่อนเพิ่ม conviction")
+    elif news.get("status") == "UPCOMING" and news.get("risk_level") in {"CRITICAL", "HIGH"}:
+        contradictions.append("มีข่าว High-impact ใกล้เวลา จึงต้องเผื่อ volatility shock ก่อน execution")
+
     if structural == "MIXED":
         contradictions.append("โครงสร้าง H4/H1 ยังไม่ให้ทิศเดียวกัน")
     # Preserve order but remove duplicates.
@@ -456,6 +596,7 @@ def build_market_thesis(state: dict[str, Any], history: dict[str, Any] | None = 
     execution = _execution_state(decision, state)
     bull, bear = _confirmations(decision, state, support, resistance)
     contradictions = _contradictions(state, decision, regime)
+    news_context = _news_context(state)
 
     structural = str(decision.get("structural_bias") or "MIXED").upper()
     invalidation = None
@@ -509,12 +650,14 @@ def build_market_thesis(state: dict[str, Any], history: dict[str, Any] | None = 
         },
         "invalidation": invalidation,
         "preferred_action": _preferred_action(decision, regime, execution, support, resistance),
+        "news": news_context,
         "rules": [
             "One thesis before indicator detail.",
             "Market view is separate from execution.",
             "OI/Delta OI never identifies aggressor identity.",
             "Gamma/IV/liquidity explain the mechanism; price confirmation controls execution.",
             "Every thesis exposes confirmation and invalidation.",
+            "News is a risk/context layer; it does not create an entry without price/volatility confirmation.",
         ],
         "missing": missing,
     }

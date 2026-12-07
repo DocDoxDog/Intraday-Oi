@@ -18,6 +18,7 @@ FOREX_FACTORY_TZ = ZoneInfo("Europe/London")
 
 
 def _get(url: str, *, params: dict[str, Any] | None = None, timeout: int = 20):
+    """GET with conservative retries: retry transient failures, not permanent 4xx."""
     last_error = None
     for attempt in range(3):
         try:
@@ -25,14 +26,24 @@ def _get(url: str, *, params: dict[str, Any] | None = None, timeout: int = 20):
                 url,
                 params=params,
                 timeout=(8, timeout),
-                headers={"User-Agent": "Intraday-Oi-News/2.1"},
+                headers={"User-Agent": "Intraday-Oi-News/2.2"},
             )
             r.raise_for_status()
             return r
         except requests.RequestException as exc:
             last_error = exc
-            if attempt < 2:
-                time.sleep(0.75 * (2 ** attempt))
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            retryable = status in {408, 429, 500, 502, 503, 504} or response is None
+            if attempt >= 2 or not retryable:
+                break
+            retry_after = None
+            try:
+                retry_after = float((response.headers or {}).get("Retry-After"))
+            except (TypeError, ValueError, AttributeError):
+                retry_after = None
+            delay = retry_after if retry_after is not None else 0.75 * (2 ** attempt)
+            time.sleep(max(0.0, min(delay, 8.0)))
     raise last_error
 
 
@@ -110,7 +121,8 @@ class _ForexFactoryCalendarParser(HTMLParser):
             self._current_field = None
             self._cell_text = []
             self._row = {}
-            data_event = dict(attrs).get("data-eventid") or dict(attrs).get("data-event-id")
+            row_attrs = dict(attrs)
+            data_event = row_attrs.get("data-eventid") or row_attrs.get("data-event-id")
             if data_event:
                 self._row["event_id"] = _clean_calendar_text(data_event)
             return
@@ -241,6 +253,8 @@ def _enrich_calendar_from_html(
                 calendar.setdefault(f"{field}_source", "forexfactory_json")
 
         event["calendar"]["match"] = "EXACT_OR_UNIQUE"
+        if row.get("event_id"):
+            event["calendar"]["event_id"] = str(row["event_id"])
     return matched, actual_enriched
 
 

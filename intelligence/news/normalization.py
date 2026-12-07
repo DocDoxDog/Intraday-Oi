@@ -7,8 +7,18 @@ def normalize_news(raw:dict, *,detected_at:datetime)->NewsItem:
     headline=str(raw.get("headline") or "").strip(); source=str(raw.get("source") or "").strip(); url=str(raw.get("url") or "").strip(); published=raw.get("published_at")
     if not headline or not source or not url or not isinstance(published,datetime) or published.tzinfo is None: raise ValueError("INVALID_NEWS_ITEM")
     canonical=re.sub(r"\\s+"," ",headline).strip().lower()
-    nid=hashlib.sha256(f"{source}|{url}|{published.isoformat()}|{canonical}".encode()).hexdigest()[:32]
     calendar = raw.get("calendar") or {}
+    source_event_id = str(
+        raw.get("external_id")
+        or calendar.get("event_id")
+        or ""
+    ).strip()
+    identity_seed = (
+        f"{source}|EVENT:{source_event_id}"
+        if source_event_id
+        else f"{source}|{url}|{published.isoformat()}|{canonical}"
+    )
+    nid=hashlib.sha256(identity_seed.encode()).hexdigest()[:32]
     def _calendar_value(key: str) -> str | None:
         value = calendar.get(key)
         if value is None:
@@ -53,4 +63,5 @@ def normalize_news(raw:dict, *,detected_at:datetime)->NewsItem:
         entities=tuple(raw.get("entities") or ()),
         assets=tuple(raw.get("assets") or ()),
         severity=NewsSeverity(str(raw.get("severity") or "MEDIUM").upper()),
+        market_channels=tuple(str(x).upper() for x in (raw.get("market_channels") or ())),
     )
