@@ -23,7 +23,6 @@ from src.volatility_profile_chart import (
     _cfd_ohlcv,
     _walls,
     _profile,
-    _price_window_from_hilo,
     _oi_weighted_sd_levels,
 )
 from src.cfd_anchor import build_cfd_price_anchor, futures_to_cfd
