@@ -831,7 +831,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     # This is deliberately independent of the live liquidity sweep gate:
     # the pending order itself becomes the trigger mechanism.
     if str(primary.get("route") or "").upper() == "WAIT_RANGE":
-        for candidate in (long_reclaim, short_breakdown):
+        for candidate in (long_support, short_rejection, long_reclaim, short_breakdown):
             if bool(candidate.get("pending_order_ready")):
                 pending_orders.append({
                     "role": "PRIMARY" if not pending_orders else "ALTERNATIVE",
