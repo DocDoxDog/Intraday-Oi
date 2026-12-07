@@ -392,11 +392,11 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         right=False,
         left=False,
         labelleft=False,
-        colors="#aeb9b2",
+        colors="#667085",
         labelsize=8,
         length=0,
     )
-    ax.tick_params(axis="x", colors="#78867e", labelsize=7, length=0, pad=6)
+    ax.tick_params(axis="x", colors="#667085", labelsize=7, length=0, pad=6)
 
     if options["show_sd"] and oi_sd.get("status") == "VALID":
         for label, level, color, alpha in (
@@ -610,7 +610,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     for i in tick_idx:
         stamp = str(candles[i].get("datetime") or "")
         label = stamp[5:16].replace("T", " ") if len(stamp) >= 16 else stamp
-        ax.text(i, low, label, color="#77857d", fontsize=6.3, ha="center", va="top")
+        ax.text(i, low, label, color="#667085", fontsize=6.3, ha="center", va="top")
 
     # ──────────────── Right OI vertical profile ────────────────
     px.set_xlim(0, 1)
@@ -736,7 +736,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     px.set_yticks([t for t in px.get_yticks() if low <= t <= high])
 
     # ──────────────── Compact terminal header ────────────────
-    fig.text(0.035, 0.968, "XAUUSD SPOT", color=TEXT, fontsize=18, weight="bold", va="top")
+    fig.text(0.035, 0.968, "XAUUSD SPOT", color=TEXT, fontsize=15 if options["mobile"] else 18, weight="bold", va="top")
     fig.text(0.132, 0.968, timeframe.upper(), color=GREEN, fontsize=8.3, weight="bold", va="top")
 
     metrics = (
@@ -766,6 +766,14 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         va="top",
     )
 
+    if rendered_trade:
+        plan_text = f"PLAN {rendered_trade['side']} • ENTRY {_fmt(rendered_trade['trigger'])} • SL {_fmt(rendered_trade['stop'])}"
+        fig.text(
+            0.965, 0.905, plan_text,
+            color=GREEN if rendered_trade['side'] == 'LONG' else RED,
+            fontsize=7.0, weight='bold', ha='right', va='top',
+            bbox=dict(boxstyle='round,pad=0.18', facecolor='#f8fafc', edgecolor=BORDER, linewidth=0.7),
+        )
     observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "").replace("T", " ").replace("Z", "")
     if "+" in observed:
         observed = observed.split("+")[0]
@@ -782,7 +790,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     fig.text(
         0.035,
         0.035,
-        f"CFD {_fmt(current)} • OI-MEAN {_fmt(oi_mean_cfd)} • OI-1SD ±{_fmt(oi_std_cfd)} • {len(candles)} × M15",
+        f"CFD {_fmt(current)} • RANGE {high-low:.0f}$ • PROFILE {options['profile_mode'].upper()} • LAYERS {','.join(sorted(options['layers']))}",
         color=MUTED,
         fontsize=6.1,
         va="bottom",
@@ -790,7 +798,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     fig.text(
         0.965,
         0.035,
-        "CALL OI / ΔOI / PUT OI • CFD-NORMALIZED",
+        f"{'MOBILE FOCUS' if options['mobile'] else 'FULL VIEW'} • CFD-NORMALIZED",
         color=MUTED,
         fontsize=6.1,
         ha="right",
@@ -801,7 +809,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     fig.savefig(
         out,
         format="png",
-        dpi=170,
+        dpi=165 if options["mobile"] else 170,
         facecolor=DARK,
         bbox_inches="tight",
         pad_inches=0.025,
