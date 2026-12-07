@@ -79,8 +79,10 @@ def _human_article(
     basis = _n(parsed.get("basis_diff")) or _n(price_state.get("basis"))
     iv = _n(parsed.get("vol")) or _n(vol.get("iv"))
     iv_change = _n(vol.get("iv_change_1h"))
+    skew = _n(vol.get("skew"))
     dte = _n(parsed.get("dte")) or _n(price_state.get("dte"))
     gex = _n(gamma.get("net_gex"))
+    dex = _n((state.get("dex") or {}).get("net_dex"))
     gamma_flip = _n(gamma.get("gamma_flip")) or _n(gamma.get("gamma_pivot"))
     support = _n(levels.get("support_current"))
     resistance = _n(levels.get("resistance_current"))
@@ -194,6 +196,15 @@ def _human_article(
         else:
             options.append(f"IV {iv:.2f}% ยังทรงตัว จึงยังไม่ใช่ตัวเร่งหลัก")
 
+    elif iv is not None:
+        options.append(f"IV {iv:.2f}%")
+
+    if skew is not None:
+        options.append(f"Skew {skew:+.2f} ช่วยบอกว่าตลาดให้น้ำหนักความเสี่ยงสองฝั่งไม่เท่ากัน แต่ยังไม่ใช้เดี่ยวเป็น trigger")
+
+    if dex is not None:
+        options.append(f"DEX {dex / 1_000_000:+.2f}M ช่วยยืนยันแรงของ delta flow รอบนี้ แต่ไม่ใช้แทน price confirmation")
+
     if flow_put is not None or flow_call is not None:
         pieces = []
         if flow_put is not None:
@@ -231,6 +242,14 @@ def _human_article(
 
     if dealer_mechanism:
         options.append("ในมุม dealer " + dealer_mechanism + " แต่ข้อมูลนี้ไม่ใช่หลักฐานจาก inventory ของ dealer จริง")
+
+    if (flow_put is not None or flow_call is not None) and not any("ด้าน OI รอบนี้:" in item for item in options):
+        pieces = []
+        if flow_put is not None:
+            pieces.append(f"Put {flow_put:+.0f}")
+        if flow_call is not None:
+            pieces.append(f"Call {flow_call:+.0f}")
+        options.append("ด้าน OI รอบนี้: " + " / ".join(pieces) + " — OI เป็นข้อมูลการเปลี่ยนแปลงของสถานะและยังใช้ระบุ aggressor ไม่ได้")
 
     if options:
         paragraphs.append("ฝั่ง options ตอนนี้ไม่ได้แย่งบทจากราคา แต่ช่วยอธิบายว่าทำไมระดับนี้ถึงสำคัญ: " + " ".join(options) + ".")
