@@ -250,7 +250,7 @@ def gex_price_profile(
         return {"status": "UNAVAILABLE", "points": []}
 
     clean = [row for row in rows if isinstance(row, dict) and _n(row.get("strike")) is not None]
-    quality = assess_options_data(clean)
+    quality = assess_options_data(clean, min_rows=2)
     if not quality["gates"]["gex"]:
         return {"status": "INSUFFICIENT_DATA", "points": [], "data_quality": quality}
 
