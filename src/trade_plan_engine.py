@@ -867,9 +867,27 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         if item.get("pending_order_ready") and item.get("worthwhile")
     ]
     ranked_routes = [route_lookup[name] for name in eligible_names if name in route_lookup]
+    support_for_rank = _n(levels.get("support_current"))
+    resistance_for_rank = _n(levels.get("resistance_current"))
+    distance_limit = max(1.0, (atr or 0.0) * 0.35)
+    midrange = bool(
+        current is not None
+        and support_for_rank is not None
+        and resistance_for_rank is not None
+        and support_for_rank < current < resistance_for_rank
+        and (current - support_for_rank) > distance_limit
+        and (resistance_for_rank - current) > distance_limit
+    )
     if ranked_routes and (squeeze_setup is None or squeeze_status != "TRIGGERED"):
-        primary = ranked_routes[0]
-        alternative = ranked_routes[1] if len(ranked_routes) > 1 else _range_wait_setup()
+        if htf == "mixed" and midrange:
+            # Compare all four routes for diagnostics, but do not promote one
+            # to PRIMARY while price is still in the middle of the range.
+            primary = _range_wait_setup()
+            alternative = _range_wait_setup()
+            overall = "WAIT"
+        else:
+            primary = ranked_routes[0]
+            alternative = ranked_routes[1] if len(ranked_routes) > 1 else _range_wait_setup()
     elif not ranked_routes and (squeeze_setup is None or squeeze_status != "TRIGGERED"):
         primary = _range_wait_setup()
         alternative = _range_wait_setup()
