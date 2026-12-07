@@ -55,8 +55,8 @@ def test_news_customer_copy_is_human_and_connects_macro_to_market():
         "market_reaction": {},
     }
     text = format_news_event_alert(action, parsed)
-    assert "ตีความข่าว:" in text
-    assert "Policy path:" in text
+    assert "ข่าว:" in text
+    assert "Macro:" in text
     assert "News verdict:" in text
     assert "OI flow:" in text
     assert "Negative Gamma" in text
