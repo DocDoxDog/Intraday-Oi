@@ -18,7 +18,8 @@ def test_simulation_has_no_catastrophic_customer_failure():
     result = run_simulation()
     assert result["lowest"] >= 60
     assert result["pass_70"] >= 5400
-    assert result["pass_80"] >= 4800, result["round_results"]
+    failing = [r for r in result["round_results"] if r["average_score"] < 80]
+    assert result["pass_80"] >= 4800, failing
     assert result["average_score"] >= 80
 
 def test_simulation_exposes_feature_requests_as_feedback_not_defects():
