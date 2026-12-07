@@ -8,6 +8,8 @@ from __future__ import annotations
 from math import sqrt
 from typing import Any
 
+from .options_data_quality import assess_options_data
+
 
 def _n(v: Any) -> float | None:
     if isinstance(v, bool) or v is None or v == "":
@@ -68,16 +70,17 @@ def _options_surface(rows: list[dict[str, Any]], underlying: float | None) -> di
             continue
         clean.append({
             "strike": strike,
-            "call_oi": _n(row.get("oiCall")) or 0.0,
-            "put_oi": _n(row.get("oiPut")) or 0.0,
+            "call_oi": _n(row.get("oiCall")),
+            "put_oi": _n(row.get("oiPut")),
             "iv": _n(row.get("vol")),
             "call_iv": _row_field(row, "callIV", "callImpliedVol", "callVol"),
             "put_iv": _row_field(row, "putIV", "putImpliedVol", "putVol"),
             "distance": abs(strike - underlying),
         })
-    if not clean:
-        return {"status": "UNKNOWN", "reason": "no_valid_strikes"}
     clean.sort(key=lambda x: x["strike"])
+    paired = [x for x in clean if x["call_oi"] is not None and x["put_oi"] is not None]
+    if not paired:
+        return {"status": "UNKNOWN", "reason": "paired_call_put_oi_unavailable"}
     atm = min(clean, key=lambda x: x["distance"])
 
     totals = {"call": {"ITM": 0.0, "ATM": 0.0, "OTM": 0.0},
@@ -88,19 +91,21 @@ def _options_surface(rows: list[dict[str, Any]], underlying: float | None) -> di
         else:
             cb = "ITM" if x["strike"] < underlying else "OTM"
             pb = "ITM" if x["strike"] > underlying else "OTM"
-        totals["call"][cb] += x["call_oi"]
-        totals["put"][pb] += x["put_oi"]
+        if x["call_oi"] is not None:
+            totals["call"][cb] += x["call_oi"]
+        if x["put_oi"] is not None:
+            totals["put"][pb] += x["put_oi"]
 
     pain = []
-    for settle in (x["strike"] for x in clean):
+    for settle in (x["strike"] for x in paired):
         payout = sum(
             x["call_oi"] * max(settle - x["strike"], 0.0)
             + x["put_oi"] * max(x["strike"] - settle, 0.0)
-            for x in clean
+            for x in paired
         )
         pain.append((payout, abs(settle - underlying), settle))
     pain.sort(key=lambda x: (x[0], x[1]))
-    max_pain = pain[0][2] if pain else None
+    max_pain = pain[0][2] if pain and len(paired) == len(clean) else None
 
     wing = [x for x in clean if x["distance"] > 0]
     max_dist = max((x["distance"] for x in wing), default=0.0)
@@ -225,7 +230,9 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
     term = vol.get("iv_term_structure") or []
     skew = _n(vol.get("skew"))
     term_slope = _iv_slope(term)
-    options_surface = _options_surface(raw.get("strike_rows") or [], futures)
+    strike_rows = raw.get("strike_rows") or []
+    data_quality = assess_options_data(strike_rows)
+    options_surface = _options_surface(strike_rows, futures)
 
     # Options-implied expected move from ATM IV and time-to-expiry.
     # This is a magnitude/range estimate, not a directional forecast.
@@ -301,6 +308,7 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
             "options_surface": options_surface,
         },
         "options_surface": options_surface,
+        "data_quality": data_quality,
         "expiry": {"dte": dte},
         "risk_flags": flags,
         "method": "deterministic-financial-math-v1",
@@ -308,6 +316,8 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
             "Sparse snapshot returns are a proxy, not a full realized-volatility estimator.",
             "GEX is exposure context; it does not reveal dealer inventory or hedge direction.",
             "OI changes identify activity, not aggressor side.",
+            "Missing OI is UNKNOWN and is never imputed as zero.",
+            "Expected range is IV/DTE-derived and does not require OI.",
         ],
     }
     state["quant_metrics"] = metrics
