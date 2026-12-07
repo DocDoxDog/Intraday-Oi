@@ -154,6 +154,8 @@ jobs:
           OI_NOTIFY: ${{ github.event.client_payload.notify != null && format('{0}', github.event.client_payload.notify) || inputs.notify || 'true' }}
           OI_BASIS_STATE_PATH: .runtime/basis_state.json
           OI_TELEGRAM_RECIPIENT_CACHE_PATH: .runtime/telegram_recipients.json
+          OI_TELEGRAM_RECIPIENT_CACHE_MAX_AGE_HOURS: "168"
+          OI_ACTIVE_TELEGRAM_CHAT_IDS: ${{ secrets.OI_ACTIVE_TELEGRAM_CHAT_IDS }}
         run: python scripts/run_live_with_emergency.py
 
       - name: Encrypt Telegram recipient registry
