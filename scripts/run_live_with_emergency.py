@@ -1,8 +1,14 @@
 """Run the live pipeline with controlled degraded Telegram delivery.
 
 Normal customer authorization uses Supabase. When the customer registry is
-unavailable, an explicit active-recipient allowlist may be used first, then the
-last-known encrypted registry cache, and finally the owner-only fallback.
+unavailable, every independently known active recipient source is merged:
+
+1. explicit active-customer allowlist (environment-backed),
+2. last-known encrypted customer registry cache,
+3. owner/admin fallback only when no customer recipients are known.
+
+This avoids the previous "pick one source" behavior that could silently drop
+customers such as Dew during a Supabase outage.
 """
 
 
@@ -27,20 +33,33 @@ def _enabled() -> bool:
     }
 
 
+def _clean_chat_ids(values: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Normalize, deduplicate, and discard empty recipient ids."""
+    return sorted({str(item).strip() for item in (values or []) if str(item).strip()})
+
+
 def _configured_active_chat_ids() -> list[str]:
-    """Return an explicit customer allowlist for degraded delivery.
+    """Return an explicit active-customer allowlist for degraded delivery.
 
     This is deliberately environment-backed rather than hard-coded in source.
     Use OI_ACTIVE_TELEGRAM_CHAT_IDS for the currently active customers.
     """
     raw = os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS", "").strip()
-    return sorted({item.strip() for item in raw.split(",") if item.strip()})
+    return _clean_chat_ids(raw.split(","))
+
+
+def _merge_recipient_sources(*sources: list[str] | tuple[str, ...]) -> list[str]:
+    """Merge all known customer-recipient sources instead of choosing one."""
+    merged: list[str] = []
+    for source in sources:
+        merged.extend(source or [])
+    return _clean_chat_ids(merged)
 
 
 def _emergency_ids() -> list[str]:
-    # Owner-only final fallback.
+    # Owner/admin final fallback only when no customer registry source exists.
     raw = os.environ.get("OI_EMERGENCY_ADMIN_CHAT_IDS", "").strip()
-    recipients = [item.strip() for item in raw.split(",") if item.strip()]
+    recipients = _clean_chat_ids(raw.split(","))
     if recipients:
         return recipients
 
@@ -68,39 +87,45 @@ def _get_active_chat_ids_with_emergency() -> list[str]:
                 f"    ⚠️ Telegram recipient cache save skipped: {cache_error}",
                 flush=True,
             )
+        print(
+            f"    📣 Telegram customer delivery source=supabase recipients={len(recipients)}",
+            flush=True,
+        )
         return recipients
     except Exception as exc:
         if not _enabled():
             raise
 
         configured = _configured_active_chat_ids()
-        if configured:
+        cached = load_cached_chat_ids()
+
+        # In degraded mode, merge BOTH known customer sources. The old code
+        # selected configured OR cache, which meant a partially-seeded source
+        # could silently exclude valid customers.
+        merged = _merge_recipient_sources(configured, cached)
+        if merged:
             os.environ["OI_EMERGENCY_ACTIVE"] = "1"
             try:
-                save_authorized_chat_ids(configured)
+                save_authorized_chat_ids(merged)
             except Exception as cache_error:
                 print(
-                    f"    ⚠️ Active Telegram allowlist cache save skipped: {cache_error}",
+                    f"    ⚠️ Active Telegram registry cache refresh skipped: {cache_error}",
                     flush=True,
                 )
-            print(
-                "🟠 DEGRADED CUSTOMER DELIVERY: Supabase customer registry unavailable; "
-                f"using explicit active Telegram allowlist ({len(configured)} recipient(s)). "
-                f"reason={type(exc).__name__}",
-                flush=True,
-            )
-            return configured
 
-        cached = load_cached_chat_ids()
-        if cached:
-            os.environ["OI_EMERGENCY_ACTIVE"] = "1"
+            sources = []
+            if configured:
+                sources.append(f"allowlist={len(configured)}")
+            if cached:
+                sources.append(f"cache={len(cached)}")
+
             print(
                 "🟠 DEGRADED CUSTOMER DELIVERY: Supabase customer registry unavailable; "
-                f"using last-known authorized Telegram registry ({len(cached)} recipient(s)). "
-                f"reason={type(exc).__name__}",
+                f"merged all known active Telegram recipients ({len(merged)} total; "
+                f"{', '.join(sources)}). reason={type(exc).__name__}",
                 flush=True,
             )
-            return cached
+            return merged
 
         recipients = _emergency_ids()
         if not recipients:
@@ -108,8 +133,9 @@ def _get_active_chat_ids_with_emergency() -> list[str]:
 
         os.environ["OI_EMERGENCY_ACTIVE"] = "1"
         print(
-            "🟠 EMERGENCY DELIVERY: Supabase customer registry unavailable; "
-            f"sending owner-only Telegram delivery to {len(recipients)} configured recipient(s). "
+            "🟠 EMERGENCY DELIVERY INCOMPLETE: Supabase customer registry unavailable "
+            "and no active customer registry/cache was available; "
+            f"sending only {len(recipients)} configured owner/admin recipient(s). "
             f"reason={type(exc).__name__}",
             flush=True,
         )
