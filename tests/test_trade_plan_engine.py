@@ -89,3 +89,58 @@ def test_location_breach_switches_primary_route_even_when_htf_is_bullish():
     assert plan["route_bias"] == "BEARISH_TACTICAL_BREACH"
     assert plan["primary_setup"]["side"] == "SHORT"
     assert plan["primary_setup"]["route"] == "SELL_BREAKDOWN"
+
+
+def test_trade_plan_can_expose_squeeze_retest_as_pending_setup():
+    from src.trade_plan_engine import build_trade_execution_plan
+
+    state = {
+        "price": {"cfd": 3810},
+        "technical": {
+            "h4": {"trend": "bullish"},
+            "h1": {"trend": "bullish"},
+            "m15": {"trend": "bullish"},
+            "m5": {"trend": "bullish", "atr14": 10},
+        },
+        "levels": {
+            "support_current": 3790,
+            "resistance_current": 3820,
+        },
+        "decision": {"structural_bias": "BULLISH"},
+        "liquidity": {"gate": "SWEEP_DETECTED", "preferred_event": "SELL_SIDE_SWEEP"},
+        "market_map": {
+            "long_reclaim_trigger": 3820,
+            "long_reclaim_stop": 3805,
+            "long_reclaim_trade_targets": [3835, 3850],
+            "long_support_trigger": 3790,
+            "long_support_invalidation": 3780,
+            "long_support_trade_targets": [3810, 3830],
+            "short_rejection_trigger": 3820,
+            "short_rejection_stop": 3830,
+            "short_rejection_trade_targets": [3790],
+            "short_breakdown_trigger": 3790,
+            "short_breakdown_stop": 3800,
+            "short_breakdown_trade_targets": [3775],
+        },
+        "action_zones": {"setups": {}},
+        "order_flow": {},
+        "squeeze_playbook": {
+            "status": "TRIGGERED",
+            "direction": "UP",
+            "action": "WAIT_RETEST",
+            "retest_zone": {
+                "type": "FVG",
+                "low": 3802,
+                "high": 3807,
+                "mid": 3804.5,
+            },
+            "invalidation": 3798,
+        },
+    }
+    plan = build_trade_execution_plan(state)
+    assert plan["squeeze_setup"]["route"] == "SQUEEZE_RETEST"
+    assert plan["squeeze_setup"]["state"] == "ARMED"
+    assert plan["squeeze_setup"]["execution_ready"] is False
+    assert plan["squeeze_setup"]["trigger"] == 3804.5
+    assert plan["squeeze_setup"]["entry_mode"] == "PENDING_RETEST"
+    assert plan["squeeze_setup"]["strategy"] == "GAMMA_SQUEEZE_RETEST"
