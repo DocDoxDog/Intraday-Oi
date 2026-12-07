@@ -292,10 +292,10 @@ def _macro_release_lines(action: dict[str, Any]) -> list[str]:
             delta_text += f" | เทียบ Previous {actual - previous:+,.2f}"
     transmission = _clean(macro.get("transmission"), "ยังไม่มี transmission ที่ยืนยันได้")
     return [
-        f"ตีความข่าว: {direction} | ความแรง {strength} | Surprise {delta_text}",
-        f"Policy path: {policy_bias} | Gold: {gold_bias}",
-        f"เหตุผล: {transmission}",
-        "หมายเหตุ: macro เป็นสมมติฐาน; สิ่งที่ยืนยันจริงต้องมาจากราคา/IV/flow หลังข่าว",
+        f"ข่าว: {direction} | Surprise {delta_text} | ความแรง {strength}",
+        f"ผลต่อทอง: {gold_bias} | ดอกเบี้ย: {policy_bias}",
+        f"เหตุผลหลัก: {transmission}",
+        "ยืนยันด้วยราคา + IV + Gamma + OI ไม่ใช้ข่าวเดี่ยว ๆ",
     ]
 
 
@@ -310,12 +310,12 @@ def _macro_reaction_lines(action: dict[str, Any], snapshot: dict[str, Any]) -> l
     post5 = reaction.get("post_5m_return")
     post30 = reaction.get("post_30m_return")
     lines = [
-        f"Macro path: {_macro_label(policy.get('bias'))} → {_gold_label(gold.get('fundamental_bias'))}",
+        f"Macro: {_macro_label(policy.get('bias'))} → ทอง {_gold_label(gold.get('fundamental_bias'))}",
     ]
     if post5 is not None:
-        lines.append(f"T+5 response {_show(float(post5) * 100, 2)}%")
+        lines.append(f"T+5 {_show(float(post5) * 100, 2)}%")
     if post30 is not None:
-        lines.append(f"T+30 response {_show(float(post30) * 100, 2)}%")
+        lines.append(f"T+30 {_show(float(post30) * 100, 2)}%")
     if risk == "CONFIRMED":
         lines.append("⚠️ First move กับ later move เปลี่ยนทิศกันชัด: ให้น้ำหนักกับ path ที่ยืนได้จริงมากกว่าแท่งแรก")
     elif risk == "HIGH":
@@ -339,9 +339,7 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
     parts = [
         f"<b>{title}</b>",
         f"<b>{headline}</b>",
-        f"Impact {priority} | Source {source}"
-        + (f" | Score {news_score:.0f}" if news_score is not None else "")
-        + f" | Novelty {novelty}",
+        f"Impact {priority} | Source {source}",
     ]
 
     if event_time != "—":
@@ -391,29 +389,23 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
             "อย่าเปลี่ยน bias จาก headline อย่างเดียว — ให้ดู reaction ของราคา, IV และ liquidity node พร้อมกัน"
         )
     elif phase == "RELEASE":
-        parts.append(_numeric_surprise(action))
-        parts.append(f"Gold channel ตาม evidence ก่อนข่าว = {gold_bias}")
-        parts.append(
-            f"Reaction ตอนนี้: {_reaction(snap)} | CFD {_show(snap['cfd'])} | IV {_show(snap['iv'])}%"
-        )
-        parts.append(
-            f"Gamma: Net GEX {_show(snap['net_gex'] / 1_000_000, 2) if snap['net_gex'] is not None else '—'}M | "
-            f"1H change {_show(snap['gex_change_1h'] / 1_000_000, 2) if snap['gex_change_1h'] is not None else '—'}M"
-        )
+        parts.extend(_macro_release_lines(action))
+        parts.append(f"ราคา: {_reaction(snap)} | CFD {_show(snap['cfd'])} | IV {_show(snap['iv'])}%")
         parts.append(_gamma_volatility_line(snap))
         parts.append(_oi_read_line(snap))
-        parts.append(_news_decision_line(snap, (action.get("macro_causality") or {}).get("gold", {}).get("fundamental_bias") or action.get("gold_bias"), phase))
         parts.append(
-            f"Option Walls: Put {_show(snap['put_wall'])} | Call {_show(snap['call_wall'])} | "
-            f"Reaction boundaries: S {_show(snap['support'])} / R {_show(snap['resistance'])}"
+            f"Walls: Put {_show(snap['put_wall'])} / Call {_show(snap['call_wall'])} | "
+            f"S {_show(snap['support'])} / R {_show(snap['resistance'])}"
         )
-        parts.extend(_macro_release_lines(action))
+        parts.append(_news_decision_line(
+            snap,
+            (action.get("macro_causality") or {}).get("gold", {}).get("fundamental_bias") or action.get("gold_bias"),
+            phase,
+        ))
     elif phase in {"POST_T5", "POST_T30"}:
         parts.append(_numeric_surprise(action))
-        parts.append(
-            f"Price response: {_reaction(snap)} | Structural {snap['structural']}"
-        )
         parts.extend(_macro_reaction_lines(action, snap))
+        parts.append(f"ราคา: {_reaction(snap)} | Structure {snap['structural']}")
         walls_collide = (
             snap["put_wall"] is not None
             and snap["call_wall"] is not None
