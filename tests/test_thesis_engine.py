@@ -140,3 +140,29 @@ def test_thesis_change_compares_with_prior_snapshot():
     assert out["thesis_change"]["status"] == "VIEW_SHIFT"
     assert "ขาลง" in out["thesis_change"]["headline"]
     assert "ขาขึ้น" in out["thesis_change"]["headline"]
+
+
+def test_thesis_prefers_observed_wall_rejection_over_generic_range_text():
+    state = _state(
+        bias="BEARISH",
+        tactical="BULLISH_AGAINST_STRUCTURE",
+        price=3759.13,
+        support=3751.13,
+        resistance=3761.13,
+        net_gex=20_250_000,
+        iv_change=-0.2,
+        m15="bearish",
+        m5="bearish",
+    )
+    state["psychology"] = {
+        "wall_events": [
+            {"reaction": "REJECT_UP", "level": 3771.13},
+        ],
+        "squeeze": {"status": "NOT_CONFIRMED", "score": 1},
+    }
+
+    out = build_market_thesis(state)
+
+    assert "3,771.13" in out["primary_thesis"]
+    assert "ไม่ผ่าน" in out["primary_thesis"]
+    assert out["key_level"]["side"] == "RESISTANCE"
