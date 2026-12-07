@@ -207,12 +207,44 @@ def _structure(candles: list[dict]) -> dict:
         bos = "bearish_bos"
 
     fvg = None
+    order_block = None
     if len(candles) >= 3:
         a, _, c = candles[-3:]
         if a["high"] < c["low"]:
             fvg = {"side": "bullish", "low": a["high"], "high": c["low"]}
         elif a["low"] > c["high"]:
             fvg = {"side": "bearish", "low": c["high"], "high": a["low"]}
+
+    # Simple, source-bound order block: the last opposite candle before the
+    # most recent confirmed BOS. It is a retest zone, not an automatic entry.
+    bos = "none"
+    if last["close"] > prior_high:
+        bos = "bullish_bos"
+    elif last["close"] < prior_low:
+        bos = "bearish_bos"
+    lookback = candles[-13:-1]
+    if bos == "bullish_bos":
+        for row in reversed(lookback):
+            if row["close"] < row["open"]:
+                order_block = {
+                    "side": "BULLISH",
+                    "low": row["low"],
+                    "high": max(row["open"], row["close"]),
+                    "source": "LAST_BEARISH_CANDLE_BEFORE_BOS",
+                    "datetime": row.get("datetime"),
+                }
+                break
+    elif bos == "bearish_bos":
+        for row in reversed(lookback):
+            if row["close"] > row["open"]:
+                order_block = {
+                    "side": "BEARISH",
+                    "low": min(row["open"], row["close"]),
+                    "high": row["high"],
+                    "source": "LAST_BULLISH_CANDLE_BEFORE_BOS",
+                    "datetime": row.get("datetime"),
+                }
+                break
 
     swing_high = max(highs[-50:]) if highs else None
     swing_low = min(lows[-50:]) if lows else None
@@ -269,6 +301,7 @@ def _structure(candles: list[dict]) -> dict:
         "rsi14": _rsi(closes, 14),
         "divergence": _divergence(candles),
         "fvg": fvg,
+        "order_block": order_block,
         "fibonacci": fib,
         "previous_close": previous["close"],
         "prior_high": prior_high,
