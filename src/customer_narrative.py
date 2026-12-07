@@ -883,10 +883,14 @@ def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     # Live presentation now prefers the dedicated price-journey/psychology
     # writer. The legacy story remains as a compatibility fallback only when
     # the psychology packet is unavailable.
-    try:
-        from src.customer_narrative_writer import build_human_article
-        market_read = build_human_article(parsed, {}, ai_result)
-    except Exception:
+    psychology = (parsed.get("raw_series") or {}).get("market_psychology") or {}
+    if psychology.get("status") in {"VALID", "PARTIAL"}:
+        try:
+            from src.customer_narrative_writer import build_human_article
+            market_read = build_human_article(parsed, {}, ai_result)
+        except Exception:
+            market_read = _human_price_story(parsed, ai_result)
+    else:
         market_read = _human_price_story(parsed, ai_result)
 
     technical_llm = _friendly_text(ai_result.get("market_microstructure"))
