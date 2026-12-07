@@ -198,6 +198,25 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     if not story:
         story = f"ราคาปัจจุบันอยู่แถว {s(cfd)} และยังรอการตอบสนองที่ระดับสำคัญ"
 
+    # Preserve explicitly supplied analyst fields when deterministic canonical
+    # evidence is sparse, and keep the liquidity event visible in the customer note.
+    legacy_parts = []
+    if not (raw.get("market_state") or {}):
+        for key in ("what", "why", "positioning"):
+            value = _single_line(ai_result.get(key))
+            if value:
+                legacy_parts.append(value)
+    if legacy_parts:
+        story = "\n\n".join(legacy_parts)
+    liquidity_gate = str(liquidity.get("gate") or "").upper()
+    preferred_event = str(liquidity.get("preferred_event") or "").upper()
+    wait_event = {
+        "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
+        "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
+    }.get(preferred_event)
+    if liquidity_gate in {"WAITING", "SWEEP_PENDING"} and wait_event and f"กำลังรอ{wait_event}" not in story:
+        story = f"{story}\n\nตอนนี้กำลังรอ{wait_event}"
+
     in_range = (
         cfd is not None
         and put_wall is not None
