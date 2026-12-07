@@ -214,7 +214,10 @@ def stabilize_basis(
         day_anchor = float(median([r["basis_diff"] for r in current_day_rows]))
 
     if day_anchor is None:
-        day_anchor = previous_used if previous_used is not None else None
+        # Degraded mode: history may be unavailable (for example a restricted
+        # Supabase project). Anchor to the current raw observation instead of
+        # letting None propagate into arithmetic/rounding below.
+        day_anchor = previous_used if previous_used is not None else raw
 
     if current_stale and previous_used is not None:
         used = previous_used
