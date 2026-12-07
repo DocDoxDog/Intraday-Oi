@@ -215,6 +215,7 @@ def _gamma_concentration_fallback(
     *,
     positive: bool,
     limit: int = 4,
+    anchor: dict[str, Any] | None = None,
 ) -> list[dict[str, float]]:
     """Derive visible +/- gamma concentrations when upstream zones are absent."""
     out = []
@@ -222,6 +223,8 @@ def _gamma_concentration_fallback(
         if not isinstance(row, dict):
             continue
         level = _n(row.get("strike_cfd"))
+        if level is None and anchor is not None:
+            level = futures_to_cfd(row.get("strike"), anchor)
         value = _n(row.get("net_gex"))
         if level is None or value is None or not (low <= level <= high):
             continue
@@ -634,10 +637,10 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     if not gamma_state.get("positive_concentrations") or not gamma_state.get("negative_concentrations"):
         gamma_state = dict(gamma_state)
         gamma_state["positive_concentrations"] = gamma_state.get("positive_concentrations") or _gamma_concentration_fallback(
-            raw.get("gex") or {}, low, high, positive=True, limit=4
+            raw.get("gex") or {}, low, high, positive=True, limit=4, anchor=anchor
         )
         gamma_state["negative_concentrations"] = gamma_state.get("negative_concentrations") or _gamma_concentration_fallback(
-            raw.get("gex") or {}, low, high, positive=False, limit=4
+            raw.get("gex") or {}, low, high, positive=False, limit=4, anchor=anchor
         )
     wall_cluster = (
         call_wall is not None and put_wall is not None
