@@ -1,4 +1,4 @@
-from tests.test_analysis_audit import _base_state, _ready_ai
+from test_analysis_audit import _base_state, _ready_ai
 from src.analysis_audit import audit_analysis
 
 
