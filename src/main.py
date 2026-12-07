@@ -22,6 +22,7 @@ from src.scraper import scrape, scrape_multi_expiration, ScrapeError
 from src.parser import parse, ParseError
 from src.analyze import analyze
 from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
+from src.basis_memory import load_basis_memory, append_basis_observation
 from src.technical_analysis import build_context
 from src.oi_positioning import enrich as enrich_oi_positioning
 from src.supabase_client import (
@@ -103,7 +104,20 @@ def _filter_telegram_recipients(
         if force_notify:
             eligible.append(cid)
             continue
-        allowed, remaining = can_notify_fn("telegram", cooldown_minutes, recipient_id=cid)
+        try:
+            allowed, remaining = can_notify_fn("telegram", cooldown_minutes, recipient_id=cid)
+        except Exception as exc:
+            # When Supabase is unavailable, recipient authorization has already
+            # been resolved by the degraded-delivery wrapper. Do not let the
+            # separate cooldown table become a second delivery outage.
+            if os.environ.get("OI_EMERGENCY_ACTIVE", "").strip().lower() in {"1", "true", "yes", "on"}:
+                eligible.append(cid)
+                print(
+                    f"    🟠 Telegram cooldown unavailable in degraded mode for {cid}; sending: {type(exc).__name__}",
+                    flush=True,
+                )
+                continue
+            raise
         if allowed:
             eligible.append(cid)
         else:
@@ -247,17 +261,31 @@ def run():
     if os.environ.get("TWELVEDATA_API_KEY"):
         try:
             spot_data = fetch_spot()
+            local_basis_memory = load_basis_memory(contract=parsed.get("contract"))
+            remote_basis_history = hist_context.get("option_series") or []
+            basis_history = local_basis_memory or remote_basis_history
             enrich_with_basis(
                 parsed,
                 spot_data,
-                basis_history=hist_context.get("option_series") or [],
+                basis_history=basis_history,
             )
+            basis_filter = (parsed.get("price_conversion") or {}).get("basis_filter") or {}
+            try:
+                append_basis_observation(
+                    parsed.get("basis_observed_diff"),
+                    used_basis=parsed.get("basis_diff"),
+                    captured_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
+                    contract=parsed.get("contract"),
+                )
+            except Exception as memory_error:
+                print(f"⚠️  Basis memory save skipped: {memory_error}", file=sys.stderr)
             print(
-                "    basis observed={} used={} filter={} history_n={}".format(
+                "    basis observed={} used={} filter={} history_n={} local_memory={}".format(
                     parsed.get("basis_observed_diff", "UNKNOWN"),
                     parsed.get("basis_diff", "UNKNOWN"),
-                    (parsed.get("price_conversion") or {}).get("basis_filter", {}).get("status", "UNKNOWN"),
-                    (parsed.get("price_conversion") or {}).get("basis_filter", {}).get("history_count", 0),
+                    basis_filter.get("status", "UNKNOWN"),
+                    basis_filter.get("history_count", 0),
+                    max(0, len(basis_history) - 1),
                 )
             )
         except TwelveDataError as e:

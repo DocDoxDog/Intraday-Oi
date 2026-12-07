@@ -414,16 +414,15 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         else:
             marker, color = "o", GOLD
 
-        ax.scatter(
-            idx,
-            level,
-            s=34,
-            marker=marker,
-            color=color,
-            edgecolors=DARK,
-            linewidths=0.45,
-            zorder=14,
-        )
+        scatter_kwargs = {
+            "s": 34,
+            "marker": marker,
+            "color": color,
+            "zorder": 14,
+        }
+        if marker != "x":
+            scatter_kwargs.update({"edgecolors": DARK, "linewidths": 0.45})
+        ax.scatter(idx, level, **scatter_kwargs)
 
     for event in (psychology.get("structure_events") or [])[-6:]:
         label = str(event.get("event") or "").upper()

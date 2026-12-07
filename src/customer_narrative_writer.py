@@ -285,6 +285,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     paragraphs.append(sq + ".")
 
     # 7. Liquidity and psychology: describe the game, not imaginary actors.
+    liquidity_paragraph_added = False
     if liquidity.get("preferred_event") and str(liquidity.get("gate") or "").upper() != "SWEEP_DETECTED":
         preferred = str(liquidity.get("preferred_event") or "").upper()
         waiting_text = {
@@ -292,6 +293,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
             "SELL_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งขาย",
         }.get(preferred, "กำลังรอเหตุการณ์ด้านสภาพคล่อง")
         paragraphs.append(waiting_text + " เพื่อดูว่าการเคลื่อนที่ที่ขอบเป็นการรับจริงหรือแค่การเก็บสภาพคล่อง")
+        liquidity_paragraph_added = True
 
     if str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED":
         sweep_text = {
@@ -300,6 +302,13 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         }.get(str(liquidity.get("preferred_event") or "").upper(), "กวาดสภาพคล่อง")
         paragraphs.append(
             f"ช่วงสั้นมีการ{sweep_text}แล้ว จุดสำคัญหลังจากนั้นคือดูว่าราคายืนต่อได้หรือถูกดึงกลับเข้าโซนเดิม"
+        )
+        liquidity_paragraph_added = True
+
+    if liquidity and not liquidity_paragraph_added:
+        paragraphs.append(
+            "ตัวกรองสภาพคล่องรอบนี้ยังไม่มีเหตุการณ์ sweep ที่ชัดพอ "
+            "จึงใช้ price + Wall response เป็นตัวตัดสินก่อนเลือกทาง"
         )
 
     m5_bos = str(m5.get("bos") or "")
@@ -321,6 +330,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
             f"M5 เพิ่งให้ข้อมูลเรื่องสภาพคล่องว่า {m5_sweep.replace('_', ' ')}; "
             "หลังการกวาด จุดสำคัญไม่ใช่แท่งที่กวาด แต่คือราคายืนต่อได้หรือถูกดึงกลับเข้าโซนเดิม"
         )
+        liquidity_paragraph_added = True
     if m5_bos.lower() not in {"", "none"} or m15_bos.lower() not in {"", "none"}:
         paragraphs.append(
             f"โครงสร้างระยะสั้นตอนนี้ M5 = {m5_bos or 'ยังไม่ชัด'} และ M15 = {m15_bos or 'ยังไม่ชัด'} "

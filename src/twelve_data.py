@@ -99,37 +99,100 @@ def stabilize_basis(
     history: list[dict[str, Any]] | None = None,
     *,
     window: int = 7,
+    contract: str | None = None,
+    max_step: float | None = None,
 ) -> dict[str, Any]:
     """Stabilize Futures-Spot basis without hiding the raw observation."""
     raw = float(observed_basis)
-    history_values = []
+    expected_contract = str(contract or "").strip()
+    rows = []
     for row in history or []:
         try:
+            row_contract = str(row.get("contract") or "").strip()
+            if expected_contract and row_contract and row_contract != expected_contract:
+                continue
             value = row.get("basis_diff")
             if value is not None:
-                history_values.append(float(value))
+                rows.append({
+                    "basis_diff": float(value),
+                    "used_basis": (
+                        float(row["used_basis"])
+                        if row.get("used_basis") is not None
+                        else None
+                    ),
+                })
         except (TypeError, ValueError, AttributeError):
             continue
-    history_values = history_values[-max(0, int(window) - 1):]
+
+    rows = rows[-max(0, int(window) - 1):]
+    history_values = [row["basis_diff"] for row in rows]
     sample = history_values + [raw]
+    previous_used = next(
+        (row["used_basis"] for row in reversed(rows) if row.get("used_basis") is not None),
+        None,
+    )
+
     if len(sample) < 3:
+        target = raw if previous_used is None else float(median([previous_used, raw]))
+        if previous_used is None:
+            used = target
+            status = "RAW_INSUFFICIENT_HISTORY"
+        else:
+            step_limit = (
+                float(max_step)
+                if max_step is not None
+                else float(os.environ.get("OI_BASIS_MAX_STEP", "2.0"))
+            )
+            step = max(0.0, step_limit)
+            delta = target - previous_used
+            used = previous_used + max(-step, min(step, delta))
+            status = "ANCHOR_RAMP"
         return {
-            "raw_basis": raw, "used_basis": raw,
-            "status": "RAW_INSUFFICIENT_HISTORY", "method": "none",
-            "history_count": len(history_values), "median_basis": raw,
+            "raw_basis": raw,
+            "used_basis": round(used, 5),
+            "status": status,
+            "method": "anchor_ramp" if previous_used is not None else "none",
+            "history_count": len(history_values),
+            "median_basis": round(target, 5),
+            "previous_used_basis": previous_used,
+            "step_limit": round(step, 5) if previous_used is not None else None,
+            "step_applied": round(used - previous_used, 5) if previous_used is not None else None,
+            "outlier": False,
         }
+
     med = float(median(sample))
     deviations = [abs(x - med) for x in sample]
     mad = float(median(deviations))
     threshold = max(1.5, 3.0 * mad)
     outlier = abs(raw - med) > threshold
+
+    target = med
+    if previous_used is None:
+        used = target
+        status = "MEDIAN_CLAMP" if outlier else "ROLLING_MEDIAN"
+        step_applied = None
+        step_limit = None
+    else:
+        step_limit = (
+            float(max_step)
+            if max_step is not None
+            else float(os.environ.get("OI_BASIS_MAX_STEP", "2.0"))
+        )
+        step = max(0.0, step_limit)
+        delta = target - previous_used
+        step_applied = max(-step, min(step, delta))
+        used = previous_used + step_applied
+        status = "MEDIAN_ANCHORED_CLAMP" if outlier else "MEDIAN_ANCHORED"
     return {
         "raw_basis": raw,
-        "used_basis": round(med, 5),
-        "status": "MEDIAN_CLAMP" if outlier else "ROLLING_MEDIAN",
-        "method": f"rolling_median_{len(sample)}",
+        "used_basis": round(used, 5),
+        "status": status,
+        "method": f"rolling_median_{len(sample)}_anchored",
         "history_count": len(history_values),
-        "median_basis": round(med, 5),
+        "median_basis": round(target, 5),
+        "previous_used_basis": previous_used,
+        "step_limit": round(step_limit, 5) if previous_used is not None else None,
+        "step_applied": round(step_applied, 5) if previous_used is not None else None,
         "mad": round(mad, 5),
         "threshold": round(threshold, 5),
         "outlier": outlier,
@@ -149,7 +212,11 @@ def enrich_with_basis(
     futures = float(futures)
     spot = float(spot)
     raw_diff = round(futures - spot, 5)
-    basis_state = stabilize_basis(raw_diff, basis_history)
+    basis_state = stabilize_basis(
+        raw_diff,
+        basis_history,
+        contract=parsed.get("contract"),
+    )
     diff = float(basis_state["used_basis"])
     parsed["spot_price"] = spot
     parsed["basis_observed_diff"] = raw_diff
@@ -157,11 +224,12 @@ def enrich_with_basis(
     cfd_price = round(futures - diff, 5)
     parsed["cfd_price"] = cfd_price
     parsed["price_conversion"] = {
-        "formula": "CFD = Futures level - stabilized basis",
+        "formula": "CFD = Futures level - stabilized basis anchor",
         "futures_price": futures,
         "spot_price": spot,
         "raw_diff": raw_diff,
         "diff": diff,
+        "basis_anchor": diff,
         "used_diff": diff,
         "basis_filter": basis_state,
         "cfd_price": cfd_price,

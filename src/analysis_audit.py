@@ -112,7 +112,12 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         if main_support > main_resistance:
             issues.append("OPTION_WALLS_REVERSED")
         elif abs(main_support - main_resistance) < 1e-9:
-            warnings.append("OPTION_WALLS_COLLIDE_USE_REACTION_BOUNDARIES")
+            if (
+                support is None
+                or resistance is None
+                or abs(support - resistance) < 1e-9
+            ):
+                warnings.append("OPTION_WALLS_COLLIDE_USE_REACTION_BOUNDARIES")
     levels_sources = (
         str(levels.get("support_current_source") or ""),
         str(levels.get("resistance_current_source") or ""),
@@ -165,7 +170,16 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         issues.append("OI_AGGRESSOR_LIMITATION_MISSING")
 
     positioning_context = psychology.get("positioning_context") or {}
-    if positioning_context and "buy/sell" in str(positioning_context.get("interpretation", "")).lower():
+    positioning_interpretation = str(
+        positioning_context.get("interpretation") or ""
+    ).lower()
+    # The current context contract explicitly says that buy/sell identity is
+    # not observable from OI alone. Do not flag that correct limitation wording.
+    if (
+        "buy/sell" in positioning_interpretation
+        and "not a buy/sell classifier" not in positioning_interpretation
+        and "needed to identify" not in positioning_interpretation
+    ):
         warnings.append("POSITIONING_CONTEXT_WORDING_REVIEW")
 
     # 6. Execution ladder sanity.
@@ -227,7 +241,10 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         or ai_result.get("bias")
         or ""
     ).upper()
-    if direction not in {"", "BULLISH", "BEARISH", "MIXED", "WAIT"}:
+    if direction not in {
+        "", "BULLISH", "BEARISH", "MIXED", "WAIT",
+        "BUY", "SELL", "LONG", "SHORT", "NEUTRAL",
+    }:
         warnings.append("UNKNOWN_ANALYST_DIRECTION_LABEL")
 
     # 9. Customer-story coverage audit. The engine may know Gamma/IV/squeeze/

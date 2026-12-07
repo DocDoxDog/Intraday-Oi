@@ -49,9 +49,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore durable basis memory
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .runtime/basis_state.json
+            .runtime/telegram_recipients.enc
+          key: intraday-oi-state-main-${{ github.run_id }}
+          restore-keys: |
+            intraday-oi-state-main-
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Decrypt cached Telegram recipient registry
+        if: hashFiles('.runtime/telegram_recipients.enc') != ''
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          mkdir -p .runtime
+          if openssl enc -d -aes-256-cbc -pbkdf2 \
+              -in .runtime/telegram_recipients.enc \
+              -out .runtime/telegram_recipients.json \
+              -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/tmp/recipient-cache-error; then
+            chmod 600 .runtime/telegram_recipients.json
+            echo "✅ Decrypted last-known Telegram recipient registry"
+          else
+            rm -f .runtime/telegram_recipients.json
+            echo "🟠 Cached Telegram recipient registry could not be decrypted; owner fallback remains available"
+            cat /tmp/recipient-cache-error || true
+          fi
 
       - name: Install Intraday-Oi dependencies
         run: |
@@ -124,4 +152,28 @@ jobs:
           OI_PERSIST_CHAIN: ${{ github.event.client_payload.persist_chain != null && format('{0}', github.event.client_payload.persist_chain) || inputs.persist_chain || '' }}
           OI_ARCHIVE_IMAGES: ${{ github.event.client_payload.archive_images != null && format('{0}', github.event.client_payload.archive_images) || inputs.archive_images || 'false' }}
           OI_NOTIFY: ${{ github.event.client_payload.notify != null && format('{0}', github.event.client_payload.notify) || inputs.notify || 'true' }}
+          OI_BASIS_STATE_PATH: .runtime/basis_state.json
+          OI_TELEGRAM_RECIPIENT_CACHE_PATH: .runtime/telegram_recipients.json
+          OI_TELEGRAM_RECIPIENT_CACHE_MAX_AGE_HOURS: "168"
+          OI_ACTIVE_TELEGRAM_CHAT_IDS: ${{ secrets.OI_ACTIVE_TELEGRAM_CHAT_IDS }}
         run: python scripts/run_live_with_emergency.py
+
+      - name: Encrypt Telegram recipient registry
+        if: always() && hashFiles('.runtime/telegram_recipients.json') != ''
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          openssl enc -aes-256-cbc -salt -pbkdf2 \
+            -in .runtime/telegram_recipients.json \
+            -out .runtime/telegram_recipients.enc \
+            -pass env:SUPABASE_SERVICE_ROLE_KEY
+          rm -f .runtime/telegram_recipients.json
+
+      - name: Save durable OI runtime state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .runtime/basis_state.json
+            .runtime/telegram_recipients.enc
+          key: intraday-oi-state-main-${{ github.run_id }}
