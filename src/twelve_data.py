@@ -103,6 +103,12 @@ def stabilize_basis(
     max_step: float | None = None,
     current_futures: float | None = None,
     observed_at: str | None = None,
+    future_price: float | None = None,
+    now: datetime | None = None,
+    window_hours: float = 24.0,
+    min_samples: int = 6,
+    reanchor_points: int = 5,
+    deadband: float | None = None,
 ) -> dict[str, Any]:
     """Keep Futures-Spot basis stable within one Bangkok trading day.
 
@@ -113,6 +119,9 @@ def stabilize_basis(
     """
     raw = float(observed_basis)
     expected_contract = str(contract or "").strip()
+    if current_futures is None:
+        current_futures = future_price
+    anchor_time = _parse_timestamp(observed_at) or now or datetime.now(timezone.utc)
 
     configured_step = (
         max_step
@@ -127,8 +136,11 @@ def stabilize_basis(
         configured_daily_cap = 5.0
     daily_cap = min(10.0, max(5.0, configured_daily_cap))
 
-    anchor_time = _parse_timestamp(observed_at) or datetime.now(timezone.utc)
-    cutoff = anchor_time - timedelta(hours=24)
+    try:
+        window_hours = max(1.0, float(window_hours))
+    except (TypeError, ValueError):
+        window_hours = 24.0
+    cutoff = anchor_time - timedelta(hours=window_hours)
 
     rows: list[dict[str, Any]] = []
     for row in history or []:
@@ -202,7 +214,7 @@ def stabilize_basis(
         day_anchor = float(median([r["basis_diff"] for r in current_day_rows]))
 
     if day_anchor is None:
-        day_anchor = previous_used if previous_used is not None else raw
+        day_anchor = previous_used if previous_used is not None else None
 
     if current_stale and previous_used is not None:
         used = previous_used
@@ -227,7 +239,7 @@ def stabilize_basis(
 
     values = [r["basis_diff"] for r in fresh]
     sample = values + [raw]
-    if len(sample) < 3:
+    if len(sample) < max(3, int(min_samples) if previous_used is not None else 3):
         target = raw if previous_used is None else previous_used
         return {
             "raw_basis": raw,
@@ -248,17 +260,28 @@ def stabilize_basis(
         }
 
     med = float(median(sample))
+    if day_anchor is None:
+        day_anchor = med
     deviations = [abs(x - med) for x in sample]
     mad = float(median(deviations))
     threshold = max(1.5, 3.0 * mad)
     outlier = abs(raw - med) > threshold
+
+    try:
+        configured_deadband = float(deadband if deadband is not None else os.environ.get("OI_BASIS_DEADBAND", "0.20"))
+    except (TypeError, ValueError):
+        configured_deadband = 0.20
+    deadband_value = max(0.0, configured_deadband)
 
     if previous_used is None:
         target = med
         step_applied = None
     else:
         delta = med - previous_used
-        target = previous_used + max(-step_limit, min(step_limit, delta))
+        if abs(delta) <= deadband_value:
+            target = previous_used
+        else:
+            target = previous_used + max(-step_limit, min(step_limit, delta))
         step_applied = target - previous_used
 
     proposed_drift = target - day_anchor
@@ -276,7 +299,10 @@ def stabilize_basis(
         )
     )
 
-    status = "DAILY_BASIS_CAP" if cap_applied else "MEDIAN_CLAMP" if outlier else "DAILY_ANCHORED"
+    if previous_used is not None and outlier:
+        status = "MEDIAN_ANCHORED_CLAMP"
+    else:
+        status = "DAILY_BASIS_CAP" if cap_applied else "MEDIAN_CLAMP" if outlier else "DAILY_ANCHORED"
     if persistent_shift and not cap_applied:
         status = "PERSISTENT_SHIFT_PENDING_REANCHOR"
 
@@ -299,6 +325,7 @@ def stabilize_basis(
         "daily_drift": round(target - day_anchor, 5),
         "daily_cap": round(daily_cap, 5),
         "daily_cap_applied": cap_applied,
+        "deadband": round(deadband_value, 5),
         "persistent_shift": persistent_shift,
         "reanchored": False,
     }
