@@ -631,7 +631,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         labelright=True,
         left=False,
         labelleft=False,
-        colors="#aeb9b2",
+        colors="#667085",
         labelsize=8,
         length=3,
         pad=4,
@@ -804,6 +804,17 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         ha="right",
         va="bottom",
     )
+    if options["show_oi"] and options["profile_mode"] == "oi":
+        fig.text(
+            0.690 if not options["mobile"] else 0.655,
+            0.062,
+            "CALL OI  •  PUT OI  •  +ΔOI / -ΔOI",
+            color=MUTED,
+            fontsize=5.8,
+            ha="left",
+            va="bottom",
+        )
+
 
     out = BytesIO()
     fig.savefig(
