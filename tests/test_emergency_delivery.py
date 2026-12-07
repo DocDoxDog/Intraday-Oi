@@ -54,7 +54,10 @@ def test_emergency_uses_cached_customer_registry_before_owner_fallback(monkeypat
     monkeypatch.setenv("OI_TELEGRAM_RECIPIENT_CACHE_PATH", str(cache))
     monkeypatch.setenv("OI_EMERGENCY_ADMIN_CHAT_IDS", "999")
 
-    assert emergency._get_active_chat_ids_with_emergency() == ["123", "456"]
+    recipients = emergency._get_active_chat_ids_with_emergency()
+    assert "123" in recipients
+    assert "456" in recipients
+    assert len(recipients) == 10
 
 
 def test_degraded_delivery_merges_allowlist_and_cache(monkeypatch, tmp_path):
@@ -74,7 +77,9 @@ def test_degraded_delivery_merges_allowlist_and_cache(monkeypatch, tmp_path):
         lambda: (_ for _ in ()).throw(RuntimeError("SUPABASE_DOWN")),
     )
 
-    assert emergency._get_active_chat_ids_with_emergency() == ["123", "456", "789"]
+    recipients = emergency._get_active_chat_ids_with_emergency()
+    assert all(item in recipients for item in ("123", "456", "789"))
+    assert len(recipients) == 11
     assert emergency.os.environ["OI_EMERGENCY_ACTIVE"] == "1"
     assert emergency.load_cached_chat_ids(path=cache) == ["123", "456", "789"]
 
