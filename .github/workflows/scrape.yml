@@ -49,6 +49,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore durable basis memory
+        uses: actions/cache/restore@v4
+        with:
+          path: .runtime/basis_state.json
+          key: intraday-oi-basis-main-${{ github.run_id }}
+          restore-keys: |
+            intraday-oi-basis-main-
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -124,4 +132,12 @@ jobs:
           OI_PERSIST_CHAIN: ${{ github.event.client_payload.persist_chain != null && format('{0}', github.event.client_payload.persist_chain) || inputs.persist_chain || '' }}
           OI_ARCHIVE_IMAGES: ${{ github.event.client_payload.archive_images != null && format('{0}', github.event.client_payload.archive_images) || inputs.archive_images || 'false' }}
           OI_NOTIFY: ${{ github.event.client_payload.notify != null && format('{0}', github.event.client_payload.notify) || inputs.notify || 'true' }}
+          OI_BASIS_STATE_PATH: .runtime/basis_state.json
         run: python scripts/run_live_with_emergency.py
+
+      - name: Save durable basis memory
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .runtime/basis_state.json
+          key: intraday-oi-basis-main-${{ github.run_id }}
