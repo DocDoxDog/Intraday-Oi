@@ -61,6 +61,9 @@ def _market_snapshot(parsed: dict[str, Any]) -> dict[str, Any]:
             (state.get("decision") or {}).get("structural_bias"),
             "MIXED",
         ).upper(),
+        "call_oi_change": _num((state.get("flow") or {}).get("oi_change_call")),
+        "put_oi_change": _num((state.get("flow") or {}).get("oi_change_put")),
+        "iv_change_1h": _num(volatility.get("iv_change_1h")),
     }
 
 
@@ -123,6 +126,137 @@ def _gold_bias_text(value: Any) -> str:
     }.get(raw, _clean(value, "ยังไม่ชี้ทางทองชัด"))
 
 
+
+def _macro_label(value: Any) -> str:
+    raw = str(value or "").strip().upper()
+    return {
+        "HAWKISH": "ร้อนขึ้นต่อดอกเบี้ย",
+        "HAWKISH_PRESSURE": "มีแรงกดดันให้ Fed คุมดอกเบี้ยตึงขึ้น",
+        "DOVISH": "ผ่อนคลายต่อดอกเบี้ย",
+        "DOVISH_PRESSURE": "แรงกดดันให้ Fed ผ่อนคลายลดลง",
+        "MIXED": "ข้อมูลสวนกัน",
+        "UNKNOWN": "ยังตีความทิศทางไม่ได้",
+    }.get(raw, _clean(value, "ยังตีความทิศทางไม่ได้"))
+
+
+def _economic_label(value: Any) -> str:
+    raw = str(value or "").strip().upper()
+    return {
+        "HOTTER": "ร้อนกว่าคาด",
+        "COOLING": "เย็นกว่าคาด",
+        "MIXED": "ออกมาผสม",
+        "NEUTRAL": "ใกล้เคียงคาด",
+        "ABOVE_FORECAST": "สูงกว่าคาด",
+        "BELOW_FORECAST": "ต่ำกว่าคาด",
+        "AT_FORECAST": "ตรงคาด",
+    }.get(raw, _clean(value, "ยังสรุปไม่ได้"))
+
+
+def _gold_label(value: Any) -> str:
+    raw = str(value or "").strip().upper()
+    return {
+        "BULLISH": "มีแรงหนุนทอง",
+        "BEARISH": "มีแรงกดดันทอง",
+        "POTENTIALLY_SUPPORTIVE": "มีแรงหนุนทอง แต่ยังต้องรอราคายืนยัน",
+        "POTENTIALLY_NEGATIVE": "มีแรงกดดันทอง แต่ยังต้องรอราคายืนยัน",
+        "NEGATIVE": "มีแรงกดดันทอง",
+        "POSITIVE": "มีแรงหนุนทอง",
+        "MIXED": "ยังชี้ทางทองไม่ชัด",
+        "UNKNOWN": "ยังชี้ทางทองไม่ได้",
+    }.get(raw, _clean(value, "ยังชี้ทางทองไม่ได้"))
+
+
+def _reaction_state(snapshot: dict[str, Any], gold_bias: Any) -> tuple[str, str]:
+    close = snapshot.get("m5_close")
+    prev = snapshot.get("m5_prev")
+    if close is None or prev is None or prev == 0:
+        return "UNCONFIRMED", "ยังไม่มี M5 reaction ที่ใช้ยืนยันข่าวได้"
+
+    pct = (close - prev) / prev
+    support = snapshot.get("support")
+    resistance = snapshot.get("resistance")
+    bias = str(gold_bias or "").upper()
+
+    if bias in {"BEARISH", "NEGATIVE", "POTENTIALLY_NEGATIVE"}:
+        if support is not None and close < support:
+            return "CONFIRMED", "ราคาลงและหลุดแนวรับหลังข่าว"
+        if resistance is not None and close > resistance:
+            return "CONTRADICTED", "ราคากลับขึ้นเหนือแนวต้าน สวนแรงกดดันทองจากข่าว"
+        if pct <= -0.0005:
+            return "PARTIAL", "ราคาลงตามข่าว แต่ยังไม่หลุด reaction support"
+        if pct >= 0.0005:
+            return "CONTRADICTED", "ราคาขึ้นสวนแรงกดดันทองจากข่าว"
+    elif bias in {"BULLISH", "POSITIVE", "POTENTIALLY_SUPPORTIVE"}:
+        if resistance is not None and close > resistance:
+            return "CONFIRMED", "ราคาขึ้นและทะลุแนวต้านหลังข่าว"
+        if support is not None and close < support:
+            return "CONTRADICTED", "ราคาหลุดแนวรับ สวนแรงหนุนทองจากข่าว"
+        if pct >= 0.0005:
+            return "PARTIAL", "ราคาขึ้นตามข่าว แต่ยังไม่ผ่าน reaction resistance"
+        if pct <= -0.0005:
+            return "CONTRADICTED", "ราคาลงสวนแรงหนุนทองจากข่าว"
+    return "UNCONFIRMED", "ราคาขยับไม่มากพอที่จะยืนยันทางของข่าว"
+
+
+def _gamma_volatility_line(snapshot: dict[str, Any]) -> str:
+    gex = snapshot.get("net_gex")
+    iv = snapshot.get("iv")
+    iv_change = snapshot.get("iv_change_1h")
+    gamma_text = "Gamma ยังไม่ทราบ"
+    if gex is not None:
+        gamma_text = "Negative Gamma — ตลาดมีโอกาสขยายการแกว่งเมื่อราคาเร่ง" if gex < 0 else (
+            "Positive Gamma — การเคลื่อนไหวมีโอกาสถูกดูดกลับมากกว่า" if gex > 0
+            else "Gamma ใกล้ศูนย์ — ยังไม่มีแรงคุมทิศจาก Gamma ชัด"
+        )
+    iv_text = f"IV {_show(iv)}%"
+    if iv_change is not None:
+        iv_text += f" | 1H {iv_change:+.2f} vol-point"
+    return f"{gamma_text} | {iv_text}"
+
+
+def _oi_read_line(snapshot: dict[str, Any]) -> str:
+    cfd = snapshot.get("cfd")
+    call_wall = snapshot.get("call_wall")
+    put_wall = snapshot.get("put_wall")
+    call_change = snapshot.get("call_oi_change")
+    put_change = snapshot.get("put_oi_change")
+    notes: list[str] = []
+    if call_change is not None and call_change != 0:
+        if cfd is not None and call_wall is not None and call_wall > cfd:
+            notes.append(f"Call +{call_change:,.0f} เหนือราคา = overhead level ที่ต้องจับตา")
+        elif cfd is not None and call_wall is not None and call_wall < cfd:
+            notes.append(f"Call {call_change:+,.0f} ใต้ราคา = ไม่ตีความเป็นแนวต้านอัตโนมัติ")
+        else:
+            notes.append(f"Call {call_change:+,.0f}")
+    if put_change is not None and put_change != 0:
+        if cfd is not None and put_wall is not None and put_wall < cfd:
+            notes.append(f"Put +{put_change:,.0f} ใต้ราคา = มีฐานรองรับที่ต้องทดสอบ")
+        elif cfd is not None and put_wall is not None and put_wall > cfd:
+            notes.append(f"Put {put_change:+,.0f} เหนือราคา = overhead level ไม่ใช่ support อัตโนมัติ")
+        else:
+            notes.append(f"Put {put_change:+,.0f}")
+    if not notes:
+        return "OI flow: ยังไม่มีการเปลี่ยนแปลงต่อ strike ที่ชัดพอสำหรับตีความ"
+    return "OI flow: " + " | ".join(notes)
+
+
+def _news_decision_line(snapshot: dict[str, Any], gold_bias: Any, phase: str) -> str:
+    state, reason = _reaction_state(snapshot, gold_bias)
+    action = {
+        "CONFIRMED": "ข่าวกับราคาไปทางเดียวกัน: ใช้ reaction boundary เป็น execution gate",
+        "PARTIAL": "ข่าวเริ่มถูกสะท้อนในราคา แต่ยังไม่ผ่านระดับสำคัญ: ยังไม่ไล่ราคา",
+        "CONTRADICTED": "ราคาแย้งข่าว: ห้ามฟันธงจาก macro headline; รอดูว่าแรงสวนยืนได้หรือไม่",
+        "UNCONFIRMED": "ยังไม่มีราคา/volatility response พอ: ข่าวเป็น context ไม่ใช่ entry",
+    }[state]
+    if phase == "POST_T30":
+        action = {
+            "CONFIRMED": "T+30 ยังยืนยันทางเดิม: ให้ price structure + liquidity เป็นตัวคุมแผน",
+            "PARTIAL": "T+30 ยังไม่ผ่านระดับ: ลด conviction และรอราคาชัดก่อน",
+            "CONTRADICTED": "T+30 ยังสวนข่าว: ให้ตลาดที่เกิดขึ้นจริงนำ thesis ไม่ใช่ headline",
+            "UNCONFIRMED": "T+30 ยังไม่ยืนยัน: ไม่ควรสร้างความมั่นใจจากข่าวอย่างเดียว",
+        }[state]
+    return f"News verdict: {state} — {reason}. {action}"
+
 def _action_line(phase: str) -> str:
     return {
         "PRE_T90": "Action: เตรียม scenario จากระดับจริงก่อนข่าว และไม่ไล่ราคาในกลางกรอบ",
@@ -142,19 +276,28 @@ def _macro_release_lines(action: dict[str, Any]) -> list[str]:
     surprise = macro.get("surprise") or {}
     policy = macro.get("policy") or {}
     gold = macro.get("gold") or {}
-    direction = _clean(surprise.get("direction"), "UNKNOWN")
+    direction = _economic_label(surprise.get("direction"))
     strength = _clean(surprise.get("strength"), "UNKNOWN")
-    policy_bias = _clean(policy.get("bias"), "UNKNOWN")
-    gold_bias = _clean(gold.get("fundamental_bias"), "UNKNOWN")
-    transmission = _clean(macro.get("transmission"), "—")
+    policy_bias = _macro_label(policy.get("bias"))
+    gold_bias = _gold_label(gold.get("fundamental_bias"))
+    actual = _num(surprise.get("actual"))
+    forecast = _num(surprise.get("forecast"))
+    previous = _num(surprise.get("previous"))
+    delta_text = "ยังคำนวณ surprise ไม่ได้"
+    if actual is not None and forecast is not None:
+        delta_text = f"{actual - forecast:+,.2f} จากคาด"
+        if previous is not None:
+            delta_text += f" | เทียบ Previous {actual - previous:+,.2f}"
+    transmission = _clean(macro.get("transmission"), "ยังไม่มี transmission ที่ยืนยันได้")
     return [
-        f"Macro read: surprise={direction} | strength={strength} | "
-        f"Fed pressure={policy_bias} | Gold fundamental={gold_bias}",
+        f"ตีความข่าว: {direction} | ความแรง {strength} | Surprise {delta_text}",
+        f"Policy path: {policy_bias} | Gold: {gold_bias}",
         f"เหตุผล: {transmission}",
+        "หมายเหตุ: macro เป็นสมมติฐาน; สิ่งที่ยืนยันจริงต้องมาจากราคา/IV/flow หลังข่าว",
     ]
 
 
-def _macro_reaction_lines(action: dict[str, Any]) -> list[str]:
+def _macro_reaction_lines(action: dict[str, Any], snapshot: dict[str, Any]) -> list[str]:
     macro = _macro_causality(action)
     if not macro:
         return []
@@ -165,16 +308,17 @@ def _macro_reaction_lines(action: dict[str, Any]) -> list[str]:
     post5 = reaction.get("post_5m_return")
     post30 = reaction.get("post_30m_return")
     lines = [
-        f"Macro thesis: Fed pressure {_clean(policy.get('bias'))} → Gold {_clean(gold.get('fundamental_bias'))}",
+        f"Macro path: {_macro_label(policy.get('bias'))} → {_gold_label(gold.get('fundamental_bias'))}",
     ]
     if post5 is not None:
         lines.append(f"T+5 response {_show(float(post5) * 100, 2)}%")
     if post30 is not None:
         lines.append(f"T+30 response {_show(float(post30) * 100, 2)}%")
     if risk == "CONFIRMED":
-        lines.append("⚠️ Reversal confirmed: first impulse กับ path ถัดมาสวนกัน ต้องให้น้ำหนักกับ policy path + price acceptance มากกว่าแท่งแรก")
+        lines.append("⚠️ First move กับ later move เปลี่ยนทิศกันชัด: ให้น้ำหนักกับ path ที่ยืนได้จริงมากกว่าแท่งแรก")
     elif risk == "HIGH":
-        lines.append("⚠️ Reversal risk สูง: แรงแรกสวน macro thesis มีโอกาสเป็น liquidity/positioning มากกว่าทิศทางพื้นฐาน")
+        lines.append("⚠️ แรงแรกสวน macro path: ระวัง liquidity/positioning หลอกทาง")
+    lines.append(_news_decision_line(snapshot, gold.get("fundamental_bias"), str(action.get("event_phase") or "")))
     return lines
 
 def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> str:
@@ -254,6 +398,9 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
             f"Gamma: Net GEX {_show(snap['net_gex'] / 1_000_000, 2) if snap['net_gex'] is not None else '—'}M | "
             f"1H change {_show(snap['gex_change_1h'] / 1_000_000, 2) if snap['gex_change_1h'] is not None else '—'}M"
         )
+        parts.append(_gamma_volatility_line(snap))
+        parts.append(_oi_read_line(snap))
+        parts.append(_news_decision_line(snap, (action.get("macro_causality") or {}).get("gold", {}).get("fundamental_bias") or action.get("gold_bias"), phase))
         parts.append(
             f"Option Walls: Put {_show(snap['put_wall'])} | Call {_show(snap['call_wall'])} | "
             f"Reaction boundaries: S {_show(snap['support'])} / R {_show(snap['resistance'])}"
@@ -264,7 +411,7 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
         parts.append(
             f"Price response: {_reaction(snap)} | Structural {snap['structural']}"
         )
-        parts.extend(_macro_reaction_lines(action))
+        parts.extend(_macro_reaction_lines(action, snap))
         walls_collide = (
             snap["put_wall"] is not None
             and snap["call_wall"] is not None
@@ -296,9 +443,9 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
                 )
         else:
             location = "ราคายังอยู่ระหว่าง reaction boundaries"
-        parts.append(
-            f"{location}; ข่าวมีผลต่อราคาแล้ว แต่ thesis จะให้น้ำหนักต่อเมื่อ reaction อยู่เหนือ/ใต้ node และไม่ถูกดูดกลับ"
-        )
+        parts.append(f"{location}; ข่าวมีผลต่อราคาแล้ว แต่ thesis ต้องตาม reaction ที่เกิดขึ้นจริง")
+        parts.append(_gamma_volatility_line(snap))
+        parts.append(_oi_read_line(snap))
 
     parts.append(_action_line(phase))
     return "\n\n".join(parts)
