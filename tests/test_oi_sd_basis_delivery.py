@@ -2,6 +2,7 @@ import pytest
 
 from src.main import _filter_telegram_recipients
 from src.twelve_data import enrich_with_basis, stabilize_basis
+from src.supabase_client import _delivery_state_key
 from src.volatility_profile_chart import _oi_weighted_sd_levels
 
 
@@ -122,3 +123,8 @@ def test_telegram_force_notify_bypasses_recipient_cooldown():
 
     assert eligible == ["old", "new"]
     assert skipped == []
+
+
+def test_delivery_state_key_isolated_per_telegram_recipient():
+    assert _delivery_state_key("telegram", "8622081180") == "telegram:8622081180"
+    assert _delivery_state_key("telegram") == "telegram"
