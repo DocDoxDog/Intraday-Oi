@@ -177,3 +177,23 @@ def test_oi_effect_story_respects_strike_location():
     assert "PUT เพิ่ม 15 ที่ 3,753.09 (เหนือราคา)" in text
     assert "ไม่ควรเรียกว่าแนวรับ" in text
     assert "CALL เพิ่ม 2 ที่ 3,748.09 (ใต้ราคา)" in text
+
+
+def test_article_surfaces_verified_expiry_roll_hypothesis():
+    parsed = _sample()
+    parsed["raw_series"]["expiry_intelligence"] = {
+        "comparison": {
+            "front_to_next": {
+                "roll_candidate": True,
+                "front_code": "G1",
+                "next_code": "G2",
+                "estimated_roll_oi": 120,
+            }
+        }
+    }
+
+    article = build_human_article(parsed, {}, {})
+
+    assert "Expiry G1 → G2" in article
+    assert "possible roll" in article
+    assert "ไม่ใช้เป็น direction เดี่ยว" in article
