@@ -70,6 +70,7 @@ def _human_article(
     technical = state.get("technical") or (parsed.get("technical_context") or {}).get("timeframes") or {}
     liquidity = state.get("liquidity") or {}
     decision = state.get("decision") or {}
+    squeeze_plan = state.get("squeeze_playbook") or raw.get("squeeze_playbook") or {}
 
     current = _n(parsed.get("cfd_price")) or _n(price_state.get("cfd"))
     futures = _n(parsed.get("future_price")) or _n(price_state.get("futures"))
@@ -118,6 +119,9 @@ def _human_article(
     squeeze = psych.get("squeeze") or {}
     squeeze_status = str(squeeze.get("status") or "NOT_CONFIRMED").upper()
     squeeze_score = _n(squeeze.get("score"))
+    squeeze_plan_status = str(squeeze_plan.get("status") or "").upper()
+    squeeze_action = str(squeeze_plan.get("action") or "").upper()
+    squeeze_zone = squeeze_plan.get("retest_zone") or {}
 
     positioning = psych.get("positioning_events") or []
     builds = sorted(
@@ -248,6 +252,8 @@ def _human_article(
     if option_bits:
         mechanism += " ฝั่ง options สนับสนุนภาพนี้ว่า " + " ; ".join(option_bits) + "."
         mechanism += " OI/ΔOI ใช้บอกการเปลี่ยนแปลงของสถานะ; ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI เพียงอย่างเดียว."
+    if squeeze_plan_status in {"TRIGGERED", "DEVELOPING", "FAILED"}:
+        mechanism += f" Squeeze engine อ่านสถานะเป็น {squeeze_plan_status.lower()} และให้ action {squeeze_action or 'WAIT'} ไม่ได้แปลว่าเกิด squeeze แล้วต้องไล่ราคา."
 
     # Conflict + liquidity + squeeze are treated as one execution gate.
     conflicts = [str(x).strip() for x in (thesis.get("contradictions") or []) if str(x).strip()]
@@ -285,7 +291,29 @@ def _human_article(
     conflict_text = ""
     if conflicts:
         conflict_text = " สิ่งที่ยังค้านคือ " + " / ".join(conflicts[:2]) + "."
-    risk_text = f"{conflict_text} Execution gate: {gate_text or 'รอให้ราคาแสดง acceptance/rejection ที่ระดับสำคัญ'}. {squeeze_text.capitalize()} และสิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ {invalidation_text}."
+    squeeze_playbook_text = ""
+    if squeeze_plan_status == "TRIGGERED":
+        if squeeze_action == "MOMENTUM_ENTRY":
+            squeeze_playbook_text = "Squeeze ผ่านเงื่อนไขพอสำหรับตาม momentum ได้ แต่ห้ามไล่เมื่อราคาห่างจากจุด break เกิน chase limit"
+        elif isinstance(squeeze_zone, dict) and _n(squeeze_zone.get("low")) is not None and _n(squeeze_zone.get("high")) is not None:
+            squeeze_playbook_text = (
+                f"Squeeze ผ่านฝั่ง momentum แล้วแต่จุดที่ปลอดภัยกว่าคือรอ retest "
+                f"{str(squeeze_zone.get('type') or 'RETEST')} {_f(_n(squeeze_zone.get('low')))}–{_f(_n(squeeze_zone.get('high')))}"
+            )
+    elif squeeze_plan_status == "DEVELOPING":
+        if isinstance(squeeze_zone, dict) and _n(squeeze_zone.get("low")) is not None and _n(squeeze_zone.get("high")) is not None:
+            squeeze_playbook_text = (
+                f"Squeeze กำลังก่อตัว; ยังไม่กดตามทันที ให้รอ retest {str(squeeze_zone.get('type') or 'RETEST')} "
+                f"{_f(_n(squeeze_zone.get('low')))}–{_f(_n(squeeze_zone.get('high')))} หรือรอ M5 acceptance เพิ่ม"
+            )
+        else:
+            squeeze_playbook_text = "Squeeze กำลังก่อตัว; รอ M5 acceptance และ wall retest ก่อน"
+    elif squeeze_plan_status == "FAILED":
+        squeeze_playbook_text = "Squeeze ก่อนหน้าถือว่าล้มเหลวเพราะราคากลับเข้าฝั่งเดิมของระดับ break"
+    risk_text = f"{conflict_text} Execution gate: {gate_text or 'รอให้ราคาแสดง acceptance/rejection ที่ระดับสำคัญ'}. {squeeze_text.capitalize()}."
+    if squeeze_playbook_text:
+        risk_text += " " + squeeze_playbook_text + "."
+    risk_text += f" สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ {invalidation_text}."
 
     action = str(thesis.get("preferred_action") or narrative.get("action") or decision.get("preferred_action") or "").strip()
     if not action:
