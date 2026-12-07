@@ -71,18 +71,52 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     decision = state.get("decision") or {}
 
     current = _n(parsed.get("cfd_price")) or _n(price.get("cfd"))
-    # Keep true option walls separate from the nearest executable boundaries.
-    # Generic GEX nodes must never be mislabeled as Put/Call Walls.
+
+    # Reaction boundaries are not the same thing as option walls.  In
+    # particular, a call/put wall can collide at one strike; that is a
+    # positioning cluster, not two executable boundaries at the same price.
     put_wall = _n(gamma.get("put_wall"))
     call_wall = _n(gamma.get("call_wall"))
-    support = _n(levels.get("support_current"))
+    market_map = ai_result.get("market_map") if isinstance(ai_result.get("market_map"), dict) else {}
+    support_nodes = [
+        _n(x) for x in (market_map.get("structural_support_nodes") or [])
+        if _n(x) is not None
+    ]
+    resistance_nodes = [
+        _n(x) for x in (market_map.get("structural_resistance_nodes") or [])
+        if _n(x) is not None
+    ]
+
+    def _nearest_below(values: list[float]) -> float | None:
+        xs = [x for x in values if current is not None and x < current]
+        return max(xs) if xs else None
+
+    def _nearest_above(values: list[float]) -> float | None:
+        xs = [x for x in values if current is not None and x > current]
+        return min(xs) if xs else None
+
+    support = _nearest_below(support_nodes)
+    resistance = _nearest_above(resistance_nodes)
     if support is None:
-        support = put_wall
-    resistance = _n(levels.get("resistance_current"))
+        candidate = _n(levels.get("support_current"))
+        support = candidate if candidate is not None and (current is None or candidate < current) else None
     if resistance is None:
+        candidate = _n(levels.get("resistance_current"))
+        resistance = candidate if candidate is not None and (current is None or candidate > current) else None
+
+    # Only fall back to the actual option wall when it is on the correct side
+    # of spot. Never reuse one wall as both support and resistance.
+    if support is None and put_wall is not None and (current is None or put_wall < current):
+        support = put_wall
+    if resistance is None and call_wall is not None and (current is None or call_wall > current):
         resistance = call_wall
-    next_up = _n(levels.get("gamma_wall_up_next"))
-    next_down = _n(levels.get("gamma_wall_down_next"))
+
+    next_up = _nearest_above(resistance_nodes)
+    next_down = _nearest_below(support_nodes)
+    if next_up is None:
+        next_up = _n(levels.get("gamma_wall_up_next"))
+    if next_down is None:
+        next_down = _n(levels.get("gamma_wall_down_next"))
     gex = _n(gamma.get("net_gex"))
     gex_change = _n(((state.get("history") or {}).get("1h") or {}).get("gex"))
     price_change = _n(((state.get("history") or {}).get("1h") or {}).get("price"))
@@ -162,6 +196,116 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         paragraphs.append("สิ่งที่เปลี่ยนไปคือ " + " • ".join(changes) + " ซึ่งต้องอ่านรวมกัน ไม่ควรหยิบตัวเลขใดตัวเลขหนึ่งมาตัดสินทิศทาง")
     elif narrative.get("flow_statement"):
         paragraphs.append(str(narrative["flow_statement"]))
+
+    # 2.5) Price journey: this is the core of the new market-story format.
+    # Tell the reader where price came from, what it touched, and what happened
+    # after the touch. This is deliberately separate from indicator telemetry.
+    psychology = raw.get("market_psychology") or {}
+    journey = psychology.get("price_journey") or {}
+    journey_lines: list[str] = []
+    for tf in ("m15", "m5"):
+        row = (journey.get("timeframes") or {}).get(tf) or {}
+        if not row:
+            continue
+        origin = _n(row.get("origin_close"))
+        move = _n(row.get("move_from_origin"))
+        high = _n(row.get("recent_high"))
+        low = _n(row.get("recent_low"))
+        expansion = _n(row.get("range_expansion"))
+        if origin is None or move is None:
+            continue
+        direction = "ขึ้น" if move > 0 else "ลง" if move < 0 else "ทรงตัว"
+        line = f"{tf.upper()} ราคาเดินจาก {_f(origin)} มาที่ {_f(current)} ({direction} {_f(abs(move))})"
+        if low is not None and high is not None:
+            line += f" โดยช่วงล่าสุดอยู่ในกรอบ {_f(low)}–{_f(high)}"
+        if expansion is not None and expansion >= 1.25:
+            line += f" และ range ขยายประมาณ {expansion:.1f}x"
+        journey_lines.append(line)
+
+    wall_events = psychology.get("wall_events") or []
+    last_wall = wall_events[-1] if wall_events else {}
+    if last_wall:
+        wall_name = str(last_wall.get("wall") or "").replace("_", " ")
+        reaction = str(last_wall.get("reaction") or "")
+        level = _n(last_wall.get("level"))
+        response = str(last_wall.get("response_direction") or "")
+        response_end = _n(last_wall.get("response_3bars"))
+        reaction_th = {
+            "ACCEPT_UP": "เบรกและปิดเหนือระดับ",
+            "REJECT_UP": "ขึ้นไปทดสอบแต่ถูกปฏิเสธ",
+            "ACCEPT_DOWN": "หลุดและปิดต่ำกว่าระดับ",
+            "REJECT_DOWN": "ลงไปทดสอบแต่มีแรงรับ",
+            "CROSS_UP": "ตัดผ่านขึ้น",
+            "CROSS_DOWN": "ตัดผ่านลง",
+        }.get(reaction, reaction or "มีการแตะระดับ")
+        if level is not None:
+            wall_story = f"เหตุการณ์ล่าสุดที่อ่านได้จากราคา: {wall_name} {_f(level)} — {reaction_th}"
+            if response and response != "FLAT":
+                wall_story += f" แล้ว {response.lower()} ต่อในช่วงถัดไป"
+            if response_end is not None:
+                wall_story += f" (ปิดหลังเหตุการณ์ {_f(response_end)})"
+            journey_lines.append(wall_story)
+
+    structure_events = psychology.get("structure_events") or []
+    if structure_events:
+        labels = []
+        for event in structure_events[-3:]:
+            label = str(event.get("event") or "")
+            tf = str(event.get("timeframe") or "")
+            value = str(event.get("value") or "")
+            if label:
+                labels.append(f"{label} {tf}" + (f" {value}" if value and value.lower() != "none" else ""))
+        if labels:
+            journey_lines.append("โครงสร้างที่เพิ่งเกิด: " + " → ".join(labels))
+
+    if journey_lines:
+        paragraphs.append(
+            "PRICE JOURNEY — สิ่งสำคัญไม่ใช่แค่ราคายืนตรงไหน แต่คือราคามาจากไหนและตอบสนองต่อ node อย่างไร: "
+            + " ".join(journey_lines)
+        )
+
+    positioning = psychology.get("positioning_events") or []
+    if positioning:
+        top = positioning[:3]
+        pos_lines = []
+        for event in top:
+            side = str(event.get("side") or "")
+            strike = _n(event.get("strike"))
+            delta = _n(event.get("delta_oi"))
+            if strike is None or delta is None:
+                continue
+            action = "เพิ่ม OI" if delta > 0 else "ลด OI"
+            near = " ใกล้ wall" if event.get("near_wall") else ""
+            pos_lines.append(f"{side} {_f(strike)} {action} {_f(abs(delta), 0)}{near}")
+        if pos_lines:
+            paragraphs.append(
+                "POSITIONING — จุดที่ต้องจับตาคือ " + " • ".join(pos_lines)
+                + " แต่ยังระบุไม่ได้จาก OI อย่างเดียวว่าเป็นการซื้อหรือขาย option; สิ่งที่ใช้แยกสมมติฐานคือ price response, IV และการยืน/หลุดระดับ"
+            )
+
+    dealer = psychology.get("dealer") or {}
+    squeeze = psychology.get("squeeze") or {}
+    if dealer.get("mechanism"):
+        dealer_line = f"DEALER MECHANISM — {dealer.get('mechanism')}"
+        if squeeze.get("status"):
+            dealer_line += f" Squeeze proxy ตอนนี้ {squeeze.get('status')}"
+            if squeeze.get("direction") and squeeze.get("direction") != "MIXED":
+                dealer_line += f" ฝั่ง{('ขึ้น' if squeeze.get('direction') == 'UP' else 'ลง')}"
+        paragraphs.append(dealer_line)
+
+    players = psychology.get("players") or {}
+    call_read = str((players.get("call") or {}).get("read") or "")
+    put_read = str((players.get("put") or {}).get("read") or "")
+    counter = str(players.get("counter_game") or "")
+    if call_read or put_read:
+        player_bits = []
+        if call_read:
+            player_bits.append("Call: " + call_read)
+        if put_read:
+            player_bits.append("Put: " + put_read)
+        if counter:
+            player_bits.append("Counter-game: " + counter)
+        paragraphs.append("PLAYER / COUNTER-GAME — " + " ".join(player_bits))
 
     # 3) Mechanism: explain Gamma/OI/liquidity in plain language.
     mechanism: list[str] = []
