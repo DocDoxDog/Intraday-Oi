@@ -150,11 +150,28 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     paragraphs = []
     if isinstance(thesis, dict) and thesis.get("primary_thesis"):
         primary = str(thesis.get("primary_thesis")).strip()
-        execution = str(thesis.get("execution_state") or "WAIT").strip()
+        execution_key = str(thesis.get("execution_state") or "WAIT").upper().strip()
+        regime_key = str(thesis.get("regime") or "").upper().strip()
+        execution_labels = {
+            "CONFIRMED": "ยืนยันจังหวะแล้ว",
+            "WAIT_CONFIRMATION": "รอการยืนยันจากราคา",
+            "WAIT_LIQUIDITY": "รอ liquidity gate",
+            "WAIT_TRIGGER": "รอ trigger",
+            "WAIT": "รอดู",
+        }
+        regime_labels = {
+            "RANGE": "กรอบ",
+            "TREND": "เทรนด์",
+            "TRANSITION": "เปลี่ยนผ่าน",
+            "EXPANSION": "กำลังขยายตัว",
+        }
+        execution = execution_labels.get(execution_key, "รอดู")
+        regime = regime_labels.get(regime_key)
         action = str(thesis.get("preferred_action") or "").strip()
         lead = f"มุมมองหลัก: {primary}"
-        if execution:
-            lead += f" สถานะตอนนี้คือ {execution}"
+        if regime:
+            lead += f" ตอนนี้อยู่ในโหมด{regime}"
+        lead += f" และ{execution}"
         if action:
             lead += f" แผนคือ {action}"
         paragraphs.append(lead + ".")
