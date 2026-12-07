@@ -76,17 +76,27 @@ from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 
 
 
-def _make_delivery_audit(ref_id: str, source: str):
+def _make_delivery_audit(
+    ref_id: str,
+    source: str,
+    *,
+    sink: list[dict] | None = None,
+):
     def audit(status: str, recipient_id: str, message_count: int, error: str | None) -> None:
-        record_delivery_event(
-            platform=source,
-            recipient_id=recipient_id,
-            ref_id=ref_id,
-            status=status,
-            message_count=message_count,
-            error=error,
-            source="news" if source.endswith("_news") else "analyst",
-        )
+        event = {
+            "platform": source,
+            "recipient_id": recipient_id,
+            "ref_id": ref_id,
+            "status": status,
+            "message_count": message_count,
+            "error": error,
+            "source": "news" if source.endswith("_news") else "analyst",
+        }
+        if sink is not None:
+            sink.append(event)
+            return
+        # Backward-compatible direct persistence for external callers.
+        record_delivery_event(**event)
     return audit
 
 def _filter_telegram_recipients(
@@ -128,6 +138,11 @@ def _filter_telegram_recipients(
 
 
 def run():
+    # Live path never writes to Supabase. Delivery audit/notified actions are
+    # buffered in memory and flushed by the final best-effort persistence stage.
+    pending_delivery_events: list[dict] = []
+    pending_notified: dict[str, set[str]] = {"telegram": set(), "line": set()}
+
     # External scheduling is intentionally kept outside the engine. cronjob.org
     # sends a repository_dispatch payload; the runtime policy decides what this
     # invocation may persist and whether it may deliver customer messages.
@@ -339,11 +354,7 @@ def run():
     if os.environ.get("TWELVEDATA_API_KEY"):
         try:
             parsed["technical_context"] = build_context()
-            try:
-                persisted_bars = upsert_market_bars(parsed["technical_context"])
-                print(f"    persisted Twelve Data OHLC bars: {persisted_bars}")
-            except Exception as e:
-                print(f"⚠️  OHLC persistence failed (analysis continues): {e}", file=sys.stderr)
+            print("    ✅ Twelve Data OHLC context built (persistence deferred until delivery completes)")
             confirmation = parsed["technical_context"].get("confirmation", {})
             print(
                 f"    bias={confirmation.get('bias')} "
@@ -459,7 +470,7 @@ def run():
     except Exception as e:
         print(f"⚠️  History comparison enrichment failed: {e}", file=sys.stderr)
 
-    print("[5.7/9] Rendering + uploading Gamma Table with snapshot context...")
+    print("[5.7/9] Rendering Gamma Table with snapshot context...")
     gamma_matrix = (parsed.get("raw_series") or {}).get("multi_expiry_gamma")
     if gamma_matrix and gamma_matrix.get("status") == "VALID":
         try:
@@ -498,44 +509,14 @@ def run():
             gamma_table_bytes = render_gamma_table(gamma_matrix, context=display_context)
             gamma_table_full_bytes = render_gamma_table_full(gamma_matrix, context=display_context)
 
-            if policy.archive_images:
-                try:
-                    uploaded_gamma = upload_screenshot(
-                        gamma_table_bytes, contract=f"{parsed.get('contract')}_GAMMA_COMPACT"
-                    )
-                    if uploaded_gamma:
-                        gamma_table_path = uploaded_gamma["path"]
-                        gamma_table_url = uploaded_gamma["signed_url"]
-                except Exception as e:
-                    print(f"⚠️  Compact Gamma archive upload failed (Telegram bytes preserved): {e}", file=sys.stderr)
-
-                try:
-                    uploaded_full = upload_screenshot(
-                        gamma_table_full_bytes, contract=f"{parsed.get('contract')}_GAMMA_FULL"
-                    )
-                    if uploaded_full:
-                        gamma_table_full_path = uploaded_full["path"]
-                        gamma_table_full_url = uploaded_full["signed_url"]
-                except Exception as e:
-                    print(f"⚠️  Full Gamma archive upload failed (Telegram bytes preserved): {e}", file=sys.stderr)
-            else:
-                print("    ⏭️  Image archive disabled — Telegram will use in-memory bytes")
+            print("    ✅ Gamma images rendered in memory; Supabase archive deferred until after delivery")
 
             print("    ✅ Gamma Table compact(30 rows) + full rendered for delivery")
         except Exception as e:
             print(f"⚠️  Gamma Table upload failed (continuing): {e}", file=sys.stderr)
 
-    if screenshot_bytes and policy.archive_images:
-        try:
-            uploaded = upload_screenshot(screenshot_bytes, contract=parsed.get("contract"))
-            if uploaded:
-                screenshot_path = uploaded["path"]
-                screenshot_url = uploaded["signed_url"]
-            print("    ✅ Screenshot archived")
-        except Exception as e:
-            print(f"⚠️  Screenshot archive failed (Telegram bytes preserved): {e}", file=sys.stderr)
-    elif screenshot_bytes:
-        print("    ⏭️  Screenshot archive disabled — Telegram will use in-memory bytes")
+    if screenshot_bytes:
+        print("    ✅ Source screenshot kept in memory for live delivery; Supabase archive deferred")
     else:
         print("    ⚠️  ไม่มี screenshot จากขั้นตอน scrape (ข้ามขั้นตอนนี้)")
 
@@ -622,15 +603,7 @@ def run():
             if len(recent_news_candidates) >= 5:
                 break
 
-        # Persistence is best-effort. A DB failure must not erase the live news
-        # context or prevent event alerts from reaching Telegram/LINE.
-        try:
-            changed_rows = insert_news_announcements(news_dicts)
-            print(f"    news ledger persisted rows={len(changed_rows)}")
-        except Exception as persist_error:
-            changed_rows = []
-            print(f"⚠️  News ledger persistence unavailable; live news delivery continues: {persist_error}", file=sys.stderr)
-
+        # News ledger persistence is deferred until after customer delivery.
         news_intelligence["all_ranked"] = news_dicts
         news_intelligence["news_state"] = build_news_state(
             news_dicts,
@@ -1101,79 +1074,14 @@ def run():
         f"direction={((ai_result.get('trade_plan') or {}).get('direction') or 'UNKNOWN')}"
     )
 
-    print("[7/9] Inserting into Supabase...")
-    import json
-    
-    # Supabase is persistence/memory, not a hard dependency for the live signal.
-    # A project-wide 402 (for example exceed_egress_quota) must not kill the
-    # analysis run before Telegram/LINE delivery.
-    persistence_degraded = False
-    try:
-        row = insert_snapshot(
-            parsed,
-            ai_summary=json.dumps(to_json_safe(ai_result), ensure_ascii=False),
-            screenshot_path=screenshot_path,
-            screenshot_url=screenshot_url,
-            gamma_table_path=gamma_table_path,
-            gamma_table_url=gamma_table_url,
-            gamma_table_full_path=gamma_table_full_path,
-            gamma_table_full_url=gamma_table_full_url,
-        )
-        print(f"✅ Done. Row id={row.get('id')}")
-    except Exception as e:
-        persistence_degraded = True
-        row = {}
-        print(
-            f"⚠️  Supabase snapshot persistence unavailable (live analysis continues): {e}",
-            file=sys.stderr,
-        )
-
-    snapshot_id = row.get("id")
-    if not snapshot_id:
-        print("    🟡 SUPABASE DEGRADED MODE: skipping dependent persistence; delivery continues")
-    if snapshot_id:
-        try:
-            flow_persisted = persist_flow_intelligence(parsed, ai_result, snapshot_id=snapshot_id)
-            print(
-                "    ✅ Flow intelligence persisted: state={} nodes={} transitions={} event={}".format(
-                    flow_persisted.get("state_id"),
-                    flow_persisted.get("nodes"),
-                    flow_persisted.get("transitions"),
-                    flow_persisted.get("event"),
-                )
-            )
-        except Exception as e:
-            print(f"⚠️  Flow intelligence persistence failed (snapshot remains saved): {e}", file=sys.stderr)
-        try:
-            journal_count = persist_trade_plan_journal(
-                get_client(), parsed, ai_result, snapshot_id=snapshot_id
-            )
-            print(f"    ✅ Trade plan journal persisted: {journal_count} executable plans")
-        except Exception as e:
-            print(f"⚠️  Trade plan journal persistence failed (snapshot remains saved): {e}", file=sys.stderr)
-
-        try:
-            insert_oi_intelligence(parsed, snapshot_id=snapshot_id)
-            print("    ✅ Structured OI intelligence persisted")
-        except Exception as e:
-            print(f"⚠️  Structured OI persistence failed (snapshot remains saved): {e}", file=sys.stderr)
-
-        if policy.persist_chain and parsed.get("expiration_snapshots"):
-            try:
-                written = insert_multi_expiry_options(parsed, snapshot_id=snapshot_id)
-                print(f"    ✅ Daily OI checkpoint persisted: {written} option-strike rows")
-            except Exception as e:
-                print(f"⚠️  Daily OI checkpoint persistence failed (snapshot remains saved): {e}", file=sys.stderr)
-        elif parsed.get("expiration_snapshots"):
-            print("    ⏭️  Full option-chain archive skipped for desk run; OI is treated as daily dimension")
-    else:
-        print("    ⏭️  Supabase-dependent persistence skipped in degraded mode")
+    # Supabase persistence is intentionally deferred until after Telegram/LINE delivery.
+    # All live customer output below uses in-memory bytes/context only.
 
     if not policy.notify or not runtime_quality.get("delivery_allowed", True):
         print("[8/9] Customer delivery disabled by run policy; analysis/persistence complete")
         return
 
-    print("[8/9] Sending to Telegram...")
+    print("[7/9] Sending to Telegram...")
     # Customer delivery is authorization-driven. Do not bypass the registry
     # when Supabase is unavailable: a DB outage must never become an implicit
     # customer access grant.
@@ -1226,6 +1134,7 @@ def run():
                 audit_callback=_make_delivery_audit(
                     f"{as_of or 'unknown'}:daily",
                     "telegram_daily",
+                    sink=pending_delivery_events,
                 ),
             )
             print("✅ Sent DAILY MARKET PLAN to Telegram")
@@ -1271,10 +1180,9 @@ def run():
                     audit_callback=_make_delivery_audit(
                         parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
                         "telegram",
+                        sink=pending_delivery_events,
                     ),
-                    recipient_success_callback=lambda cid: mark_notified(
-                        "telegram", recipient_id=cid
-                    ),
+                    recipient_success_callback=lambda cid: pending_notified["telegram"].add(cid),
                 )
                 print("✅ Sent to Telegram (recipient-scoped cooldown)")
             except Exception as e:
@@ -1295,6 +1203,7 @@ def run():
                 audit_callback=_make_delivery_audit(
                     f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news",
                     "telegram_news",
+                    sink=pending_delivery_events,
                 ),
             )
             print("✅ Sent NEWS ANNOUNCEMENT to Telegram")
@@ -1336,6 +1245,7 @@ def run():
                     audit_callback=_make_delivery_audit(
                         f"{event_key}:event",
                         "telegram_news_event",
+                        sink=pending_delivery_events,
                     ),
                 )
                 print(f"✅ Sent NEWS EVENT {event_phase} to Telegram: {action.get('headline')}")
@@ -1364,6 +1274,8 @@ def run():
                     print(f"⚠️  LINE NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
 
     print("[9/9] Sending to LINE (authorization-gated push)...")
+    # LINE image messages require public URLs, so LINE remains after the archive
+    # stage. Telegram has already completed from in-memory bytes before this point.
     if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
         line_allowed = False
         try:
@@ -1398,12 +1310,13 @@ def run():
                         audit_callback=_make_delivery_audit(
                             parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
                             "line",
+                            sink=pending_delivery_events,
                         ),
                     )
-                    mark_notified("line")
+                    pending_notified["line"].add("line")
                     print("✅ Sent to LINE")
                 except Exception as e:
-                    print(f"⚠️  LINE send failed (data still saved to Supabase): {e}", file=sys.stderr)
+                    print(f"⚠️  LINE send failed: {e}", file=sys.stderr)
             else:
                 print("⏭️  LINE delivery blocked: no authorized line_user_id recipients")
         else:
@@ -1413,6 +1326,153 @@ def run():
     else:
         print("    ⏭️  ข้าม LINE (ไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN)")
 
+    # ------------------------------------------------------------------
+    # FINAL NON-BLOCKING PERSISTENCE
+    # ------------------------------------------------------------------
+    # Nothing above this section is allowed to require a successful Supabase
+    # write. The live customer path is already complete.
+    print("[10/10] Persisting run to Supabase (best effort)...")
+    import json
 
-if __name__ == "__main__":
-    run()
+    persistence_degraded = False
+    snapshot_id = None
+
+    # Archive images only now, after Telegram has already received the bytes.
+    if policy.archive_images:
+        if gamma_table_bytes:
+            try:
+                uploaded_gamma = upload_screenshot(
+                    gamma_table_bytes,
+                    contract=f"{parsed.get('contract')}_GAMMA_COMPACT",
+                )
+                if uploaded_gamma:
+                    gamma_table_path = uploaded_gamma.get("path")
+                    gamma_table_url = uploaded_gamma.get("signed_url")
+                print("    ✅ Compact Gamma archive persisted")
+            except Exception as e:
+                print(f"⚠️  Compact Gamma archive failed: {e}", file=sys.stderr)
+
+        if gamma_table_full_bytes:
+            try:
+                uploaded_full = upload_screenshot(
+                    gamma_table_full_bytes,
+                    contract=f"{parsed.get('contract')}_GAMMA_FULL",
+                )
+                if uploaded_full:
+                    gamma_table_full_path = uploaded_full.get("path")
+                    gamma_table_full_url = uploaded_full.get("signed_url")
+                print("    ✅ Full Gamma archive persisted")
+            except Exception as e:
+                print(f"⚠️  Full Gamma archive failed: {e}", file=sys.stderr)
+
+        if screenshot_bytes:
+            try:
+                uploaded = upload_screenshot(screenshot_bytes, contract=parsed.get("contract"))
+                if uploaded:
+                    screenshot_path = uploaded.get("path")
+                    screenshot_url = uploaded.get("signed_url")
+                print("    ✅ Source screenshot archived")
+            except Exception as e:
+                print(f"⚠️  Source screenshot archive failed: {e}", file=sys.stderr)
+    else:
+        print("    ⏭️ Image archive disabled")
+
+    # Market bars are also deferred until after delivery.
+    if parsed.get("technical_context"):
+        try:
+            persisted_bars = upsert_market_bars(parsed["technical_context"])
+            print(f"    ✅ Twelve Data OHLC persisted: {persisted_bars}")
+        except Exception as e:
+            print(f"⚠️  OHLC persistence failed: {e}", file=sys.stderr)
+
+    # News ledger is non-critical and is intentionally flushed last.
+    try:
+        news_dicts = parsed.get("news_context") or []
+        if news_dicts:
+            changed_rows = insert_news_announcements(news_dicts)
+            print(f"    ✅ News ledger persisted rows={len(changed_rows)}")
+    except Exception as e:
+        print(f"⚠️  News ledger persistence failed: {e}", file=sys.stderr)
+
+    # Main snapshot and all dependent Supabase tables.
+    try:
+        row = insert_snapshot(
+            parsed,
+            ai_summary=json.dumps(to_json_safe(ai_result), ensure_ascii=False),
+            screenshot_path=screenshot_path,
+            screenshot_url=screenshot_url,
+            gamma_table_path=gamma_table_path,
+            gamma_table_url=gamma_table_url,
+            gamma_table_full_path=gamma_table_full_path,
+            gamma_table_full_url=gamma_table_full_url,
+        )
+        snapshot_id = row.get("id")
+        print(f"    ✅ Snapshot persisted row_id={snapshot_id}")
+    except Exception as e:
+        persistence_degraded = True
+        row = {}
+        print(f"⚠️  Supabase snapshot persistence unavailable: {e}", file=sys.stderr)
+
+    if snapshot_id:
+        try:
+            flow_persisted = persist_flow_intelligence(parsed, ai_result, snapshot_id=snapshot_id)
+            print(
+                "    ✅ Flow persisted: state={} nodes={} transitions={} event={}".format(
+                    flow_persisted.get("state_id"),
+                    flow_persisted.get("nodes"),
+                    flow_persisted.get("transitions"),
+                    flow_persisted.get("event"),
+                )
+            )
+        except Exception as e:
+            print(f"⚠️  Flow persistence failed: {e}", file=sys.stderr)
+
+        try:
+            journal_count = persist_trade_plan_journal(
+                get_client(), parsed, ai_result, snapshot_id=snapshot_id
+            )
+            print(f"    ✅ Trade plan journal persisted: {journal_count}")
+        except Exception as e:
+            print(f"⚠️  Trade plan journal persistence failed: {e}", file=sys.stderr)
+
+        try:
+            insert_oi_intelligence(parsed, snapshot_id=snapshot_id)
+            print("    ✅ Structured OI intelligence persisted")
+        except Exception as e:
+            print(f"⚠️  Structured OI persistence failed: {e}", file=sys.stderr)
+
+        if policy.persist_chain and parsed.get("expiration_snapshots"):
+            try:
+                written = insert_multi_expiry_options(parsed, snapshot_id=snapshot_id)
+                print(f"    ✅ Option-strike rows persisted: {written}")
+            except Exception as e:
+                print(f"⚠️  Option-chain persistence failed: {e}", file=sys.stderr)
+
+    # Flush delivery audit / notification state only after all customer sends.
+    for event in pending_delivery_events:
+        try:
+            record_delivery_event(**event)
+        except Exception as e:
+            persistence_degraded = True
+            print(f"⚠️  Delivery audit persistence failed: {e}", file=sys.stderr)
+
+    for recipient_id in sorted(pending_notified.get("telegram") or set()):
+        try:
+            mark_notified("telegram", recipient_id=recipient_id)
+        except Exception as e:
+            persistence_degraded = True
+            print(f"⚠️  Telegram notified-state persistence failed for {recipient_id}: {e}", file=sys.stderr)
+
+    if pending_notified.get("line"):
+        try:
+            mark_notified("line")
+        except Exception as e:
+            persistence_degraded = True
+            print(f"⚠️  LINE notified-state persistence failed: {e}", file=sys.stderr)
+
+    if persistence_degraded:
+        print("    🟠 LIVE DELIVERY COMPLETED; SUPABASE PERSISTENCE PARTIALLY DEGRADED")
+    else:
+        print("    ✅ Final persistence completed")
+
+    print("[done] Live signal path completed before Supabase persistence.")
