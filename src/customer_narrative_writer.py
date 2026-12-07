@@ -115,6 +115,9 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     ))
     fallback_overview = str(ai_result.get("market_overview") or "").strip()
     if evidence_dimensions < 2 and fallback_overview:
+        fallback_why = str(ai_result.get("why") or "").strip()
+        if fallback_why and fallback_why not in fallback_overview:
+            return fallback_overview + " " + fallback_why
         return fallback_overview
 
     # 1. Start with the tape, not the indicator.
@@ -164,6 +167,14 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         structure.append(f"ล่าสุดที่ {_f(last_wall_level)} ราคา{reaction_text}")
     if structure:
         paragraphs.append("จุดสำคัญไม่ได้อยู่ที่ตัวเลขตัวเดียว แต่อยู่ที่ว่าราคาทำอะไรเมื่อเจอระดับเหล่านี้: " + " ".join(structure) + ".")
+    if call_wall is not None or put_wall is not None:
+        wall_text = (
+            "Option Walls จริงอยู่ที่ "
+            + (f"Put {_f(put_wall)}" if put_wall is not None else "Put —")
+            + " / "
+            + (f"Call {_f(call_wall)}" if call_wall is not None else "Call —")
+        )
+        paragraphs.append(wall_text + " ส่วนแนวรับ/แนวต้านสำหรับการตัดสินใจยังใช้ reaction boundaries แยกกัน")
 
     # 3. Gamma is the mechanism, not a directional signal.
     if gex is not None:
@@ -204,6 +215,10 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     # 5. OI is positioned as a map, then resolved with price response.
     put_change = _n(flow.get("delta_oi_put"))
     call_change = _n(flow.get("delta_oi_call"))
+    if put_change is None:
+        put_change = _n(flow.get("oi_change_put"))
+    if call_change is None:
+        call_change = _n(flow.get("oi_change_call"))
     if put_change is not None or call_change is not None:
         parts = []
         if put_change is not None:
@@ -213,7 +228,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         oi_sentence = "ด้าน OI รอบนี้ " + " / ".join(parts)
         if put_change is not None and call_change is not None and put_change > 0 and call_change > 0:
             oi_sentence += " เพิ่มพร้อมกัน จึงเห็นการวางสถานะสองฝั่งมากกว่าจะเรียกว่าตลาดเลือกทางใดทางหนึ่ง"
-        oi_sentence += " ตัวเลขนี้บอกว่าจุดไหนกำลังมีการเปลี่ยน positioning แต่ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย option ฝั่งนั้น ต้องใช้ price reaction และ IV มาช่วยแยกสมมติฐาน"
+        oi_sentence += " ตัวเลขนี้บอกว่าจุดไหนกำลังมีการเปลี่ยน positioning แต่บอกไม่ได้จากตัวมันเองว่าใครเป็นคนซื้อหรือขาย option ฝั่งนั้น ต้องใช้ price reaction และ IV มาช่วยแยกสมมติฐาน"
         paragraphs.append(oi_sentence + ".")
 
     if builds:
@@ -243,6 +258,14 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     paragraphs.append(sq + ".")
 
     # 7. Liquidity and psychology: describe the game, not imaginary actors.
+    if liquidity.get("preferred_event") and str(liquidity.get("gate") or "").upper() != "SWEEP_DETECTED":
+        preferred = str(liquidity.get("preferred_event") or "").upper()
+        waiting_text = {
+            "BUY_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งขาย",
+        }.get(preferred, "กำลังรอเหตุการณ์ด้านสภาพคล่อง")
+        paragraphs.append(waiting_text + " เพื่อดูว่าการเคลื่อนที่ที่ขอบเป็นการรับจริงหรือแค่การเก็บสภาพคล่อง")
+
     if str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED":
         sweep_text = {
             "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
