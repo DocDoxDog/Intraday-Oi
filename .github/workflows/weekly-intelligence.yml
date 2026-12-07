@@ -29,10 +29,42 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
       OI_NOTIFY: "true"
+      OI_ACTIVE_TELEGRAM_CHAT_IDS: ${{ secrets.OI_ACTIVE_TELEGRAM_CHAT_IDS }}
+      OI_TELEGRAM_RECIPIENT_CACHE_PATH: .runtime/telegram_recipients.json
+      OI_TELEGRAM_RECIPIENT_CACHE_MAX_AGE_HOURS: "168"
       OI_RUN_MODE: ${{ inputs.weekly_mode || (github.event.schedule == '0 3 * * 6' && 'weekly_recap' || 'weekly_plan') }}
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore durable Telegram recipient cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .runtime/telegram_recipients.enc
+          key: intraday-oi-state-main-${{ github.run_id }}
+          restore-keys: |
+            intraday-oi-state-main-
+
+      - name: Decrypt cached Telegram recipient registry
+        if: always()
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          mkdir -p .runtime
+          if [ -f .runtime/telegram_recipients.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 \
+              -in .runtime/telegram_recipients.enc \
+              -out .runtime/telegram_recipients.json \
+              -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/tmp/weekly-recipient-cache-error || true
+            if [ -f .runtime/telegram_recipients.json ]; then
+              chmod 600 .runtime/telegram_recipients.json
+              echo "✅ Weekly recipient cache restored"
+            else
+              echo "🟠 Weekly recipient cache unavailable; configured active IDs remain available"
+              cat /tmp/weekly-recipient-cache-error || true
+            fi
+          fi
 
       - uses: actions/setup-python@v5
         with:
