@@ -509,7 +509,7 @@ def test_telegram_does_not_mark_recipient_notified_on_partial_image_bundle(monke
     from src import telegram
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
-    monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: None)
+    monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("photo failed"))
     monkeypatch.setattr(telegram, "_post_with_retry", lambda *args, **kwargs: None)
     notified = []
     audits = []
