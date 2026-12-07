@@ -1398,21 +1398,6 @@ def run():
             except Exception as e:
                 print(f"⚠️  Option-chain persistence failed: {e}", file=sys.stderr)
 
-    # Flush delivery audit / notification state only after all customer sends.
-    for event in pending_delivery_events:
-        try:
-            record_delivery_event(**event)
-        except Exception as e:
-            persistence_degraded = True
-            print(f"⚠️  Delivery audit persistence failed: {e}", file=sys.stderr)
-
-    for recipient_id in sorted(pending_notified.get("telegram") or set()):
-        try:
-            mark_notified("telegram", recipient_id=recipient_id)
-        except Exception as e:
-            persistence_degraded = True
-            print(f"⚠️  Telegram notified-state persistence failed for {recipient_id}: {e}", file=sys.stderr)
-
     # LINE image delivery is intentionally after persistence because LINE
     # requires public image URLs. Telegram has already completed from in-memory
     # bytes before any Supabase write.
@@ -1453,10 +1438,13 @@ def run():
                             audit_callback=_make_delivery_audit(
                                 parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
                                 "line",
-                                sink=pending_delivery_events,
                             ),
                         )
-                        pending_notified["line"].add("line")
+                        try:
+                            mark_notified("line")
+                        except Exception as notify_error:
+                            persistence_degraded = True
+                            print(f"⚠️  LINE notified-state persistence failed: {notify_error}", file=sys.stderr)
                         print("✅ Sent to LINE")
                     except Exception as e:
                         print(f"⚠️  LINE send failed: {e}", file=sys.stderr)
@@ -1471,22 +1459,25 @@ def run():
     
     
 
-    for recipient_id in sorted(pending_notified.get("line") or set()):
+    # Final flush: all customer sends are complete. This is the only remaining
+    # Supabase work for delivery audit/notified state.
+    for event in pending_delivery_events:
         try:
-            mark_notified("line", recipient_id=recipient_id)
-        except TypeError:
-            try:
-                mark_notified("line")
-            except Exception as e:
-                persistence_degraded = True
-                print(f"⚠️  LINE notified-state persistence failed: {e}", file=sys.stderr)
+            record_delivery_event(**event)
         except Exception as e:
             persistence_degraded = True
-            print(f"⚠️  LINE notified-state persistence failed: {e}", file=sys.stderr)
+            print(f"⚠️  Delivery audit persistence failed: {e}", file=sys.stderr)
+
+    for recipient_id in sorted(pending_notified.get("telegram") or set()):
+        try:
+            mark_notified("telegram", recipient_id=recipient_id)
+        except Exception as e:
+            persistence_degraded = True
+            print(f"⚠️  Telegram notified-state persistence failed for {recipient_id}: {e}", file=sys.stderr)
 
     if persistence_degraded:
         print("    🟠 LIVE DELIVERY COMPLETED; SUPABASE PERSISTENCE PARTIALLY DEGRADED")
     else:
         print("    ✅ Final persistence completed")
 
-    print("[done] Live signal path completed before Supabase persistence.")
+    print("[done] Telegram live path completed before Supabase persistence; LINE image delivery follows archive URLs.")
