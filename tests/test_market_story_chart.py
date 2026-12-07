@@ -486,7 +486,7 @@ def test_trade_plan_prepares_boundary_pending_orders_when_inside_range():
     from src.trade_plan_engine import build_trade_execution_plan
 
     state = {
-        "price": {"cfd": 3768.39},
+        "price": {"cfd": 3772.59},
         "levels": {
             "support_current": 3767.59,
             "resistance_current": 3777.59,
