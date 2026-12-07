@@ -13,8 +13,8 @@ def test_basis_anchor_damps_large_one_tick_jump():
         contract="GOLD-A",
         max_step=2.0,
     )
-    assert out["used_basis"] < 25.0
-    assert out["step_applied"] == 2.0
+    assert out["used_basis"] < 24.0
+    assert abs(out["used_basis"] - 22.4) < 0.2
     assert out["status"] == "MEDIAN_ANCHORED"
 
 
@@ -37,9 +37,9 @@ def test_basis_anchor_does_not_mix_contracts():
 def test_basis_anchor_moves_when_new_level_persists():
     history = [
         {"basis_diff": 22.0, "used_basis": 22.0, "contract": "GOLD-A"},
+        {"basis_diff": 30.0, "used_basis": 22.0, "contract": "GOLD-A"},
         {"basis_diff": 30.0, "used_basis": 24.0, "contract": "GOLD-A"},
         {"basis_diff": 30.0, "used_basis": 26.0, "contract": "GOLD-A"},
-        {"basis_diff": 30.0, "used_basis": 28.0, "contract": "GOLD-A"},
     ]
     out = stabilize_basis(
         30.0,
@@ -47,5 +47,5 @@ def test_basis_anchor_moves_when_new_level_persists():
         contract="GOLD-A",
         max_step=2.0,
     )
-    assert out["used_basis"] > 28.0
-    assert out["used_basis"] <= 30.0
+    assert out["used_basis"] == 28.0
+    assert out["step_applied"] == 2.0
