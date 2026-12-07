@@ -763,7 +763,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     if gamma_flip is not None and low <= gamma_flip <= high:
         ax.axhline(gamma_flip, color=ORANGE, linewidth=1.20, alpha=0.96, zorder=2)
         ax.text(
-            0.74, gamma_flip, f"GAMMA FLIP  {_fmt(gamma_flip)}",
+            0.74, _label_y(gamma_flip, low, high), f"GAMMA FLIP  {_fmt(gamma_flip)}",
             transform=tf, color=ORANGE, fontsize=6.2, weight="bold",
             ha="right", va="bottom",
             bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK,
@@ -773,7 +773,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     if wall_cluster and cluster is not None and low <= cluster <= high:
         ax.axhline(cluster, color=GOLD, linewidth=1.45, alpha=0.95, zorder=3)
-        ax.text(0.48, cluster, f"WALL CLUSTER  {_fmt(cluster)}",
+        ax.text(0.48, _label_y(cluster, low, high), f"WALL CLUSTER  {_fmt(cluster)}",
                 transform=tf, color=GOLD, fontsize=6.8, weight="bold",
                 ha="center", va="bottom", clip_on=True, zorder=18,
                 bbox=dict(boxstyle="round,pad=0.08", facecolor=DARK,
