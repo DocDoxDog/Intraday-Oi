@@ -697,7 +697,29 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     ax.tick_params(axis="x", bottom=False, labelbottom=False)
     tf = ax.get_yaxis_transform()
 
+    # Explicitly show the statistical width of one standard deviation.
+    sd_mean = _n(oi_sd.get("mean"))
+    sd_up = _n((oi_sd.get("levels") or {}).get("+1SD"))
+    sd_down = _n((oi_sd.get("levels") or {}).get("-1SD"))
+    sd_width = None
+    if sd_up is not None and sd_down is not None:
+        sd_width = abs(sd_up - sd_down) / 2.0
+    elif sd_up is not None and sd_mean is not None:
+        sd_width = abs(sd_up - sd_mean)
+    elif sd_down is not None and sd_mean is not None:
+        sd_width = abs(sd_mean - sd_down)
+
     # SD/Mean rails: clear on price chart, mirrored on OI panels.
+    if options["show_sd"] and sd_width is not None:
+        ax.text(
+            0.02, 0.018,
+            f"1SD WIDTH  ±{_fmt(sd_width)}  |  RANGE {_fmt(sd_width * 2)}",
+            transform=ax.transAxes, color=PINK, fontsize=6.3,
+            weight="bold", ha="left", va="bottom", clip_on=True, zorder=20,
+            bbox=dict(boxstyle="round,pad=0.12", facecolor=DARK,
+                      edgecolor=PINK, linewidth=0.5, alpha=0.92),
+        )
+
     sd_rows = (
         ("-3SD", oi_sd.get("levels", {}).get("-3SD"), PINK, 0.56, 0.72),
         ("-2SD", oi_sd.get("levels", {}).get("-2SD"), PINK, 0.50, 0.40),
