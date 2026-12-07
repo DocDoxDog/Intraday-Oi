@@ -250,15 +250,18 @@ def _positioning_events(parsed: dict[str, Any], walls: dict[str, float | None]) 
         strike = _strike(row, parsed)
         if strike is not None:
             distances.append(strike)
-    strike_step = median(
-        sorted(set(round(abs(b - a), 6) for a, b in zip(sorted(distances), sorted(distances)[1:]) if abs(b - a) > 0))
-        if len(distances) >= 2
-        else [5.0]
+    gaps = sorted(
+        set(
+            round(abs(b - a), 6)
+            for a, b in zip(sorted(distances), sorted(distances)[1:])
+            if abs(b - a) > 0
+        )
     )
+    strike_step = median(gaps) if gaps else 5.0
     proximity = max(strike_step * 1.5, 3.0)
 
     for row in rows:
-        strike = _strike(row)
+        strike = _strike(row, parsed)
         if strike is None:
             continue
         for side in ("call", "put"):
