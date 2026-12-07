@@ -202,7 +202,7 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     # evidence is sparse, and keep the liquidity event visible in the customer note.
     legacy_parts = []
     if not (raw.get("market_state") or {}):
-        for key in ("what", "why", "positioning"):
+        for key in ("what", "why"):
             value = _single_line(ai_result.get(key))
             if value:
                 legacy_parts.append(value)
@@ -247,7 +247,25 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
         return trigger, stop, targets
 
     trigger, stop, targets = _plan_numbers()
-    if primary_setup and primary_side in {"LONG", "SHORT"}:
+    pending_orders = [
+        x for x in (execution.get("pending_orders") or [])
+        if isinstance(x, dict) and x.get("entry") is not None and x.get("stop") is not None
+    ]
+    if pending_orders:
+        parts = []
+        for order in pending_orders[:2]:
+            order_type = str(order.get("order_type") or "").upper()
+            entry = n(order.get("entry"))
+            sl = n(order.get("stop"))
+            tps = [n(x) for x in (order.get("targets") or [])[:4] if n(x) is not None]
+            if entry is None or sl is None:
+                continue
+            text = f"{order_type} {s(entry)} | SL {s(sl)}"
+            if tps:
+                text += " | " + " | ".join(f"TP{i} {s(tp)}" for i, tp in enumerate(tps, 1))
+            parts.append(text)
+        plan = "แผน: " + " • ".join(parts) if parts else "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
+    elif primary_setup and primary_side in {"LONG", "SHORT"}:
         action = "BUY" if primary_side == "LONG" else "SELL"
         if permission == "ENTER_CONDITION_SATISFIED" and primary_execution_ready and trigger is not None and stop is not None and targets:
             plan = f"แผน: {action} {s(trigger)} | SL {s(stop)} | TP {s(targets[0])}"
@@ -257,7 +275,7 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
                 pending_parts.append(f"SL {s(stop)}")
             if targets:
                 pending_parts.append(f"TP {s(targets[0])}")
-            plan = "แผน: " + " | ".join(pending_parts) + " — ยังไม่เข้าออเดอร์จนกว่า execution gate จะผ่าน"
+            plan = "แผน: " + " | ".join(pending_parts) + " — รอเงื่อนไขตามแผน"
         else:
             plan = "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
     else:
