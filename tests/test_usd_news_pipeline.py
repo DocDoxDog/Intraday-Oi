@@ -62,6 +62,7 @@ def test_news_customer_copy_is_human_and_connects_macro_to_market():
     assert "Negative Gamma" in text
     assert "HAWKISH_PRESSURE" not in text
     assert "POTENTIALLY_NEGATIVE" not in text
+    assert "POTENTIALLY_SUPPORTIVE" not in text
 
 def test_cpi_hot_and_price_breaking_support_is_reported_as_confirmed():
     parsed = _base_parsed(4268, m5_close=4268, m5_prev=4297)
