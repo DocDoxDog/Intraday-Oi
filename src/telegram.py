@@ -177,8 +177,6 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     # the evidence layer and must not silently replace a collision-safe map.
     put_wall = n(levels.get("support_current"))
     call_wall = n(levels.get("resistance_current"))
-    option_put_wall = n(gamma.get("put_wall"))
-    option_call_wall = n(gamma.get("call_wall"))
 
     structural = str(
         decision.get("structural_bias")
