@@ -568,9 +568,9 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     # Layout: price journey first, large visible Call/Put bars second,
     # compact OI positioning at the far right.
-    ax = fig.add_axes([0.045, 0.105, 0.555, 0.775], facecolor=PANEL)
-    bx = fig.add_axes([0.615, 0.105, 0.145, 0.775], sharey=ax, facecolor=PROFILE)
-    px = fig.add_axes([0.770, 0.105, 0.185, 0.775], sharey=ax, facecolor=PROFILE)
+    ax = fig.add_axes([0.045, 0.105, 0.585, 0.775], facecolor=PANEL)
+    bx = fig.add_axes([0.640, 0.105, 0.145, 0.775], sharey=ax, facecolor=PROFILE)
+    px = fig.add_axes([0.795, 0.105, 0.145, 0.775], sharey=ax, facecolor=PROFILE)
 
     _draw_candles(ax, candles)
     ax.set_xlim(-1, len(candles) - 0.1)
@@ -833,11 +833,11 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     fig.text(0.045, 0.035,
              f"CFD {_fmt(current)} • TREND {chart_trend.upper()} • RANGE {_fmt(high-low,0)}$ • M15 {len(candles)}",
              color=MUTED, fontsize=6.1, va="bottom")
-    fig.text(0.615, 0.062,
+    fig.text(0.640, 0.062,
              "PUT OI  ← bars →  CALL OI     •     OI POSITIONING → far right",
              color=MUTED, fontsize=5.2, ha="left", va="bottom")
-    fig.text(0.770, 0.062,
-             "CALL OI / ΔCALL     STRIKE     PUT OI / ΔPUT     •     MEAN ±1/2/3SD",
+    fig.text(0.795, 0.062,
+             "CALL OI / ΔCALL   STRIKE   PUT OI / ΔPUT • MEAN ±1/2/3SD",
              color=MUTED, fontsize=5.0, ha="left", va="bottom")
 
     # Compact header: M15 only. Do not imply a second timeframe exists in this image.
