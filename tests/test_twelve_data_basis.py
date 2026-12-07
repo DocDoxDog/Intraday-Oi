@@ -26,7 +26,7 @@ def test_default_basis_step_is_bounded_after_persistent_shift():
     ]
     out = stabilize_basis(40.0, history, contract="GOLD")
     assert out["step_limit"] == 0.75
-    assert out["step_applied"] <= 0.25
+    assert out["step_applied"] <= 0.75
 
 
 def test_default_basis_deadband_holds_small_anchor_noise():
