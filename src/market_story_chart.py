@@ -357,8 +357,16 @@ def _chart_oi_sd(parsed: dict[str, Any], live_sd: dict[str, Any]) -> dict[str, A
 
 
 def _fixed_300_window(candles: list[dict[str, Any]], current: float | None) -> tuple[float, float]:
-    """Backward-compatible test/helper API; live rendering uses 200-dollar focus."""
-    return _fixed_price_window(candles, current, 300.0)
+    """Legacy helper kept for older tests/consumers; live rendering uses 200 dollars."""
+    highs = [_n(row.get("high")) for row in candles if _n(row.get("high")) is not None]
+    lows = [_n(row.get("low")) for row in candles if _n(row.get("low")) is not None]
+    if not highs or not lows:
+        center = current if current is not None else 0.0
+    else:
+        center = (min(lows) + max(highs)) / 2.0
+        if current is not None and abs(current - center) > 120.0:
+            center = current
+    return center - 150.0, center + 150.0
 
 
 def _fixed_price_window(candles: list[dict[str, Any]], current: float | None, total_range: float = 200.0) -> tuple[float, float]:
