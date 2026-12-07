@@ -629,6 +629,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "rr": list(primary.get("rr") or [])[:4],
             "state": primary.get("state"),
             "cancel_if": primary.get("cancel_if"),
+            "risk_status": primary.get("risk_plan_status"),
+            "risk_warning": primary.get("risk_plan_warning"),
         })
         if isinstance(alternative, dict) and bool(alternative.get("pending_order_ready")):
             pending_orders.append({
@@ -642,6 +644,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 "rr": list(alternative.get("rr") or [])[:4],
                 "state": alternative.get("state"),
                 "cancel_if": alternative.get("cancel_if"),
+                "risk_status": alternative.get("risk_plan_status"),
+                "risk_warning": alternative.get("risk_plan_warning"),
             })
 
     executable_primary = bool(primary.get("execution_ready"))
