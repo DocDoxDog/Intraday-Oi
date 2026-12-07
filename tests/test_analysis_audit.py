@@ -153,6 +153,10 @@ def test_audit_discloses_colliding_option_walls_without_blocking():
     parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3746.0
     parsed["raw_series"]["market_state"]["levels"]["resistance_main"] = 3746.0
     parsed["raw_series"]["market_state"]["levels"]["support_main"] = 3746.0
+    # Reaction boundaries themselves collide in this regression case, so the
+    # audit should disclose that the option-wall map needs reaction boundaries.
+    parsed["raw_series"]["market_state"]["levels"]["resistance_current"] = 3746.0
+    parsed["raw_series"]["market_state"]["levels"]["support_current"] = 3746.0
     out = audit_analysis(parsed, _ready_ai())
     assert "OPTION_WALLS_COLLIDE_USE_REACTION_BOUNDARIES" in out["warnings"]
     assert out["status"] != "BLOCKED"
