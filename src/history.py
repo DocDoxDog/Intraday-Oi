@@ -23,7 +23,7 @@ except ImportError:
 BANGKOK_TZ = timezone(timedelta(hours=7))
 
 # ฟิลด์ที่ดึงมาใช้จริง — ไม่ดึง raw_series/screenshot_url เพราะหนักและไม่จำเป็นสำหรับ trend summary
-FIELDS = "captured_at,contract,dte,future_price,future_chg,put_volume,call_volume,vol,vol_chg,basis_diff,raw_series"
+FIELDS = "captured_at,contract,dte,future_price,future_chg,put_volume,call_volume,vol,vol_chg,basis_diff,spot_price,raw_series"
 
 
 def _history_contract_prefix(contract: str | None) -> str | None:
@@ -271,15 +271,21 @@ def get_recent_option_series(contract: str | None = None, limit: int = 288) -> l
     continue without pretending OI history exists.
     """
     client = get_client()
+    # Newest first before limit(): avoid returning the oldest N rows.
     query = (
         client.table("options_flow_snapshots")
-        .select("captured_at,contract,future_price,vol,basis_diff,raw_series")
-        .order("captured_at", desc=False)
+        .select(
+            "captured_at,contract,future_price,spot_price,basis_diff,vol,"
+            "totals:raw_series->totals,net_gex:raw_series->gex->>net_gex"
+        )
+        .order("captured_at", desc=True)
         .limit(max(1, int(limit)))
     )
     query = _apply_series_filter(query, contract)
     result = query.execute()
-    return result.data or []
+    rows = result.data or []
+    rows.reverse()
+    return rows
 
 
 def get_context(contract: str | None = None) -> dict:
