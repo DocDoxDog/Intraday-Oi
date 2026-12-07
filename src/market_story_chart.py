@@ -234,6 +234,28 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     if mean_cfd is not None:
         ax.axhline(mean_cfd, color="#7c8b83", linewidth=0.55, alpha=0.25, zorder=1)
 
+    # Gamma concentration map: show the strongest additional GEX nodes so the
+    # chart does not collapse Gamma into a single wall. These are context levels,
+    # not automatic support/resistance or trade targets.
+    gamma_state = ((parsed.get("raw_series") or {}).get("market_state") or {}).get("gamma") or {}
+    concentration_levels: list[tuple[float, str, float]] = []
+    for key, label in (("positive_concentrations", "GEX+", 1.0), ("negative_concentrations", "GEX-", -1.0)):
+        for item in gamma_state.get(key) or []:
+            level = _n(item.get("strike_cfd")) if isinstance(item, dict) else None
+            magnitude = abs(_n(item.get("aggregate_gex")) or 0.0) if isinstance(item, dict) else 0.0
+            if level is not None and low <= level <= high:
+                concentration_levels.append((level, label, magnitude))
+    concentration_levels.sort(key=lambda x: x[2], reverse=True)
+    seen_levels: set[float] = set()
+    for level, label, _magnitude in concentration_levels[:6]:
+        if level in seen_levels or level in {walls.get("call"), walls.get("put"), walls.get("flip")}:
+            continue
+        seen_levels.add(level)
+        color = CYAN if label == "GEX+" else RED
+        ax.axhline(level, color=color, linewidth=0.55, alpha=0.28, zorder=1)
+        ax.text(0.61, level, label, transform=blended_transform_factory(ax.transAxes, ax.transData),
+                color=color, fontsize=5.5, weight="bold", ha="right", va="bottom", alpha=0.8, zorder=6)
+
     # Structural levels. Multiple gamma concentrations are kept subtle.
     level_specs = [
         ("CALL WALL", walls.get("call"), BLUE, 1.35),
