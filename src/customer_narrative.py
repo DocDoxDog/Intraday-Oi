@@ -239,12 +239,14 @@ def _flow_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     current = _num(parsed.get("cfd_price"))
     # Customer narrative must use the same canonical current boundaries as
     # decision/trade-plan logic. Raw Gamma walls remain structural context.
-    put_wall = _num(levels.get("support_current"))
-    if put_wall is None:
-        put_wall = _num(gamma.get("put_wall"))
-    call_wall = _num(levels.get("resistance_current"))
-    if call_wall is None:
-        call_wall = _num(gamma.get("call_wall"))
+    support = _num(levels.get("support_current"))
+    if support is None:
+        support = _num(gamma.get("put_wall"))
+    resistance = _num(levels.get("resistance_current"))
+    if resistance is None:
+        resistance = _num(gamma.get("call_wall"))
+    option_put_wall = _num(gamma.get("put_wall"))
+    option_call_wall = _num(gamma.get("call_wall"))
     net_gex = _num(gamma.get("net_gex"))
     parts = []
 
@@ -255,16 +257,24 @@ def _flow_statement(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     else:
         parts.append("โครงสร้าง Gamma ยังไม่ชัดจากข้อมูลที่มี")
 
-    if current is not None and put_wall is not None and call_wall is not None:
-        if current <= put_wall:
-            parts.append(f"ราคาอยู่ที่หรือต่ำกว่า Put Wall {_show(put_wall)} ซึ่งเป็นระดับที่ควรจับตา")
-        elif current >= call_wall:
-            parts.append(f"ราคาอยู่ที่หรือสูงกว่า Call Wall {_show(call_wall)} ซึ่งเป็นระดับที่ควรจับตา")
+    if current is not None and support is not None and resistance is not None:
+        if current <= support:
+            parts.append(f"ราคาอยู่ที่หรือต่ำกว่าแนวรับใกล้สุด {_show(support)} ซึ่งเป็นระดับที่ควรจับตา")
+        elif current >= resistance:
+            parts.append(f"ราคาอยู่ที่หรือสูงกว่าแนวต้านใกล้สุด {_show(resistance)} ซึ่งเป็นระดับที่ควรจับตา")
         else:
             parts.append(
-                f"ราคาอยู่ระหว่าง Put Wall {_show(put_wall)} และ Call Wall {_show(call_wall)} "
+                f"ราคาอยู่ระหว่างแนวรับ {_show(support)} และแนวต้าน {_show(resistance)} "
                 "จึงยังอยู่ในพื้นที่ระหว่างแนวสำคัญ"
             )
+        if (
+            option_put_wall is not None
+            and option_call_wall is not None
+            and abs(option_put_wall - option_call_wall) < 1e-9
+        ):
+            parts.append(f"Option Walls ชนกันที่ {_show(option_put_wall)}; reaction gate ให้ใช้แนวรับ/แนวต้านปัจจุบัน")
+        elif option_put_wall is not None and option_call_wall is not None:
+            parts.append(f"Option Walls จริง: Put {_show(option_put_wall)} / Call {_show(option_call_wall)}")
     elif current is not None:
         parts.append(f"ราคาปัจจุบันอยู่ที่ {_show(current)} แต่ยังมีระดับโครงสร้างไม่ครบ")
 
