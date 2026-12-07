@@ -138,19 +138,21 @@ def load_multi_timeframe_memory(instrument: str = "XAU/USD", limit: int = 500) -
     month_start = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     year_start = local_now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
 
-    daily_rows = _fetch_tf(client, instrument, "1day", start=year_start, end=local_now + timedelta(days=1), limit=450)
+    daily_rows, daily_tf = _load_alias_group(
+        client, instrument, ALIASES["1D"], max(limit, 450)
+    )
     out["horizons"]["week"] = _summary([
         row for row in daily_rows
         if str(row.get("bar_time") or "") >= week_start.astimezone(timezone.utc).isoformat()
     ])
-    out["horizons"]["week"]["source_timeframe"] = "1day"
+    out["horizons"]["week"]["source_timeframe"] = daily_tf
     out["horizons"]["month"] = _summary([
         row for row in daily_rows
         if str(row.get("bar_time") or "") >= month_start.astimezone(timezone.utc).isoformat()
     ])
-    out["horizons"]["month"]["source_timeframe"] = "1day"
+    out["horizons"]["month"]["source_timeframe"] = daily_tf
     out["horizons"]["year"] = _summary(daily_rows)
-    out["horizons"]["year"]["source_timeframe"] = "1day"
+    out["horizons"]["year"]["source_timeframe"] = daily_tf
 
     return out
 
