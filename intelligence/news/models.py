@@ -38,6 +38,7 @@ class NewsItem:
     entities: tuple[str,...] = ()
     assets: tuple[str,...] = ()
     severity: NewsSeverity = NewsSeverity.MEDIUM
+    market_channels: tuple[str, ...] = ()
     def as_legacy_dict(self) -> dict:
         now = self.detected_at.astimezone(timezone.utc)
         age_hours = max(0.0, (now - self.published_at.astimezone(timezone.utc)).total_seconds() / 3600.0)
@@ -85,6 +86,6 @@ class NewsItem:
             "category": self.category,
             "relevance": relevance,
             "rights_status": "SOURCE_POLICY_REVIEW",
-            "market_channels": sorted(set(channels)),
+            "market_channels": sorted(set(channels) | set(self.market_channels)),
             "freshness": freshness,
         }
