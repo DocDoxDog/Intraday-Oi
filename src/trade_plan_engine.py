@@ -735,6 +735,56 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     cancel_if="กรอบถูกยกเลิกหรือราคากลับเหนือขอบบนก่อน trigger",
                 )
 
+    # If price is already working a boundary, prepare that boundary order
+    # immediately. Do not wait for the next scrape merely to populate Entry/SL/TP.
+    if str(primary.get("route") or "").upper() != "WAIT_RANGE":
+        primary_route = str(primary.get("route") or "").upper()
+        boundary_trigger = None
+        boundary_stop = None
+        boundary_targets = []
+        boundary_side = None
+        if primary_route in {"SELL_BREAKDOWN", "SHORT_BREAKDOWN"}:
+            boundary_trigger = _n(levels.get("support_current"))
+            boundary_stop = _n(levels.get("resistance_current"))
+            boundary_targets = [
+                _n(x) for x in (
+                    levels.get("support_deep"),
+                    levels.get("gamma_wall_down_next"),
+                    *(levels.get("gamma_wall_down_chain") or levels.get("structure_down_chain") or []),
+                ) if _n(x) is not None
+            ]
+            boundary_side = "SHORT"
+        elif primary_route in {"BUY_BREAKOUT", "LONG_RECLAIM"}:
+            boundary_trigger = _n(levels.get("resistance_current"))
+            boundary_stop = _n(levels.get("support_current"))
+            boundary_targets = [
+                _n(x) for x in (
+                    levels.get("resistance_far"),
+                    levels.get("gamma_wall_up_next"),
+                    *(levels.get("gamma_wall_up_chain") or levels.get("structure_up_chain") or []),
+                ) if _n(x) is not None
+            ]
+            boundary_side = "LONG"
+
+        if boundary_side and boundary_trigger is not None and boundary_stop is not None:
+            _prepare_boundary_pending(
+                primary,
+                side=boundary_side,
+                trigger=boundary_trigger,
+                stop=boundary_stop,
+                targets=boundary_targets,
+                action=(
+                    "ราคาหลุดขอบล่าง → SELL STOP; M5 ใช้ยืนยันคุณภาพหลัง trigger"
+                    if boundary_side == "SHORT"
+                    else "ราคาทะลุขอบบน → BUY STOP; M5 ใช้ยืนยันคุณภาพหลัง trigger"
+                ),
+                cancel_if=(
+                    "กลับเหนือขอบบนก่อน trigger"
+                    if boundary_side == "SHORT"
+                    else "กลับใต้ขอบล่างก่อน trigger"
+                ),
+            )
+
     # In the middle of a range we can prepare both breakout orders now.
     # This is deliberately independent of the live liquidity sweep gate:
     # the pending order itself becomes the trigger mechanism.
