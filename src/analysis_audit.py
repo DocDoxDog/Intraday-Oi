@@ -103,8 +103,11 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
             issues.append(f"GAMMA_COORDINATE_MISMATCH_{state_key.upper()}")
 
     # 3. Main wall ordering and semantic role.
-    if main_resistance is not None and main_support is not None and main_support >= main_resistance:
-        issues.append("OPTION_WALLS_NOT_ORDERED")
+    if main_resistance is not None and main_support is not None:
+        if main_support > main_resistance:
+            issues.append("OPTION_WALLS_REVERSED")
+        elif abs(main_support - main_resistance) < 1e-9:
+            warnings.append("OPTION_WALLS_COLLIDE_USE_REACTION_BOUNDARIES")
     levels_sources = (
         str(levels.get("support_current_source") or ""),
         str(levels.get("resistance_current_source") or ""),
