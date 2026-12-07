@@ -217,9 +217,20 @@ def _primary_thesis(
             "SUPPORT",
         )
 
+    # A real price location at reaction boundaries is more useful to the customer
+    # than a generic TRANSITION label. H4/H1 disagreement remains a contradiction
+    # layer, not the lead thesis.
+    if inside and support is not None and resistance is not None:
+        side = "ขาขึ้น" if structural == "BULLISH" else "ขาลง" if structural == "BEARISH" else "กลาง"
+        return (
+            f"ตลาดยังแกว่งอยู่ในกรอบ {_fmt(support)}–{_fmt(resistance)} "
+            f"แม้โครงสร้างหลักจะเอนไปทาง{side}; ตอนนี้ขอบกรอบสำคัญกว่าคำว่า transition และการไล่ราคากลางกรอบ",
+            "RANGE",
+        )
+
     if regime == "TRANSITION":
         return (
-            "ตลาดอยู่ในช่วงเปลี่ยนผ่าน เพราะโครงสร้างหลักและพฤติกรรมระยะสั้นยังไม่ให้คำตอบเดียวกัน",
+            "โครงสร้างใหญ่กับระยะสั้นยังไม่ลงรอยกัน แต่ตอนนี้ยังไม่มีระดับราคาที่ชนะ evidence อื่นพอให้เลือกทางเดียว",
             "TRANSITION",
         )
 
