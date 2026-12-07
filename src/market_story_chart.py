@@ -210,11 +210,14 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         target_range=160.0,
         min_range=60.0,
     )
-    profile = _pick_profile_rows(
-        [r for r in profile_all if low <= r["strike"] <= high],
-        current,
-        max_rows=29,
-    )
+    profile_in_window = [r for r in profile_all if low <= r["strike"] <= high]
+    # Always keep a usable ladder. Some sources can have strikes just outside
+    # the M15 camera; fall back to the nearest chain rows instead of rendering
+    # an empty right panel.
+    if profile_in_window:
+        profile = _pick_profile_rows(profile_in_window, current, max_rows=29)
+    else:
+        profile = _pick_profile_rows(profile_all, current, max_rows=29)
 
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
