@@ -72,12 +72,13 @@ def assess_options_data(rows: list[dict[str, Any]] | None, *, min_rows: int = 3)
     )
 
     enough_rows = len(clean) >= min_rows
+    complete_oi = enough_rows and strike["valid"] >= min_rows and pair_oi == strike["valid"]
     gates = {
-        "gex": enough_rows and pair_oi >= min_rows and gamma["valid"] >= min_rows,
-        "max_pain": enough_rows and pair_oi >= min_rows and strike["valid"] >= min_rows,
-        "oi_sd": enough_rows and pair_oi >= min_rows and strike["valid"] >= min_rows,
-        "oi_walls": enough_rows and pair_oi >= min_rows and strike["valid"] >= min_rows,
-        "delta_exposure": enough_rows and pair_oi >= min_rows and call_delta["valid"] >= min_rows and put_delta["valid"] >= min_rows,
+        "gex": complete_oi and (gamma["valid"] >= min_rows or iv["valid"] >= min_rows),
+        "max_pain": complete_oi,
+        "oi_sd": complete_oi,
+        "oi_walls": complete_oi,
+        "delta_exposure": complete_oi and call_delta["valid"] >= min_rows and put_delta["valid"] >= min_rows,
         "iv_surface": enough_rows and strike["valid"] >= min_rows and iv["valid"] >= min_rows,
         "iv_skew": enough_rows and pair_iv >= min_rows,
         "expected_range": True,
