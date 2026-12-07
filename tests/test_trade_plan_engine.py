@@ -243,3 +243,19 @@ def test_pending_order_types_map_to_route_intent():
     by_route = {x["route"]: x["order_type"] for x in plan["pending_orders"]}
     assert by_route["BUY_BREAKOUT"] == "BUY_STOP"
     assert by_route["SELL_REJECTION"] == "SELL_LIMIT"
+
+
+def test_bullish_midrange_chooses_best_geometry_instead_of_defaulting_to_buy_stop():
+    state = _state(price=4190.0)
+    state["market_map"]["long_support_trade_targets"] = [4230.0, 4250.0]
+    state["market_map"]["long_reclaim_trade_targets"] = [4230.0, 4250.0]
+    state["market_map"]["short_rejection_trade_targets"] = [4160.0, 4140.0]
+    state["market_map"]["short_breakdown_trade_targets"] = [4160.0, 4140.0]
+    state["order_flow"] = {"delta_oi_put": 700, "delta_oi_call": 300}
+    plan = build_trade_execution_plan(state)
+
+    assert plan["route_ranking"]["best_route"] == plan["preferred_setup"]
+    assert plan["preferred_setup"] in {"BUY_SUPPORT", "BUY_BREAKOUT"}
+    assert plan["preferred_setup"] != "SELL_REJECTION"
+    assert plan["preferred_setup"] != "SELL_BREAKDOWN"
+    assert plan["route_ranking"]["ranking"]
