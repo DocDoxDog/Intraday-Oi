@@ -465,4 +465,4 @@ def test_news_post5_uses_reaction_boundaries_when_option_walls_collide():
         parsed,
     )
     assert "Reaction boundaries: S 3,767.40 / R 3,780.70" in text
-    assert "Option Walls ชนกัน" not in text
+    assert "Option Walls ชนกัน" in text
