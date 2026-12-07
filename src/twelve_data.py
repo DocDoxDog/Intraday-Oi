@@ -226,10 +226,17 @@ def stabilize_basis(
         day_anchor = float(median([r["basis_diff"] for r in current_day_rows]))
 
     if day_anchor is None and fresh:
-        # Legacy/minimal history may omit captured_at. In that case the rows
-        # are still valid basis evidence; use their median as the anchor rather
-        # than treating the whole history as an unavailable Supabase snapshot.
-        day_anchor = float(median([r["basis_diff"] for r in fresh]))
+        # Legacy/minimal history may omit captured_at. Preserve the earliest
+        # known used_basis as the day anchor when available; this keeps the
+        # per-run step limit intact during a persistent shift. If only raw
+        # basis values exist, their median is the safest anchor.
+        first_used = next(
+            (r["used_basis"] for r in fresh if r.get("used_basis") is not None),
+            None,
+        )
+        day_anchor = float(first_used) if first_used is not None else float(
+            median([r["basis_diff"] for r in fresh])
+        )
 
     if day_anchor is None:
         # Degraded mode: history may be unavailable (for example a restricted
