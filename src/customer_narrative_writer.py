@@ -146,6 +146,7 @@ def _human_article(
     technical = state.get("technical") or (parsed.get("technical_context") or {}).get("timeframes") or {}
 
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    thesis = state.get("thesis") or {}
     support = _n(levels.get("support_current"))
     resistance = _n(levels.get("resistance_current"))
     call_wall = _n(gamma.get("call_wall"))
@@ -174,36 +175,51 @@ def _human_article(
         call_change = _n(flow.get("delta_oi_call"))
 
     # 1) Start with the answer the reader actually needs.
+    primary_thesis = str(
+        thesis.get("primary")
+        or thesis.get("primary_thesis")
+        or thesis.get("market_read")
+        or ""
+    ).strip().rstrip(".")
     if support is not None and resistance is not None and current is not None:
         inside = support < current < resistance
         if inside:
-            opening = (
+            opening_core = (
                 f"ตอนนี้ทองอยู่แถว {_f(current)} และยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}. "
                 f"H4 {h4} / H1 {h1} แต่ M15 {m15} / M5 {m5}. "
-                "ตอนนี้ยังไม่ควรไล่ราคาในกลางกรอบ ให้จับตา 2 จุด: ด้านบน "
-                f"{_f(resistance)} และด้านล่าง {_f(support)}."
+                f"ระดับที่ต้องดูคือ {_f(resistance)} ด้านบน และ {_f(support)} ด้านล่าง."
             )
         elif current >= resistance:
-            opening = (
+            opening_core = (
                 f"ตอนนี้ทองอยู่เหนือ {_f(resistance)} ที่ราคา {_f(current)}. "
                 f"H4 {h4} / H1 {h1} และ M15 {m15} / M5 {m5}. "
-                "จุดสำคัญคือดูว่าราคาจะยืนเหนือระดับนี้ได้จริงหรือกลับลงเข้ากรอบ."
+                "ต้องดูว่าราคายืนเหนือระดับนี้ได้จริงหรือกลับลงเข้ากรอบ."
             )
         else:
-            opening = (
+            opening_core = (
                 f"ตอนนี้ทองอยู่ต่ำกว่า {_f(support)} ที่ราคา {_f(current)}. "
                 f"H4 {h4} / H1 {h1} และ M15 {m15} / M5 {m5}. "
-                "จุดสำคัญคือดูว่าราคาจะยืนต่ำกว่าระดับนี้ได้จริงหรือเด้งกลับเข้ากรอบ."
+                "ต้องดูว่าราคายืนต่ำกว่าระดับนี้ได้จริงหรือเด้งกลับเข้ากรอบ."
             )
     else:
-        opening = f"ตอนนี้ทองอยู่แถว {_f(current)}. H4 {h4} / H1 {h1} และ M15 {m15} / M5 {m5}."
+        opening_core = f"ตอนนี้ทองอยู่แถว {_f(current)}. H4 {h4} / H1 {h1} และ M15 {m15} / M5 {m5}."
+    opening = (
+        f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ {primary_thesis}. {opening_core}"
+        if primary_thesis
+        else opening_core
+    )
+
+    journey = ((raw.get("market_psychology") or {}).get("price_journey") or {}).get("timeframes", {}).get("m15") or {}
+    origin_close = _n(journey.get("origin_close"))
+    if origin_close is not None and current is not None:
+        opening += f" ราคาทองเดินจาก {_f(origin_close)} มาบริเวณ {_f(current)}"
 
     # 2) Explain OI in plain language and tell the reader what to watch.
     if put_change is not None or call_change is not None:
         put_text = f"Put {put_change:+,.0f}" if put_change is not None else "Put —"
         call_text = f"Call {call_change:+,.0f}" if call_change is not None else "Call —"
         oi_text = (
-            f"รอบนี้ OI เปลี่ยนเป็น {put_text} / {call_text}. "
+            f"ด้าน OI รอบนี้เป็น {put_text} / {call_text}. "
             "แปลว่ามีการเพิ่มหรือลดสถานะในออปชัน แต่ OI อย่างเดียวบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย. "
         )
         if put_change is not None and put_change > 0 and put_wall is not None:
@@ -214,12 +230,21 @@ def _human_article(
             else:
                 oi_text += ""
             oi_text += f"ฝั่ง Call กำลังจับตาแถว {_f(call_wall)}"
-        oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง."
+        oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง. เราไม่ได้เห็น inventory ของ dealer จริง จึงไม่ควรสรุปว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว."
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
 
+    # Keep option walls explicit because they are execution landmarks, not generic support/resistance.
+    if put_wall is not None and call_wall is not None:
+        option_wall_text = (
+            f"Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)} "
+            f"(กำแพง Put/Call ที่ตลาดต้องตอบสนอง)"
+        )
+    else:
+        option_wall_text = ""
+
     # 3) Explain Gamma/IV without jargon.
-    option_bits = []
+    option_bits = [option_wall_text] if option_wall_text else []
     if gex is not None:
         if gex > 0:
             option_bits.append(f"Gamma +{gex/1_000_000:.2f}M หมายถึงตลาดมีแรงช่วยชะลอราคาเมื่อเข้าใกล้ระดับสำคัญ")
@@ -243,10 +268,28 @@ def _human_article(
     squeeze = raw.get("market_psychology", {}).get("squeeze") or {}
     squeeze_status = str(squeeze.get("status") or "").upper()
     if squeeze_status in {"TRIGGERED", "DEVELOPING"}:
-        option_bits.append("มีแรงบีบราคา แต่ยังไม่ควรไล่ตามถ้ายังไม่มีการยืนยันจากราคา")
+        option_bits.append("Squeeze (แรงบีบราคา) เริ่มทำงาน แต่ยังไม่ควรไล่ตามถ้ายังไม่มีการยืนยันจากราคา")
     elif squeeze_status:
-        option_bits.append("ตอนนี้ยังไม่มีหลักฐานว่าแรงบีบราคาจะเร่งตลาดจริง")
+        option_bits.append("Squeeze (แรงบีบราคา) ยังไม่มีหลักฐานว่าจะเร่งตลาดจริง")
     option_text = " ".join(option_bits) if option_bits else "ตอนนี้ราคายังเป็นหลักฐานที่สำคัญที่สุด."
+
+    if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
+        preferred = str(liquidity.get("preferred_event") or "").upper()
+        wait_event = {
+            "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
+        }.get(preferred)
+        if wait_event:
+            option_bits.append(f"สภาพคล่องตอนนี้กำลังรอ{wait_event}")
+        else:
+            option_bits.append("สภาพคล่องยังไม่ส่งสัญญาณเลือกฝั่ง")
+
+    skew = _n(vol.get("skew"))
+    dex = _n((state.get("dex") or {}).get("net_dex"))
+    if skew is not None:
+        option_bits.append(f"Skew {skew:.2f} เป็นข้อมูลเสริม ยังไม่ใช้ชี้ฝั่งคนเดียว")
+    if dex is not None:
+        option_bits.append(f"DEX {dex/1_000_000:+.2f}M เป็นข้อมูลเสริมของแรงซื้อขายออปชัน")
 
     # 4) The live bot cannot watch every second, so the trade plan must be an order,
     # not a request to wait for another message.
@@ -289,6 +332,17 @@ def _human_article(
             )
         else:
             execution_text = "ตอนนี้ยังไม่มีแผนที่มีจุดเข้าและจุดตัดขาดทุนชัดพอ."
+
+    if not state and any(ai_result.get(k) for k in ("what", "why", "positioning")):
+        legacy_parts = [
+            _n if False else "",
+            str(ai_result.get("what") or "").strip(),
+            str(ai_result.get("why") or "").strip(),
+            str(ai_result.get("positioning") or "").strip(),
+        ]
+        legacy_parts = [x for x in legacy_parts if x]
+        if legacy_parts:
+            return "\n\n".join(legacy_parts)
 
     context = []
     futures = _n(parsed.get("future_price"))
