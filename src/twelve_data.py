@@ -237,10 +237,19 @@ def stabilize_basis(
         status = "REANCHOR"
         step_applied = used - previous_used
     else:
+        try:
+            deadband = max(0.0, float(os.environ.get("OI_BASIS_DEADBAND", "0.20")))
+        except (TypeError, ValueError):
+            deadband = 0.20
         delta = med - previous_used
-        step_applied = max(-step_limit, min(step_limit, delta))
-        used = previous_used + step_applied
-        status = "MEDIAN_ANCHORED_CLAMP" if outlier else "MEDIAN_ANCHORED"
+        if abs(delta) <= deadband:
+            step_applied = 0.0
+            used = previous_used
+            status = "MEDIAN_ANCHORED"
+        else:
+            step_applied = max(-step_limit, min(step_limit, delta))
+            used = previous_used + step_applied
+            status = "MEDIAN_ANCHORED_CLAMP" if outlier else "MEDIAN_ANCHORED"
 
     return {
         "raw_basis": raw,
