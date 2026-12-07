@@ -1,7 +1,7 @@
 from src.market_story_chart import render_market_story_chart
 
 
-def test_market_story_chart_renders_dark_terminal_png():
+def test_market_story_chart_renders_latest_light_layered_png():
     parsed = {
         "cfd_price": 3760.0,
         "future_price": 3780.0,
@@ -72,13 +72,12 @@ def test_market_story_chart_renders_dark_terminal_png():
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(data) > 20_000
 
-    # The customer chart should be a dark terminal-style image rather than
-    # the old white two-panel analysis chart.
     from PIL import Image
     from io import BytesIO
 
     image = Image.open(BytesIO(data)).convert("RGB")
-    assert image.getpixel((20, 20))[0] < 80
+    r, g, b = image.getpixel((20, 20))
+    assert r > 220 and g > 220 and b > 220
 
 
 def test_market_story_chart_accepts_canonical_current_boundaries_and_psychology_events():
@@ -142,6 +141,63 @@ def test_market_story_chart_accepts_canonical_current_boundaries_and_psychology_
     data = render_market_story_chart(parsed)
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(data) > 20_000
+
+
+def test_market_story_chart_uses_m5_execution_layer_when_available():
+    parsed = {
+        "cfd_price": 3795.73,
+        "future_price": 3813.60,
+        "basis_diff": 17.87,
+        "vol": 22.35,
+        "dte": 0.41,
+        "technical_context": {
+            "ohlcv": {
+                "m15": [
+                    {
+                        "datetime": f"2026-12-07T{i // 4:02d}:{(i % 4) * 15:02d}:00Z",
+                        "open": 3780 + i * 0.15,
+                        "high": 3783 + i * 0.15,
+                        "low": 3778 + i * 0.15,
+                        "close": 3781 + i * 0.15,
+                    }
+                    for i in range(64)
+                ],
+                "m5": [
+                    {
+                        "datetime": f"2026-12-07T12:{(i * 5) % 60:02d}:00Z",
+                        "open": 3790 + i * 0.04,
+                        "high": 3792 + i * 0.04,
+                        "low": 3788 + i * 0.04,
+                        "close": 3791 + i * 0.04,
+                    }
+                    for i in range(72)
+                ],
+            }
+        },
+        "raw_series": {
+            "market_state": {
+                "gamma": {"call_wall": 3820, "put_wall": 3782.13, "gamma_flip": 3767.13},
+                "levels": {"support_current": 3767.13, "resistance_current": 3782.13},
+            },
+            "market_psychology": {
+                "state": "BREAK_ACCEPT_UP",
+                "wall_events": [],
+                "structure_events": [
+                    {"time": "2026-12-07T12:40:00Z", "level": 3794.0, "event": "BOS"}
+                ],
+                "squeeze": {"status": "DEVELOPING"},
+            },
+            "strike_rows": [
+                {"strike": 3780, "oiCall": 244, "oiPut": 61, "oiCallChange": 84, "oiPutChange": 46},
+                {"strike": 3795, "oiCall": 68, "oiPut": 61, "oiCallChange": 66, "oiPutChange": 6},
+                {"strike": 3820, "oiCall": 244, "oiPut": 0, "oiCallChange": 84, "oiPutChange": 0},
+                {"strike": 3765, "oiCall": 20, "oiPut": 119, "oiCallChange": 4, "oiPutChange": 55},
+            ],
+        },
+    }
+    data = render_market_story_chart(parsed)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(data) > 25_000
 
 
 def test_market_story_chart_prefers_m15_when_available():
