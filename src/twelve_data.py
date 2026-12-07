@@ -302,6 +302,12 @@ def stabilize_basis(
 
     if previous_used is not None and outlier:
         status = "MEDIAN_ANCHORED_CLAMP"
+    elif (
+        previous_used is not None
+        and not cap_applied
+        and abs(target - previous_used) <= deadband_value
+    ):
+        status = "MEDIAN_ANCHORED"
     else:
         status = "DAILY_BASIS_CAP" if cap_applied else "MEDIAN_CLAMP" if outlier else "DAILY_ANCHORED"
     if persistent_shift and not cap_applied:
