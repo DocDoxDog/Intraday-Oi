@@ -336,9 +336,17 @@ def _human_article(
         else:
             execution_text = "ตอนนี้ยังไม่มีแผนที่มีจุดเข้าและจุดตัดขาดทุนชัดพอ."
 
-    if not state and any(ai_result.get(k) for k in ("what", "why", "positioning")):
+    canonical_evidence_present = any([
+        bool(levels),
+        bool(gamma),
+        bool(flow),
+        bool(technical),
+        bool(liquidity),
+        bool(vol),
+    ])
+    if not canonical_evidence_present:
         legacy_parts = [
-            str(ai_result.get("what") or "").strip(),
+            str(ai_result.get("market_overview") or ai_result.get("what") or "").strip(),
             str(ai_result.get("why") or "").strip(),
             str(ai_result.get("positioning") or "").strip(),
         ]
