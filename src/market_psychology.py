@@ -511,6 +511,52 @@ def _positioning_flow_matrix(
     }
 
 
+def _attach_wall_outcomes(parsed: dict[str, Any], wall_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Link observed wall interactions to later OHLC outcomes without look-ahead."""
+    try:
+        from src.event_outcome_engine import measure_outcome
+    except Exception:
+        return wall_events
+
+    m5 = _bars(parsed, "m5")
+    m15 = _bars(parsed, "m15")
+    for event in wall_events:
+        reaction = str(event.get("reaction") or "").upper()
+        direction = "UP" if "UP" in reaction or reaction == "CROSS_UP" else "DOWN"
+        payload = {
+            "event_time": event.get("time"),
+            "level": event.get("level"),
+            "direction": direction,
+            "evidence": {"current_price": event.get("close")},
+        }
+        outcome_m5 = measure_outcome(payload, m5, horizon_seconds=900)
+        outcome_m15 = measure_outcome(payload, m15, horizon_seconds=900)
+        if outcome_m5 is not None:
+            event["outcome_m5_15m"] = outcome_m5
+        if outcome_m15 is not None:
+            event["outcome_m15_15m"] = outcome_m15
+    return wall_events
+
+
+def _wall_migration(parsed: dict[str, Any], history: dict[str, Any] | None) -> dict[str, Any]:
+    """Compare current canonical walls with the prior snapshot."""
+    current = ((parsed.get("raw_series") or {}).get("market_state") or {}).get("gamma") or {}
+    previous = (((history or {}).get("hour_ago") or {}).get("raw_series") or {}).get("market_state") or {}
+    previous = previous.get("gamma") or {}
+
+    migration = {}
+    for side in ("call_wall", "put_wall", "gamma_flip"):
+        now = _n(current.get(side))
+        old = _n(previous.get(side))
+        migration[side] = {
+            "current": now,
+            "previous": old,
+            "change": round(now - old, 5) if now is not None and old is not None else None,
+            "status": "MOVED" if now is not None and old is not None and abs(now - old) > 0.01 else "STABLE" if now is not None and old is not None else "UNKNOWN",
+        }
+    return migration
+
+
 def _dealer_hypothesis(parsed: dict[str, Any], walls: dict[str, float | None], journey: dict[str, Any], squeeze: dict[str, Any]) -> dict[str, Any]:
     raw = parsed.get("raw_series") or {}
     gamma = ((raw.get("market_state") or {}).get("gamma") or {})
@@ -552,11 +598,13 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         _bars(parsed, "m15") + _bars(parsed, "m5"),
         walls,
     )
+    wall_events = _attach_wall_outcomes(parsed, wall_events)
     positioning = _positioning_events(parsed, walls)
     squeeze = _squeeze_proxy(parsed, walls, journey)
     dealer = _dealer_hypothesis(parsed, walls, journey, squeeze)
     players = _player_hypotheses(parsed, positioning, wall_events, squeeze)
     positioning_context = _positioning_flow_matrix(parsed, history)
+    wall_migration = _wall_migration(parsed, history)
 
     last_wall = wall_events[-1] if wall_events else {}
     event = str(last_wall.get("reaction") or "").upper()
@@ -588,6 +636,7 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         "players": players,
         "squeeze": squeeze,
         "positioning_context": positioning_context,
+        "wall_migration": wall_migration,
         "evidence_contract": {
             "observable": [
                 "OHLC M5/M15 path",
