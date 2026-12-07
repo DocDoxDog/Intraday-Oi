@@ -667,7 +667,10 @@ def send(
                     sent_messages,
                     " | ".join(photo_failures) if photo_failures else None,
                 )
-            if recipient_success_callback:
+            # A recipient is "notified" only when the complete analyst
+            # bundle is delivered. Text-only success after chart failure must
+            # remain PARTIAL so the next cycle can retry the missing bundle.
+            if recipient_success_callback and not photo_failures:
                 try:
                     recipient_success_callback(cid)
                 except Exception as callback_error:
