@@ -28,20 +28,20 @@ from src.volatility_profile_chart import (
 )
 from src.cfd_anchor import build_cfd_price_anchor
 
-DARK = "#09100d"
-PANEL = "#0c1511"
-PROFILE = "#09110e"
-GRID = "#1e2a24"
-BORDER = "#2b3a31"
-TEXT = "#edf4ef"
-MUTED = "#7e8d84"
-GREEN = "#65e35c"
-RED = "#ff5d5d"
-BLUE = "#4f9fff"
-GOLD = "#f2bd3d"
-PURPLE = "#b66cff"
-CYAN = "#48d9ff"
-ORANGE = "#ffb62d"
+DARK = "#ffffff"
+PANEL = "#ffffff"
+PROFILE = "#fbfcfd"
+GRID = "#d9dee3"
+BORDER = "#c7cdd3"
+TEXT = "#111827"
+MUTED = "#667085"
+GREEN = "#16a34a"
+RED = "#dc2626"
+BLUE = "#2563eb"
+GOLD = "#d97706"
+PURPLE = "#7c3aed"
+CYAN = "#0891b2"
+ORANGE = "#ea580c"
 
 
 def _n(v: Any) -> float | None:
