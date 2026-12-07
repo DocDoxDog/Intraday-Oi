@@ -14,6 +14,11 @@ from statistics import median
 from typing import Any
 
 
+def _fmt(value: Any) -> str:
+    n = _n(value)
+    return f"{n:,.2f}" if n is not None else "—"
+
+
 def _n(value: Any) -> float | None:
     if value in (None, "") or isinstance(value, bool):
         return None
@@ -684,16 +689,16 @@ def _positioning_intent_hypotheses(
             dealer_mechanism = "ยังระบุกลไก hedge จาก Net GEX ไม่ได้"
 
         if label in {"CALL_POSITIONING_VALIDATED", "UPSIDE_DEMAND_OR_HEDGE"}:
-            confirm = f"ให้ราคาอยู่เหนือ {_f(strike)} และรีเทสต์แล้วยังรับได้" if strike is not None else "ให้ราคาเดินขึ้นต่อและยืนเหนือ node เดิม"
-            invalidate = f"ถ้ากลับต่ำกว่า {_f(strike)}" if strike is not None else "ถ้ากลับเข้าใต้ node"
+            confirm = f"ให้ราคาอยู่เหนือ {_fmt(strike)} และรีเทสต์แล้วยังรับได้" if strike is not None else "ให้ราคาเดินขึ้นต่อและยืนเหนือ node เดิม"
+            invalidate = f"ถ้ากลับต่ำกว่า {_fmt(strike)}" if strike is not None else "ถ้ากลับเข้าใต้ node"
             our_action = "ไม่ไล่แท่งแรก; รอ acceptance/retest แล้วค่อยตาม"
         elif label in {"CALL_BREAKOUT_TRAP_OR_SUPPLY", "CALL_SUPPLY_OR_OVERHEAD_HEDGE"}:
             confirm = "ให้ราคาผ่าน Call Wall แล้วรับกลับได้"
             invalidate = "ถ้ายังถูกปฏิเสธซ้ำและ IV ไม่ขยาย"
             our_action = "มองเป็นจุดตัดสินใจ ไม่ chase; ถ้า failed breakout ให้ระวังแรงกลับลง"
         elif label in {"PUT_POSITIONING_VALIDATED", "DOWNSIDE_DEMAND_OR_HEDGE"}:
-            confirm = f"ให้ราคาต่ำกว่า {_f(strike)} และรีเทสต์แล้วยังไม่ผ่าน" if strike is not None else "ให้ราคาเดินลงต่อและยืนใต้ node"
-            invalidate = f"ถ้ากลับเหนือ {_f(strike)}" if strike is not None else "ถ้ากลับเข้าเหนือ node"
+            confirm = f"ให้ราคาต่ำกว่า {_fmt(strike)} และรีเทสต์แล้วยังไม่ผ่าน" if strike is not None else "ให้ราคาเดินลงต่อและยืนใต้ node"
+            invalidate = f"ถ้ากลับเหนือ {_fmt(strike)}" if strike is not None else "ถ้ากลับเข้าเหนือ node"
             our_action = "ไม่ไล่แท่งแรก; รอ acceptance/retest แล้วค่อยตาม"
         elif label in {"PUT_BREAKDOWN_TRAP_OR_SUPPORT", "PUT_SUPPORT_OR_HEDGE"}:
             confirm = "ให้ราคาหลุด Put Wall แล้วรับด้านล่างได้"
