@@ -1077,35 +1077,36 @@ def run():
     # Supabase persistence is intentionally deferred until after Telegram/LINE delivery.
     # All live customer output below uses in-memory bytes/context only.
 
-    if not policy.notify or not runtime_quality.get("delivery_allowed", True):
-        print("[8/9] Customer delivery disabled by run policy; analysis/persistence complete")
-        return
-
-    print("[7/9] Sending to Telegram...")
-    # Customer delivery is authorization-driven. Do not bypass the registry
-    # when Supabase is unavailable: a DB outage must never become an implicit
-    # customer access grant.
+    delivery_enabled = bool(policy.notify and runtime_quality.get("delivery_allowed", True))
     registry_available = False
-    try:
-        chat_ids = clean_chat_ids(get_active_chat_ids())
-        registry_available = True
+    chat_ids: list[str] = []
+    if delivery_enabled:
+        print("[7/9] Sending to Telegram...")
+        # Customer delivery is authorization-driven. Do not bypass the registry
+        # when Supabase is unavailable: a DB outage must never become an implicit
+        # customer access grant.
         try:
-            save_authorized_chat_ids(chat_ids)
-        except Exception as cache_error:
+            chat_ids = clean_chat_ids(get_active_chat_ids())
+            registry_available = True
+            try:
+                save_authorized_chat_ids(chat_ids)
+            except Exception as cache_error:
+                print(
+                    f"    🟠 Telegram recipient cache save skipped: {cache_error}",
+                    file=sys.stderr,
+                )
+        except Exception as e:
+            cached_ids = load_cached_chat_ids()
+            configured_ids = clean_chat_ids(
+                str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
+            )
+            chat_ids = clean_chat_ids(cached_ids + configured_ids)
             print(
-                f"    🟠 Telegram recipient cache save skipped: {cache_error}",
+                f"    🟠 Telegram authorization registry unavailable; using last-known authorized recipients: {e}",
                 file=sys.stderr,
             )
-    except Exception as e:
-        cached_ids = load_cached_chat_ids()
-        configured_ids = clean_chat_ids(
-            str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
-        )
-        chat_ids = clean_chat_ids(cached_ids + configured_ids)
-        print(
-            f"    🟠 Telegram authorization registry unavailable; using last-known authorized recipients: {e}",
-            file=sys.stderr,
-        )
+    else:
+        print("[7/9] Customer delivery disabled by run policy/runtime quality gate")
 
     if chat_ids:
         print(
@@ -1118,7 +1119,7 @@ def run():
             file=sys.stderr,
         )
 
-    if policy.mode == "daily_plan" and chat_ids:
+    if delivery_enabled and policy.mode == "daily_plan" and chat_ids:
         try:
             as_of = parsed.get("observed_at") or parsed.get("retrieved_at")
             daily_plan = build_daily_market_plan(
@@ -1144,7 +1145,7 @@ def run():
     cooldown_minutes = max(0, int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")))
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
 
-    if policy.mode != "daily_plan":
+    if delivery_enabled and policy.mode != "daily_plan":
         try:
             eligible_chat_ids, skipped_recipients = _filter_telegram_recipients(
                 chat_ids,
@@ -1225,6 +1226,7 @@ def run():
                     audit_callback=_make_delivery_audit(
                         f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news",
                         "line_news",
+                        sink=pending_delivery_events,
                     ),
                 )
                 print("✅ Sent NEWS ANNOUNCEMENT to LINE")
@@ -1267,64 +1269,12 @@ def run():
                         audit_callback=_make_delivery_audit(
                             f"{event_key}:event",
                             "line_news_event",
+                            sink=pending_delivery_events,
                         ),
                     )
                     print(f"✅ Sent NEWS EVENT {event_phase} to LINE")
                 except Exception as e:
                     print(f"⚠️  LINE NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
-
-    print("[9/9] Sending to LINE (authorization-gated push)...")
-    # LINE image messages require public URLs, so LINE remains after the archive
-    # stage. Telegram has already completed from in-memory bytes before this point.
-    if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
-        line_allowed = False
-        try:
-            line_allowed, line_remaining = can_notify("line", cooldown_minutes)
-        except Exception as e:
-            line_allowed = True
-            line_remaining = None
-            print(f"⚠️  LINE cooldown state unavailable: {e}", file=sys.stderr)
-
-        if force_notify or line_allowed:
-            try:
-                line_user_ids = get_active_line_user_ids()
-            except Exception as e:
-                print(f"❌ LINE authorization registry unavailable: {e}", file=sys.stderr)
-                line_user_ids = []
-
-            public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
-            group_broadcast = os.environ.get("OI_LINE_GROUP_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
-            group_id = os.environ.get("LINE_GROUP_ID", "").strip() if group_broadcast else None
-
-            if line_user_ids or (public_broadcast and not line_user_ids):
-                try:
-                    line.send(
-                        parsed,
-                        ai_result,
-                        screenshot_url=screenshot_url,
-                        gamma_table_url=gamma_table_url,
-                        gamma_table_full_url=gamma_table_full_url,
-                        recipient_ids=line_user_ids,
-                        public_broadcast=public_broadcast,
-                        group_id=group_id,
-                        audit_callback=_make_delivery_audit(
-                            parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
-                            "line",
-                            sink=pending_delivery_events,
-                        ),
-                    )
-                    pending_notified["line"].add("line")
-                    print("✅ Sent to LINE")
-                except Exception as e:
-                    print(f"⚠️  LINE send failed: {e}", file=sys.stderr)
-            else:
-                print("⏭️  LINE delivery blocked: no authorized line_user_id recipients")
-        else:
-            print(
-                f"⏭️  LINE cooldown active — skip delivery for ~{line_remaining / 60:.1f} min."
-            )
-    else:
-        print("    ⏭️  ข้าม LINE (ไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN)")
 
     # ------------------------------------------------------------------
     # FINAL NON-BLOCKING PERSISTENCE
@@ -1463,9 +1413,73 @@ def run():
             persistence_degraded = True
             print(f"⚠️  Telegram notified-state persistence failed for {recipient_id}: {e}", file=sys.stderr)
 
-    if pending_notified.get("line"):
+    # LINE image delivery is intentionally after persistence because LINE
+    # requires public image URLs. Telegram has already completed from in-memory
+    # bytes before any Supabase write.
+    if delivery_enabled:
+        # LINE image messages require public URLs, so LINE remains after the archive
+        # stage. Telegram has already completed from in-memory bytes before this point.
+        if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
+            line_allowed = False
+            try:
+                line_allowed, line_remaining = can_notify("line", cooldown_minutes)
+            except Exception as e:
+                line_allowed = True
+                line_remaining = None
+                print(f"⚠️  LINE cooldown state unavailable: {e}", file=sys.stderr)
+    
+            if force_notify or line_allowed:
+                try:
+                    line_user_ids = get_active_line_user_ids()
+                except Exception as e:
+                    print(f"❌ LINE authorization registry unavailable: {e}", file=sys.stderr)
+                    line_user_ids = []
+    
+                public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
+                group_broadcast = os.environ.get("OI_LINE_GROUP_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
+                group_id = os.environ.get("LINE_GROUP_ID", "").strip() if group_broadcast else None
+    
+                if line_user_ids or (public_broadcast and not line_user_ids):
+                    try:
+                        line.send(
+                            parsed,
+                            ai_result,
+                            screenshot_url=screenshot_url,
+                            gamma_table_url=gamma_table_url,
+                            gamma_table_full_url=gamma_table_full_url,
+                            recipient_ids=line_user_ids,
+                            public_broadcast=public_broadcast,
+                            group_id=group_id,
+                            audit_callback=_make_delivery_audit(
+                                parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
+                                "line",
+                                sink=pending_delivery_events,
+                            ),
+                        )
+                        pending_notified["line"].add("line")
+                        print("✅ Sent to LINE")
+                    except Exception as e:
+                        print(f"⚠️  LINE send failed: {e}", file=sys.stderr)
+                else:
+                    print("⏭️  LINE delivery blocked: no authorized line_user_id recipients")
+            else:
+                print(
+                    f"⏭️  LINE cooldown active — skip delivery for ~{line_remaining / 60:.1f} min."
+                )
+        else:
+            print("    ⏭️  ข้าม LINE (ไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN)")
+    
+    
+
+    for recipient_id in sorted(pending_notified.get("line") or set()):
         try:
-            mark_notified("line")
+            mark_notified("line", recipient_id=recipient_id)
+        except TypeError:
+            try:
+                mark_notified("line")
+            except Exception as e:
+                persistence_degraded = True
+                print(f"⚠️  LINE notified-state persistence failed: {e}", file=sys.stderr)
         except Exception as e:
             persistence_degraded = True
             print(f"⚠️  LINE notified-state persistence failed: {e}", file=sys.stderr)
