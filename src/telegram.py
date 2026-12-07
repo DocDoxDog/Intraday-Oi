@@ -374,6 +374,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             "BUY_SUPPORT": "รับแนวรับ → มีแรงตอบสนองขึ้น",
             "BREAKOUT_RETEST": "เบรกแล้วรีเทสต์",
             "REVERSAL / FAILED_RETEST": "กลับตัวหลังผ่านระดับไม่สำเร็จ",
+            "SQUEEZE_RETEST": "Squeeze → รอ retest โซน",
             "REVERSAL": "กลับตัว",
         }.get(route, "รอพฤติกรรมราคาตามแผน")
         state_label = {
