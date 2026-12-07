@@ -399,7 +399,6 @@ def _player_hypotheses(
     positioning: list[dict[str, Any]],
     wall_events: list[dict[str, Any]],
     squeeze: dict[str, Any],
-    journey: dict[str, Any],
 ) -> dict[str, Any]:
     """Convert positioning into competing hypotheses without fake participant IDs."""
     call_events = [x for x in positioning if x["side"] == "CALL"]
@@ -523,6 +522,7 @@ def _positioning_intent_hypotheses(
     positioning: list[dict[str, Any]],
     wall_events: list[dict[str, Any]],
     squeeze: dict[str, Any],
+    journey: dict[str, Any],
 ) -> dict[str, Any]:
     """Infer what the current positioning is *compatible with*.
 
