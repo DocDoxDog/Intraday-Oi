@@ -361,10 +361,22 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
 
 def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
     from src.supabase_client import get_active_chat_ids, get_active_line_user_ids, record_delivery_event
+    from src.recipient_memory import clean_chat_ids, load_cached_chat_ids
     from src import telegram, line
 
     report = build_weekly_report(mode, now=now)
-    chat_ids = get_active_chat_ids()
+
+    try:
+        registry_ids = get_active_chat_ids()
+    except Exception:
+        registry_ids = []
+    cached_ids = load_cached_chat_ids()
+    configured = clean_chat_ids(
+        str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
+    )
+    chat_ids = clean_chat_ids(
+        list(registry_ids or []) + list(cached_ids or []) + list(configured or [])
+    )
     if chat_ids:
         telegram.send_news(
             report,
