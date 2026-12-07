@@ -353,7 +353,8 @@ def test_telegram_legacy_routes_render_one_primary_only():
     message = telegram._format_trade_plan_message({}, ai)
     assert "SELL" in message
     assert "รอเงื่อนไขเข้า" in message
-    assert "Pending Entry <b>105.00</b>" in message
+    assert "Entry <b>" not in message
+    assert "TP1" not in message
     assert "TOP 1" not in message
     assert "ICT FVG" not in message
 
