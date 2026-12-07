@@ -60,7 +60,7 @@ def _closest_change_strikes(parsed: dict[str, Any], *, side: str, current: float
             continue
         out.append((strike, change))
     out.sort(key=lambda x: abs(x[1]), reverse=True)
-    return out[:2]
+    return out[:3]
 
 
 def _oi_psychology(
@@ -141,6 +141,37 @@ def _oi_effect_story(parsed: dict[str, Any], current: float | None) -> str:
         strongest = intent.get("strongest")
         if isinstance(strongest, dict):
             hypotheses = [strongest]
+
+    # Do not let a missing/low-confidence intent classifier hide real OI
+    # changes. The raw strike ladder is evidence; the hypothesis is only an
+    # interpretation layer.
+    raw_rows = raw.get("strike_rows") or []
+    basis = _n(parsed.get("basis_diff"))
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            continue
+        raw_strike = _n(row.get("strike"))
+        if raw_strike is None:
+            continue
+        strike = _n(row.get("strike_cfd"))
+        if strike is None and basis is not None:
+            strike = raw_strike - basis
+        if strike is None:
+            strike = raw_strike
+        for side, keys in (
+            ("CALL", ("oiCallChange", "call_oi_change", "oi_change_call")),
+            ("PUT", ("oiPutChange", "put_oi_change", "oi_change_put")),
+        ):
+            delta = next((_n(row.get(k)) for k in keys if _n(row.get(k)) is not None), None)
+            if delta in (None, 0):
+                continue
+            hypotheses.append({
+                "side": side,
+                "strike": strike,
+                "delta_oi": delta,
+                "confidence_score": 0.0,
+                "hypothesis": "RAW_OI_CHANGE",
+            })
     if not hypotheses:
         return ""
 
@@ -296,10 +327,15 @@ def _human_article(
     if support is not None and resistance is not None and current is not None:
         inside = support < current < resistance
         if inside:
+            lower_distance = current - support
+            upper_distance = resistance - current
+            closer = "ขอบล่าง" if lower_distance < upper_distance else "ขอบบน"
             opening_core = (
-                f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} และอยู่แถว {_f(current)}. "
-                f"H4 {h4} / H1 {h1} แต่ M15 {m15} / M5 {m5}. "
-                f"ระดับที่ต้องดูคือ {_f(resistance)} ด้านบน และ {_f(support)} ด้านล่าง. ตอนนี้ไม่ไล่ราคากลางกรอบ."
+                f"ตอนนี้ราคาทองอยู่ในกรอบ {_f(support)}–{_f(resistance)} ที่ {_f(current)} "
+                f"และอยู่ใกล้{closer}มากกว่าอีกฝั่ง. "
+                f"H4 {h4} / H1 {h1} / M15 {m15} / M5 {m5}. "
+                f"ดังนั้นตอนนี้ไม่ควรไล่กลางกรอบ; เกมจะตัดสินที่ {_f(support)} กับ {_f(resistance)}. "
+                f"ถ้ารับขอบล่างได้ มีโอกาสกลับเข้าไปหา {_f(resistance)}; ถ้าหลุดและยืนต่ำได้ น้ำหนักจะเปลี่ยนเป็นฝั่งลง."
             )
         elif current >= resistance:
             opening_core = (
@@ -346,18 +382,36 @@ def _human_article(
                 if not oi_text.endswith(" "):
                     oi_text += " และ "
                 oi_text += f"ฝั่ง Call กำลังเปลี่ยนแถว {_f(call_target)}"
-        oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง. ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคา, Gamma และ IV. ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่ได้เห็น inventory ของ dealer จริง. ในมุม dealer ใช้เป็นเพียงสมมติฐานเรื่องการ hedge ไม่ใช่ข้อสรุปว่า dealer ตั้งใจดันหรือกดราคา."
+        oi_text += ". จุดสำคัญไม่ใช่แค่ Put/Call รวมเพิ่มเท่าไร แต่คือเพิ่มที่ strike ไหนและอยู่ตรงไหนเมื่อเทียบกับราคา. "
+        "ถ้า strike อยู่เหนือราคา ให้ดูว่าเป็นด่านที่ราคาต้องผ่านหรือถูกกดกลับ; ถ้าอยู่ใต้ราคา ให้ดูว่าเป็นฐานที่รับอยู่หรือถูกเจาะ. "
+        "OI อย่างเดียวบอกไม่ได้ว่าใครซื้อหรือขาย และเราไม่เห็น inventory ของ dealer จริง; มุม dealer จึงเป็นเพียงสมมติฐานเรื่อง hedge ไม่ใช่ข้อสรุปเจตนา."
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
 
     oi_effect_text = _oi_effect_story(parsed, current)
 
     # Keep option walls explicit because they are execution landmarks, not generic support/resistance.
-    if put_wall is not None and call_wall is not None:
-        option_wall_text = (
-            f"Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)} "
-            f"(กำแพง Put/Call ที่ตลาดต้องตอบสนอง)"
-        )
+    gamma_concentrations = gamma.get("positive_concentrations") or []
+    negative_concentrations = gamma.get("negative_concentrations") or []
+    secondary_call = [x for x in _closest_change_strikes(parsed, side="CALL", current=current)]
+    secondary_put = [x for x in _closest_change_strikes(parsed, side="PUT", current=current)]
+    if put_wall is not None or call_wall is not None:
+        primary_parts = []
+        if put_wall is not None:
+            primary_parts.append(f"Put {_f(put_wall)}")
+        if call_wall is not None:
+            primary_parts.append(f"Call {_f(call_wall)}")
+        option_wall_text = "Option Walls หลักอยู่ที่ " + " / ".join(primary_parts)
+        if secondary_put or secondary_call:
+            extra = []
+            if secondary_put:
+                extra.append("Put OI " + ", ".join(_f(x[0]) for x in secondary_put[:2]))
+            if secondary_call:
+                extra.append("Call OI " + ", ".join(_f(x[0]) for x in secondary_call[:2]))
+            option_wall_text += " และมี OI concentrations ที่ " + " / ".join(extra)
+        option_wall_text += ". ระดับเหล่านี้เป็นจุดที่ควรดู reaction ไม่ได้แปลว่าทุกระดับจะหยุดราคาเสมอ"
+    else:
+        option_wall_text = ""
     else:
         option_wall_text = ""
 
@@ -365,9 +419,12 @@ def _human_article(
     option_bits = [option_wall_text] if option_wall_text else []
     if gex is not None:
         if gex > 0:
-            option_bits.append(f"Gamma +{gex/1_000_000:.2f}M หมายถึงตลาดมีแรงช่วยชะลอราคาเมื่อเข้าใกล้ระดับสำคัญ")
+            option_bits.append(f"Gamma +{gex/1_000_000:.2f}M ยังเอียงไปทางช่วยชะลอราคา; จุดที่ต้องระวังคือเมื่อราคาเข้าใกล้ concentration หรือ wall แล้วเกิดการผ่านจริง")
         elif gex < 0:
-            option_bits.append(f"Gamma {gex/1_000_000:.2f}M เป็นลบ หมายถึงถ้าหลุดระดับสำคัญ ราคาอาจวิ่งแรงขึ้น")
+            neg_levels = [_n(x.get("strike_cfd")) for x in negative_concentrations if isinstance(x, dict)]
+            neg_levels = [x for x in neg_levels if x is not None]
+            neg_text = f" โดยมีโซน Gamma ลบแถว {', '.join(_f(x) for x in neg_levels[:3])}" if neg_levels else ""
+            option_bits.append(f"Gamma {gex/1_000_000:.2f}M เป็นลบ; เมื่อระดับสำคัญถูกเจาะ ราคาอาจเร่งตัวมากกว่าปกติ{neg_text}")
     if gamma_flip is not None:
         relation = "เหนือ" if current is not None and current >= gamma_flip else "ใต้"
         option_bits.append(f"จุดเปลี่ยนของ Gamma อยู่ที่ {_f(gamma_flip)} และราคายังอยู่{relation}จุดนี้")
