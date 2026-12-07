@@ -108,7 +108,7 @@ def _oi_psychology(
         return (
             f"ด้าน OI รอบนี้ Call เพิ่ม +{call_change:,.0f} ที่ {_f(target)} ({relation}). "
             "จุดนี้ต้องอ่านต่อว่าราคาเข้าหาแล้วผ่านได้หรือถูกกดกลับ; OI ยังไม่บอกว่าใครเป็นคนซื้อหรือขาย. "
-            "เราไม่ได้เห็น inventory ของ dealer จริง จึงมองในมุม dealer เป็นเพียง hypothesis"
+            "สถานะจริงของผู้เล่นแต่ละรายมองไม่เห็น จึงใช้เป็นเพียงสมมติฐาน"
         )
 
     if put_change is not None and put_change > 0:
@@ -181,8 +181,7 @@ def _oi_effect_story(parsed: dict[str, Any], current: float | None) -> str:
                 if relation == "เหนือราคา":
                     if hypothesis in {"CALL_POSITIONING_VALIDATED", "UPSIDE_DEMAND_OR_HEDGE"}:
                         effect = (
-                            "อยู่เหนือราคาและกำลังเป็นจุดที่ต้องพิสูจน์: ถ้าผ่านแล้วอยู่ได้ น้ำหนักฝั่งขึ้นเพิ่ม; "
-                            "ถ้าชนแล้วโดนกดกลับ จุดนี้มีโอกาสทำหน้าที่เป็นต้าน"
+                            "เหนือราคา: ผ่านแล้วถือได้ = น้ำหนักขึ้นเพิ่ม; ถูกกดกลับ = ต้าน"
                         )
                     elif hypothesis in {"CALL_BREAKOUT_TRAP_OR_SUPPLY", "CALL_SUPPLY_OR_OVERHEAD_HEDGE"}:
                         effect = (
@@ -333,8 +332,9 @@ def _human_article(
         put_text = f"Put {put_change:+,.0f}" if put_change is not None else "Put —"
         call_text = f"Call {call_change:+,.0f}" if call_change is not None else "Call —"
         oi_text = (
-            f"ด้าน OI รอบนี้เป็น {put_text} / {call_text}. "
-            "แปลว่ามีการเพิ่มหรือลดสถานะในออปชัน แต่ OI อย่างเดียวบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย. "
+            f"OI รอบนี้ Put {put_change:+,.0f} / Call {call_change:+,.0f}. "
+            "ให้มองว่าเป็นการเปลี่ยนสถานะของผู้เล่นในตลาด CME; ฝั่งสถาบันรายใหญ่ใช้สัญญาเพื่อเก็งกำไรหรือ hedge "
+            "แต่ OI อย่างเดียวบอกไม่ได้ว่าใครเป็นฝ่ายซื้อหรือขาย. "
         )
         if put_change is not None and put_change > 0:
             put_target = _f(put_nodes[0][0]) if put_nodes else _f(put_wall)
@@ -346,7 +346,7 @@ def _human_article(
                 if not oi_text.endswith(" "):
                     oi_text += " และ "
                 oi_text += f"ฝั่ง Call กำลังเปลี่ยนแถว {_f(call_target)}"
-        oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง. ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคา, Gamma และ IV. ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่ได้เห็น inventory ของ dealer จริง. ในมุม dealer ใช้เป็นเพียงสมมติฐานเรื่องการ hedge ไม่ใช่ข้อสรุปว่า dealer ตั้งใจดันหรือกดราคา."
+        oi_text += ". เวลาแตะ strike เหล่านี้ให้ดู price reaction ก่อน. OI ต้องอ่านคู่กับราคา, Gamma และ IV; เราไม่เห็นสถานะจริงของผู้เล่นแต่ละราย จึงไม่สรุปเจตนาจาก OI เพียงตัวเดียว."
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
 
@@ -400,12 +400,6 @@ def _human_article(
         else:
             option_bits.append("สภาพคล่องยังไม่ส่งสัญญาณเลือกฝั่ง")
 
-    skew = _n(vol.get("skew"))
-    dex = _n((state.get("dex") or {}).get("net_dex"))
-    if skew is not None:
-        option_bits.append(f"Skew {skew:.2f} เป็นข้อมูลเสริม ยังไม่ใช้ชี้ฝั่งคนเดียว")
-    if dex is not None:
-        option_bits.append(f"DEX {dex/1_000_000:+.2f}M เป็นข้อมูลเสริมของแรงซื้อขายออปชัน")
     option_text = " ".join(option_bits) if option_bits else "ตอนนี้ราคายังเป็นหลักฐานที่สำคัญที่สุด."
 
     # 4) The live bot cannot watch every second, so the trade plan must be an order,
@@ -428,7 +422,11 @@ def _human_article(
             if targets:
                 line += " | " + " | ".join(f"TP{i} {_f(tp)}" for i, tp in enumerate(targets, 1))
             order_lines.append(line)
-        order_lines.append("เมื่อคำสั่งใดคำสั่งหนึ่งทำงาน ให้ยกเลิกคำสั่งอีกฝั่งที่ไม่ต้องการ. ถ้าเงื่อนไขยกเลิกเกิดขึ้น ให้ยกเลิกทั้งแผน.")
+        order_lines.append(
+            "เลือกชนิดคำสั่งตามตำแหน่ง: BUY LIMIT=รับขอบล่าง, SELL LIMIT=ขายขอบบน, "
+            "BUY STOP=ตามเบรกขึ้น, SELL STOP=ตามหลุดลง. ระบบจะเลือกเฉพาะแผนที่มีอย่างน้อย 1R."
+        )
+        order_lines.append("เมื่อคำสั่งหนึ่งทำงาน ให้ยกเลิกอีกฝั่ง; ถ้าโครงสร้างถูกยกเลิก ให้ยกเลิกทั้งแผน.")
         execution_text = "\n".join(order_lines)
     else:
         primary = execution.get("primary_setup") or {}
@@ -481,7 +479,7 @@ def _human_article(
         context.append(f"DTE {_f(dte,2)}")
 
     footer = "บริบท: " + " • ".join(context) if context else ""
-    return "\n\n".join(x for x in (opening, oi_text, oi_effect_text, option_text, execution_text, footer) if x)
+    return "\n\n".join(x for x in (opening, oi_text, oi_effect_text, option_text, execution_text) if x)
 
 def build_human_article(
     parsed: dict[str, Any],
