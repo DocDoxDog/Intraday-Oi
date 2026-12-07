@@ -372,3 +372,52 @@ def test_human_article_does_not_mislabel_generic_boundary_as_option_wall():
     assert "Option Walls จริงอยู่ที่ Put 3,760.00 / Call 3,790.00" in story
     assert "Put Wall 3,770.00" not in story
     assert "Call Wall 3,780.00" not in story
+
+
+def test_telegram_plan_uses_reaction_boundaries_when_option_walls_collide():
+    from src import telegram
+
+    parsed = {
+        "cfd_price": 3775.0,
+        "future_price": 3794.3,
+        "basis_diff": 19.3,
+        "vol": 22.31,
+        "dte": 0.44,
+        "observed_at": "2026-12-07T08:00:00+00:00",
+        "raw_series": {
+            "market_state": {
+                "gamma": {
+                    "put_wall": 3780.7,
+                    "call_wall": 3780.7,
+                    "net_gex": 1000000.0,
+                },
+                "levels": {
+                    "support_current": 3767.4,
+                    "resistance_current": 3780.7,
+                    "gamma_wall_down_next": 3745.0,
+                    "gamma_wall_up_next": 3800.0,
+                },
+                "decision": {},
+                "flow": {},
+                "volatility": {},
+                "technical": {},
+            }
+        },
+    }
+    message = telegram._format_analysis_message(parsed, {
+        "trade_plan": {
+            "execution_plan": {
+                "trade_permission": "WAIT_CONFIRMATION",
+                "primary_setup": {
+                    "side": "SHORT",
+                    "route": "SHORT_REJECTION",
+                    "state": "IN_ZONE",
+                    "execution_ready": False,
+                    "trigger": 3780.7,
+                },
+            }
+        }
+    })
+    assert "3767.40" in message
+    assert "3780.70" in message
+    assert "ยืนใต้ 3,767.40" not in message
