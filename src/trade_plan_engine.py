@@ -615,6 +615,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         """
         if trigger is None or stop is None:
             return None
+        original_route = str(route.get("route") or "").upper()
         valid_targets = []
         is_long = side == "LONG"
         for value in targets:
@@ -643,11 +644,12 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         if not worthwhile_targets:
             return None
         valid_targets = worthwhile_targets
-        order_type = "BUY_STOP" if is_long else "SELL_STOP"
+        order_type = _pending_order_type(original_route, side)
+        route_name = original_route or ("BUY_BREAKOUT" if is_long else "SELL_BREAKDOWN")
         rr = [_risk_reward(side, trigger, stop, target) for target in valid_targets]
         route.update({
             "side": side,
-            "route": "BUY_BREAKOUT" if is_long else "SELL_BREAKDOWN",
+            "route": route_name,
             "entry_mode": "PENDING_ORDER",
             "entry_reference_role": "BOUNDARY_TRIGGER",
             "order_type": order_type,
