@@ -96,3 +96,78 @@ def test_rejected_wall_measures_outcome_in_reversal_direction():
     outcome = out[0]["outcome_m5_15m"]
     assert outcome["metrics"]["direction"] == "DOWN"
     assert outcome["outcome_state"] == "FAVORABLE"
+
+
+def test_positioning_intent_distinguishes_validated_call_build_and_two_sided_volatility():
+    from src.market_psychology import _positioning_intent_hypotheses
+
+    parsed = {
+        "cfd_price": 3762.0,
+        "future_price": 3782.0,
+        "vol": 26.0,
+        "raw_series": {
+            "market_state": {
+                "gamma": {
+                    "net_gex": -2_000_000.0,
+                    "call_wall": 3755.0,
+                    "put_wall": 3710.0,
+                },
+                "volatility": {"iv": 26.0},
+            }
+        },
+    }
+    positioning = [
+        {"side": "CALL", "strike": 3755.0, "delta_oi": 120.0, "near_wall": True, "distance_from_price": 7.0},
+        {"side": "PUT", "strike": 3710.0, "delta_oi": 90.0, "near_wall": True, "distance_from_price": 52.0},
+    ]
+    wall_events = [
+        {"wall": "CALL_WALL", "reaction": "ACCEPT_UP", "response_direction": "UP", "level": 3755.0},
+        {"wall": "PUT_WALL", "reaction": "REJECT_DOWN", "response_direction": "UP", "level": 3710.0},
+    ]
+    history = {"hour_ago": {"future_price": 3750.0, "vol": 24.0}}
+    journey = {
+        "timeframes": {
+            "m5": {"range_expansion": 1.7},
+            "m15": {"range_expansion": 1.2},
+        }
+    }
+    squeeze = {"status": "DEVELOPING", "direction": "UP"}
+
+    out = _positioning_intent_hypotheses(
+        parsed, history, positioning, wall_events, squeeze, journey
+    )
+
+    assert out["strongest"]["hypothesis"] in {
+        "CALL_POSITIONING_VALIDATED",
+        "UPSIDE_DEMAND_OR_HEDGE",
+    }
+    assert out["strongest"]["dealer_regime"] == "NEGATIVE_GAMMA"
+    assert out["market_game"]["hypothesis"] == "TWO_SIDED_VOLATILITY_DEMAND"
+    assert "our_action" in out["market_game"]
+    assert out["interpretation_contract"]["what_we_cannot_say"]
+
+
+def test_positioning_unwind_is_risk_reduction_not_an_automatic_reversal():
+    from src.market_psychology import _positioning_intent_hypotheses
+
+    parsed = {
+        "cfd_price": 3790.0,
+        "future_price": 3810.0,
+        "vol": 20.0,
+        "raw_series": {"market_state": {"gamma": {"net_gex": 5_000_000.0}}},
+    }
+    history = {"hour_ago": {"future_price": 3770.0, "vol": 21.0}}
+    positioning = [
+        {"side": "PUT", "strike": 3780.0, "delta_oi": -150.0, "near_wall": False},
+    ]
+    wall_events = []
+    journey = {"timeframes": {}}
+    squeeze = {"status": "NOT_CONFIRMED", "direction": "MIXED"}
+
+    out = _positioning_intent_hypotheses(
+        parsed, history, positioning, wall_events, squeeze, journey
+    )
+    h = out["strongest"]
+    assert h["hypothesis"] == "PUT_RISK_REDUCTION"
+    assert "ไม่" in h["our_action"]
+    assert h["player_intent"] == "UNKNOWN"
