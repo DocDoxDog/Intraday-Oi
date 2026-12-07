@@ -1,0 +1,256 @@
+"""Evidence-first squeeze / continuation playbook for XAUUSD.
+
+A squeeze is not an automatic market-order signal. The engine separates:
+1) squeeze evidence,
+2) trigger / acceptance,
+3) whether chasing is still reasonable,
+4) preferred retest zones (FVG -> Order Block -> Fibonacci),
+5) invalidation.
+
+No hidden participant identity is inferred.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+
+def _n(v: Any) -> float | None:
+    if v in (None, "") or isinstance(v, bool):
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _trend(context: dict[str, Any], tf: str) -> str:
+    return str((context.get(tf) or {}).get("trend") or "").lower()
+
+
+def _bos(context: dict[str, Any], tf: str) -> str:
+    return str((context.get(tf) or {}).get("bos") or "").lower()
+
+
+def _score_direction(current: float, call_wall: float | None, put_wall: float | None) -> str:
+    if call_wall is not None and current > call_wall:
+        return "UP"
+    if put_wall is not None and current < put_wall:
+        return "DOWN"
+    return "UNKNOWN"
+
+
+def _zone_text(zone: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(zone, dict):
+        return None
+    low, high = _n(zone.get("low")), _n(zone.get("high"))
+    if low is None or high is None:
+        return None
+    return {
+        "low": min(low, high),
+        "high": max(low, high),
+        "mid": round((low + high) / 2.0, 5),
+        "source": str(zone.get("source") or "UNKNOWN"),
+        "side": str(zone.get("side") or "UNKNOWN").upper(),
+    }
+
+
+def _candidate_retest_zones(
+    current: float,
+    direction: str,
+    technical: dict[str, Any],
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for name, zone, priority in (
+        ("FVG", technical.get("fvg"), 1),
+        ("ORDER_BLOCK", technical.get("order_block"), 2),
+    ):
+        item = _zone_text(zone)
+        if item is None:
+            continue
+        if direction == "UP" and item["side"] == "BEARISH":
+            continue
+        if direction == "DOWN" and item["side"] == "BULLISH":
+            continue
+        if direction == "UP" and item["high"] > current:
+            # An upside continuation prefers pullback zones at or below price.
+            continue
+        if direction == "DOWN" and item["low"] < current:
+            continue
+        item["type"] = name
+        item["priority"] = priority
+        out.append(item)
+
+    fib = technical.get("fibonacci") or {}
+    if direction == "UP":
+        low = _n(fib.get("retracement_62_bullish"))
+        high = _n(fib.get("retracement_79_bullish"))
+    else:
+        low = _n(fib.get("retracement_79_bearish"))
+        high = _n(fib.get("retracement_62_bearish"))
+    if low is not None and high is not None:
+        item = _zone_text({"low": low, "high": high, "source": "FIB_62_79", "side": direction})
+        if item:
+            item["type"] = "FIB_62_79"
+            item["priority"] = 3
+            out.append(item)
+
+    return sorted(out, key=lambda x: x["priority"])
+
+
+def build_squeeze_playbook(
+    parsed: dict[str, Any],
+    *,
+    psychology: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    gamma = state.get("gamma") or {}
+    volatility = state.get("volatility") or {}
+    technical = parsed.get("technical_context") or {}
+    m5 = technical.get("m5") or {}
+    m15 = technical.get("m15") or {}
+    current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    call_wall = _n(gamma.get("call_wall"))
+    put_wall = _n(gamma.get("put_wall"))
+    net_gex = _n(gamma.get("net_gex"))
+    iv = _n(parsed.get("vol")) or _n(volatility.get("iv"))
+    iv_change = _n(volatility.get("iv_change_1h"))
+
+    if current is None:
+        return {
+            "version": "squeeze-playbook-v1",
+            "status": "DATA_INSUFFICIENT",
+            "action": "WAIT",
+            "reason_codes": ["NO_CURRENT_PRICE"],
+        }
+
+    direction = _score_direction(current, call_wall, put_wall)
+    negative_gamma = net_gex is not None and net_gex < 0
+
+    m5_range = _n(((psychology or {}).get("price_journey") or {}).get("timeframes", {}).get("m5", {}).get("range_expansion"))
+    m15_range = _n(((psychology or {}).get("price_journey") or {}).get("timeframes", {}).get("m15", {}).get("range_expansion"))
+    range_expansion = max(m5_range or 0.0, m15_range or 0.0)
+    bos = _bos(technical, "m5")
+    bos_aligned = (
+        direction == "UP" and bos == "bullish_bos"
+    ) or (
+        direction == "DOWN" and bos == "bearish_bos"
+    )
+
+    wall_broken = (
+        direction in {"UP", "DOWN"}
+        and (
+            (direction == "UP" and call_wall is not None and current > call_wall)
+            or (direction == "DOWN" and put_wall is not None and current < put_wall)
+        )
+    )
+
+    acceptance = False
+    wall_distance = None
+    if direction == "UP" and call_wall is not None:
+        wall_distance = abs(current - call_wall)
+        acceptance = current > call_wall and bos_aligned
+    elif direction == "DOWN" and put_wall is not None:
+        wall_distance = abs(current - put_wall)
+        acceptance = current < put_wall and bos_aligned
+
+    iv_expanding = iv_change is not None and iv_change > 0.15
+    squeeze_reasons = []
+    if negative_gamma:
+        squeeze_reasons.append("NEGATIVE_GAMMA")
+    if wall_broken:
+        squeeze_reasons.append("WALL_BREAK")
+    if acceptance:
+        squeeze_reasons.append("M5_ACCEPTANCE")
+    if range_expansion >= 1.25:
+        squeeze_reasons.append("RANGE_EXPANSION")
+    if iv_expanding:
+        squeeze_reasons.append("IV_EXPANSION")
+
+    evidence_score = sum([
+        2 if negative_gamma else 0,
+        2 if wall_broken else 0,
+        2 if acceptance else 0,
+        1 if range_expansion >= 1.25 else 0,
+        1 if iv_expanding else 0,
+    ])
+
+    prior_status = str(((psychology or {}).get("squeeze") or {}).get("status") or "").upper()
+    failed = prior_status == "SQUEEZE_FAILURE"
+    if failed:
+        status = "FAILED"
+    elif direction in {"UP", "DOWN"} and negative_gamma and wall_broken and acceptance and evidence_score >= 5:
+        status = "TRIGGERED"
+    elif evidence_score >= 3:
+        status = "DEVELOPING"
+    else:
+        status = "NOT_READY"
+
+    # Never tell the user to chase a squeeze just because status is TRIGGERED.
+    # Prefer a momentum entry only while the move is still close to the broken wall.
+    atr = _n(m5.get("atr14")) or _n(m15.get("atr14"))
+    chase_limit = max(3.0, (atr or 10.0) * 0.50)
+    chase_allowed = status == "TRIGGERED" and wall_distance is not None and wall_distance <= chase_limit
+    action = "MOMENTUM_ENTRY" if chase_allowed else "WAIT_RETEST"
+
+    zones = _candidate_retest_zones(current, direction, m5)
+    retest_zone = zones[0] if zones else None
+
+    if retest_zone is None and direction in {"UP", "DOWN"}:
+        if direction == "UP" and call_wall is not None:
+            retest_zone = {
+                "type": "BROKEN_WALL",
+                "low": call_wall - max(1.0, (atr or 8.0) * 0.15),
+                "high": call_wall + max(1.0, (atr or 8.0) * 0.15),
+                "mid": call_wall,
+                "source": "CALL_WALL",
+                "side": "UP",
+            }
+        elif direction == "DOWN" and put_wall is not None:
+            retest_zone = {
+                "type": "BROKEN_WALL",
+                "low": put_wall - max(1.0, (atr or 8.0) * 0.15),
+                "high": put_wall + max(1.0, (atr or 8.0) * 0.15),
+                "mid": put_wall,
+                "source": "PUT_WALL",
+                "side": "DOWN",
+            }
+
+    invalidation = None
+    if direction == "UP" and call_wall is not None:
+        invalidation = call_wall - max(1.0, (atr or 8.0) * 0.25)
+    elif direction == "DOWN" and put_wall is not None:
+        invalidation = put_wall + max(1.0, (atr or 8.0) * 0.25)
+
+    return {
+        "version": "squeeze-playbook-v1",
+        "status": status,
+        "direction": direction,
+        "evidence_score": evidence_score,
+        "reason_codes": squeeze_reasons,
+        "negative_gamma": negative_gamma,
+        "wall_broken": wall_broken,
+        "acceptance": acceptance,
+        "range_expansion": range_expansion,
+        "iv": iv,
+        "iv_change": iv_change,
+        "iv_expanding": iv_expanding,
+        "m5_bos": bos,
+        "m5_trend": _trend(technical, "m5"),
+        "m15_trend": _trend(technical, "m15"),
+        "action": action,
+        "chase_allowed": chase_allowed,
+        "chase_limit": round(chase_limit, 5),
+        "retest_zone": retest_zone,
+        "alternative_zones": zones[:3],
+        "invalidation": round(invalidation, 5) if invalidation is not None else None,
+        "rules": [
+            "Do not chase a squeeze solely because gamma is negative.",
+            "Prefer wall break + M5 acceptance before momentum entry.",
+            "If extended beyond the chase limit, wait for FVG / Order Block / FIB 62-79 or the broken wall retest.",
+            "If price re-enters the old range and loses the broken wall, treat the squeeze as failed.",
+        ],
+    }
+
+
+__all__ = ["build_squeeze_playbook"]
