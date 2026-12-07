@@ -23,6 +23,7 @@ def load_basis_memory(
     path: str | os.PathLike[str] | None = None,
     *,
     limit: int = 31,
+    contract: str | None = None,
 ) -> list[dict[str, Any]]:
     target = Path(path) if path else basis_state_path()
     try:
@@ -41,9 +42,13 @@ def load_basis_memory(
             value = float(value)
         except (TypeError, ValueError):
             continue
+        row_contract = str(row.get("contract") or "").strip()
+        if contract is not None and row_contract != str(contract).strip():
+            continue
         clean.append(
             {
                 "captured_at": row.get("captured_at"),
+                "contract": row_contract or None,
                 "basis_diff": value,
                 "used_basis": row.get("used_basis"),
             }
@@ -56,15 +61,17 @@ def append_basis_observation(
     *,
     used_basis: float | None = None,
     captured_at: str | None = None,
+    contract: str | None = None,
     path: str | os.PathLike[str] | None = None,
     limit: int = 31,
 ) -> None:
     target = Path(path) if path else basis_state_path()
-    rows = load_basis_memory(target, limit=limit - 1)
+    rows = load_basis_memory(target, limit=limit - 1, contract=contract)
     rows.append(
         {
             "captured_at": captured_at
             or datetime.now(timezone.utc).isoformat(),
+            "contract": str(contract).strip() if contract else None,
             "basis_diff": round(float(basis_diff), 5),
             "used_basis": (
                 round(float(used_basis), 5)
