@@ -13,3 +13,22 @@ def test_missing_basis_derives_from_futures_and_cfd():
     parsed = {"future_price": 3700, "cfd_price": 3675}
     anchor = build_cfd_price_anchor(parsed)
     assert anchor["basis_futures_minus_cfd"] == 25
+
+
+
+def test_basis_stabilization_degrades_to_raw_without_history(monkeypatch):
+    monkeypatch.delenv("OI_BASIS_MAX_STEP", raising=False)
+    monkeypatch.delenv("OI_BASIS_MAX_DAILY_DRIFT", raising=False)
+
+    from src.twelve_data import stabilize_basis
+
+    result = stabilize_basis(
+        5.5,
+        history=[],
+        future_price=3750.0,
+        observed_at="2026-12-07T16:00:00+00:00",
+    )
+
+    assert result["used_basis"] == 5.5
+    assert result["daily_anchor"] == 5.5
+    assert result["daily_drift"] == 0.0
