@@ -282,6 +282,9 @@ def _human_article(
     if call_change is None:
         call_change = _n(flow.get("delta_oi_call"))
 
+    call_nodes = _closest_change_strikes(parsed, side="CALL", current=current)
+    put_nodes = _closest_change_strikes(parsed, side="PUT", current=current)
+
     # 1) Start with the answer the reader actually needs.
     primary_thesis = str(
         thesis.get("primary")
