@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
 
+import requests
+import pytest
+
 from src.news_announcement import (
     NewsItem,
     _category,
@@ -316,3 +319,41 @@ def test_normalization_preserves_rich_market_channels():
     )
     row = item.as_legacy_dict()
     assert set(["RATES", "USD", "LIQUIDITY"]).issubset(set(row["market_channels"]))
+
+
+
+def test_forex_factory_retry_policy_does_not_retry_permanent_4xx(monkeypatch):
+    from intelligence.news import providers
+
+    response = requests.Response()
+    response.status_code = 403
+
+    calls = {"count": 0}
+
+    def fake_get(*args, **kwargs):
+        calls["count"] += 1
+        raise requests.HTTPError("forbidden", response=response)
+
+    monkeypatch.setattr(providers.requests, "get", fake_get)
+    with pytest.raises(requests.HTTPError):
+        providers._get("https://example.com")
+    assert calls["count"] == 1
+
+
+def test_forex_factory_retry_policy_retries_transient_503(monkeypatch):
+    from intelligence.news import providers
+
+    response = requests.Response()
+    response.status_code = 503
+
+    calls = {"count": 0}
+
+    def fake_get(*args, **kwargs):
+        calls["count"] += 1
+        raise requests.HTTPError("temporarily unavailable", response=response)
+
+    monkeypatch.setattr(providers.requests, "get", fake_get)
+    monkeypatch.setattr(providers.time, "sleep", lambda *_: None)
+    with pytest.raises(requests.HTTPError):
+        providers._get("https://example.com")
+    assert calls["count"] == 3
