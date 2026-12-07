@@ -64,8 +64,10 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     skew = _n(vol.get("skew"))
     dte = _n(parsed.get("dte")) or _n(price.get("dte"))
     gex = _n(gamma.get("net_gex"))
-    call_wall = _n(gamma.get("call_wall")) or _n(levels.get("resistance_current"))
-    put_wall = _n(gamma.get("put_wall")) or _n(levels.get("support_current"))
+    call_wall = _n(gamma.get("call_wall"))
+    put_wall = _n(gamma.get("put_wall"))
+    support = _n(levels.get("support_current"))
+    resistance = _n(levels.get("resistance_current"))
     gamma_flip = _n(gamma.get("gamma_flip")) or _n(gamma.get("gamma_pivot"))
     next_up = _n(levels.get("gamma_wall_up_next"))
     next_down = _n(levels.get("gamma_wall_down_next"))
@@ -100,6 +102,21 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     dealer_regime = str(dealer.get("regime") or "")
     trapped = str((psych.get("players") or {}).get("trapped_side") or "UNKNOWN")
 
+    # Sparse-data fallback: keep a clean analyst overview when the deterministic
+    # packet contains fewer than two independent evidence dimensions. Do not
+    # fabricate structure just because a current price exists.
+    evidence_dimensions = sum(bool(x) for x in (
+        psychology,
+        gex is not None,
+        iv is not None,
+        support is not None or resistance is not None,
+        flow,
+        liquidity,
+    ))
+    fallback_overview = str(ai_result.get("market_overview") or "").strip()
+    if evidence_dimensions < 2 and fallback_overview:
+        return fallback_overview
+
     # 1. Start with the tape, not the indicator.
     if current is not None and origin is not None and move is not None:
         direction = "ขึ้น" if move > 0 else "ลง" if move < 0 else "แทบไม่เปลี่ยน"
@@ -120,13 +137,20 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
 
     # 2. Explain why the current area matters.
     structure = []
-    if call_wall is not None and put_wall is not None:
-        if current is not None and current > call_wall:
-            structure.append(f"ราคาขึ้นเหนือ Call Wall {_f(call_wall)} แล้ว")
-        elif current is not None and current < put_wall:
-            structure.append(f"ราคาหลุด Put Wall {_f(put_wall)} แล้ว")
+    if support is not None and resistance is not None:
+        if current is not None and current > resistance:
+            structure.append(f"ราคาขึ้นเหนือแนวต้านใกล้สุด {_f(resistance)} แล้ว")
+        elif current is not None and current < support:
+            structure.append(f"ราคาหลุดแนวรับใกล้สุด {_f(support)} แล้ว")
         else:
-            structure.append(f"กรอบที่ตลาดกำลังตัดสินใจคือ {_f(put_wall)} ด้านล่าง และ {_f(call_wall)} ด้านบน")
+            structure.append(f"กรอบที่ตลาดกำลังตัดสินใจคือ {_f(support)}–{_f(resistance)}")
+    elif call_wall is not None or put_wall is not None:
+        structure.append(
+            "Option Wall ที่เห็นตอนนี้คือ "
+            + (f"Put {_f(put_wall)}" if put_wall is not None else "Put —")
+            + " / "
+            + (f"Call {_f(call_wall)}" if call_wall is not None else "Call —")
+        )
     if gamma_flip is not None:
         side = "เหนือ" if current is not None and current >= gamma_flip else "ใต้"
         structure.append(f"Gamma Flip อยู่ที่ {_f(gamma_flip)} และราคาอยู่{side}ระดับนี้")
@@ -189,7 +213,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         oi_sentence = "ด้าน OI รอบนี้ " + " / ".join(parts)
         if put_change is not None and call_change is not None and put_change > 0 and call_change > 0:
             oi_sentence += " เพิ่มพร้อมกัน จึงเห็นการวางสถานะสองฝั่งมากกว่าจะเรียกว่าตลาดเลือกทางใดทางหนึ่ง"
-        oi_sentence += " ตัวเลขนี้บอกว่าจุดไหนกำลังมีการเปลี่ยน positioning แต่ยังบอกไม่ได้ว่าเป็นการซื้อหรือขาย option ฝั่งนั้น ต้องใช้ price reaction และ IV มาช่วยแยกสมมติฐาน"
+        oi_sentence += " ตัวเลขนี้บอกว่าจุดไหนกำลังมีการเปลี่ยน positioning แต่ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย option ฝั่งนั้น ต้องใช้ price reaction และ IV มาช่วยแยกสมมติฐาน"
         paragraphs.append(oi_sentence + ".")
 
     if builds:
@@ -219,6 +243,15 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     paragraphs.append(sq + ".")
 
     # 7. Liquidity and psychology: describe the game, not imaginary actors.
+    if str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED":
+        sweep_text = {
+            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+        }.get(str(liquidity.get("preferred_event") or "").upper(), "กวาดสภาพคล่อง")
+        paragraphs.append(
+            f"ช่วงสั้นมีการ{sweep_text}แล้ว จุดสำคัญหลังจากนั้นคือดูว่าราคายืนต่อได้หรือถูกดึงกลับเข้าโซนเดิม"
+        )
+
     m5_bos = str(m5.get("bos") or "")
     m15_bos = str(m15.get("bos") or "")
     liquidity_gate = str(liquidity.get("gate") or "").upper()
