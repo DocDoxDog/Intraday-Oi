@@ -104,68 +104,68 @@ def stabilize_basis(
     current_futures: float | None = None,
     observed_at: str | None = None,
 ) -> dict[str, Any]:
-    """Stabilize Futures-minus-spot basis against stale Futures observations."""
+    """Keep Futures-Spot basis stable within one Bangkok trading day.
+
+    A same-day anchor changes slowly: default $0.75 per run and no more than
+    $5 drift from the day's anchor. The configured daily cap may be increased
+    to $10, never beyond. Repeated/stale Futures prints are excluded and a
+    persistent intraday shift is reported instead of causing a sudden CFD jump.
+    """
     raw = float(observed_basis)
     expected_contract = str(contract or "").strip()
-    step_limit = max(
-        0.0,
-        float(max_step)
-        if max_step is not None
-        else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75")),
-    )
 
-    rows = []
+    configured_step = (
+        max_step
+        if max_step is not None
+        else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
+    )
+    step_limit = max(0.0, float(configured_step))
+
+    try:
+        configured_daily_cap = float(os.environ.get("OI_BASIS_MAX_DAILY_DRIFT", "5.0"))
+    except (TypeError, ValueError):
+        configured_daily_cap = 5.0
+    daily_cap = min(10.0, max(5.0, configured_daily_cap))
+
+    anchor_time = _parse_timestamp(observed_at) or datetime.now(timezone.utc)
+    cutoff = anchor_time - timedelta(hours=24)
+
+    rows: list[dict[str, Any]] = []
     for row in history or []:
         if not isinstance(row, dict):
             continue
+        row_contract = str(row.get("contract") or "").strip()
+        if expected_contract and row_contract and row_contract != expected_contract:
+            continue
+        captured = _parse_timestamp(row.get("captured_at"))
+        if captured is not None and captured < cutoff:
+            continue
         try:
-            row_contract = str(row.get("contract") or "").strip()
-            if expected_contract and row_contract and row_contract != expected_contract:
-                continue
             future = float(row["future_price"]) if row.get("future_price") is not None else None
             spot = float(row["spot_price"]) if row.get("spot_price") is not None else None
-            # Prefer the original Futures - spot observation when both legs exist.
             value = future - spot if future is not None and spot is not None else row.get("basis_diff")
             if value is None:
                 continue
             rows.append({
+                "captured_at": captured,
                 "basis_diff": float(value),
                 "used_basis": float(row["used_basis"]) if row.get("used_basis") is not None else None,
                 "future_price": future,
-                "captured_at": row.get("captured_at"),
             })
         except (TypeError, ValueError, AttributeError):
             continue
 
-    rows.sort(
-        key=lambda r: _parse_timestamp(r.get("captured_at"))
-        or datetime.min.replace(tzinfo=timezone.utc)
-    )
-    anchor = _parse_timestamp(observed_at)
-    if anchor is None:
-        anchor = next(
-            (_parse_timestamp(r.get("captured_at")) for r in reversed(rows)
-             if _parse_timestamp(r.get("captured_at")) is not None),
-            datetime.now(timezone.utc),
-        )
-    cutoff = anchor - timedelta(hours=24)
-    rows = [
-        r for r in rows
-        if _parse_timestamp(r.get("captured_at")) is None
-        or _parse_timestamp(r.get("captured_at")) >= cutoff
-    ][-max(0, int(window) - 1):]
+    rows.sort(key=lambda r: r["captured_at"] or datetime.min.replace(tzinfo=timezone.utc))
 
-    # Remove repeated Futures prints: a frozen Futures quote must not become
-    # the median simply because it was repeated for several snapshots.
-    fresh = []
-    previous_future = None
+    fresh: list[dict[str, Any]] = []
+    previous_future: float | None = None
     for row in rows:
         future = row.get("future_price")
-        if future is not None and previous_future is not None and future == previous_future:
-            continue
-        fresh.append(row)
+        stale = future is not None and previous_future is not None and float(future) == float(previous_future)
+        if not stale:
+            fresh.append(row)
         if future is not None:
-            previous_future = future
+            previous_future = float(future)
 
     previous_used = next(
         (r["used_basis"] for r in reversed(fresh) if r.get("used_basis") is not None),
@@ -175,42 +175,74 @@ def stabilize_basis(
         (r["future_price"] for r in reversed(fresh) if r.get("future_price") is not None),
         None,
     )
-
-    # Current Futures unchanged from the latest good print: hold the last good
-    # basis instead of allowing the newer spot tick to manufacture a jump.
-    if (
+    current_stale = (
         current_futures is not None
         and latest_future is not None
-        and float(current_futures) == latest_future
-        and previous_used is not None
-    ):
+        and float(current_futures) == float(latest_future)
+    )
+
+    try:
+        from zoneinfo import ZoneInfo
+        bangkok = ZoneInfo("Asia/Bangkok")
+    except Exception:
+        bangkok = timezone(timedelta(hours=7))
+
+    current_local_day = anchor_time.astimezone(bangkok).date()
+    current_day_rows = [
+        r for r in fresh
+        if r.get("captured_at") is not None
+        and r["captured_at"].astimezone(bangkok).date() == current_local_day
+    ]
+
+    day_anchor = next(
+        (r["used_basis"] for r in current_day_rows if r.get("used_basis") is not None),
+        None,
+    )
+    if day_anchor is None and current_day_rows:
+        day_anchor = float(median([r["basis_diff"] for r in current_day_rows]))
+
+    if day_anchor is None:
+        day_anchor = previous_used if previous_used is not None else raw
+
+    if current_stale and previous_used is not None:
+        used = previous_used
+        daily_drift = used - day_anchor
         return {
             "raw_basis": raw,
-            "used_basis": round(previous_used, 5),
+            "used_basis": round(used, 5),
             "status": "STALE_FUTURES_HOLD",
-            "method": "stale_futures_hold",
+            "method": "daily_anchor_stale_hold",
             "history_count": len(fresh),
-            "median_basis": round(previous_used, 5),
-            "previous_used_basis": previous_used,
+            "median_basis": round(used, 5),
+            "previous_used_basis": round(previous_used, 5),
             "step_limit": step_limit,
             "step_applied": 0.0,
+            "daily_anchor": round(day_anchor, 5),
+            "daily_drift": round(daily_drift, 5),
+            "daily_cap": round(daily_cap, 5),
+            "daily_cap_applied": False,
             "outlier": True,
             "stale_futures": True,
         }
 
     values = [r["basis_diff"] for r in fresh]
     sample = values + [raw]
-    if previous_used is None and len(sample) < 3:
+    if len(sample) < 3:
+        target = raw if previous_used is None else previous_used
         return {
             "raw_basis": raw,
-            "used_basis": raw,
+            "used_basis": round(target, 5),
             "status": "RAW_INSUFFICIENT_HISTORY",
-            "method": "none",
+            "method": "daily_anchor_insufficient",
             "history_count": len(values),
-            "median_basis": raw,
-            "previous_used_basis": None,
+            "median_basis": round(target, 5),
+            "previous_used_basis": previous_used,
             "step_limit": step_limit,
             "step_applied": None,
+            "daily_anchor": round(day_anchor, 5),
+            "daily_drift": round(target - day_anchor, 5),
+            "daily_cap": round(daily_cap, 5),
+            "daily_cap_applied": False,
             "outlier": False,
             "stale_futures": False,
         }
@@ -218,44 +250,41 @@ def stabilize_basis(
     med = float(median(sample))
     deviations = [abs(x - med) for x in sample]
     mad = float(median(deviations))
-    threshold = max(1.0, 3.0 * mad)
+    threshold = max(1.5, 3.0 * mad)
     outlier = abs(raw - med) > threshold
 
-    tail = (values + [raw])[-5:]
-    reanchor = False
-    if previous_used is not None and len(tail) >= 5:
-        same_up = all(v > previous_used for v in tail)
-        same_down = all(v < previous_used for v in tail)
-        reanchor = (same_up or same_down) and abs(float(median(tail)) - previous_used) > step_limit
-
     if previous_used is None:
-        used = med
-        status = "MEDIAN_CLAMP" if outlier else "ROLLING_MEDIAN"
+        target = med
         step_applied = None
-    elif reanchor:
-        used = float(median(tail))
-        status = "REANCHOR"
-        step_applied = used - previous_used
     else:
-        try:
-            deadband = max(0.0, float(os.environ.get("OI_BASIS_DEADBAND", "0.20")))
-        except (TypeError, ValueError):
-            deadband = 0.20
         delta = med - previous_used
-        if abs(delta) <= deadband:
-            step_applied = 0.0
-            used = previous_used
-            status = "MEDIAN_ANCHORED"
-        else:
-            step_applied = max(-step_limit, min(step_limit, delta))
-            used = previous_used + step_applied
-            status = "MEDIAN_ANCHORED_CLAMP" if outlier else "MEDIAN_ANCHORED"
+        target = previous_used + max(-step_limit, min(step_limit, delta))
+        step_applied = target - previous_used
+
+    proposed_drift = target - day_anchor
+    cap_applied = abs(proposed_drift) > daily_cap
+    if cap_applied:
+        target = day_anchor + (daily_cap if proposed_drift > 0 else -daily_cap)
+        step_applied = target - previous_used if previous_used is not None else None
+
+    persistent_shift = (
+        len(fresh) >= 5
+        and all(abs(x["basis_diff"] - day_anchor) > daily_cap for x in fresh[-5:])
+        and (
+            all(x["basis_diff"] > day_anchor for x in fresh[-5:])
+            or all(x["basis_diff"] < day_anchor for x in fresh[-5:])
+        )
+    )
+
+    status = "DAILY_BASIS_CAP" if cap_applied else "MEDIAN_CLAMP" if outlier else "DAILY_ANCHORED"
+    if persistent_shift and not cap_applied:
+        status = "PERSISTENT_SHIFT_PENDING_REANCHOR"
 
     return {
         "raw_basis": raw,
-        "used_basis": round(used, 5),
+        "used_basis": round(target, 5),
         "status": status,
-        "method": f"rolling_median_24h_{len(sample)}_anchored",
+        "method": f"rolling_median_24h_daily_anchor_{len(sample)}",
         "history_count": len(values),
         "median_basis": round(med, 5),
         "previous_used_basis": previous_used,
@@ -266,7 +295,12 @@ def stabilize_basis(
         "outlier": outlier,
         "stale_futures": False,
         "fresh_history_count": len(fresh),
-        "reanchored": reanchor,
+        "daily_anchor": round(day_anchor, 5),
+        "daily_drift": round(target - day_anchor, 5),
+        "daily_cap": round(daily_cap, 5),
+        "daily_cap_applied": cap_applied,
+        "persistent_shift": persistent_shift,
+        "reanchored": False,
     }
 
 def enrich_with_basis(
