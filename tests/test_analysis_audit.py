@@ -45,7 +45,7 @@ def _base_state():
             },
             "market_psychology": {
                 "price_journey": {"timeframes": {"m15": {"origin_close": 3740.0, "move_from_origin": 26.0, "recent_high": 3772.0, "recent_low": 3735.0}}},
-                "positioning_events": [{"side": "CALL", "strike": 3771.0, "delta_oi": 100.0, "near_wall": true}],
+                "positioning_events": [{"side": "CALL", "strike": 3771.0, "delta_oi": 100.0, "near_wall": True}],
                 "dealer": {"regime": "POSITIVE_GAMMA"},
                 "squeeze": {"status": "NOT_CONFIRMED", "score": 1, "direction": "MIXED"},
                 "wall_events": [
