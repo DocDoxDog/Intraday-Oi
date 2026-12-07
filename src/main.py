@@ -1385,7 +1385,7 @@ def run():
                 print(f"⚠️  LINE news announcement failed: {e}", file=sys.stderr)
 
     event_actions = ((parsed.get("raw_series") or {}).get("news_event") or {}).get("actions") or []
-    if event_actions:
+    if delivery_enabled and chat_ids and event_actions:
         print(f"[8.5/9] Sending {len(event_actions)} NEWS EVENT lifecycle alert(s)...")
         for action in event_actions:
             event_phase = str(action.get("event_phase") or "NEWS").upper()
