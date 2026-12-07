@@ -62,6 +62,8 @@ from src.agentic_research import build_agentic_research
 from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
 from src.volatility_profile_chart import render_volatility_profile
+from src.market_psychology import build_market_psychology
+from src.market_story_chart import render_market_story_chart
 from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
@@ -727,6 +729,28 @@ def run():
         f"Today={'OK' if hist_context.get('today', {}).get('count') else 'UNKNOWN'} | "
         f"Yesterday={'OK' if hist_context.get('yesterday', {}).get('count') else 'UNKNOWN'}"
     )
+    # Deterministic psychology layer: observed price/OI/gamma relationships first;
+    # participant intent remains a hypothesis with explicit invalidation.
+    try:
+        market_psychology = build_market_psychology(parsed, hist_context)
+        parsed.setdefault("raw_series", {})["market_psychology"] = market_psychology
+        market_state["psychology"] = market_psychology
+        print(
+            "    psychology: state={} positioning_events={} wall_events={} squeeze={}".format(
+                market_psychology.get("state"),
+                len(market_psychology.get("positioning_events") or []),
+                len(market_psychology.get("wall_events") or []),
+                (market_psychology.get("squeeze") or {}).get("status"),
+            )
+        )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["market_psychology"] = {
+            "version": "market-psychology-v2",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  Market psychology enrichment failed (analysis continues): {e}", file=sys.stderr)
+
 
     # Build the same deterministic multi-domain evidence before the LLM call.
     # The model can explain the evidence, but the ranker still owns the plans.
@@ -808,15 +832,18 @@ def run():
         }
         print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
 
-    # Customer image #4: high-resolution CFD volatility + vertical OI profile.
-    # Render after canonical market state enrichment so walls/volatility are
-    # identical to the narrative and remain based on the same snapshot.
+    # Customer image #4: desk-note price journey + positioning/psychology.
+    # The volatility profile remains a fallback if the new chart cannot render.
+    market_story_bytes = None
     try:
-        volatility_profile_bytes = render_volatility_profile(parsed, timeframe="h1", sd_window=24)
-        print("    ✅ Image #4 rendered: CFD Volatility & Vertical OI Profile")
+        market_story_bytes = render_market_story_chart(parsed)
+        print("    ✅ Image #4 rendered: Price Journey + OI Positioning + Psychology")
     except Exception as e:
-        volatility_profile_bytes = None
-        print(f"⚠️  Volatility profile image failed (delivery continues with existing images): {e}", file=sys.stderr)
+        try:
+            market_story_bytes = render_volatility_profile(parsed, timeframe="h1", sd_window=24)
+            print(f"🟡 Market story chart failed; using volatility profile fallback: {e}", file=sys.stderr)
+        except Exception as fallback_error:
+            print(f"⚠️  Image #4 render failed: {e}; fallback failed: {fallback_error}", file=sys.stderr)
 
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
@@ -1044,7 +1071,7 @@ def run():
                 screenshot_bytes=screenshot_bytes,
                 gamma_table_bytes=gamma_table_bytes,
                 gamma_table_full_bytes=gamma_table_full_bytes,
-                volatility_profile_bytes=volatility_profile_bytes,
+                market_story_bytes=market_story_bytes,
                 chat_ids=chat_ids,
                 audit_callback=_make_delivery_audit(
                     parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
