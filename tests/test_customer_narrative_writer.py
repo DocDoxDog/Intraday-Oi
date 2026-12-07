@@ -73,3 +73,57 @@ def test_human_article_does_not_turn_oi_into_direction():
     article = build_human_article(parsed, {}, ai)
     assert "OI เพิ่มทั้ง Put และ Call พร้อมกัน" in article
     assert "ไม่ใช่หลักฐานตรง ๆ ว่าตลาดเลือกขึ้นหรือลง" in article
+
+
+def test_market_story_uses_journey_and_never_duplicates_colliding_walls():
+    parsed, ai = _sample()
+    parsed["cfd_price"] = 3900.0
+    parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3900.0
+    parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3900.0
+    parsed["raw_series"]["market_state"]["levels"].update({
+        "support_current": 3890.0,
+        "resistance_current": 3915.0,
+        "gamma_wall_up_next": 3940.0,
+        "gamma_wall_down_next": 3860.0,
+    })
+    parsed["raw_series"]["market_psychology"] = {
+        "status": "VALID",
+        "price_journey": {
+            "timeframes": {
+                "m15": {
+                    "origin_close": 3860.0,
+                    "current_close": 3900.0,
+                    "move_from_origin": 40.0,
+                    "recent_low": 3850.0,
+                    "recent_high": 3920.0,
+                }
+            }
+        },
+        "wall_events": [{
+            "wall": "CALL_WALL",
+            "level": 3900.0,
+            "reaction": "REJECT_UP",
+            "response_direction": "DOWN",
+            "response_3bars": 3888.0,
+        }],
+        "structure_events": [{"event": "BOS", "timeframe": "M5"}],
+        "positioning_events": [{
+            "side": "CALL", "strike": 3900.0, "delta_oi": 120.0, "near_wall": True
+        }],
+        "dealer": {"mechanism": "Positive gamma is consistent with dampened moves."},
+        "squeeze": {"status": "NOT_CONFIRMED", "direction": "MIXED"},
+        "players": {
+            "call": {"read": "Call-side activity marks a decision area."},
+            "put": {"read": "Put-side activity marks a decision area."},
+            "counter_game": "Require acceptance/rejection.",
+        },
+    }
+    article = build_human_article(parsed, {}, ai)
+    assert "PRICE JOURNEY" in article
+    assert "WALL RESPONSE" in article
+    assert "OPTIONS MAP" in article
+    assert "POSITIONING" in article
+    assert "PSYCHOLOGY" in article
+    assert "Wall Cluster 3,900.00" in article
+    assert "Put Wall 3,900.00 / Call Wall 3,900.00" not in article
+    assert "3,900.00 ด้านล่าง กับ 3,900.00 ด้านบน" not in article
