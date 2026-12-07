@@ -546,11 +546,11 @@ def render_volatility_profile(
         ha="right",
         va="top",
     )
-        ax.text(
-            0.955,current_cfd,f"{_fmt(current_cfd)}",transform=blended_transform_factory(ax.transAxes,ax.transData),
-            color=DARK,fontsize=7.5,weight="bold",ha="right",va="center",
-            bbox=dict(boxstyle="round,pad=0.15",facecolor=GREEN,edgecolor=GREEN),zorder=12,
-        )
+    ax.text(
+        0.955,current_cfd,f"{_fmt(current_cfd)}",transform=blended_transform_factory(ax.transAxes,ax.transData),
+        color=DARK,fontsize=7.5,weight="bold",ha="right",va="center",
+        bbox=dict(boxstyle="round,pad=0.15",facecolor=GREEN,edgecolor=GREEN),zorder=12,
+    )
 
     xticks=[0,len(candles)//4,len(candles)//2,3*len(candles)//4,len(candles)-1]
     xlabels=[]
