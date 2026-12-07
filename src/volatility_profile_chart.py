@@ -58,6 +58,11 @@ def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 72) -
 
 
 def _rolling_sd(rows: list[dict[str, Any]], window: int = 24) -> dict[str, float | None]:
+    """Price volatility SD for internal diagnostics only.
+
+    Customer-facing OI SD is calculated from the OI-weighted strike
+    distribution by _oi_weighted_sd_levels().
+    """
     closes = [r["close"] for r in rows if _n(r.get("close")) is not None]
     if not closes:
         return {"mean": None, "std": None}
@@ -65,6 +70,69 @@ def _rolling_sd(rows: list[dict[str, Any]], window: int = 24) -> dict[str, float
     if len(sample) < 2:
         return {"mean": sample[-1], "std": None}
     return {"mean": mean(sample), "std": pstdev(sample)}
+
+
+def _oi_weighted_sd_levels(
+    rows: list[dict[str, float | None]],
+    *,
+    strike_key: str = "strike",
+) -> dict[str, Any]:
+    """Return SD bands from the real combined Call+Put OI distribution.
+
+    Raw OI has contract units, so its ordinary SD is not a price level.
+    For a chart, the meaningful projection is the OI-weighted distribution
+    across strikes: higher OI strikes carry more weight.
+    """
+    weighted: list[tuple[float, float]] = []
+    for row in rows or []:
+        strike = _n(row.get(strike_key))
+        if strike is None:
+            continue
+        call = _n(row.get("call")) or 0.0
+        put = _n(row.get("put")) or 0.0
+        total = call + put
+        if total > 0:
+            weighted.append((strike, total))
+
+    if len(weighted) < 3:
+        return {
+            "status": "UNKNOWN",
+            "mean": None,
+            "std": None,
+            "levels": {},
+            "weight_total": sum(w for _, w in weighted),
+            "rows_used": len(weighted),
+        }
+
+    weight_total = sum(w for _, w in weighted)
+    if weight_total <= 0:
+        return {
+            "status": "UNKNOWN",
+            "mean": None,
+            "std": None,
+            "levels": {},
+            "weight_total": 0.0,
+            "rows_used": len(weighted),
+        }
+
+    mean_strike = sum(strike * weight for strike, weight in weighted) / weight_total
+    variance = sum(weight * (strike - mean_strike) ** 2 for strike, weight in weighted) / weight_total
+    std_strike = variance ** 0.5
+    return {
+        "status": "VALID",
+        "mean": mean_strike,
+        "std": std_strike,
+        "levels": {
+            "-1SD": mean_strike - std_strike,
+            "+1SD": mean_strike + std_strike,
+            "-2SD": mean_strike - 2 * std_strike,
+            "+2SD": mean_strike + 2 * std_strike,
+            "-3SD": mean_strike - 3 * std_strike,
+            "+3SD": mean_strike + 3 * std_strike,
+        },
+        "weight_total": weight_total,
+        "rows_used": len(weighted),
+    }
 
 
 def _walls(parsed: dict[str, Any], anchor: dict[str, Any]) -> dict[str, float | None]:
@@ -266,19 +334,12 @@ def render_volatility_profile(
     if not candles:
         raise ValueError("VOL_PROFILE_NO_CFD_OHLC")
 
-    stats = _rolling_sd(candles, window=sd_window)
-    mean_cfd = stats["mean"]
-    std_cfd = stats["std"]
     current_cfd = _n(parsed.get("cfd_price"))
-
-    sd_levels = {
-        "-3SD": mean_cfd - 3 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
-        "-2SD": mean_cfd - 2 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
-        "-1SD": mean_cfd - std_cfd if mean_cfd is not None and std_cfd is not None else None,
-        "+1SD": mean_cfd + std_cfd if mean_cfd is not None and std_cfd is not None else None,
-        "+2SD": mean_cfd + 2 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
-        "+3SD": mean_cfd + 3 * std_cfd if mean_cfd is not None and std_cfd is not None else None,
-    }
+    profile = _profile(parsed, anchor)
+    oi_sd = _oi_weighted_sd_levels(profile)
+    oi_mean_cfd = oi_sd.get("mean")
+    oi_std_cfd = oi_sd.get("std")
+    sd_levels = dict(oi_sd.get("levels") or {})
 
     walls = _walls(parsed, anchor)
     gamma_concentrations = _gamma_concentrations(parsed)
@@ -301,7 +362,6 @@ def render_volatility_profile(
     futures = _n(parsed.get("future_price"))
     dte = _n(parsed.get("dte"))
 
-    profile = _profile(parsed, anchor)
     visible_low, visible_high = _price_window_from_hilo(
         candles, current_cfd, target_range=300.0
     )
@@ -345,7 +405,7 @@ def render_volatility_profile(
         ("PRICE", _fmt(current_cfd), GREEN),
         ("FUTURES", _fmt(futures), TEXT),
         ("BASIS", f"{basis:+.2f}" if basis is not None else "—", GOLD),
-        ("1SD", f"±{std_cfd:.2f}" if std_cfd is not None else "—", BLUE),
+        ("OI 1SD", f"±{oi_std_cfd:.2f}" if oi_std_cfd is not None else "—", BLUE),
         ("IV", _fmt_iv(iv), GREEN),
         ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),
     ]
@@ -423,8 +483,8 @@ def render_volatility_profile(
         )
 
     # Mean is intentionally quieter than structural levels.
-    if mean_cfd is not None:
-        ax.axhline(mean_cfd,color="#819089",linewidth=0.55,alpha=0.30,zorder=1)
+    if oi_mean_cfd is not None:
+        ax.axhline(oi_mean_cfd,color="#819089",linewidth=0.55,alpha=0.30,zorder=1)
 
     # Structural levels sit behind candles/profile. Labels are compact.
     wall_specs = []
@@ -661,7 +721,7 @@ def render_volatility_profile(
 
     # Footer kept minimal, like a terminal status line.
     footer_left=(
-        f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
+        f"CFD {_fmt(current_cfd)}  •  OI-MEAN {_fmt(oi_mean_cfd)}  •  OI-1SD ±{_fmt(oi_std_cfd)}"
         + (
             f"  •  SUP {_fmt(nearest_support)}  •  RES {_fmt(nearest_resistance)}"
             if nearest_support is not None and nearest_resistance is not None
