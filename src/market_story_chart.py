@@ -265,11 +265,11 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             continue
         reaction = str(event.get("reaction") or "").upper()
         if "ACCEPT" in reaction:
-            marker, color = ("▲" if "UP" in reaction else "▼"), GREEN
+            marker, color = ("^" if "UP" in reaction else "v"), GREEN
         elif "REJECT" in reaction:
-            marker, color = "×", RED
+            marker, color = "x", RED
         else:
-            marker, color = "•", GOLD
+            marker, color = "o", GOLD
         ax.scatter(idx, level, s=42, marker=marker, color=color, edgecolors=DARK, linewidths=0.5, zorder=15)
         ax.annotate(reaction.replace("_", " "), (idx, level), xytext=(0, 10 if "REJECT" not in reaction else -12),
                     textcoords="offset points", color=color, fontsize=5.7, weight="bold", ha="center",
