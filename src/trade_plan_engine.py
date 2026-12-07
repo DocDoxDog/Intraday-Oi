@@ -201,6 +201,19 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                         break
         return values
 
+    def _pending_order_type(route: str, side: str) -> str:
+        route = str(route or "").upper()
+        side = str(side or "").upper()
+        if route in {"BUY_BREAKOUT", "LONG_RECLAIM", "BUY_STOP"}:
+            return "BUY_STOP"
+        if route in {"BUY_SUPPORT", "LONG_SUPPORT", "BUY_LIMIT"}:
+            return "BUY_LIMIT"
+        if route in {"SELL_REJECTION", "SHORT_REJECTION", "SELL_LIMIT"}:
+            return "SELL_LIMIT"
+        if route in {"SELL_BREAKDOWN", "SHORT_BREAKDOWN", "SELL_STOP"}:
+            return "SELL_STOP"
+        return "BUY_STOP" if side.startswith("LONG") else "SELL_STOP"
+
     def side_payload(
         key: str,
         title: str,
@@ -250,11 +263,21 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             if countertrend:
                 effective_state = "COUNTERTREND_CONFIRMED"
 
+        order_type = _pending_order_type(key, side)
+        pending_order_ready = bool(
+            trigger is not None
+            and stop is not None
+            and targets
+            and risk.get("status") == "PASS"
+            and not risk_blocked
+        )
         return {
             "side": side,
             "route": key,
-            "entry_mode": "AFTER_CONFIRMATION",
-            "entry_reference_role": "TRIGGER_ZONE_NOT_FILL",
+            "entry_mode": "PENDING_ORDER",
+            "entry_reference_role": "PENDING_ORDER_PRICE",
+            "order_type": order_type,
+            "pending_order_ready": pending_order_ready,
             "execution_ready": bool(
                 effective_state in {"CONFIRMED", "COUNTERTREND_CONFIRMED"}
                 and risk.get("status") == "PASS"
@@ -401,8 +424,10 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 "side": squeeze_side,
                 "route": "SQUEEZE_RETEST",
                 "strategy": "GAMMA_SQUEEZE_RETEST",
-                "entry_mode": "PENDING_RETEST",
-                "entry_reference_role": "RETEST_ZONE_NOT_FILL",
+                "entry_mode": "PENDING_ORDER",
+                "entry_reference_role": "PENDING_ORDER_PRICE",
+                "order_type": "BUY_LIMIT" if squeeze_direction == "UP" else "SELL_LIMIT",
+                "pending_order_ready": bool(squeeze_stop is not None and squeeze_targets and source_route.get("risk", {}).get("status") == "PASS"),
                 "trigger": squeeze_trigger,
                 "entry_reference": squeeze_trigger,
                 "stop": squeeze_stop,
@@ -563,9 +588,59 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
 
     if str(primary.get("route") or "").upper() == "WAIT_RANGE":
         overall = "WAIT"
+
+    pending_orders = []
+    # In the middle of a range we can prepare both breakout orders now.
+    # This is deliberately independent of the live liquidity sweep gate:
+    # the pending order itself becomes the trigger mechanism.
+    if str(primary.get("route") or "").upper() == "WAIT_RANGE":
+        for candidate in (long_reclaim, short_breakdown):
+            if bool(candidate.get("pending_order_ready")):
+                pending_orders.append({
+                    "role": "PRIMARY" if not pending_orders else "ALTERNATIVE",
+                    "side": candidate.get("side"),
+                    "route": candidate.get("route"),
+                    "order_type": candidate.get("order_type"),
+                    "entry": candidate.get("trigger"),
+                    "stop": candidate.get("stop"),
+                    "targets": list(candidate.get("targets") or [])[:4],
+                    "rr": list(candidate.get("rr") or [])[:4],
+                    "state": candidate.get("state"),
+                    "cancel_if": candidate.get("cancel_if"),
+                })
+
+    if str(primary.get("route") or "").upper() != "WAIT_RANGE" and bool(primary.get("pending_order_ready")):
+        pending_orders.append({
+            "role": "PRIMARY",
+            "side": primary.get("side"),
+            "route": primary.get("route"),
+            "order_type": primary.get("order_type"),
+            "entry": primary.get("trigger"),
+            "stop": primary.get("stop"),
+            "targets": list(primary.get("targets") or [])[:4],
+            "rr": list(primary.get("rr") or [])[:4],
+            "state": primary.get("state"),
+            "cancel_if": primary.get("cancel_if"),
+        })
+        if isinstance(alternative, dict) and bool(alternative.get("pending_order_ready")):
+            pending_orders.append({
+                "role": "ALTERNATIVE",
+                "side": alternative.get("side"),
+                "route": alternative.get("route"),
+                "order_type": alternative.get("order_type"),
+                "entry": alternative.get("trigger"),
+                "stop": alternative.get("stop"),
+                "targets": list(alternative.get("targets") or [])[:4],
+                "rr": list(alternative.get("rr") or [])[:4],
+                "state": alternative.get("state"),
+                "cancel_if": alternative.get("cancel_if"),
+            })
+
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
-    if str(primary.get("route") or "").upper() == "WAIT_RANGE":
+    if pending_orders:
+        permission = "PLACE_PENDING_ORDERS"
+    elif str(primary.get("route") or "").upper() == "WAIT_RANGE":
         permission = "WAIT_NO_ZONE"
     elif executable_primary:
         permission = "ENTER_CONDITION_SATISFIED"
@@ -591,6 +666,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "alternative_setup": alternative,
         "trade_permission": permission,
         "execution_ready": executable_primary,
+        "pending_orders": pending_orders,
         "long": primary_long,
         "long_support": long_support,
         "short": primary_short,
@@ -606,6 +682,6 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "No structural target means NO_TRADE rather than a fabricated price ladder.",
             "Risk failure blocks execution and renders WAIT/NO_TRADE.",
             "Counter-trend confirmation never promotes the global directional state.",
-            "No order is placed by this module.",
+            "Valid source-derived pending orders may be prepared before the next scrape; live execution remains downstream.",
         ],
     }
