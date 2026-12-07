@@ -165,6 +165,12 @@ def _primary_thesis(
     structural = str(decision.get("structural_bias") or "MIXED").upper()
     tactical = str(decision.get("tactical_direction") or "").upper()
     reaction, reaction_level = _latest_reaction(state)
+    inside = (
+        price is not None
+        and support is not None
+        and resistance is not None
+        and support < price < resistance
+    )
 
     # Observed wall reaction is more informative than repeating a generic
     # "range" sentence. It tells the narrative what the tape actually did.
