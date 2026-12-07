@@ -417,8 +417,7 @@ def test_telegram_plan_uses_reaction_boundaries_when_option_walls_collide():
             }
         }
     })
-    assert "3767.40" in message
-    assert "3780.70" in message
+    assert "3,767.40–3,780.70" in message
     assert "ยืนใต้ 3,767.40" not in message
 
 
