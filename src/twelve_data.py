@@ -226,15 +226,12 @@ def stabilize_basis(
         day_anchor = float(median([r["basis_diff"] for r in current_day_rows]))
 
     if day_anchor is None and fresh:
-        # Legacy/minimal history may omit captured_at. Preserve the earliest
-        # known used_basis as the day anchor when available; this keeps the
-        # per-run step limit intact during a persistent shift. If only raw
-        # basis values exist, their median is the safest anchor.
-        first_used = next(
-            (r["used_basis"] for r in fresh if r.get("used_basis") is not None),
-            None,
-        )
-        day_anchor = float(first_used) if first_used is not None else float(
+        # Legacy/minimal history may omit captured_at. Preserve the historical
+        # used-basis level when available. Its median represents the stabilized
+        # anchor better than raw basis (which may contain a persistent futures
+        # premium shift), while still leaving the per-run step limit intact.
+        used_values = [r["used_basis"] for r in fresh if r.get("used_basis") is not None]
+        day_anchor = float(median(used_values)) if used_values else float(
             median([r["basis_diff"] for r in fresh])
         )
 
