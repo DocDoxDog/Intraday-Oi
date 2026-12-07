@@ -226,7 +226,7 @@ def _primary_thesis(
     # A real price location at reaction boundaries is more useful to the customer
     # than a generic TRANSITION label. H4/H1 disagreement remains a contradiction
     # layer, not the lead thesis.
-    if inside and support is not None and resistance is not None:
+    if inside and support is not None and resistance is not None and "AGAINST_STRUCTURE" not in tactical:
         side = "ขาขึ้น" if structural == "BULLISH" else "ขาลง" if structural == "BEARISH" else "กลาง"
         return (
             f"ตลาดยังแกว่งอยู่ในกรอบ {_fmt(support)}–{_fmt(resistance)} "
