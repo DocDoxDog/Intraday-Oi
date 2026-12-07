@@ -8,6 +8,8 @@ from __future__ import annotations
 from math import sqrt
 from typing import Any
 
+from .options_data_quality import assess_options_data
+
 
 def _n(v: Any) -> float | None:
     if isinstance(v, bool) or v is None or v == "":
@@ -68,15 +70,16 @@ def _options_surface(rows: list[dict[str, Any]], underlying: float | None) -> di
             continue
         clean.append({
             "strike": strike,
-            "call_oi": _n(row.get("oiCall")) or 0.0,
-            "put_oi": _n(row.get("oiPut")) or 0.0,
+            "call_oi": _n(row.get("oiCall")),
+            "put_oi": _n(row.get("oiPut")),
             "iv": _n(row.get("vol")),
             "call_iv": _row_field(row, "callIV", "callImpliedVol", "callVol"),
             "put_iv": _row_field(row, "putIV", "putImpliedVol", "putVol"),
             "distance": abs(strike - underlying),
         })
+    clean = [x for x in clean if x["call_oi"] is not None and x["put_oi"] is not None]
     if not clean:
-        return {"status": "UNKNOWN", "reason": "no_valid_strikes"}
+        return {"status": "UNKNOWN", "reason": "paired_call_put_oi_unavailable"}
     clean.sort(key=lambda x: x["strike"])
     atm = min(clean, key=lambda x: x["distance"])
 
@@ -225,7 +228,12 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
     term = vol.get("iv_term_structure") or []
     skew = _n(vol.get("skew"))
     term_slope = _iv_slope(term)
-    options_surface = _options_surface(raw.get("strike_rows") or [], futures)
+    strike_rows = raw.get("strike_rows") or []
+    data_quality = assess_options_data(strike_rows)
+    options_surface = _options_surface(strike_rows, futures) if data_quality["gates"]["max_pain"] else {
+        "status": "UNKNOWN",
+        "reason": "max_pain_data_gate_failed",
+    }
 
     # Options-implied expected move from ATM IV and time-to-expiry.
     # This is a magnitude/range estimate, not a directional forecast.
@@ -301,6 +309,7 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
             "options_surface": options_surface,
         },
         "options_surface": options_surface,
+        "data_quality": data_quality,
         "expiry": {"dte": dte},
         "risk_flags": flags,
         "method": "deterministic-financial-math-v1",
@@ -308,6 +317,8 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
             "Sparse snapshot returns are a proxy, not a full realized-volatility estimator.",
             "GEX is exposure context; it does not reveal dealer inventory or hedge direction.",
             "OI changes identify activity, not aggressor side.",
+            "Missing OI is UNKNOWN and is never imputed as zero.",
+            "Expected range is IV/DTE-derived and does not require OI.",
         ],
     }
     state["quant_metrics"] = metrics
