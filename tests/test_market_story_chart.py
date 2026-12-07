@@ -518,3 +518,11 @@ def test_trade_plan_prepares_boundary_pending_orders_when_inside_range():
     assert sell["entry"] == 3767.59
     assert sell["stop"] == 3777.59
     assert sell["targets"][:2] == [3762.59, 3702.59]
+
+
+def test_chart_labels_are_clamped_inside_price_bounds():
+    from src.market_story_chart import _label_y
+
+    assert _label_y(3600.0, 3600.0, 3900.0) > 3600.0
+    assert _label_y(3900.0, 3600.0, 3900.0) < 3900.0
+    assert _label_y(3750.0, 3600.0, 3900.0) == 3750.0
