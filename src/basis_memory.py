@@ -66,7 +66,7 @@ def append_basis_observation(
     limit: int = 31,
 ) -> None:
     target = Path(path) if path else basis_state_path()
-    rows = load_basis_memory(target, limit=limit - 1, contract=contract)
+    rows = load_basis_memory(target, limit=limit - 1)
     rows.append(
         {
             "captured_at": captured_at
