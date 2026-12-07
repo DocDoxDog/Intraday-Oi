@@ -831,7 +831,7 @@ def run():
     # thesis is recomposed from the complete deterministic evidence packet.
     try:
         from src.thesis_engine import build_market_thesis
-        market_state["thesis"] = build_market_thesis(market_state)
+        market_state["thesis"] = build_market_thesis(market_state, hist_context)
         parsed.setdefault("raw_series", {})["market_state"] = market_state
         print(
             "    thesis: regime={} view={} execution={}".format(
