@@ -335,7 +335,62 @@ def _fmt(value: float | None) -> str:
     return f"{value:,.2f}" if value is not None else "ระดับสำคัญ"
 
 
-def build_market_thesis(state: dict[str, Any]) -> dict[str, Any]:
+def _thesis_change(
+    current: dict[str, Any],
+    history: dict[str, Any] | None,
+) -> dict[str, Any]:
+    previous = ((history or {}).get("hour_ago") or {}).get("raw_series") or {}
+    previous_state = previous.get("market_state") or {}
+    previous_thesis = previous_state.get("thesis") or {}
+    if not isinstance(previous_thesis, dict) or not previous_thesis:
+        return {
+            "status": "NO_BASELINE",
+            "headline": "ยังไม่มี baseline thesis จากรอบก่อนที่เชื่อมได้",
+            "previous_view": None,
+            "current_view": current.get("market_view"),
+        }
+
+    prev_view = str(previous_thesis.get("market_view") or "MIXED").upper()
+    curr_view = str(current.get("market_view") or "MIXED").upper()
+    prev_regime = str(previous_thesis.get("regime") or "").upper()
+    curr_regime = str(current.get("regime") or "").upper()
+    prev_execution = str(previous_thesis.get("execution_state") or "").upper()
+    curr_execution = str(current.get("execution_state") or "").upper()
+
+    if prev_view != curr_view:
+        view_map = {
+            "BULLISH": "ขาขึ้น",
+            "BEARISH": "ขาลง",
+            "MIXED": "ยังไม่เลือกทาง",
+        }
+        headline = (
+            f"มุมมองเปลี่ยนจาก{view_map.get(prev_view, prev_view)} "
+            f"เป็น{view_map.get(curr_view, curr_view)}"
+        )
+        status = "VIEW_SHIFT"
+    elif prev_regime != curr_regime:
+        headline = f"regime เปลี่ยนจาก {prev_regime or 'UNKNOWN'} เป็น {curr_regime or 'UNKNOWN'}"
+        status = "REGIME_SHIFT"
+    elif prev_execution != curr_execution:
+        headline = f"จังหวะ execution เปลี่ยนจาก {prev_execution or 'UNKNOWN'} เป็น {curr_execution or 'UNKNOWN'}"
+        status = "EXECUTION_SHIFT"
+    else:
+        headline = "thesis หลักยังไม่เปลี่ยน เพียงแต่หลักฐานรอบล่าสุดอาจทำให้น้ำหนักเพิ่มหรือลด"
+        status = "STABLE"
+
+    return {
+        "status": status,
+        "headline": headline,
+        "previous_view": prev_view,
+        "previous_regime": prev_regime,
+        "previous_execution_state": prev_execution,
+        "current_view": curr_view,
+        "current_regime": curr_regime,
+        "current_execution_state": curr_execution,
+    }
+
+
+def build_market_thesis(state: dict[str, Any], history: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build one deterministic thesis packet from the canonical market state."""
     decision = _decision(state)
     price = _price(state)
@@ -374,7 +429,7 @@ def build_market_thesis(state: dict[str, Any]) -> dict[str, Any]:
     if missing:
         status = "PARTIAL"
 
-    return {
+    result = {
         "version": "market-thesis-v1",
         "status": status,
         "regime": regime,
@@ -408,6 +463,8 @@ def build_market_thesis(state: dict[str, Any]) -> dict[str, Any]:
         ],
         "missing": missing,
     }
+    result["thesis_change"] = _thesis_change(result, history)
+    return result
 
 
 __all__ = ["build_market_thesis"]
