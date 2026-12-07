@@ -1,0 +1,119 @@
+from src.thesis_engine import build_market_thesis
+
+
+def _state(
+    *,
+    bias="BEARISH",
+    tactical="BULLISH_AGAINST_STRUCTURE",
+    price=3868.07,
+    support=3850.0,
+    resistance=3900.0,
+    net_gex=-11_830_000.0,
+    iv_change=-0.4,
+    oi_activity="TWO_SIDED_BUILD",
+    liquidity_gate="WAITING",
+    h4="bearish",
+    h1="bearish",
+    m15="bullish",
+    m5="bullish",
+):
+    return {
+        "price": {"cfd": price},
+        "levels": {
+            "support_current": support,
+            "resistance_current": resistance,
+        },
+        "technical": {
+            "h4": {"trend": h4},
+            "h1": {"trend": h1},
+            "m15": {"trend": m15},
+            "m5": {"trend": m5},
+        },
+        "gamma": {"net_gex": net_gex},
+        "volatility": {"iv_change_1h": iv_change},
+        "liquidity": {"gate": liquidity_gate},
+        "psychology": {"squeeze": {"status": "NOT_CONFIRMED"}},
+        "decision": {
+            "structural_bias": bias,
+            "tactical_direction": tactical,
+            "location": "INSIDE_STRUCTURE",
+            "confirmation_state": "NOT_CONFIRMED",
+            "decision_state": "WAIT_BEARISH" if bias == "BEARISH" else "WAIT_BULLISH",
+            "options_context": {"oi": {"activity": oi_activity}},
+            "conflicts": [],
+            "what_would_confirm": {
+                "BULLISH": ["ยืนเหนือ 3,900.00 และรีเทสต์รับได้"],
+                "BEARISH": ["หลุด 3,850.00 และรีเทสต์ไม่ผ่าน"],
+            },
+        },
+    }
+
+
+def test_thesis_puts_one_argument_above_indicators():
+    out = build_market_thesis(_state())
+
+    assert out["version"] == "market-thesis-v1"
+    assert out["regime"] == "RANGE"
+    assert out["market_view"] == "BEARISH"
+    assert "รีบาวด์สวนโครงสร้าง" in out["primary_thesis"]
+    assert out["preferred_action"].startswith("รอ rejection")
+
+
+def test_thesis_exposes_contradiction_and_invalidation():
+    state = _state(
+        bias="BEARISH",
+        tactical="BULLISH_AGAINST_STRUCTURE",
+        iv_change=-0.8,
+    )
+    out = build_market_thesis(state)
+
+    assert any("สวนโครงสร้าง" in x for x in out["contradictions"])
+    assert out["invalidation"]["level"] == 3900.0
+    assert "acceptance" in out["invalidation"]["condition"]
+
+
+def test_thesis_does_not_turn_oi_into_aggressor_direction():
+    state = _state(
+        bias="BULLISH",
+        tactical="BULLISH_ALIGNED",
+        oi_activity="TWO_SIDED_BUILD",
+        net_gex=15_000_000,
+        iv_change=0.2,
+        m15="bullish",
+        m5="bullish",
+    )
+    out = build_market_thesis(state)
+
+    assert any("ไม่ใช่หลักฐานว่าใครกำลังไล่ซื้อ" in x for x in out["evidence"])
+
+
+def test_negative_gamma_iv_and_squeeze_create_expansion_regime():
+    state = _state(
+        bias="BULLISH",
+        tactical="BULLISH_ALIGNED",
+        net_gex=-15_000_000,
+        iv_change=1.2,
+        liquidity_gate="SWEEP_DETECTED",
+        m15="bullish",
+        m5="bullish",
+    )
+    state["psychology"]["squeeze"]["status"] = "DEVELOPING"
+    out = build_market_thesis(state)
+
+    assert out["regime"] == "EXPANSION"
+    assert any("Gamma เป็นลบ" in x for x in out["evidence"])
+    assert any("IV กำลังขยาย" in x for x in out["evidence"])
+
+
+def test_transition_regime_when_htf_disagrees():
+    out = build_market_thesis(
+        _state(
+            bias="BEARISH",
+            tactical="BULLISH_AGAINST_STRUCTURE",
+            h4="bearish",
+            h1="bullish",
+        )
+    )
+
+    assert out["regime"] == "TRANSITION"
+    assert "เปลี่ยนผ่าน" in out["primary_thesis"]
