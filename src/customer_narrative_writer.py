@@ -82,6 +82,8 @@ def _human_article(
     support = _n(levels.get("support_current"))
     resistance = _n(levels.get("resistance_current"))
     gamma_flip = _n(gamma.get("gamma_flip")) or _n(gamma.get("gamma_pivot"))
+    next_up = _n(levels.get("gamma_wall_up_next"))
+    next_down = _n(levels.get("gamma_wall_down_next"))
 
     technical_m15 = technical.get("m15") or {}
     technical_m5 = technical.get("m5") or {}
@@ -151,7 +153,10 @@ def _human_article(
             line += f" ดังนั้นแผนคือ {action}"
         paragraphs.append(line + ".")
     else:
-        if current is not None:
+        legacy_read = str(narrative.get("market_read") or "").strip() if isinstance(narrative, dict) else ""
+        if legacy_read:
+            paragraphs.append(legacy_read)
+        elif current is not None:
             paragraphs.append(f"ตอนนี้ทองอยู่แถว {_f(current)} และกำลังรอให้ระดับสำคัญเป็นตัวเลือกทาง")
         else:
             paragraphs.append("รอบนี้ข้อมูลยังไม่พอสำหรับสรุป thesis หลัก")
@@ -175,6 +180,18 @@ def _human_article(
         tape_bits.append(
             f"โซนตัดสินใจตอนนี้ {_f(support)}–{_f(resistance)}"
         )
+    if call_wall is not None or put_wall is not None:
+        tape_bits.append(
+            "Option Walls จริงอยู่ที่ "
+            + (f"Put {_f(put_wall)}" if put_wall is not None else "Put —")
+            + " / "
+            + (f"Call {_f(call_wall)}" if call_wall is not None else "Call —")
+        )
+    if last_wall_level is not None and last_reaction:
+        if last_reaction in {"ACCEPT_UP", "REJECT_UP"} and next_up is not None:
+            tape_bits.append(f"ถ้าฝั่งบนผ่านแล้ว จะดู {_f(next_up)} เป็นระดับถัดไป")
+        elif last_reaction in {"ACCEPT_DOWN", "REJECT_DOWN"} and next_down is not None:
+            tape_bits.append(f"ถ้าฝั่งล่างผ่านแล้ว จะดู {_f(next_down)} เป็นระดับถัดไป")
     if tape_bits:
         paragraphs.append("สิ่งที่ทำให้มุมมองนี้มีน้ำหนักคือ " + " และ ".join(tape_bits) + ".")
 
@@ -226,6 +243,12 @@ def _human_article(
         side = "เหนือ" if current >= gamma_flip else "ใต้"
         options_bits.append(f"Gamma Flip อยู่ที่ {_f(gamma_flip)} และราคาอยู่{side}ระดับนี้")
 
+    if isinstance(market_game, dict) and market_game.get("dealer_mechanism"):
+        options_bits.append(
+            "ในมุม dealer เราอ่านได้แค่กลไกจาก Gamma: "
+            + str(market_game.get("dealer_mechanism"))
+            + " ไม่ใช่การเห็น inventory ของ dealer จริง"
+        )
     if options_bits:
         paragraphs.append("ฝั่ง options ไม่ได้ให้ทิศทางแยกออกมาเอง แต่ช่วยอธิบายเกมนี้ว่า " + " ".join(options_bits) + ".")
 
@@ -270,6 +293,8 @@ def _human_article(
     elif liquidity_gate == "SWEEP_PENDING":
         risk_bits.append("execution ยังรอ liquidity sweep เป็น gate จึงไม่ควรไล่ราคากลางทาง")
 
+    if squeeze_status == "NOT_CONFIRMED" and squeeze_score is not None:
+        risk_bits.append(f"Squeeze ยังไม่ยืนยัน ({squeeze_score:.0f}/5) จึงยังไม่ใช้เป็นเหตุผลหลักของการไล่ราคา")
     if squeeze_status in {"DEVELOPING", "CONFIRMED_PROXY", "SQUEEZE_FAILURE"}:
         if squeeze_status == "CONFIRMED_PROXY":
             risk_bits.append("Squeeze เริ่มมีหลักฐานรองรับ แต่ยังต้องดู acceptance ของราคา")
