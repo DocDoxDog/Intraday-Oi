@@ -58,3 +58,16 @@ def test_daily_plan_mode_is_supported():
     assert policy.slot == "DAILY_PLAN"
     assert policy.notify is True
     assert policy.persist_chain is False
+
+
+
+def test_malformed_daily_checkpoint_env_falls_back_to_safe_defaults():
+    policy = load_run_policy(
+        {
+            "OI_DAILY_RECONCILE_HOUR": "oops",
+            "OI_DAILY_RECONCILE_MINUTE": "nope",
+        },
+        datetime(2026, 12, 4, 16, 30, tzinfo=timezone.utc),
+    )
+    assert policy.persist_chain is True
+    assert policy.daily_checkpoint is True
