@@ -43,21 +43,33 @@ def _range_series(bars: list[dict[str, Any]]) -> list[float]:
 
 
 def _wall_levels(parsed: dict[str, Any]) -> dict[str, float | None]:
+    """Return walls in the canonical CFD coordinate."""
     raw = parsed.get("raw_series") or {}
     gamma = ((raw.get("market_state") or {}).get("gamma") or {})
-    gex = raw.get("gex") or {}
-    return {
-        "call_wall": _n(gamma.get("call_wall") if gamma.get("call_wall") is not None else gex.get("call_wall")),
-        "put_wall": _n(gamma.get("put_wall") if gamma.get("put_wall") is not None else gex.get("put_wall")),
-        "gamma_flip": _n(
-            gamma.get("gamma_flip")
-            if gamma.get("gamma_flip") is not None
-            else gamma.get("gamma_wall")
-            if gamma.get("gamma_wall") is not None
-            else gex.get("gamma_flip")
-        ),
-    }
+    if any(_n(gamma.get(k)) is not None for k in ("call_wall", "put_wall", "gamma_flip")):
+        return {
+            "call_wall": _n(gamma.get("call_wall")),
+            "put_wall": _n(gamma.get("put_wall")),
+            "gamma_flip": _n(gamma.get("gamma_flip") if gamma.get("gamma_flip") is not None else gamma.get("gamma_wall")),
+        }
 
+    gex = raw.get("gex") or {}
+    future = _n(parsed.get("future_price"))
+    cfd = _n(parsed.get("cfd_price"))
+
+    def to_cfd(value: Any) -> float | None:
+        raw_value = _n(value)
+        if raw_value is None:
+            return None
+        if future is None or cfd is None:
+            return raw_value
+        return round(raw_value - future + cfd, 5)
+
+    return {
+        "call_wall": to_cfd(gex.get("call_wall")),
+        "put_wall": to_cfd(gex.get("put_wall")),
+        "gamma_flip": to_cfd(gex.get("gamma_flip") if gex.get("gamma_flip") is not None else gex.get("gamma_wall")),
+    }
 
 def _oi_delta(row: dict[str, Any], side: str) -> float | None:
     keys = (
@@ -299,14 +311,20 @@ def _squeeze_proxy(parsed: dict[str, Any], walls: dict[str, float | None], journ
     )
     status = "CONFIRMED_PROXY" if score >= 4 else "DEVELOPING" if score >= 2 else "NOT_CONFIRMED"
 
-    # If the market has already returned inside the wall after a strict break,
-    # mark the proxy as failed rather than continuing to call it a squeeze.
+    # A squeeze can fail after a prior excursion through the wall even when
+    # the live price has already returned inside the level. Use recent OHLC
+    # excursion as the observable failure proxy.
     squeeze_failure = False
-    if strict_break and direction == "UP" and walls.get("call_wall") is not None and price is not None:
-        if price <= walls["call_wall"]:
+    m5_journey = (journey.get("timeframes") or {}).get("m5") or {}
+    recent_high = _n(m5_journey.get("recent_high"))
+    recent_low = _n(m5_journey.get("recent_low"))
+    call_wall = walls.get("call_wall")
+    put_wall = walls.get("put_wall")
+    if direction == "UP" and call_wall is not None and price is not None:
+        if recent_high is not None and recent_high > call_wall and price < call_wall:
             squeeze_failure = True
-    if strict_break and direction == "DOWN" and walls.get("put_wall") is not None and price is not None:
-        if price >= walls["put_wall"]:
+    elif direction == "DOWN" and put_wall is not None and price is not None:
+        if recent_low is not None and recent_low < put_wall and price > put_wall:
             squeeze_failure = True
 
     return {
