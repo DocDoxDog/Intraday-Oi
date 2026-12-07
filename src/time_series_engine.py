@@ -416,7 +416,9 @@ def build_time_series_context(
             continue
         totals = row.get("totals") or row.get("raw_series", {}).get("totals") or {}
         oi = _n(totals.get("open_interest_view_total") or totals.get("open_interest_total"))
-        gex = _n((row.get("gex") or row.get("raw_series", {}).get("gex") or {}).get("net_gex"))
+        gex = _n(row.get("net_gex"))
+        if gex is None:
+            gex = _n((row.get("gex") or row.get("raw_series", {}).get("gex") or {}).get("net_gex"))
         if oi is None and gex is None:
             continue
         oi_points.append({
