@@ -136,11 +136,11 @@ def build_scenarios() -> list[tuple[str, dict[str, Any], dict[str, Any], dict[st
         ("FOMC hawkish hold", _base_parsed(4267, m5_close=4267, m5_prev=4297), _action("FOMC Rate Decision", "FED", "4.00", "3.75", "4.00", "FOMC Rate Decision"), {"verdict": "CONFIRMED"}),
         ("FOMC dovish surprise", _base_parsed(4333, m5_close=4333, m5_prev=4297, net_gex=18_000_000), _action("FOMC Rate Decision", "FED", "3.50", "3.75", "4.00", "FOMC Rate Decision", gold_bias="POTENTIALLY_SUPPORTIVE"), {"verdict": "CONFIRMED"}),
         ("FOMC in line / whipsaw", _base_parsed(4298, m5_close=4298, m5_prev=4297), _action("FOMC Rate Decision", "FED", "3.75", "3.75", "4.00", "FOMC Rate Decision", gold_bias="MIXED"), {"verdict": "UNCONFIRMED"}),
-        ("PPI hot / CPI soft same window", _base_parsed(4310, m5_close=4310, m5_prev=4297), _action("PPI", "PPI", "1.1", "0.7", "0.5", "PPI"), {"verdict": "PARTIAL"}),
+        ("PPI hot / CPI soft same window", _base_parsed(4290, m5_close=4290, m5_prev=4297), _action("PPI", "PPI", "1.1", "0.7", "0.5", "PPI"), {"verdict": "PARTIAL"}),
         ("Retail sales hot", _base_parsed(4280, m5_close=4280, m5_prev=4297), _action("Retail Sales", "CONSUMPTION", "0.8", "0.4", "0.2", "Retail Sales"), {"verdict": "PARTIAL"}),
         ("GDP miss / bullish", _base_parsed(4327, m5_close=4327, m5_prev=4297), _action("GDP", "GROWTH", "1.2", "2.0", "1.8", "GDP", gold_bias="POTENTIALLY_SUPPORTIVE"), {"verdict": "CONFIRMED"}),
         ("Negative Gamma shock", _base_parsed(4248, support=4250, resistance=4340, net_gex=-90_000_000, iv=31.0, iv_change=4.8, m5_close=4248, m5_prev=4297), _action("CPI", "CPI", "3.2", "2.7", "2.9", "CPI"), {"verdict": "CONFIRMED"}),
-        ("Positive Gamma fade", _base_parsed(4301, support=4275, resistance=4325, net_gex=75_000_000, iv=18.2, iv_change=-1.2, m5_close=4301, m5_prev=4297), _action("CPI", "CPI", "3.0", "2.7", "2.9", "CPI"), {"verdict": "PARTIAL"}),
+        ("Positive Gamma fade", _base_parsed(4296, support=4275, resistance=4325, net_gex=75_000_000, iv=18.2, iv_change=-1.2, m5_close=4296, m5_prev=4297), _action("CPI", "CPI", "3.0", "2.7", "2.9", "CPI"), {"verdict": "PARTIAL"}),
         ("Liquidity sweep / false break", _base_parsed(4330, support=4275, resistance=4325, net_gex=-15_000_000, m5_close=4330, m5_prev=4297), _action("CPI", "CPI", "3.0", "2.7", "2.9", "CPI"), {"verdict": "CONTRADICTED"}),
         ("High IV / low price response", _base_parsed(4299, iv=34.0, iv_change=6.0, m5_close=4299, m5_prev=4297), _action("CPI", "CPI", "3.0", "2.7", "2.9", "CPI"), {"verdict": "UNCONFIRMED"}),
         ("Non-USD noise must be excluded", _base_parsed(4300, m5_close=4300, m5_prev=4299), {
@@ -178,7 +178,7 @@ def _score(persona: Persona, text: str, action: dict[str, Any], expected: dict[s
     if not all(token in text for token in required_human):
         score -= 20
         complaints.append("ข่าวยังไม่ครบชั้นเหตุผล/ผลกระทบ/ราคา/OI")
-    if "Negative Gamma" not in text:
+    if "Gamma" not in text:
         score -= 8
         complaints.append("ไม่เห็น gamma regime")
     if "IV" not in text:
