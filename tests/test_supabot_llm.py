@@ -152,3 +152,55 @@ def test_gemini_schema_strips_jsonschema_only_keywords():
     assert "minimum" not in provider["properties"]["bias"]
     assert "maxLength" not in provider["properties"]["items"]["items"]
     assert provider["properties"]["bias"]["enum"] == ["BUY", "SELL", "WAIT"]
+
+
+
+def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        supabot_llm,
+        "generate_market_narrative",
+        lambda envelope, static_prefix, dynamic: (
+            captured.update(envelope=envelope, dynamic=dynamic),
+            _fake_generate(envelope, static_prefix, dynamic),
+        )[1],
+    )
+    parsed = {
+        "product_symbol": "GC",
+        "contract": "GC",
+        "future_price": 4300,
+        "cfd_price": 4297,
+        "observed_at": "2026-12-08T03:30:00+00:00",
+        "news_context": [{
+            "source": "Forex Factory",
+            "headline": "USD — CPI",
+            "published_at": "2026-12-08T03:15:00+00:00",
+            "event_time": "2026-12-08T03:45:00+00:00",
+            "actual": None,
+            "forecast": "2.7%",
+            "previous": "2.9%",
+            "category": "MACRO",
+            "relevance": "HIGH",
+            "impact_tier": "CRITICAL",
+            "news_score": 94,
+            "gold_bias": "POTENTIALLY_NEGATIVE",
+            "gold_channel": "higher macro pressure",
+            "novelty": "NEW",
+            "event_type": "SCHEDULED_CALENDAR",
+            "market_channels": ["INFLATION", "RATES", "USD"],
+            "freshness": "FRESH",
+            "rights_status": "SOURCE_POLICY_REVIEW",
+        }],
+        "raw_series": {"strike_rows": [], "totals": {}, "gex": {}},
+    }
+
+    supabot_llm.analyze_with_supabot(parsed)
+    news = captured["envelope"]["input_payload"]["market_snapshot"]["news_context"][0]
+
+    assert news["impact_tier"] == "CRITICAL"
+    assert news["news_score"] == 94
+    assert news["gold_bias"] == "POTENTIALLY_NEGATIVE"
+    assert news["event_type"] == "SCHEDULED_CALENDAR"
+    assert news["novelty"] == "NEW"
+    assert "INFLATION" in news["market_channels"]
+    assert "news_policy" in captured["dynamic"]
