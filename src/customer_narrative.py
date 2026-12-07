@@ -661,8 +661,15 @@ def _human_price_story(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str
         return _clean_text((technical.get(tf) or {}).get("trend")).lower()
 
     current = _num(parsed.get("cfd_price")) or _num((state.get("price") or {}).get("cfd"))
-    support = _num(gamma.get("put_wall")) or _num(levels.get("support_current"))
-    resistance = _num(gamma.get("call_wall")) or _num(levels.get("resistance_current"))
+    # Current narrative boundaries must come from the same canonical map as
+    # decision/trade-plan logic. Raw Gamma walls are structural references and
+    # are only a fallback when the current boundary is unavailable.
+    support = _num(levels.get("support_current"))
+    if support is None:
+        support = _num(gamma.get("put_wall"))
+    resistance = _num(levels.get("resistance_current"))
+    if resistance is None:
+        resistance = _num(gamma.get("call_wall"))
     net_gex = _num(gamma.get("net_gex"))
     gex_change = _gex_change_1h(parsed)
     price_change = _price_change_1h(parsed)
