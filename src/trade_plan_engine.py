@@ -628,10 +628,21 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         if not valid_targets:
             return None
 
+        # A pending plan is only publishable when at least one source-derived
+        # target pays for the risk. Nearer targets that are below 1R are not
+        # useful as TP1; keep them out of the customer-facing plan.
         risk = evaluate_setup_risk(
             side, trigger, stop, valid_targets,
             atr=atr, spread=spread, slippage=None,
         )
+        risk_per_unit = abs(trigger - stop)
+        worthwhile_targets = [
+            target for target in valid_targets
+            if risk_per_unit > 0 and _risk_reward(side, trigger, stop, target) >= 1.0
+        ]
+        if not worthwhile_targets:
+            return None
+        valid_targets = worthwhile_targets
         order_type = "BUY_STOP" if is_long else "SELL_STOP"
         rr = [_risk_reward(side, trigger, stop, target) for target in valid_targets]
         route.update({
@@ -721,7 +732,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     trigger=resistance,
                     stop=support,
                     targets=buy_targets,
-                    action="ราคาทะลุขอบบน → BUY STOP; ใช้ M5 เป็นตัวกรองคุณภาพหลัง trigger",
+                    action="BUY STOP: ใช้เมื่อราคาผ่านขอบบนและต้องการตามแรงเบรก",
                     cancel_if="กรอบถูกยกเลิกหรือราคากลับลงใต้ขอบล่างก่อน trigger",
                 )
             if sell_targets:
@@ -731,9 +742,33 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     trigger=support,
                     stop=resistance,
                     targets=sell_targets,
-                    action="ราคาหลุดขอบล่าง → SELL STOP; ใช้ M5 เป็นตัวกรองคุณภาพหลัง trigger",
+                    action="SELL STOP: ใช้เมื่อราคาหลุดขอบล่างและต้องการตามแรงลง",
                     cancel_if="กรอบถูกยกเลิกหรือราคากลับเหนือขอบบนก่อน trigger",
                 )
+
+            # A range also creates two mean-reversion entries. These are
+            # LIMIT orders because the desired fill is at the boundary before
+            # a breakout: buy the lower boundary / sell the upper boundary.
+            range_up_targets = [resistance] + buy_targets
+            range_down_targets = [support] + sell_targets
+            _prepare_boundary_pending(
+                long_support,
+                side="LONG",
+                trigger=support,
+                stop=_n(market_map.get("long_support_invalidation")) or support - max(1.0, (resistance - support) * 0.20),
+                targets=range_up_targets,
+                action="BUY LIMIT: รอรับที่ขอบล่าง; ใช้เมื่อราคายังแกว่งในกรอบ",
+                cancel_if="ราคาหลุดขอบล่างและยืนต่ำกว่ากรอบ",
+            )
+            _prepare_boundary_pending(
+                short_rejection,
+                side="SHORT",
+                trigger=resistance,
+                stop=_n(market_map.get("short_rejection_stop")) or resistance + max(1.0, (resistance - support) * 0.20),
+                targets=range_down_targets,
+                action="SELL LIMIT: รอขายที่ขอบบน; ใช้เมื่อราคายังแกว่งในกรอบ",
+                cancel_if="ราคาทะลุขอบบนและยืนเหนือกรอบ",
+            )
 
     # If price is already working a boundary, prepare that boundary order
     # immediately. Do not wait for the next scrape merely to populate Entry/SL/TP.
