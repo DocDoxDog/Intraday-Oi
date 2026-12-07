@@ -37,3 +37,26 @@ def test_basis_memory_is_bounded(tmp_path):
     assert len(rows) == 7
     assert rows[0]["basis_diff"] == 33.0
     assert rows[-1]["basis_diff"] == 39.0
+
+
+def test_basis_memory_can_be_scoped_to_contract(tmp_path):
+    path = Path(tmp_path) / "basis.json"
+    append_basis_observation(
+        20.0,
+        used_basis=20.0,
+        captured_at="2026-12-07T10:00:00Z",
+        contract="GOLD-A",
+        path=path,
+    )
+    append_basis_observation(
+        40.0,
+        used_basis=40.0,
+        captured_at="2026-12-07T10:15:00Z",
+        contract="GOLD-B",
+        path=path,
+    )
+
+    rows = load_basis_memory(path, contract="GOLD-A")
+    assert len(rows) == 1
+    assert rows[0]["basis_diff"] == 20.0
+    assert rows[0]["contract"] == "GOLD-A"
