@@ -286,6 +286,98 @@ def get_recent_option_series(contract: str | None = None, limit: int = 288) -> l
     rows.reverse()
     return rows
 
+def get_previous_multi_expiry_snapshots(
+    product_symbol: str | None,
+    before: str | None,
+) -> list[dict]:
+    """Load the latest normalized multi-expiry observation before *before*.
+
+    Reads only the compact normalized tables, never the heavy raw snapshot.
+    Missing data returns an empty list so the live analysis path remains fail-open.
+    """
+    if not product_symbol or not before:
+        return []
+
+    client = get_client()
+    try:
+        latest = (
+            client.table("option_expirations")
+            .select("observed_at")
+            .eq("product_symbol", str(product_symbol).upper().strip())
+            .lt("observed_at", str(before))
+            .order("observed_at", desc=True)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not latest:
+            return []
+
+        observed_at = latest[0].get("observed_at")
+        if not observed_at:
+            return []
+
+        expiries = (
+            client.table("option_expirations")
+            .select("id,expiry_code,expiry_date,dte,observed_at")
+            .eq("product_symbol", str(product_symbol).upper().strip())
+            .eq("observed_at", observed_at)
+            .order("dte", desc=False)
+            .execute()
+            .data
+            or []
+        )
+        if not expiries:
+            return []
+
+        expiry_ids = [row.get("id") for row in expiries if row.get("id") is not None]
+        strikes = (
+            client.table("option_strike_observations")
+            .select("expiration_id,strike,call_oi,put_oi,net_gex")
+            .in_("expiration_id", expiry_ids)
+            .execute()
+            .data
+            or []
+        )
+        by_expiry: dict[Any, list[dict]] = {}
+        for row in strikes:
+            by_expiry.setdefault(row.get("expiration_id"), []).append(row)
+
+        snapshots: list[dict] = []
+        for expiry in expiries:
+            code = str(expiry.get("expiry_code") or "").strip()
+            if not code:
+                continue
+            rows = []
+            for row in by_expiry.get(expiry.get("id"), []):
+                rows.append(
+                    {
+                        "strike": row.get("strike"),
+                        "oiCall": row.get("call_oi"),
+                        "oiPut": row.get("put_oi"),
+                        "net_gex": row.get("net_gex"),
+                    }
+                )
+            snapshots.append(
+                {
+                    "expiration_code": code,
+                    "expiry_date": expiry.get("expiry_date"),
+                    "dte": expiry.get("dte"),
+                    "observed_at": expiry.get("observed_at"),
+                    "raw_series": {
+                        "expiration_selection": {"selected": code},
+                        "strike_rows": rows,
+                        "dte": expiry.get("dte"),
+                        "expiry_date": expiry.get("expiry_date"),
+                    },
+                }
+            )
+        return snapshots
+    except Exception as exc:
+        print(f"⚠️  ดึง previous multi-expiry snapshot ไม่สำเร็จ: {exc}")
+        return []
+
 def get_context(contract: str | None = None) -> dict:
     """เรียกใช้ตัวเดียวจาก main.py — คืนทั้งสองก้อนพร้อม fail-safe
     ถ้า query history พังไม่ควรทำให้ pipeline หลักล่ม แค่ analyze แบบไม่มี context ย้อนหลัง"""

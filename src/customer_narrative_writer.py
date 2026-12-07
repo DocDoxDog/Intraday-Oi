@@ -376,6 +376,18 @@ def _human_article(
             option_bits.append(f"IV {iv:.2f}% เปลี่ยน {iv_change:+.2f} จุด แปลว่าความคาดหวังเรื่องความแรงของราคาเริ่มเปลี่ยน")
         else:
             option_bits.append(f"IV {iv:.2f}% ยังนิ่ง จึงยังไม่ใช่ตัวเร่งหลัก")
+
+    expiry_intelligence = raw.get("expiry_intelligence") or {}
+    roll = ((expiry_intelligence.get("comparison") or {}).get("front_to_next") or {})
+    if roll.get("roll_candidate"):
+        front_code = roll.get("front_code") or "front"
+        next_code = roll.get("next_code") or "next"
+        estimated = _n(roll.get("estimated_roll_oi"))
+        estimate_text = f" ราว {estimated:,.0f} OI" if estimated is not None else ""
+        option_bits.append(
+            f"Expiry {front_code} → {next_code}: OI ฝั่ง front ลดและ expiry ถัดไปเพิ่ม จึงมีลักษณะของ possible roll{estimate_text}. "
+            "นี่เป็นหลักฐานการกระจาย OI ระหว่าง expiry ไม่ใช่หลักฐานว่าใครซื้อ/ขายและไม่ใช้เป็น direction เดี่ยว"
+        )
     if next_up is not None or next_down is not None:
         levels_text = []
         if next_up is not None:

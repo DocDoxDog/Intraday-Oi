@@ -53,6 +53,8 @@ from src.multi_domain_engine import build_multi_domain_context
 from src.trade_plan_engine import build_trade_execution_plan
 from src.historical_memory import load_multi_timeframe_memory
 from src.trade_plan_journal import persist_trade_plan_journal
+from src.expiry_intelligence import build_expiry_intelligence
+from src.plan_outcome_engine import evaluate_open_trade_plans
 from intelligence.news.free_feed import collect_free_news
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
 from intelligence.news.event_clock import select_event_actions, build_event_state
@@ -306,6 +308,46 @@ def run():
             "option_series": [],
         }
         print(f"⚠️  Early history unavailable; basis will use raw observation: {e}", file=sys.stderr)
+
+    # Term-structure intelligence uses the current multi-expiry scrape plus the
+    # latest normalized expiry snapshot strictly before this run. It is descriptive
+    # only: a roll candidate never becomes a directional signal by itself.
+    try:
+        if expiry_snapshots:
+            product_symbol = str(parsed.get("product_symbol") or "").strip().upper()
+            previous_expiry_snapshots = history.get_previous_multi_expiry_snapshots(
+                product_symbol,
+                parsed.get("observed_at"),
+            )
+            expiry_intelligence = build_expiry_intelligence(
+                expiry_snapshots,
+                previous_expiry_snapshots,
+                current_observed_at=parsed.get("observed_at"),
+                previous_observed_at=(
+                    previous_expiry_snapshots[0].get("observed_at")
+                    if previous_expiry_snapshots
+                    else None
+                ),
+            )
+            parsed.setdefault("raw_series", {})["expiry_intelligence"] = expiry_intelligence
+            front = (expiry_intelligence.get("front") or {}).get("code")
+            next_exp = (expiry_intelligence.get("next") or {}).get("code")
+            roll = ((expiry_intelligence.get("comparison") or {}).get("front_to_next") or {})
+            print(
+                "    expiry intelligence: count={} front={} next={} roll_candidate={}".format(
+                    expiry_intelligence.get("expiry_count", 0),
+                    front or "UNKNOWN",
+                    next_exp or "UNKNOWN",
+                    roll.get("roll_candidate", False),
+                )
+            )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["expiry_intelligence"] = {
+            "version": "expiry-intelligence-v1",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  Expiry intelligence failed (analysis continues): {e}", file=sys.stderr)
 
     print("[3.5/9] Fetching XAU/USD spot and converting Futures levels to CFD...")
     if os.environ.get("TWELVEDATA_API_KEY"):
@@ -867,6 +909,7 @@ def run():
         parsed.setdefault("raw_series", {})["market_flow"] = {"status": "UNKNOWN", "error": type(e).__name__}
         print(f"⚠️  Market flow engine failed (continuing with canonical state): {e}", file=sys.stderr)
     market_state = (parsed.get("raw_series") or {}).get("market_state") or {}
+    market_state["expiry_intelligence"] = (parsed.get("raw_series") or {}).get("expiry_intelligence") or {}
     print(
         f"    market state: CFD={'OK' if market_state.get('cfd_complete') else 'UNKNOWN'} | "
         f"1H={'OK' if hist_context.get('hour_ago') else 'UNKNOWN'} | "
@@ -1214,6 +1257,7 @@ def run():
     # Expose the same deterministic thesis to all renderers/persistence.
     # It is explanatory context only; execution authority remains in trade_plan.
     ai_result["market_thesis"] = (parsed.get("raw_series") or {}).get("market_state", {}).get("thesis") or {}
+    ai_result["expiry_intelligence"] = (parsed.get("raw_series") or {}).get("expiry_intelligence") or {}
 
     print(
         f"    analyst guardrails: status={ai_result.get('analysis_status')} "
@@ -1548,6 +1592,40 @@ def run():
                 get_client(), parsed, ai_result, snapshot_id=snapshot_id
             )
             print(f"    ✅ Trade plan journal persisted: {journal_count}")
+            # Research-only feedback loop: evaluate older OPEN plans against
+            # strictly post-plan M5 bars. The evaluator can never authorize
+            # execution and is allowed to fail without blocking the live path.
+            try:
+                try:
+                    outcome_horizon_hours = max(
+                        1, int(os.environ.get("OI_PLAN_OUTCOME_HORIZON_HOURS", "4"))
+                    )
+                except (TypeError, ValueError):
+                    outcome_horizon_hours = 4
+                outcome_result = evaluate_open_trade_plans(
+                    get_client(),
+                    now=datetime.fromisoformat(
+                        str(parsed.get("observed_at") or parsed.get("retrieved_at")).replace("Z", "+00:00")
+                    ),
+                    instrument=(
+                        ((parsed.get("technical_context") or {}).get("symbol"))
+                        or parsed.get("symbol")
+                        or "XAU/USD"
+                    ),
+                    horizon_hours=outcome_horizon_hours,
+                )
+                print(
+                    "    ✅ Trade-plan outcome research: evaluated={} closed={} not_ready={}".format(
+                        outcome_result.get("evaluated", 0),
+                        outcome_result.get("closed", 0),
+                        outcome_result.get("not_ready", 0),
+                    )
+                )
+            except Exception as outcome_error:
+                print(
+                    f"⚠️  Trade-plan outcome research skipped: {outcome_error}",
+                    file=sys.stderr,
+                )
         except Exception as e:
             print(f"⚠️  Trade plan journal persistence failed: {e}", file=sys.stderr)
 
