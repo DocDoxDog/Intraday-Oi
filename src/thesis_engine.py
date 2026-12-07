@@ -413,6 +413,13 @@ def _evidence(state: dict[str, Any], decision: dict[str, Any]) -> list[str]:
     if h4 or h1:
         evidence.append(f"โครงสร้าง H4={h4 or '—'} / H1={h1 or '—'} และระยะสั้น M15={m15 or '—'} / M5={m5 or '—'}")
 
+    # Active high-impact news is an execution-risk layer, not decoration.
+    # Insert it before secondary indicator prose so the final five evidence
+    # lines cannot silently drop a live event.
+    news = _news_context(state)
+    if news.get("status") in {"UPCOMING", "RELEASED"}:
+        evidence.append(str(news.get("note") or "มีข่าวสำคัญในช่วงเวลาเดียวกันกับตลาด"))
+
     gamma = _gamma_phrase(state)
     if gamma:
         evidence.append(gamma)
@@ -428,10 +435,6 @@ def _evidence(state: dict[str, Any], decision: dict[str, Any]) -> list[str]:
     liquidity = _liquidity_phrase(state)
     if liquidity:
         evidence.append(liquidity)
-
-    news = _news_context(state)
-    if news.get("status") in {"UPCOMING", "RELEASED"}:
-        evidence.append(str(news.get("note") or "มีข่าวสำคัญในช่วงเวลาเดียวกันกับตลาด"))
 
     squeeze = (state.get("psychology") or {}).get("squeeze") or {}
     status = str(squeeze.get("status") or "").upper()
