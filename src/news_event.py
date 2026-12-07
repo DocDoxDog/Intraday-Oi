@@ -120,7 +120,9 @@ def _gold_bias_text(value: Any) -> str:
     return {
         "POTENTIALLY_NEGATIVE": "มีแรงกดดันทอง",
         "NEGATIVE": "มีแรงกดดันทอง",
-        "POTENTIALLY_POSITIVE": "มีแรงหนุนทอง",
+        "POTENTIALLY_POSITIVE": "มีแรงหนุนทอง แต่ยังต้องรอราคายืนยัน",
+        "POTENTIALLY_SUPPORTIVE": "มีแรงหนุนทอง แต่ยังต้องรอราคายืนยัน",
+        "BULLISH": "มีแรงหนุนทอง",
         "POSITIVE": "มีแรงหนุนทอง",
         "NEUTRAL": "ยังไม่ชี้ทางทองชัด",
     }.get(raw, _clean(value, "ยังไม่ชี้ทางทองชัด"))
