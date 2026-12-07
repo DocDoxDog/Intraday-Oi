@@ -671,7 +671,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         ("PRICE", _fmt(current), GREEN),
         ("FUT", _fmt(futures), TEXT),
         ("BASIS", f"{basis:+.2f}" if basis is not None else "—", GOLD),
-        ("OI 3SD", f"{oi_sd.get("levels", {}).get("-3SD", 0):,.1f} / {oi_sd.get("levels", {}).get("+3SD", 0):,.1f}" if oi_sd.get("levels", {}).get("-3SD") is not None and oi_sd.get("levels", {}).get("+3SD") is not None else "—", PINK),
+        ("OI 3SD", f"{_fmt(oi_sd.get('levels', {}).get('-3SD'), 1)} / {_fmt(oi_sd.get('levels', {}).get('+3SD'), 1)}" if oi_sd.get("levels", {}).get("-3SD") is not None and oi_sd.get("levels", {}).get("+3SD") is not None else "—", PINK),
         ("IV", f"{iv:.2f}%" if iv is not None else "—", GREEN),
         ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),
     )
