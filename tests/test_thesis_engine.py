@@ -117,3 +117,26 @@ def test_transition_regime_when_htf_disagrees():
 
     assert out["regime"] == "TRANSITION"
     assert "เปลี่ยนผ่าน" in out["primary_thesis"]
+
+
+def test_thesis_change_compares_with_prior_snapshot():
+    state = _state(bias="BULLISH", tactical="BULLISH_ALIGNED")
+    history = {
+        "hour_ago": {
+            "raw_series": {
+                "market_state": {
+                    "thesis": {
+                        "market_view": "BEARISH",
+                        "regime": "RANGE",
+                        "execution_state": "WAIT_TRIGGER",
+                    }
+                }
+            }
+        }
+    }
+
+    out = build_market_thesis(state, history)
+
+    assert out["thesis_change"]["status"] == "VIEW_SHIFT"
+    assert "ขาลง" in out["thesis_change"]["headline"]
+    assert "ขาขึ้น" in out["thesis_change"]["headline"]
