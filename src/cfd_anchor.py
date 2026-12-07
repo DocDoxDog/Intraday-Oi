@@ -1,12 +1,12 @@
 """Canonical Futures -> CFD price anchoring for customer charts.
 
 Rules:
-- OI strikes come from Futures. Convert them with the basis observed at the same
-  snapshot, so every level in one image shares one coordinate system.
-- Do not globally freeze basis forever. Re-anchor each live snapshot/session or
-  use the historical snapshot's own basis for replay.
-- SD/mean derived from CFD candles are already in CFD space and must not receive
-  an additional basis shift.
+- OI strikes come from Futures. Convert them with the stabilized basis attached
+  to the current snapshot, so every level in one image shares one coordinate.
+- Do not globally freeze basis forever. Re-anchor from recent observations while
+  preserving the raw Futures-Spot observation for audit.
+- OI-weighted SD is calculated after this one-time CFD normalization; do not
+  apply the basis a second time.
 """
 from __future__ import annotations
 
@@ -43,9 +43,9 @@ def build_cfd_price_anchor(parsed: dict[str, Any]) -> dict[str, Any]:
         "cfd_price": spot,
         "lock_scope": "SAME_SNAPSHOT",
         "note": (
-            "Anchor is fixed inside one rendered snapshot. A later live run may "
-            "re-anchor to the new observed basis; historical replay uses the "
-            "historical snapshot basis."
+            "Anchor is fixed inside one rendered snapshot. basis_diff is the "
+            "stabilized value used for rendering; basis_observed_diff retains "
+            "the raw Futures-Spot observation for audit."
         ),
     }
 
