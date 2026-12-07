@@ -629,9 +629,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         if not valid_targets:
             return None
 
-        # A pending plan is only publishable when at least one source-derived
-        # target pays for the risk. Nearer targets that are below 1R are not
-        # useful as TP1; keep them out of the customer-facing plan.
+        # Keep the source-derived scenario for diagnostics, but mark it
+        # unworthy when no target reaches 1R. The delivery layer can hide it
+        # instead of turning a bad setup into a fake "trade opportunity".
         risk = evaluate_setup_risk(
             side, trigger, stop, valid_targets,
             atr=atr, spread=spread, slippage=None,
@@ -641,9 +641,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             target for target in valid_targets
             if risk_per_unit > 0 and _risk_reward(side, trigger, stop, target) >= 1.0
         ]
-        if not worthwhile_targets:
-            return None
-        valid_targets = worthwhile_targets
+        worthwhile = bool(worthwhile_targets)
         order_type = _pending_order_type(original_route, side)
         route_name = original_route or ("BUY_BREAKOUT" if is_long else "SELL_BREAKDOWN")
         rr = [_risk_reward(side, trigger, stop, target) for target in valid_targets]
@@ -666,7 +664,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "risk": risk,
             "risk_blocked": risk.get("status") != "PASS",
             "pending_plan_ready": True,
-            "risk_plan_status": "PASS" if risk.get("status") == "PASS" else "WARNING",
+            "worthwhile": worthwhile,
+            "risk_plan_status": "PASS" if risk.get("status") == "PASS" and worthwhile else "WARNING",
             "risk_plan_warning": None if risk.get("status") == "PASS" else str(
                 risk.get("reason") or risk.get("message") or "Risk Gate warning"
             ),
@@ -846,6 +845,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     "cancel_if": candidate.get("cancel_if"),
                     "risk_status": candidate.get("risk_plan_status"),
                     "risk_warning": candidate.get("risk_plan_warning"),
+                    "worthwhile": bool(candidate.get("worthwhile", True)),
                 })
 
     if str(primary.get("route") or "").upper() != "WAIT_RANGE" and bool(primary.get("pending_order_ready")):
@@ -862,8 +862,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "cancel_if": primary.get("cancel_if"),
             "risk_status": primary.get("risk_plan_status"),
             "risk_warning": primary.get("risk_plan_warning"),
+            "worthwhile": bool(primary.get("worthwhile", True)),
         })
-        if isinstance(alternative, dict) and bool(alternative.get("pending_order_ready")):
+        if isinstance(alternative, dict) and bool(alternative.get("pending_order_ready")) and bool(alternative.get("worthwhile", True)):
             pending_orders.append({
                 "role": "ALTERNATIVE",
                 "side": alternative.get("side"),
@@ -877,6 +878,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 "cancel_if": alternative.get("cancel_if"),
                 "risk_status": alternative.get("risk_plan_status"),
                 "risk_warning": alternative.get("risk_plan_warning"),
+                "worthwhile": bool(alternative.get("worthwhile", True)),
             })
 
     executable_primary = bool(primary.get("execution_ready"))
