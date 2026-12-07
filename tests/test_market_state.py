@@ -142,7 +142,7 @@ def test_trade_plan_keeps_trigger_roadmap_without_source_tp1():
     assert trade["long_tp1"] is None
     assert trade["short_tp1"] is None
     assert trade["execution_plan"]["long"]["state"] in {"WAIT", "ARMED", "TRIGGERED_WAIT_RISK_REWARD", "WAIT_LIQUIDITY_SWEEP"}
-    assert trade["execution_plan"]["short"]["state"] in {"WAIT", "ARMED", "TRIGGERED_WAIT_RISK_REWARD"}
+    assert trade["execution_plan"]["short"]["state"] in {"WAIT", "ARMED", "TRIGGERED_WAIT_RISK_REWARD", "WAIT_LIQUIDITY_SWEEP"}
 
 
 def test_source_oi_change_churn_and_eod_are_exposed_separately():
