@@ -1,9 +1,10 @@
-"""Run the live pipeline with an explicit owner-only emergency Telegram fallback.
+"""Run the live pipeline with controlled degraded Telegram delivery.
 
-Normal customer authorization always uses Supabase. If the Supabase customer
-registry is unavailable, this fallback is used only when OI_EMERGENCY_DELIVERY
-is explicitly enabled and OI_EMERGENCY_ADMIN_CHAT_IDS is present.
+Normal customer authorization uses Supabase. When the customer registry is
+unavailable, an explicit active-recipient allowlist may be used first, then the
+last-known encrypted registry cache, and finally the owner-only fallback.
 """
+
 
 from __future__ import annotations
 
@@ -26,8 +27,18 @@ def _enabled() -> bool:
     }
 
 
+def _configured_active_chat_ids() -> list[str]:
+    """Return an explicit customer allowlist for degraded delivery.
+
+    This is deliberately environment-backed rather than hard-coded in source.
+    Use OI_ACTIVE_TELEGRAM_CHAT_IDS for the currently active customers.
+    """
+    raw = os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS", "").strip()
+    return sorted({item.strip() for item in raw.split(",") if item.strip()})
+
+
 def _emergency_ids() -> list[str]:
-    # Preferred path: explicit owner-only emergency recipients.
+    # Owner-only final fallback.
     raw = os.environ.get("OI_EMERGENCY_ADMIN_CHAT_IDS", "").strip()
     recipients = [item.strip() for item in raw.split(",") if item.strip()]
     if recipients:
