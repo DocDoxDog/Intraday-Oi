@@ -123,11 +123,11 @@ def load_multi_timeframe_memory(instrument: str = "XAU/USD", limit: int = 500) -
         out["horizons"][horizon] = summary
 
     # Intraday windows use 15m bars; calendar windows use 1D bars.
-    intraday_rows = _fetch_tf(client, instrument, "15m", start=today_start, end=today_end, limit=max(limit, 200))
-    yesterday_rows = _fetch_tf(client, instrument, "15m", start=yesterday_start, end=today_start, limit=max(limit, 200))
+    intraday_rows = _fetch_tf(client, instrument, "m15", start=today_start, end=today_end, limit=max(limit, 200))
+    yesterday_rows = _fetch_tf(client, instrument, "m15", start=yesterday_start, end=today_start, limit=max(limit, 200))
 
     out["horizons"]["today"] = _summary(intraday_rows)
-    out["horizons"]["today"]["source_timeframe"] = "15m"
+    out["horizons"]["today"]["source_timeframe"] = "m15"
     out["horizons"]["yesterday"] = _summary(yesterday_rows)
     out["horizons"]["yesterday"]["source_timeframe"] = "15m"
 
