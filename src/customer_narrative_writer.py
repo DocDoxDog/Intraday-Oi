@@ -168,7 +168,7 @@ def _human_article(
     journey_bits = []
     if origin is not None and current is not None and move is not None:
         direction = "ขึ้น" if move > 0 else "ลง" if move < 0 else "แทบไม่เปลี่ยน"
-        journey_bits.append(f"ราคาจาก {_f(origin)} มาที่ {_f(current)} เป็นการ{direction}ประมาณ {_f(abs(move))} จุดบน M15")
+        journey_bits.append(f"ราคาทองเดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการ{direction}ประมาณ {_f(abs(move))} จุดบน M15")
     if m15_bos or m5_bos:
         m15_label = {"bullish_bos":"BOS ขึ้น","bearish_bos":"BOS ลง","none":"ยังไม่มี BOS"}.get(m15_bos, "ยังไม่มี BOS")
         m5_label = {"bullish_bos":"BOS ขึ้น","bearish_bos":"BOS ลง","none":"ยังไม่มี BOS"}.get(m5_bos, "ยังไม่มี BOS")
@@ -195,7 +195,7 @@ def _human_article(
                 oi_meaning = "สองฝั่งลดพร้อมกัน จึงเห็นการลด exposure มากกว่าจะใช้ชี้ทิศทางเดี่ยว"
             else:
                 oi_meaning = "สองฝั่งเคลื่อนไหวคนละทาง จึงต้องดูตำแหน่ง strike และ price reaction ประกอบ"
-            option_bits.append("OI รอบนี้ " + " / ".join(flow_parts) + f" ซึ่ง {oi_meaning}")
+            option_bits.append("ด้าน OI รอบนี้ " + " / ".join(flow_parts) + f" ซึ่ง {oi_meaning}")
             option_bits.append("ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับตำแหน่ง strike, price reaction, Gamma และ IV ไม่ใช่ใช้ OI เดี่ยวเพื่อบอกทิศทาง")
         else:
             option_bits.append("OI รอบนี้ " + " / ".join(flow_parts) + " แต่ข้อมูลยังไม่ครบพอจะสรุป aggressor")
@@ -210,7 +210,7 @@ def _human_article(
         option_bits.append(f"Gamma Flip {_f(gamma_flip)} และราคาปัจจุบันอยู่ {'เหนือ' if current >= gamma_flip else 'ใต้'} ระดับนี้")
 
     if call_wall is not None and put_wall is not None:
-        option_bits.append(f"Call Wall {_f(call_wall)} / Put Wall {_f(put_wall)}")
+        option_bits.append(f"Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)}")
 
     if iv is not None:
         if iv_change is not None and iv_change > 0.15:
@@ -242,7 +242,7 @@ def _human_article(
     if next_down is not None:
         option_bits.append(f"ถ้าหลุดระดับรับนี้ node ถัดไปอยู่ที่ {_f(next_down)}")
     if dealer_mechanism:
-        option_bits.append(f"ในมุม dealer มีสมมติฐานว่า{dealer_mechanism} แต่ไม่ถือเป็นหลักฐาน inventory จริง")
+        option_bits.append(f"ในมุม dealer มีสมมติฐานว่า{dealer_mechanism} แต่ไม่ถือเป็นหลักฐาน inventory ของ dealer จริง")
 
     mechanism = "ภาพจากราคาคือ " + ("; ".join(journey_bits) if journey_bits else "ยังไม่มี price-path evidence เพิ่มเติม") + "."
     if option_bits:
@@ -257,8 +257,10 @@ def _human_article(
     preferred = str(liquidity.get("preferred_event") or "").upper()
     gate_text = ""
     if gate in {"WAITING", "SWEEP_PENDING", "WAIT_LIQUIDITY"}:
-        if preferred in {"BUY_SIDE_SWEEP", "SELL_SIDE_SWEEP"}:
-            gate_text = f"ยังรอ {preferred.replace('_',' ').lower()} แล้วค่อยดู acceptance/rejection"
+        if preferred == "SELL_SIDE_SWEEP":
+            gate_text = "กำลังรอการกวาดสภาพคล่องฝั่งขาย แล้วค่อยดู acceptance/rejection"
+        elif preferred == "BUY_SIDE_SWEEP":
+            gate_text = "กำลังรอการกวาดสภาพคล่องฝั่งซื้อ แล้วค่อยดู acceptance/rejection"
         else:
             gate_text = "สภาพคล่องยังไม่ผ่าน execution gate จึงไม่ควรไล่ราคากลางทาง"
     elif gate == "SWEEP_DETECTED":
