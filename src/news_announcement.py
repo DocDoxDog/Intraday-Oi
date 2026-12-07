@@ -23,6 +23,8 @@ from typing import Iterable
 
 import requests
 
+from intelligence.news.usd_filter import is_usd_news
+
 
 @dataclass(frozen=True)
 class NewsSource:
@@ -71,7 +73,6 @@ NEWS_SOURCES = (
     NewsSource("BLS_PPI", "https://www.bls.gov/feed/ppi.rss", "rss"),
     NewsSource("BLS_JOLTS", "https://www.bls.gov/feed/jolts.rss", "rss"),
     NewsSource("BEA_RELEASES", "https://apps.bea.gov/rss/rss.xml", "rss"),
-    NewsSource("ECB", "https://www.ecb.europa.eu/rss/press.html", "rss"),
 )
 
 _CATEGORY_KEYWORDS = {
@@ -284,6 +285,8 @@ def collect_news(
             for row in rows[: max(1, int(max_items_per_source))]:
                 item = _to_item(source, row, now)
                 if item is None or item.relevance == "LOW":
+                    continue
+                if not is_usd_news(item.as_dict()):
                     continue
                 key = (item.source, item.external_id)
                 if key in seen:

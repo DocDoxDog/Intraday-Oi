@@ -29,7 +29,7 @@ def test_macro_surprise_gets_ranked_and_explained():
     assert "Actual 4.2% vs Forecast 3.9%" in ranked[0]["why_it_matters"]
 
 
-def test_cross_source_confirmation_is_detected():
+def test_cross_source_confirmation_is_detected_for_usd_macro_news():
     rows = [
         {
             "source": "BLS_CPI",
@@ -55,34 +55,34 @@ def test_cross_source_confirmation_is_detected():
     assert ranked[0]["cross_source_confirmed"] is True
 
 
-def test_news_intelligence_returns_primary_stories_only_once():
+def test_news_intelligence_returns_primary_usd_story_only_once():
     rows = [
         {
-            "source": "GDELT",
-            "external_id": "war-a",
-            "headline": "Conflict escalates in region",
-            "url": "https://example.com/a",
-            "published_at": "2026-11-13T00:20:00+00:00",
-            "category": "GEOPOLITICAL",
+            "source": "BLS_CPI",
+            "external_id": "cpi-a",
+            "headline": "US CPI rises more than expected",
+            "url": "https://www.bls.gov/example-a",
+            "published_at": "2026-11-13T00:30:00+00:00",
+            "category": "INFLATION",
             "severity": "HIGH",
         },
         {
             "source": "GDELT",
-            "external_id": "war-b",
-            "headline": "Conflict escalates in region",
-            "url": "https://example.com/b",
-            "published_at": "2026-11-13T00:21:00+00:00",
-            "category": "GEOPOLITICAL",
+            "external_id": "cpi-b",
+            "headline": "US CPI rises more than expected",
+            "url": "https://example.com/cpi-b",
+            "published_at": "2026-11-13T00:31:00+00:00",
+            "category": "MACRO",
             "severity": "MEDIUM",
         },
     ]
     intelligence = build_news_intelligence(rows, detected_at=NOW)
     assert len(intelligence["primary_stories"]) == 1
-    assert intelligence["primary_stories"][0]["cross_source_count"] == 1
+    assert intelligence["primary_stories"][0]["cross_source_count"] == 2
     assert intelligence["primary_stories"][0]["story_primary"] is True
 
 
-def test_ecb_is_treated_as_first_party_official_source():
+def test_non_usd_official_source_is_excluded():
     rows = [{
         "source": "ECB",
         "external_id": "ecb-1",
@@ -91,7 +91,6 @@ def test_ecb_is_treated_as_first_party_official_source():
         "published_at": "2026-11-13T00:30:00+00:00",
         "category": "MONETARY_POLICY",
         "severity": "HIGH",
+        "entities": ["EUR"],
     }]
-    ranked = rank_news(rows, detected_at=NOW)
-    assert ranked[0]["source_tier"] == "OFFICIAL"
-    assert ranked[0]["source_quality_score"] == 24
+    assert rank_news(rows, detected_at=NOW) == []

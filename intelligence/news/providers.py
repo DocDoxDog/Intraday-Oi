@@ -11,6 +11,8 @@ import time
 
 import requests
 
+from intelligence.news.usd_filter import is_usd_news
+
 GDELT_DOC_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
 FOREX_FACTORY_JSON_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 FOREX_FACTORY_HTML_URL = "https://www.forexfactory.com/calendar"
@@ -336,6 +338,9 @@ def fetch_forex_factory_calendar(
         forecast = _calendar_value(e.get("forecast"))
         previous = _calendar_value(e.get("previous"))
         raw_events.append(e)
+        if country != "USD":
+            continue
+
         out.append({
             "headline": f"{country} — {title}",
             "source": "Forex Factory",
