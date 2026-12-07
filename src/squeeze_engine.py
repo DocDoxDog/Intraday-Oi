@@ -97,11 +97,40 @@ def _candidate_retest_zones(
     return sorted(out, key=lambda x: x["priority"])
 
 
+class SqueezeEngine:
+    """Configurable squeeze decision engine with a backward-compatible function API."""
+
+    def __init__(
+        self,
+        *,
+        gamma_zone_distance: float = 10.0,
+        chase_floor: float = 3.0,
+        chase_atr_fraction: float = 0.50,
+    ) -> None:
+        self.gamma_zone_distance = max(0.0, float(gamma_zone_distance))
+        self.chase_floor = max(0.0, float(chase_floor))
+        self.chase_atr_fraction = max(0.0, float(chase_atr_fraction))
+
+    def build(
+        self,
+        parsed: dict[str, Any],
+        *,
+        psychology: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return build_squeeze_playbook(
+            parsed,
+            psychology=psychology,
+            _engine=self,
+        )
+
+
 def build_squeeze_playbook(
     parsed: dict[str, Any],
     *,
     psychology: dict[str, Any] | None = None,
+    _engine: SqueezeEngine | None = None,
 ) -> dict[str, Any]:
+    engine = _engine or SqueezeEngine()
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
     gamma = state.get("gamma") or {}
@@ -128,10 +157,10 @@ def build_squeeze_playbook(
     positive_zone = _n(gamma.get("positive_zone"))
     negative_zone = _n(gamma.get("negative_zone"))
     in_negative_zone = (
-        negative_zone is not None and abs(current - negative_zone) <= 10.0
+        negative_zone is not None and abs(current - negative_zone) <= engine.gamma_zone_distance
     )
     in_positive_zone = (
-        positive_zone is not None and abs(current - positive_zone) <= 10.0
+        positive_zone is not None and abs(current - positive_zone) <= engine.gamma_zone_distance
     )
     negative_gamma = (net_gex is not None and net_gex < 0) or in_negative_zone
     gamma_regime = "NEGATIVE" if negative_gamma else "POSITIVE" if (net_gex is not None and net_gex > 0) or in_positive_zone else "UNKNOWN"
@@ -226,7 +255,7 @@ def build_squeeze_playbook(
     # Never tell the user to chase a squeeze just because status is TRIGGERED.
     # Prefer a momentum entry only while the move is still close to the broken wall.
     atr = _n(m5.get("atr14")) or _n(m15.get("atr14"))
-    chase_limit = max(3.0, (atr or 10.0) * 0.50)
+    chase_limit = max(engine.chase_floor, (atr or 10.0) * engine.chase_atr_fraction)
     chase_allowed = status == "TRIGGERED" and wall_distance is not None and wall_distance <= chase_limit
     action = "MOMENTUM_ENTRY" if chase_allowed else "WAIT_RETEST"
 
@@ -294,4 +323,4 @@ def build_squeeze_playbook(
     }
 
 
-__all__ = ["build_squeeze_playbook"]
+__all__ = ["SqueezeEngine", "build_squeeze_playbook"]
