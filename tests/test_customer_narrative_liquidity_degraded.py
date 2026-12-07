@@ -1,4 +1,4 @@
-from tests.test_customer_narrative_writer import _sample
+from test_customer_narrative_writer import _sample
 from src.customer_narrative_writer import build_human_article
 
 
