@@ -239,7 +239,8 @@ def stabilize_basis(
 
     values = [r["basis_diff"] for r in fresh]
     sample = values + [raw]
-    if len(sample) < max(3, int(min_samples) if previous_used is not None else 3):
+    required_samples = 3 if previous_used is not None else max(3, int(min_samples))
+    if len(sample) < required_samples:
         target = raw if previous_used is None else previous_used
         return {
             "raw_basis": raw,
