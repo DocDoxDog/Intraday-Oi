@@ -49,3 +49,19 @@ def test_basis_anchor_moves_when_new_level_persists():
     )
     assert out["used_basis"] == 28.0
     assert out["step_applied"] == 2.0
+
+
+def test_basis_history_falls_back_to_recent_unfiltered_roll_when_contract_changes():
+    history = [
+        {"basis_diff": 19.0, "used_basis": 19.0, "contract": "GOLD-A"},
+        {"basis_diff": 19.2, "used_basis": 19.0, "contract": "GOLD-A"},
+        {"basis_diff": 19.1, "used_basis": 19.1, "contract": "GOLD-A"},
+    ]
+    out = stabilize_basis(
+        23.7,
+        history,
+        contract="GOLD-B",
+        max_step=0.75,
+    )
+    assert out["history_count"] == 3
+    assert out["used_basis"] <= 19.75
