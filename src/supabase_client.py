@@ -585,11 +585,21 @@ def insert_news_announcements(items: list[dict]) -> list[dict]:
     return changed
 
 
-def can_notify(channel: str, cooldown_minutes: int = 30) -> tuple[bool, float | None]:
-    """Return whether a channel is outside its notification cooldown."""
+def _delivery_state_key(channel: str, recipient_id: str | None = None) -> str:
     channel = str(channel or "").strip().lower()
     if not channel:
         raise ValueError("DELIVERY_CHANNEL_REQUIRED")
+    recipient = str(recipient_id or "").strip()
+    return f"{channel}:{recipient}" if recipient else channel
+
+
+def can_notify(
+    channel: str,
+    cooldown_minutes: int = 30,
+    recipient_id: str | None = None,
+) -> tuple[bool, float | None]:
+    """Return whether a channel/recipient is outside its notification cooldown."""
+    state_key = _delivery_state_key(channel, recipient_id)
     client = get_client()
     result = (
         client.table("bot_delivery_state")
@@ -611,16 +621,14 @@ def can_notify(channel: str, cooldown_minutes: int = 30) -> tuple[bool, float | 
     return remaining <= 0, max(0.0, remaining)
 
 
-def mark_notified(channel: str) -> None:
-    """Record a successful channel delivery timestamp."""
+def mark_notified(channel: str, recipient_id: str | None = None) -> None:
+    """Record a successful channel/recipient delivery timestamp."""
     from datetime import datetime, timezone
-    channel = str(channel or "").strip().lower()
-    if not channel:
-        raise ValueError("DELIVERY_CHANNEL_REQUIRED")
+    state_key = _delivery_state_key(channel, recipient_id)
     client = get_client()
     client.table("bot_delivery_state").upsert(
         {
-            "channel": channel,
+            "channel": state_key,
             "last_sent_at": datetime.now(timezone.utc).isoformat(),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         },
