@@ -92,12 +92,19 @@ def _recent_wall_interactions(
     walls: dict[str, float | None],
     limit: int = 30,
 ) -> list[dict[str, Any]]:
+    """Detect wall interaction events and measure the immediate price response."""
     events: list[dict[str, Any]] = []
-    for row in bars[-limit:]:
+    clean_bars = []
+    for row in bars:
         ts = row.get("bar_time") or row.get("datetime")
         high, low, close = _n(row.get("high")), _n(row.get("low")), _n(row.get("close"))
-        if None in (high, low, close):
+        if None in (high, low, close) or ts is None:
             continue
+        clean_bars.append((str(ts), row, high, low, close))
+
+    clean_bars.sort(key=lambda x: x[0])
+
+    for idx, (ts, row, high, low, close) in enumerate(clean_bars[-limit:]):
         for name, level in walls.items():
             if level is None:
                 continue
@@ -105,12 +112,32 @@ def _recent_wall_interactions(
             touched = low <= level + tol and high >= level - tol
             if not touched:
                 continue
+
             if name == "call_wall":
                 reaction = "ACCEPT_UP" if close >= level + tol else "REJECT_UP"
             elif name == "put_wall":
                 reaction = "ACCEPT_DOWN" if close <= level - tol else "REJECT_DOWN"
             else:
                 reaction = "CROSS_UP" if close >= level + tol else "CROSS_DOWN"
+
+            future_rows = clean_bars[-limit:][idx + 1:idx + 4]
+            future_closes = [x[4] for x in future_rows]
+            future_highs = [x[2] for x in future_rows]
+            future_lows = [x[3] for x in future_rows]
+            response_end = future_closes[-1] if future_closes else close
+            if name == "call_wall":
+                response_direction = "UP" if response_end > close else "DOWN" if response_end < close else "FLAT"
+                excursion = (max(future_highs) - close) if future_highs else 0.0
+            elif name == "put_wall":
+                response_direction = "DOWN" if response_end < close else "UP" if response_end > close else "FLAT"
+                excursion = (close - min(future_lows)) if future_lows else 0.0
+            else:
+                response_direction = "UP" if response_end > close else "DOWN" if response_end < close else "FLAT"
+                excursion = max(
+                    (max(future_highs) - close) if future_highs else 0.0,
+                    (close - min(future_lows)) if future_lows else 0.0,
+                )
+
             events.append({
                 "event": "WALL_INTERACTION",
                 "wall": name.upper(),
@@ -120,8 +147,23 @@ def _recent_wall_interactions(
                 "close": close,
                 "high": high,
                 "low": low,
+                "response_3bars": response_end,
+                "response_direction": response_direction,
+                "max_favorable_excursion": round(max(0.0, excursion), 5),
+                "follow_through": response_direction in {"UP", "DOWN"},
             })
-    return events
+
+    events.sort(key=lambda x: str(x.get("time") or ""))
+    # Collapse duplicate wall hits on the same timestamp/level.
+    deduped = []
+    seen = set()
+    for event in events:
+        key = (event.get("time"), event.get("wall"), event.get("level"), event.get("reaction"))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(event)
+    return deduped
 
 
 def _structure_events(parsed: dict[str, Any]) -> list[dict[str, Any]]:
@@ -132,10 +174,23 @@ def _structure_events(parsed: dict[str, Any]) -> list[dict[str, Any]]:
         for key, label in (("sweep", "LIQUIDITY_SWEEP"), ("bos", "BOS"), ("choch", "CHoCH")):
             value = str(context.get(key) or "none")
             if value.lower() != "none":
-                out.append({"event": label, "timeframe": tf.upper(), "value": value})
+                out.append({
+                    "event": label,
+                    "timeframe": tf.upper(),
+                    "value": value,
+                    "level": _n(context.get("level") or context.get("price")),
+                    "time": context.get("event_time") or context.get("bar_time"),
+                })
         fvg = context.get("fvg") or {}
         if fvg:
-            out.append({"event": "FVG", "timeframe": tf.upper(), "value": fvg})
+            out.append({
+                "event": "FVG",
+                "timeframe": tf.upper(),
+                "value": fvg,
+                "level": _n(fvg.get("mid") or fvg.get("low") or fvg.get("high")),
+                "time": context.get("event_time") or context.get("bar_time"),
+            })
+    out.sort(key=lambda x: str(x.get("time") or ""))
     return out
 
 
@@ -188,6 +243,7 @@ def _price_journey(parsed: dict[str, Any]) -> dict[str, Any]:
 
 
 def _squeeze_proxy(parsed: dict[str, Any], walls: dict[str, float | None], journey: dict[str, Any]) -> dict[str, Any]:
+    """Estimate squeeze conditions without pretending to observe a tape."""
     raw = parsed.get("raw_series") or {}
     gamma = ((raw.get("market_state") or {}).get("gamma") or {})
     net_gex = _n(gamma.get("net_gex"))
@@ -195,42 +251,71 @@ def _squeeze_proxy(parsed: dict[str, Any], walls: dict[str, float | None], journ
     m5 = technical.get("m5") or {}
     m15 = technical.get("m15") or {}
     price = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+
     score = 0
     reasons: list[str] = []
+    direction_votes: list[str] = []
 
     if net_gex is not None and net_gex < 0:
         score += 1
         reasons.append("NEGATIVE_GEX")
+
     m5_expand = ((journey.get("timeframes") or {}).get("m5") or {}).get("range_expansion")
     m15_expand = ((journey.get("timeframes") or {}).get("m15") or {}).get("range_expansion")
     if (m5_expand or 0) >= 1.5 or (m15_expand or 0) >= 1.5:
         score += 1
         reasons.append("RANGE_EXPANSION")
-    if "bullish_bos" in str(m5.get("bos") or "") or "bearish_bos" in str(m5.get("bos") or ""):
+
+    m5_bos = str(m5.get("bos") or "").lower()
+    m15_bos = str(m15.get("bos") or "").lower()
+    if "bullish_bos" in m5_bos or "bearish_bos" in m5_bos:
         score += 1
         reasons.append("M5_BOS")
-    if "bullish_bos" in str(m15.get("bos") or "") or "bearish_bos" in str(m15.get("bos") or ""):
+        direction_votes.append("UP" if "bullish" in m5_bos else "DOWN")
+    if "bullish_bos" in m15_bos or "bearish_bos" in m15_bos:
         score += 1
         reasons.append("M15_BOS")
+        direction_votes.append("UP" if "bullish" in m15_bos else "DOWN")
 
     strict_break = False
+    break_direction = "UNKNOWN"
     if price is not None:
         call_wall, put_wall = walls.get("call_wall"), walls.get("put_wall")
-        strict_break = (
-            call_wall is not None and price > call_wall
-        ) or (
-            put_wall is not None and price < put_wall
-        )
+        if call_wall is not None and price > call_wall:
+            strict_break = True
+            break_direction = "UP"
+        elif put_wall is not None and price < put_wall:
+            strict_break = True
+            break_direction = "DOWN"
     if strict_break:
         score += 1
         reasons.append("STRICT_WALL_BREAK")
+        direction_votes.append(break_direction)
 
+    direction = (
+        "UP" if direction_votes.count("UP") > direction_votes.count("DOWN")
+        else "DOWN" if direction_votes.count("DOWN") > direction_votes.count("UP")
+        else "MIXED"
+    )
     status = "CONFIRMED_PROXY" if score >= 4 else "DEVELOPING" if score >= 2 else "NOT_CONFIRMED"
+
+    # If the market has already returned inside the wall after a strict break,
+    # mark the proxy as failed rather than continuing to call it a squeeze.
+    squeeze_failure = False
+    if strict_break and direction == "UP" and walls.get("call_wall") is not None and price is not None:
+        if price <= walls["call_wall"]:
+            squeeze_failure = True
+    if strict_break and direction == "DOWN" and walls.get("put_wall") is not None and price is not None:
+        if price >= walls["put_wall"]:
+            squeeze_failure = True
+
     return {
-        "status": status,
+        "status": "SQUEEZE_FAILURE" if squeeze_failure else status,
         "score": score,
         "max_score": 5,
+        "direction": direction,
         "already_broke_wall": strict_break,
+        "failure": squeeze_failure,
         "reasons": reasons,
         "limitations": [
             "This is a market-structure squeeze proxy, not a direct squeeze tape measurement.",
@@ -292,10 +377,12 @@ def _player_hypotheses(
     wall_events: list[dict[str, Any]],
     squeeze: dict[str, Any],
 ) -> dict[str, Any]:
-    price = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
-    recent = wall_events[-1] if wall_events else {}
+    """Convert positioning into competing hypotheses without fake participant IDs."""
     call_events = [x for x in positioning if x["side"] == "CALL"]
     put_events = [x for x in positioning if x["side"] == "PUT"]
+
+    def latest_for_wall(name: str) -> dict[str, Any]:
+        return next((x for x in reversed(wall_events) if x.get("wall") == name), {})
 
     def side_hypothesis(side_events: list[dict[str, Any]], side: str) -> dict[str, Any]:
         build = [x for x in side_events if x["delta_oi"] > 0]
@@ -306,31 +393,30 @@ def _player_hypotheses(
             default=None,
         )
         wall_name = "CALL WALL" if side == "CALL" else "PUT WALL"
-        wall = next(
-            (x for x in side_events if x.get("near_wall")),
-            None,
-        )
-        response = recent.get("reaction") or ""
+        wall = next((x for x in side_events if x.get("near_wall")), None)
+        response = latest_for_wall(wall_name).get("reaction") or ""
+
         if side == "CALL":
             if response == "ACCEPT_UP":
-                read = "Call-side positioning is being validated by price acceptance above the call-side node."
-                counter = "Do not chase the first break; wait for acceptance/retest, then treat the old wall as potential support."
+                read = "Call-side activity is being validated by observed price acceptance above the call-side node."
+                counter = "Do not chase the first break; require acceptance/retest. A failed reclaim weakens the upside thesis."
             elif response == "REJECT_UP":
-                read = "Call-side positioning remains consistent with overhead supply/hedging pressure at the call-side node."
-                counter = "A close below the node after rejection favors rotation back into the range; a clean reclaim invalidates this read."
+                read = "Call-side activity sits at an area where price has recently been rejected; this is compatible with overhead supply/hedging pressure."
+                counter = "A clean reclaim and acceptance above the node invalidates the rejection read."
             else:
-                read = "Call-side OI activity marks an upside decision area, but OI alone cannot say whether contracts were bought or written."
-                counter = "Use price acceptance/rejection at the wall to resolve the competing call-long vs call-short hypotheses."
+                read = "Call-side OI activity marks an upside decision area, but OI alone cannot identify bought calls versus written calls."
+                counter = "Use price acceptance/rejection plus IV/volatility response to resolve the competing hypotheses."
         else:
             if response == "ACCEPT_DOWN":
-                read = "Put-side positioning is being validated by price acceptance below the put-side node."
-                counter = "Do not chase the first breakdown; wait for acceptance/retest, then treat the old wall as potential resistance."
+                read = "Put-side activity is being validated by observed price acceptance below the put-side node."
+                counter = "Do not chase the breakdown; require acceptance/retest. A reclaim weakens the downside thesis."
             elif response == "REJECT_DOWN":
-                read = "Put-side positioning remains consistent with downside support/hedging pressure at the put-side node."
-                counter = "A close back above the node after rejection favors rotation; a clean breakdown invalidates the support read."
+                read = "Put-side activity sits at an area where price has recently rejected lower prices; this is compatible with support/hedging pressure."
+                counter = "A clean breakdown and acceptance below the node invalidates the support read."
             else:
-                read = "Put-side OI activity marks a downside decision area, but OI alone cannot identify buyers vs writers."
-                counter = "Use price acceptance/rejection at the wall to resolve the competing put-long vs put-short hypotheses."
+                read = "Put-side OI activity marks a downside decision area, but OI alone cannot identify bought puts versus written puts."
+                counter = "Use price acceptance/rejection plus IV/volatility response to resolve the competing hypotheses."
+
         return {
             "side": side,
             "largest_build": max(build, key=lambda x: abs(x["delta_oi"]), default=None),
@@ -338,22 +424,71 @@ def _player_hypotheses(
             "nearest_activity": nearest,
             "read": read,
             "counter_game": counter,
+            "wall_reaction": latest_for_wall(wall_name),
             "limitations": ["OI change alone does not identify aggressor side or dealer/customer identity."],
             "wall_reference": wall or {"wall": wall_name},
         }
 
+    call = side_hypothesis(call_events, "CALL")
+    put = side_hypothesis(put_events, "PUT")
+
     return {
-        "call": side_hypothesis(call_events, "CALL"),
-        "put": side_hypothesis(put_events, "PUT"),
+        "call": call,
+        "put": put,
         "trapped_side": (
-            "CALL_SIDE"
-            if recent.get("reaction") == "REJECT_UP" and call_events
-            else "PUT_SIDE"
-            if recent.get("reaction") == "REJECT_DOWN" and put_events
+            "POSSIBLE_CALL_TRAP" if call["wall_reaction"].get("reaction") == "REJECT_UP" and call_events
+            else "POSSIBLE_PUT_TRAP" if put["wall_reaction"].get("reaction") == "REJECT_DOWN" and put_events
             else "UNKNOWN"
         ),
-        "counter_game": (
-            "Wait for acceptance/rejection at the nearest wall; do not infer hidden participant intent from OI alone."
+        "counter_game": "Wait for the market to resolve the wall through acceptance/rejection; do not infer participant identity from OI alone.",
+        "squeeze_context": {
+            "status": squeeze.get("status"),
+            "direction": squeeze.get("direction"),
+            "failure": squeeze.get("failure"),
+        },
+    }
+
+
+def _positioning_flow_matrix(
+    parsed: dict[str, Any],
+    history: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Describe OI change in context of price/IV movement, without aggressor claims."""
+    raw = parsed.get("raw_series") or {}
+    totals = raw.get("totals") or {}
+    price_now = _n(parsed.get("future_price"))
+    iv_now = _n(parsed.get("vol"))
+    baseline = history.get("hour_ago") if isinstance(history, dict) else None
+    price_old = _n((baseline or {}).get("future_price"))
+    iv_old = _n((baseline or {}).get("vol"))
+
+    dp = _n(totals.get("oi_delta_put"))
+    dc = _n(totals.get("oi_delta_call"))
+    price_change = price_now - price_old if price_now is not None and price_old is not None else None
+    iv_change = iv_now - iv_old if iv_now is not None and iv_old is not None else None
+
+    if price_change is None:
+        quadrant = "UNKNOWN"
+    elif price_change > 0 and dc is not None and dc > 0:
+        quadrant = "PRICE_UP_CALL_OI_UP"
+    elif price_change > 0 and dp is not None and dp > 0:
+        quadrant = "PRICE_UP_PUT_OI_UP"
+    elif price_change < 0 and dc is not None and dc > 0:
+        quadrant = "PRICE_DOWN_CALL_OI_UP"
+    elif price_change < 0 and dp is not None and dp > 0:
+        quadrant = "PRICE_DOWN_PUT_OI_UP"
+    else:
+        quadrant = "MIXED_OR_UNRESOLVED"
+
+    return {
+        "price_change": price_change,
+        "iv_change": iv_change,
+        "call_delta_oi": dc,
+        "put_delta_oi": dp,
+        "quadrant": quadrant,
+        "interpretation": (
+            "This is a context matrix, not a buy/sell classifier. "
+            "Option price/volume or aggressor data would be needed to identify whether OI was bought or written."
         ),
     }
 
@@ -395,11 +530,15 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
     walls = _wall_levels(parsed)
     journey = _price_journey(parsed)
     structure = _structure_events(parsed)
-    wall_events = _recent_wall_interactions(_bars(parsed, "m15") + _bars(parsed, "m5"), walls)
+    wall_events = _recent_wall_interactions(
+        _bars(parsed, "m15") + _bars(parsed, "m5"),
+        walls,
+    )
     positioning = _positioning_events(parsed, walls)
     squeeze = _squeeze_proxy(parsed, walls, journey)
     dealer = _dealer_hypothesis(parsed, walls, journey, squeeze)
     players = _player_hypotheses(parsed, positioning, wall_events, squeeze)
+    positioning_context = _positioning_flow_matrix(parsed, history)
 
     last_wall = wall_events[-1] if wall_events else {}
     event = str(last_wall.get("reaction") or "").upper()
@@ -430,6 +569,7 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         "dealer": dealer,
         "players": players,
         "squeeze": squeeze,
+        "positioning_context": positioning_context,
         "evidence_contract": {
             "observable": [
                 "OHLC M5/M15 path",
