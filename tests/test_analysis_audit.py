@@ -24,6 +24,16 @@ def _base_state():
                     "put_wall": 3746.0,
                     "gamma_flip": 3760.0,
                 },
+                "volatility": {"iv": 22.3, "skew": 1.2},
+                "flow": {"delta_oi_put": 556.0, "delta_oi_call": 587.0},
+                "technical": {
+                    "h4": {"trend": "mixed"},
+                    "h1": {"trend": "bullish"},
+                    "m15": {"trend": "bullish", "bos": "bullish_bos", "sweep": "sell_side_sweep"},
+                    "m5": {"trend": "bullish", "bos": "bullish_bos", "sweep": "none"},
+                },
+                "liquidity": {"preferred_event": "SELL_SIDE_SWEEP", "gate": "WAITING"},
+                "dex": {"net_dex": 12000000.0},
                 "levels": {
                     "version": "levels-v2",
                     "resistance_current": 3771.0,
@@ -36,6 +46,8 @@ def _base_state():
             "market_psychology": {
                 "dealer": {"regime": "POSITIVE_GAMMA"},
                 "squeeze": {"status": "NOT_CONFIRMED", "score": 1, "direction": "MIXED"},
+                "price_journey": {"timeframes": {"m15": {"origin_close": 3740.0, "move_from_origin": 26.0}}},
+                "positioning_events": [{"side": "CALL", "strike": 3771.0, "delta_oi": 100.0}],
                 "wall_events": [
                     {"time": "2026-12-07T01:00:00Z", "wall": "PUT_WALL", "reaction": "REJECT_DOWN"},
                     {"time": "2026-12-07T02:00:00Z", "wall": "CALL_WALL", "reaction": "REJECT_UP"},
