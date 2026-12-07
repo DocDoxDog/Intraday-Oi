@@ -172,7 +172,7 @@ def _human_article(
     if tape:
         tape_text = " และ ".join(tape)
         if not thesis and not psych:
-            legacy_bits = [str(ai_result.get("why") or "").strip(), str(ai_result.get("positioning") or "").strip()]
+            legacy_bits = [str(ai_result.get("why") or "").strip()]
             legacy_bits = [x for x in legacy_bits if x]
             if legacy_bits:
                 tape_text += " " + " ".join(legacy_bits)
@@ -201,7 +201,7 @@ def _human_article(
         if flow_call is not None:
             pieces.append(f"Call {flow_call:+.0f}")
         if flow_put is not None and flow_call is not None and flow_put > 0 and flow_call > 0:
-            oi_read = "รอบนี้เพิ่มทั้ง Put และ Call พร้อมกัน ผมจึงอ่านเป็นการเพิ่ม exposure สองฝั่ง มากกว่าจะตีความว่าเป็นสัญญาณซื้อหรือขาย"
+            oi_read = "ความหมายของการเพิ่ม/ลด OI รอบนี้คือ ทั้ง Put และ Call เพิ่มพร้อมกัน จึงอ่านเป็นการเพิ่ม exposure สองฝั่ง มากกว่าจะตีความว่าเป็นสัญญาณซื้อหรือขาย"
         else:
             oi_read = "รอบนี้ OI เปลี่ยน แต่ยังต้องดู price reaction กับ IV ก่อนจะให้น้ำหนักเรื่องทิศทาง"
         options.append("OI " + " / ".join(pieces) + " — " + oi_read + " และ OI เองยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย")
