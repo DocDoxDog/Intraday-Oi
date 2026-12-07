@@ -275,7 +275,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "side": side,
             "route": key,
             "entry_mode": "PENDING_ORDER",
-            "entry_reference_role": "PENDING_ORDER_PRICE",
+            "entry_reference_role": "TRIGGER_ZONE_NOT_FILL",
             "order_type": order_type,
             "pending_order_ready": pending_order_ready,
             "execution_ready": bool(
