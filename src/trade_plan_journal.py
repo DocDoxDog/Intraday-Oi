@@ -72,7 +72,11 @@ def build_plan_journal_rows(
     base = {
         "snapshot_id": snapshot_id,
         "run_id": str(run_id),
-        "instrument": parsed.get("product_symbol") or parsed.get("contract") or "GOLD",
+        "instrument": (
+            ((parsed.get("technical_context") or {}).get("symbol"))
+            or parsed.get("symbol")
+            or "XAU/USD"
+        ),
         "as_of": parsed.get("observed_at") or parsed.get("retrieved_at"),
         "cfd_price": parsed.get("cfd_price"),
         "futures_price": parsed.get("future_price"),
