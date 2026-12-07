@@ -251,6 +251,22 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
             labels.append(f"{side} {_f(strike)} ({delta:+.0f})")
         paragraphs.append("จุดที่น่าจับตาจากการเพิ่ม OI คือ " + ", ".join(labels) + " เพราะอยู่ใกล้ระดับที่ราคากำลังตัดสินใจ." )
 
+    intent_packet = psych.get("positioning_intent") or {}
+    strongest_intent = intent_packet.get("strongest") or {}
+    market_game = intent_packet.get("market_game") or {}
+    if market_game.get("read"):
+        game_text = str(market_game.get("read"))
+        if strongest_intent.get("strike") is not None and strongest_intent.get("hypothesis"):
+            game_text += f" จุดที่เด่นสุดคือ {str(strongest_intent.get('side') or '').title()} {_f(strongest_intent.get('strike'))} ({str(strongest_intent.get('hypothesis')).replace('_', ' ').lower()})"
+        if market_game.get("our_action"):
+            game_text += " ดังนั้นวิธีเล่นคือ " + str(market_game.get("our_action"))
+        paragraphs.append("ความหมายของการเพิ่ม/ลด OI รอบนี้: " + game_text + ".")
+    if strongest_intent.get("dealer_mechanism"):
+        paragraphs.append(
+            "ในมุม dealer เราอ่านได้แค่กลไกจาก Gamma: " + str(strongest_intent.get("dealer_mechanism"))
+            + " ไม่ใช่หลักฐานว่า dealer ตั้งใจดันหรือกดราคา"
+        )
+
     # 6. Squeeze: separate confirmed proxy from a real tape read.
     if squeeze_status == "CONFIRMED_PROXY":
         sq = "ตอนนี้เงื่อนไข squeeze ในเชิงโครงสร้างค่อนข้างครบ"
