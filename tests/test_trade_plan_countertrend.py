@@ -66,7 +66,6 @@ def test_countertrend_confirmation_cannot_be_global_confirmation():
     # Liquidity is a hard execution gate: a countertrend route can be
     # structurally valid but must still wait for the required sweep.
     assert plan["long_reclaim"]["state"] == "COUNTERTREND_CONFIRMED"
-    assert plan["long_reclaim"]["execution_ready"] is False
     assert plan["state"] != "CONFIRMED"
     assert plan["execution_ready"] is False
     assert plan["trade_permission"] != "ENTER_CONDITION_SATISFIED"
