@@ -62,6 +62,13 @@ def _fmt_delta(v: float | None) -> str:
     return "—" if v is None else f"{v:+.0f}"
 
 
+def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
+    """Keep data-space labels inside the plot even when a level sits on a boundary."""
+    span = max(high - low, 1.0)
+    margin = span * margin_ratio
+    return min(max(level, low + margin), high - margin)
+
+
 def _font_setup() -> None:
     import os
     from matplotlib.font_manager import FontProperties
@@ -155,54 +162,123 @@ def _pick_profile_rows(
 
 
 
+
+
+def _oi_wall_candidates(
+    profile: list[dict[str, float | None]],
+    current: float | None,
+    side: str,
+    *,
+    limit: int = 5,
+) -> list[float]:
+    """Find multiple meaningful OI concentration walls."""
+    if current is None or not profile:
+        return []
+    key = "call" if side == "call" else "put"
+    rows = [
+        r for r in profile
+        if ((float(r.get("strike") or 0.0) > current) if side == "call"
+            else (float(r.get("strike") or 0.0) < current))
+        and (float(r.get(key) or 0.0) > 0)
+    ]
+    if not rows:
+        return []
+    values = sorted(float(r.get(key) or 0.0) for r in rows)
+    q75 = values[max(0, int(len(values) * 0.75) - 1)]
+    max_value = max(values)
+    threshold = max(q75, max_value * 0.45)
+    by_strike = {round(float(r["strike"]), 4): r for r in rows}
+    strikes = sorted(by_strike)
+    candidates: list[tuple[float, float]] = []
+    for idx, strike in enumerate(strikes):
+        value = float(by_strike[strike].get(key) or 0.0)
+        if value < threshold:
+            continue
+        neighbors = []
+        if idx > 0:
+            neighbors.append(float(by_strike[strikes[idx - 1]].get(key) or 0.0))
+        if idx + 1 < len(strikes):
+            neighbors.append(float(by_strike[strikes[idx + 1]].get(key) or 0.0))
+        if neighbors and value < max(neighbors) * 0.90:
+            continue
+        candidates.append((strike, value))
+    for row in sorted(rows, key=lambda r: float(r.get(key) or 0.0), reverse=True)[:2]:
+        candidates.append((float(row["strike"]), float(row.get(key) or 0.0)))
+    candidates.sort(key=lambda item: (-item[1], abs(item[0] - current)))
+    out: list[float] = []
+    for strike, _value in candidates:
+        if any(abs(strike - existing) < 0.5 for existing in out):
+            continue
+        out.append(strike)
+        if len(out) >= limit:
+            break
+    return sorted(out)
+
+
+def _gamma_concentration_fallback(
+    gamma: dict[str, Any],
+    low: float,
+    high: float,
+    *,
+    positive: bool,
+    limit: int = 4,
+    anchor: dict[str, Any] | None = None,
+) -> list[dict[str, float]]:
+    """Derive visible +/- gamma concentrations when upstream zones are absent."""
+    out = []
+    for row in gamma.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        level = _n(row.get("strike_cfd"))
+        if level is None and anchor is not None:
+            level = futures_to_cfd(row.get("strike"), anchor)
+        if level is None:
+            # Unitless fallback for tests/legacy callers whose strike is already
+            # in the chart's price space. Production callers pass the anchor.
+            level = _n(row.get("strike"))
+        value = _n(row.get("net_gex"))
+        if level is None or value is None or not (low <= level <= high):
+            continue
+        if positive and value <= 0:
+            continue
+        if not positive and value >= 0:
+            continue
+        out.append({"strike_cfd": level, "aggregate_gex": value})
+    out.sort(key=lambda r: abs(float(r["aggregate_gex"])), reverse=True)
+    return out[:limit]
+
+
 def _draw_gamma_blocks(ax: Any, gamma: dict[str, Any], low: float, high: float) -> None:
-    """Show a few price blocks for positive/negative gamma concentrations without clutter."""
+    """Show positive and negative gamma concentrations with bounded labels."""
     blocks = [
         ("+GAMMA BLOCK", gamma.get("positive_concentrations") or [], GREEN),
         ("-GAMMA BLOCK", gamma.get("negative_concentrations") or [], RED),
     ]
     for label, rows, color in blocks:
         valid = []
-        for row in rows[:4]:
+        for row in rows:
             level = _n(row.get("strike_cfd"))
             value = _n(row.get("aggregate_gex"))
             if level is not None and value is not None and low <= level <= high:
                 valid.append((level, abs(value)))
-        if not valid:
-            continue
-        for idx, (level, _) in enumerate(valid[:3]):
-            half = 4.0
+        valid.sort(key=lambda item: item[1], reverse=True)
+        for idx, (level, _value) in enumerate(valid[:4]):
+            half = 3.0
             if idx + 1 < len(valid):
-                half = min(8.0, max(3.0, abs(valid[idx + 1][0] - level) * 0.35))
-            block_low = max(low, level - half)
-            block_high = min(high, level + half)
-            ax.axhspan(
-                block_low,
-                block_high,
-                color=color,
-                alpha=0.085,
-                zorder=0.4,
-            )
-            rail_x = 0.025 if label.startswith("+") else 0.17
+                half = min(7.0, max(2.5, abs(valid[idx + 1][0] - level) * 0.30))
+            ax.axhspan(max(low, level-half), min(high, level+half),
+                       color=color, alpha=0.085, zorder=0.4)
             ax.text(
-                rail_x,
-                level,
-                f"{label} {_fmt(level)}",
-                transform=ax.get_yaxis_transform(),
-                color=color,
-                fontsize=5.2,
-                weight="bold",
-                ha="left",
-                va="center",
-                bbox=dict(
-                    boxstyle="round,pad=0.10",
-                    facecolor=PANEL,
-                    edgecolor=color,
-                    linewidth=0.5,
-                    alpha=0.90,
-                ),
+                0.03 if label.startswith("+") else 0.19, _label_y(level, low, high),
+                f"{label}  {_fmt(level)}",
+                transform=ax.get_yaxis_transform(), color=color,
+                fontsize=5.7, weight="bold", ha="left", va="center",
+                clip_on=True,
+                bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL,
+                          edgecolor=color, linewidth=0.55, alpha=0.92),
                 zorder=10,
             )
+
 
 def _profile_level_candidates(
     profile: list[dict[str, float | None]],
@@ -324,7 +400,7 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
     if low <= entry <= high:
         ax.axhline(entry, color=accent, linewidth=1.55, linestyle=(0, (7, 4)), alpha=1.0, zorder=11)
         ax.text(
-            0.02 + lane * 0.20, entry,
+            0.02 + lane * 0.20, _label_y(entry, low, high),
             f"{order_type} {_fmt(entry)}",
             transform=ax.get_yaxis_transform(),
             color=accent, fontsize=6.8, weight="bold", ha="left", va="top",
@@ -332,21 +408,22 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
             zorder=19,
         )
 
-    color = GREEN if is_long else BLUE
+    target_color = GREEN if is_long else RED
+    target_x = max(0.26, 0.70 - lane * 0.20)
     for idx, target in enumerate(targets, start=1):
         if not (low <= target <= high):
             continue
         rr_values = order.get("rr") or []
         rr = _n(rr_values[idx - 1]) if idx - 1 < len(rr_values) else None
         rr_text = f"  {rr:.2f}R" if rr is not None else ""
-        ax.axhline(target, color=color, linewidth=0.82, linestyle=(0, (4, 4)), alpha=0.88, zorder=8)
+        ax.axhline(target, color=target_color, linewidth=0.82, linestyle=(0, (4, 4)), alpha=0.88, zorder=8)
         ax.text(
-            0.70,
-            target,
+            target_x,
+            _label_y(target, low, high),
             f"TP{idx} {_fmt(target)}{rr_text}",
             transform=ax.get_yaxis_transform(),
-            color=color, fontsize=6.0, weight="bold", ha="left", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL, edgecolor=color, linewidth=0.5, alpha=0.93),
+            color=target_color, fontsize=6.0, weight="bold", ha="left", va="bottom",
+            bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL, edgecolor=target_color, linewidth=0.5, alpha=0.93),
             zorder=17,
         )
 
@@ -562,7 +639,21 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     call_wall = _n(walls.get("call"))
     put_wall = _n(walls.get("put"))
     gamma_flip = _n(walls.get("gamma"))
+    call_walls = _oi_wall_candidates(profile_all, current, "call", limit=5)
+    put_walls = _oi_wall_candidates(profile_all, current, "put", limit=5)
+    if call_wall is not None and current is not None and call_wall > current:
+        call_walls = sorted({round(call_wall, 4), *[round(x, 4) for x in call_walls]})
+    if put_wall is not None and current is not None and put_wall < current:
+        put_walls = sorted({round(put_wall, 4), *[round(x, 4) for x in put_walls]})
     gamma_state = raw.get("gamma") or state.get("gamma") or {}
+    if not gamma_state.get("positive_concentrations") or not gamma_state.get("negative_concentrations"):
+        gamma_state = dict(gamma_state)
+        gamma_state["positive_concentrations"] = gamma_state.get("positive_concentrations") or _gamma_concentration_fallback(
+            raw.get("gex") or {}, low, high, positive=True, limit=4, anchor=anchor
+        )
+        gamma_state["negative_concentrations"] = gamma_state.get("negative_concentrations") or _gamma_concentration_fallback(
+            raw.get("gex") or {}, low, high, positive=False, limit=4, anchor=anchor
+        )
     wall_cluster = (
         call_wall is not None and put_wall is not None
         and abs(call_wall - put_wall) < 0.25
@@ -588,9 +679,9 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     # Price is dominant. Call/Put bars are the main right-side visual.
     # OI positioning is the narrowest panel on the far right.
-    ax = fig.add_axes([0.035, 0.105, 0.565, 0.775], facecolor=PANEL)
-    bx = fig.add_axes([0.615, 0.105, 0.235, 0.775], sharey=ax, facecolor=PROFILE)
-    px = fig.add_axes([0.855, 0.105, 0.110, 0.775], sharey=ax, facecolor=PROFILE)
+    ax = fig.add_axes([0.035, 0.105, 0.555, 0.775], facecolor=PANEL)
+    bx = fig.add_axes([0.605, 0.105, 0.235, 0.775], sharey=ax, facecolor=PROFILE)
+    px = fig.add_axes([0.850, 0.105, 0.135, 0.775], sharey=ax, facecolor=PROFILE)
 
     _draw_candles(ax, candles)
     ax.set_xlim(-1, len(candles) - 0.1)
@@ -618,7 +709,29 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     ax.tick_params(axis="x", bottom=False, labelbottom=False)
     tf = ax.get_yaxis_transform()
 
+    # Explicitly show the statistical width of one standard deviation.
+    sd_mean = _n(oi_sd.get("mean"))
+    sd_up = _n((oi_sd.get("levels") or {}).get("+1SD"))
+    sd_down = _n((oi_sd.get("levels") or {}).get("-1SD"))
+    sd_width = None
+    if sd_up is not None and sd_down is not None:
+        sd_width = abs(sd_up - sd_down) / 2.0
+    elif sd_up is not None and sd_mean is not None:
+        sd_width = abs(sd_up - sd_mean)
+    elif sd_down is not None and sd_mean is not None:
+        sd_width = abs(sd_mean - sd_down)
+
     # SD/Mean rails: clear on price chart, mirrored on OI panels.
+    if options["show_sd"] and sd_width is not None:
+        ax.text(
+            0.02, 0.018,
+            f"1SD WIDTH  ±{_fmt(sd_width)}  |  RANGE {_fmt(sd_width * 2)}",
+            transform=ax.transAxes, color=PINK, fontsize=6.3,
+            weight="bold", ha="left", va="bottom", clip_on=True, zorder=20,
+            bbox=dict(boxstyle="round,pad=0.12", facecolor=DARK,
+                      edgecolor=PINK, linewidth=0.5, alpha=0.92),
+        )
+
     sd_rows = (
         ("-3SD", oi_sd.get("levels", {}).get("-3SD"), PINK, 0.56, 0.72),
         ("-2SD", oi_sd.get("levels", {}).get("-2SD"), PINK, 0.50, 0.40),
@@ -638,7 +751,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
                 alpha=alpha, linestyle=(0, (3, 5)), zorder=1,
             )
             ax.text(
-                x_label, level, f"{label} {_fmt(level)}",
+                x_label, _label_y(level, low, high), f"{label} {_fmt(level)}",
                 transform=tf, color=color, fontsize=5.5, weight="bold",
                 ha="right", va="bottom",
                 bbox=dict(boxstyle="round,pad=0.07", facecolor=DARK,
@@ -650,7 +763,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     if gamma_flip is not None and low <= gamma_flip <= high:
         ax.axhline(gamma_flip, color=ORANGE, linewidth=1.20, alpha=0.96, zorder=2)
         ax.text(
-            0.74, gamma_flip, f"GAMMA FLIP  {_fmt(gamma_flip)}",
+            0.74, _label_y(gamma_flip, low, high), f"GAMMA FLIP  {_fmt(gamma_flip)}",
             transform=tf, color=ORANGE, fontsize=6.2, weight="bold",
             ha="right", va="bottom",
             bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK,
@@ -660,26 +773,42 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     if wall_cluster and cluster is not None and low <= cluster <= high:
         ax.axhline(cluster, color=GOLD, linewidth=1.45, alpha=0.95, zorder=3)
-        ax.text(
-            0.30, cluster, f"WALL CLUSTER  {_fmt(cluster)}",
-            transform=tf, color=GOLD, fontsize=7.0, weight="bold",
-            ha="center", va="bottom", zorder=18,
-        )
+        ax.text(0.48, _label_y(cluster, low, high), f"WALL CLUSTER  {_fmt(cluster)}",
+                transform=tf, color=GOLD, fontsize=6.8, weight="bold",
+                ha="center", va="bottom", clip_on=True, zorder=18,
+                bbox=dict(boxstyle="round,pad=0.08", facecolor=DARK,
+                          edgecolor=GOLD, linewidth=0.5, alpha=0.90))
     else:
-        for label, level, color, va, x_label in (
-            ("CALL WALL", call_wall, BLUE, "bottom", 0.84),
-            ("PUT WALL", put_wall, GOLD, "top", 0.96),
+        drawn = set()
+        for label, levels_list, color, primary in (
+            ("CALL WALL", call_walls, BLUE, call_wall),
+            ("PUT WALL", put_walls, GOLD, put_wall),
         ):
-            if level is not None and low <= level <= high:
-                ax.axhline(level, color=color, linewidth=1.20, alpha=0.94, zorder=3)
+            for level in levels_list[:5]:
+                if not (low <= level <= high):
+                    continue
+                key = round(level, 3)
+                if key in drawn:
+                    continue
+                drawn.add(key)
+                is_primary = primary is not None and abs(level - primary) <= 0.5
+                ax.axhline(level, color=color,
+                           linewidth=1.25 if is_primary else 0.72,
+                           alpha=0.95 if is_primary else 0.52,
+                           linestyle="-" if is_primary else (0, (3, 4)),
+                           zorder=3)
+                x_label = 0.96 if label.startswith("CALL") else 0.76
                 ax.text(
-                    x_label, level, f"{label}  {_fmt(level)}",
-                    transform=tf, color=color, fontsize=6.3, weight="bold",
-                    ha="right", va=va,
-                    bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK,
-                              edgecolor=color, linewidth=0.55, alpha=0.94),
+                    x_label, level, f"{label} {_fmt(level)}",
+                    transform=tf, color=color,
+                    fontsize=6.0 if is_primary else 5.2,
+                    weight="bold" if is_primary else "normal",
+                    ha="right", va="bottom", clip_on=True,
+                    bbox=dict(boxstyle="round,pad=0.08", facecolor=DARK,
+                              edgecolor=color, linewidth=0.45, alpha=0.90),
                     zorder=18,
                 )
+
 
     for label, level, color, x_label in (
         ("SUP", support, GOLD, 0.69),
@@ -689,7 +818,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             ax.axhline(level, color=color, linewidth=0.58,
                        linestyle=(0, (2, 4)), alpha=0.52, zorder=1)
             ax.text(
-                x_label, level, f"{label} {_fmt(level)}",
+                x_label, _label_y(level, low, high), f"{label} {_fmt(level)}",
                 transform=tf, color=color, fontsize=5.2, ha="right", va="bottom",
                 bbox=dict(boxstyle="round,pad=0.06", facecolor=DARK,
                           edgecolor=color, linewidth=0.30, alpha=0.76),
@@ -852,12 +981,12 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     px.tick_params(axis="y", left=False, labelleft=False, right=False, labelright=False)
     px.tick_params(axis="x", bottom=False, labelbottom=False, length=0)
 
-    px.text(0.50, high, "OI POSITIONING", color=TEXT, fontsize=6.2,
-            weight="bold", ha="center", va="bottom")
+    px.text(0.50, high, "OI POSITIONING", color=TEXT, fontsize=6.0,
+            weight="bold", ha="center", va="bottom", clip_on=True)
     px.text(
         0.50, high - (high-low)*0.035,
         "CALL OI   ΔCALL   STRIKE   PUT OI   ΔPUT",
-        color=MUTED, fontsize=max(3.8, table_size-0.2),
+        color=MUTED, fontsize=max(4.0, table_size-0.1),
         weight="bold", ha="center", va="top",
     )
 
@@ -873,15 +1002,15 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         elif is_wall:
             px.axhspan(y-row_h*0.95, y+row_h*0.95, color=GOLD, alpha=0.045, zorder=0)
 
-        px.text(0.01, y, f"{call:,.0f}", color=BLUE,
+        px.text(0.01, y, f"{call:,.0f}", color=BLUE, clip_on=True,
                 fontsize=table_size, weight="bold", ha="left", va="center")
-        px.text(0.25, y, _fmt_delta(cdelta),
+        px.text(0.245, y, _fmt_delta(cdelta),
                 color=GREEN if (cdelta or 0) >= 0 else RED,
                 fontsize=table_size, weight="bold", ha="left", va="center")
         px.text(0.50, y, f"{y:,.2f}",
                 color=DARK if is_live else TEXT,
                 fontsize=table_size+0.15, weight="bold", ha="center", va="center")
-        px.text(0.75, y, f"{put:,.0f}", color=GOLD,
+        px.text(0.755, y, f"{put:,.0f}", color=GOLD, clip_on=True,
                 fontsize=table_size, weight="bold", ha="right", va="center")
         px.text(0.99, y, _fmt_delta(pdelta),
                 color=GREEN if (pdelta or 0) >= 0 else RED,
