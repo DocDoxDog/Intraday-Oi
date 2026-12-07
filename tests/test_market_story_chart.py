@@ -305,3 +305,25 @@ def test_market_story_chart_can_render_pending_setup(monkeypatch):
     assert out["pending"] is True
     assert out["side"] == "SHORT"
     assert out["trigger"] == 3780.0
+
+
+def test_market_story_chart_shows_gamma_blocks_without_technical_indicators():
+    from src.market_story_chart import _draw_gamma_blocks
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    gamma = {
+        "positive_concentrations": [
+            {"strike_cfd": 3780.0, "aggregate_gex": 50_000_000},
+            {"strike_cfd": 3790.0, "aggregate_gex": 40_000_000},
+        ],
+        "negative_concentrations": [
+            {"strike_cfd": 3740.0, "aggregate_gex": -60_000_000},
+        ],
+    }
+    _draw_gamma_blocks(ax, gamma, 3600.0, 3900.0)
+    assert len(ax.patches) >= 3
+    labels = [getattr(t, "get_text", lambda: "")() for t in ax.texts]
+    assert any("+GAMMA BLOCK" in label for label in labels)
+    assert any("-GAMMA BLOCK" in label for label in labels)
+    plt.close(fig)
