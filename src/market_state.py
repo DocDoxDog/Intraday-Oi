@@ -231,14 +231,14 @@ def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
     cfd = _num(parsed.get("cfd_price"))
     if future is None or cfd is None:
         return {
-            "version": "levels-v2",
+            "version": None,
             "resistance_far": None,
             "resistance_main": None,
             "resistance_current": None,
             "support_current": None,
             "support_main": None,
             "support_deep": None,
-            "level_collision": False,
+            "level_collision": None,
         }
 
     call_wall = _num(gex.get("call_wall"))
