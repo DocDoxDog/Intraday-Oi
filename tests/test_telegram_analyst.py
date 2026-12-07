@@ -256,9 +256,9 @@ def test_trade_execution_plan_exposes_primary_alternative_and_non_fill_trigger()
     assert plan["preferred_setup"] == "SELL_REJECTION"
     assert plan["primary_setup"]["route"] == "SELL_REJECTION"
     assert plan["alternative_setup"]["route"] == "BUY_BREAKOUT"
-    assert plan["primary_setup"]["entry_mode"] == "AFTER_CONFIRMATION"
+    assert plan["primary_setup"]["entry_mode"] == "PENDING_ORDER"
     assert plan["primary_setup"]["entry_reference_role"] == "TRIGGER_ZONE_NOT_FILL"
-    assert plan["trade_permission"] in {"WAIT_CONFIRMATION", "WAIT_RISK"}
+    assert plan["trade_permission"] in {"PLACE_PENDING_ORDERS", "WAIT_CONFIRMATION", "WAIT_RISK"}
     # Regression: canonical market_map uses *_trade_targets lists; they must
     # reach the execution routes instead of becoming empty TP fields.
     assert plan["primary_setup"]["targets"] == [4100.0]
@@ -526,3 +526,38 @@ def test_telegram_does_not_mark_recipient_notified_on_partial_image_bundle(monke
     )
     assert notified == []
     assert audits and audits[0][0] == "PARTIAL"
+
+
+def test_telegram_renders_actionable_pending_orders():
+    from src import telegram
+    ai = {
+        "valid_until_label": "08 Dec 2026 00:15",
+        "trade_plan": {
+            "execution_plan": {
+                "trade_permission": "PLACE_PENDING_ORDERS",
+                "pending_orders": [
+                    {
+                        "side": "LONG",
+                        "order_type": "BUY_STOP",
+                        "entry": 3768.34,
+                        "stop": 3758.34,
+                        "targets": [3778.34, 3788.34, 3798.34, 3808.34],
+                        "rr": [1.0, 2.0, 3.0, 4.0],
+                    },
+                    {
+                        "side": "SHORT",
+                        "order_type": "SELL_STOP",
+                        "entry": 3758.34,
+                        "stop": 3768.34,
+                        "targets": [3748.34, 3738.34, 3728.34, 3718.34],
+                        "rr": [1.0, 2.0, 3.0, 4.0],
+                    },
+                ],
+            }
+        },
+    }
+    message = telegram._format_trade_plan_message({}, ai)
+    assert "BUY_STOP" in message
+    assert "SELL_STOP" in message
+    assert "TP4" in message
+    assert "ไม่ต้องรอข้อความรอบถัดไป" in message

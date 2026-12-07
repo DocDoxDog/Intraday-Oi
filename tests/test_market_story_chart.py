@@ -327,3 +327,53 @@ def test_market_story_chart_shows_gamma_blocks_without_technical_indicators():
     assert any("+GAMMA BLOCK" in label for label in labels)
     assert any("-GAMMA BLOCK" in label for label in labels)
     plt.close(fig)
+
+
+def test_market_story_trade_overlay_supports_four_targets_and_pending_order():
+    import matplotlib.pyplot as plt
+    from src.market_story_chart import _render_trade_order
+    fig, ax = plt.subplots()
+    out = _render_trade_order(
+        ax,
+        {
+            "side": "LONG",
+            "order_type": "BUY_STOP",
+            "entry": 3768.34,
+            "stop": 3758.34,
+            "targets": [3778.34, 3788.34, 3798.34, 3808.34],
+            "rr": [1.0, 2.0, 3.0, 4.0],
+        },
+        3700.0, 3850.0, 64
+    )
+    assert out["order_type"] == "BUY_STOP"
+    assert len(out["targets"]) == 4
+    labels = [t.get_text() for t in ax.texts]
+    assert any("TP4" in label for label in labels)
+    assert any("BUY_STOP" in label for label in labels)
+    plt.close(fig)
+
+
+def test_locked_oi_sd_chart_exposes_mean_and_all_bands():
+    from src.market_story_chart import _chart_oi_sd
+    out = _chart_oi_sd(
+        {
+            "raw_series": {
+                "market_story_chart": {
+                    "oi_sd_lock": {
+                        "status": "LOCKED",
+                        "levels": {"-3SD": 3500.0, "+3SD": 4100.0},
+                    }
+                }
+            }
+        },
+        {"status": "VALID", "mean": 3800.0, "std": 80.0, "levels": {
+            "-3SD": 3560.0, "+3SD": 4040.0,
+        }},
+    )
+    assert out["levels"]["-3SD"] == 3500.0
+    assert out["levels"]["+3SD"] == 4100.0
+    assert out["levels"]["-2SD"] is not None
+    assert out["levels"]["-1SD"] is not None
+    assert out["levels"]["+1SD"] is not None
+    assert out["levels"]["+2SD"] is not None
+    assert out["mean"] is not None
