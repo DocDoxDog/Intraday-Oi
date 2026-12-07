@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import src.main as main
-from src.recipient_memory import load_cached_chat_ids, save_authorized_chat_ids
+from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
 
 
 def _enabled() -> bool:
@@ -34,8 +34,8 @@ def _enabled() -> bool:
 
 
 def _clean_chat_ids(values: list[str] | tuple[str, ...] | None) -> list[str]:
-    """Normalize, deduplicate, and discard empty recipient ids."""
-    return sorted({str(item).strip() for item in (values or []) if str(item).strip()})
+    """Normalize, deduplicate, and discard invalid Telegram recipient IDs."""
+    return clean_chat_ids(values)
 
 
 # Temporary production allowlist requested by the owner.

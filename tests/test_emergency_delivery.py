@@ -105,10 +105,17 @@ def test_hardcoded_active_customers_prevent_owner_only_fallback(monkeypatch, tmp
     assert "999" not in recipients
 
 
-def test_hardcoded_customers_are_merged_when_supabase_is_reachable(monkeypatch):
+def test_invalid_registry_values_are_discarded_when_supabase_is_reachable(monkeypatch):
     import scripts.run_live_with_emergency as emergency
 
-    monkeypatch.setattr(emergency, "_original_get_active_chat_ids", lambda: ["registry-only"])
+    monkeypatch.setattr(emergency, "_original_get_active_chat_ids", lambda: ["registry-only", "123456789"])
     recipients = emergency._get_active_chat_ids_with_emergency()
-    assert "registry-only" in recipients
+    assert "registry-only" not in recipients
+    assert "123456789" in recipients
     assert len(recipients) == 9
+
+
+def test_clean_chat_ids_rejects_non_numeric_registry_values():
+    assert _clean_chat_ids(["123456789", "registry-only", " ", "-1001234567890"]) == [
+        "-1001234567890", "123456789"
+    ]

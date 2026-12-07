@@ -98,7 +98,7 @@ def stabilize_basis(
     observed_basis: float,
     history: list[dict[str, Any]] | None = None,
     *,
-    window: int = 11,
+    window: int = 15,
     contract: str | None = None,
     max_step: float | None = None,
 ) -> dict[str, Any]:
@@ -146,7 +146,7 @@ def stabilize_basis(
             step_limit = (
                 float(max_step)
                 if max_step is not None
-                else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
+                else float(os.environ.get("OI_BASIS_MAX_STEP", "0.25"))
             )
             step = max(0.0, step_limit)
             delta = target - previous_used
@@ -181,13 +181,22 @@ def stabilize_basis(
         step_limit = (
             float(max_step)
             if max_step is not None
-            else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
+            else float(os.environ.get("OI_BASIS_MAX_STEP", "0.25"))
         )
         step = max(0.0, step_limit)
+        try:
+            deadband = max(0.0, float(os.environ.get("OI_BASIS_DEADBAND", "0.20")))
+        except (TypeError, ValueError):
+            deadband = 0.20
         delta = target - previous_used
-        step_applied = max(-step, min(step, delta))
-        used = previous_used + step_applied
-        status = "MEDIAN_ANCHORED_CLAMP" if outlier else "MEDIAN_ANCHORED"
+        if abs(delta) <= deadband:
+            step_applied = 0.0
+            used = previous_used
+            status = "MEDIAN_ANCHORED"
+        else:
+            step_applied = max(-step, min(step, delta))
+            used = previous_used + step_applied
+            status = "MEDIAN_ANCHORED_CLAMP" if outlier else "MEDIAN_ANCHORED"
     return {
         "raw_basis": raw,
         "used_basis": round(used, 5),
