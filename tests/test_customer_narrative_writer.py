@@ -89,6 +89,32 @@ def test_article_reads_like_a_connected_market_note():
     assert "DEALER MECHANISM" not in article
 
 
+def test_article_explains_effect_of_per_strike_oi_change():
+    parsed = _sample()
+    parsed["raw_series"]["market_psychology"]["positioning_intent"]["hypotheses"] = [
+        {
+            "side": "CALL",
+            "strike": 3797.58,
+            "delta_oi": 120,
+            "hypothesis": "CALL_POSITIONING_VALIDATED",
+            "confidence_score": 5,
+        },
+        {
+            "side": "PUT",
+            "strike": 3782.58,
+            "delta_oi": 90,
+            "hypothesis": "PUT_SUPPORT_OR_HEDGE",
+            "confidence_score": 4,
+        },
+    ]
+    article = build_human_article(parsed, {}, {})
+    assert "CALL เพิ่ม 120 ที่ 3,797.58" in article
+    assert "ถ้าราคาผ่านและยืนเหนือจุดนี้ได้" in article
+    assert "PUT เพิ่ม 90 ที่ 3,782.58" in article
+    assert "ถ้าราคาลงแล้วรับอยู่" not in article  # support phrasing is hypothesis-specific
+    assert "ไม่ใช้ OI อย่างเดียวตัดสินทิศทาง" in article
+
+
 def test_article_does_not_claim_hidden_participant_identity():
     article = build_human_article(_sample(), {}, {})
     assert "inventory ของ dealer จริง" in article
