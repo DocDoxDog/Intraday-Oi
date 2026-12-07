@@ -224,3 +224,95 @@ def test_missing_calendar_placeholders_are_unknown_not_literal_dash():
     assert row["event_status"] == "UPCOMING"
     assert row["calendar_data_status"] == "HTML_ENRICHED"
     assert row["previous_source"] == "forexfactory_html"
+
+
+
+def test_forex_factory_html_preserves_event_id(monkeypatch):
+    from intelligence.news import providers
+
+    class JsonResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return [{
+                "title": "Consumer Price Index y/y",
+                "country": "USD",
+                "date": "2026-10-08T05:00:00+00:00",
+                "impact": "High",
+                "actual": "",
+                "forecast": "2.7%",
+                "previous": "2.9%",
+            }]
+
+    html = """
+    <table class="calendar__table">
+      <tr class="calendar__row" data-eventid="991234">
+        <td class="calendar__cell calendar__date date">Thu Oct 8</td>
+        <td class="calendar__cell calendar__time time">1:00am</td>
+        <td class="calendar__cell calendar__currency currency">USD</td>
+        <td class="calendar__cell calendar__impact impact"><span title="High Impact Expected"></span>High</td>
+        <td class="calendar__cell calendar__event event">Consumer Price Index y/y</td>
+        <td class="calendar__cell calendar__actual actual"><span>2.8%</span></td>
+        <td class="calendar__cell calendar__forecast forecast"><span>2.7%</span></td>
+        <td class="calendar__cell calendar__previous previous"><span>2.9%</span></td>
+      </tr>
+    </table>
+    """
+
+    class Response:
+        def __init__(self, payload=None, body=""):
+            self._payload = payload
+            self.text = body
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self._payload
+
+    def fake_get(url, **kwargs):
+        if url.endswith("ff_calendar_thisweek.json"):
+            return Response(JsonResponse().json())
+        return Response(body=html)
+
+    monkeypatch.setattr(providers, "_get", fake_get)
+    rows = providers.fetch_forex_factory_calendar()
+    assert rows[0]["calendar"]["event_id"] == "991234"
+    assert rows[0]["calendar"]["actual_source"] == "forexfactory_html"
+
+
+def test_normalization_uses_stable_calendar_event_identity():
+    from intelligence.news.normalization import normalize_news
+    detected = datetime(2026, 10, 8, 4, 0, tzinfo=timezone.utc)
+    base = {
+        "headline": "USD — CPI",
+        "source": "Forex Factory",
+        "url": "https://www.forexfactory.com/calendar/",
+        "published_at": detected,
+        "event_time": detected,
+        "calendar": {"event_id": "991234"},
+        "severity": "HIGH",
+    }
+    first = normalize_news(base, detected_at=detected)
+    changed = dict(base)
+    changed["published_at"] = datetime(2026, 10, 8, 4, 15, tzinfo=timezone.utc)
+    changed["headline"] = "USD — CPI (revised)"
+    second = normalize_news(changed, detected_at=detected)
+    assert first.news_id == second.news_id
+
+
+def test_normalization_preserves_rich_market_channels():
+    from intelligence.news.normalization import normalize_news
+    detected = datetime(2026, 10, 8, 4, 0, tzinfo=timezone.utc)
+    item = normalize_news(
+        {
+            "headline": "Federal Reserve interest rate decision",
+            "source": "FED_MONETARY",
+            "url": "https://www.federalreserve.gov/example",
+            "published_at": detected,
+            "category": "MONETARY_POLICY",
+            "severity": "HIGH",
+            "market_channels": ["RATES", "USD", "LIQUIDITY"],
+        },
+        detected_at=detected,
+    )
+    row = item.as_legacy_dict()
+    assert set(["RATES", "USD", "LIQUIDITY"]).issubset(set(row["market_channels"]))
