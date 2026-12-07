@@ -184,7 +184,16 @@ def run():
 
     print("[2/9] Scraping QuikStrike...")
     try:
-        max_expirations = max(1, int(os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "12")))
+        try:
+            max_expirations = max(
+                1, int(os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "12"))
+            )
+        except (TypeError, ValueError):
+            max_expirations = 12
+            print(
+                "🟠 Invalid QUIKSTRIKE_MAX_EXPIRATIONS; using 12",
+                file=sys.stderr,
+            )
         if max_expirations > 1:
             raw = scrape_multi_expiration(quikstrike_url, limit=max_expirations)
             print(f"    multi-expiration enabled: {len(raw.get('expiration_snapshots') or [])} expirations")
@@ -232,24 +241,49 @@ def run():
     parsed.setdefault("raw_series", {})["run_policy"] = policy.as_dict()
     expiry_snapshots = parsed.get("expiration_snapshots") or []
     if expiry_snapshots:
-        gamma_matrix = build_gamma_matrix(expiry_snapshots, current_price=parsed.get("future_price"))
-        gamma_matrix = merge_expected_expirations(
-            gamma_matrix,
-            as_of=parsed.get("observed_at"),
-            count=max(7, int(os.environ.get("QUIKSTRIKE_DISPLAY_EXPIRATIONS", "7"))),
-        )
-        gamma_zones = summarize_gamma_zones(gamma_matrix)
-        parsed.setdefault("raw_series", {})["multi_expiry_gamma"] = gamma_matrix
-        parsed["raw_series"]["multi_expiry_gamma_zones"] = gamma_zones
-        parsed["raw_series"]["gold_series_window"] = build_gold_weekly_series_window(
-            as_of=parsed.get("observed_at"),
-            count=max(7, int(os.environ.get("QUIKSTRIKE_DISPLAY_EXPIRATIONS", "7"))),
-        )
-        observed_columns = sum(1 for c in gamma_matrix["columns"] if c.get("status") == "OBSERVED")
-        print(
-            f"    gamma matrix: {len(gamma_matrix['columns'])} display expirations "
-            f"(observed {observed_columns}) x {len(gamma_matrix['strikes'])} strikes"
-        )
+        try:
+            try:
+                display_expirations = max(
+                    7, int(os.environ.get("QUIKSTRIKE_DISPLAY_EXPIRATIONS", "7"))
+                )
+            except (TypeError, ValueError):
+                display_expirations = 7
+                print(
+                    "🟠 Invalid QUIKSTRIKE_DISPLAY_EXPIRATIONS; using 7",
+                    file=sys.stderr,
+                )
+            gamma_matrix = build_gamma_matrix(
+                expiry_snapshots, current_price=parsed.get("future_price")
+            )
+            gamma_matrix = merge_expected_expirations(
+                gamma_matrix,
+                as_of=parsed.get("observed_at"),
+                count=display_expirations,
+            )
+            gamma_zones = summarize_gamma_zones(gamma_matrix)
+            parsed.setdefault("raw_series", {})["multi_expiry_gamma"] = gamma_matrix
+            parsed["raw_series"]["multi_expiry_gamma_zones"] = gamma_zones
+            parsed["raw_series"]["gold_series_window"] = build_gold_weekly_series_window(
+                as_of=parsed.get("observed_at"),
+                count=display_expirations,
+            )
+            observed_columns = sum(
+                1 for c in gamma_matrix["columns"] if c.get("status") == "OBSERVED"
+            )
+            print(
+                f"    gamma matrix: {len(gamma_matrix['columns'])} display expirations "
+                f"(observed {observed_columns}) x {len(gamma_matrix['strikes'])} strikes"
+            )
+        except Exception as e:
+            parsed.setdefault("raw_series", {})["multi_expiry_gamma"] = {
+                "status": "ERROR",
+                "error": type(e).__name__,
+            }
+            parsed["raw_series"]["multi_expiry_gamma_zones"] = {}
+            print(
+                f"⚠️  Multi-expiry gamma build failed; continuing without term-structure layer: {e}",
+                file=sys.stderr,
+            )
     print(f"    product={parsed.get('product_symbol') or 'UNKNOWN'} contract={parsed['contract']} future={parsed['future_price']} "
           f"dte={parsed.get('dte')} retrieved_at={parsed['retrieved_at']}")
     if parsed.get("dte_low_confidence"):
