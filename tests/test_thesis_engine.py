@@ -163,6 +163,6 @@ def test_thesis_prefers_observed_wall_rejection_over_generic_range_text():
 
     out = build_market_thesis(state)
 
-    assert "3771.13" in out["primary_thesis"]
+    assert "3,771.13" in out["primary_thesis"]
     assert "ไม่ผ่าน" in out["primary_thesis"]
     assert out["key_level"]["side"] == "RESISTANCE"
