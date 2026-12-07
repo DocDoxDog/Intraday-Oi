@@ -356,6 +356,7 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
         "entry": entry,
         "stop": stop,
         "targets": targets,
+        "trigger": entry,
         "pending": True,
     }
 
