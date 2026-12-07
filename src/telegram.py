@@ -207,38 +207,37 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     next_up = n(levels.get("gamma_wall_up_next"))
     next_down = n(levels.get("gamma_wall_down_next"))
 
-    primary_setup = (ai_result.get("trade_plan") or {}).get("execution_plan", {}).get("primary_setup") or {}
+    # Trade wording comes only from the canonical execution plan.
+    # Presentation must never invent a route from walls/in-range state.
+    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+    primary_setup = execution.get("primary_setup") or {}
     primary_state = str(primary_setup.get("state") or "").upper()
     primary_side = str(primary_setup.get("side") or "").upper()
-    primary_trigger = n(primary_setup.get("trigger"))
-    primary_stop = n(primary_setup.get("stop"))
-    primary_targets = [n(x) for x in (primary_setup.get("targets") or []) if n(x) is not None]
-    primary_execution_ready = bool(primary_setup.get("execution_ready")) and str(
-        ((ai_result.get("trade_plan") or {}).get("execution_plan") or {}).get("trade_permission") or ""
-    ).upper() == "ENTER_CONDITION_SATISFIED"
+    permission = str(execution.get("trade_permission") or "").upper()
+    primary_ready = bool(primary_setup.get("execution_ready")) and permission == "ENTER_CONDITION_SATISFIED"
 
-    if (
-        primary_setup
-        and primary_execution_ready
-        and primary_side in {"LONG", "SHORT"}
-        and primary_trigger is not None
-        and primary_stop is not None
-        and primary_targets
-    ):
-        tp1 = primary_targets[0]
+    def _plan_numbers():
+        trigger = n(primary_setup.get("trigger") or primary_setup.get("entry_reference") or primary_setup.get("entry"))
+        stop = n(primary_setup.get("stop"))
+        targets = [n(x) for x in (primary_setup.get("targets") or []) if n(x) is not None]
+        return trigger, stop, targets
+
+    trigger, stop, targets = _plan_numbers()
+    if primary_setup and primary_side in {"LONG", "SHORT"}:
         action = "BUY" if primary_side == "LONG" else "SELL"
-        gate_text = "พร้อมพิจารณา" if primary_state in {"ARMED", "CONFIRMED", "COUNTERTREND_CONFIRMED"} else "รอจังหวะ"
-        plan = f"แผน: {gate_text} {action} {s(primary_trigger)} | SL {s(primary_stop)} | TP {s(tp1)}"
-    elif in_range:
-        plan = "แผน: รอขอบกรอบ — ไม่ไล่ราคากลางกรอบ; ดูการกวาดสภาพคล่องที่ขอบแล้วค่อยเล่นทางที่ราคาแสดงแรง"
-    elif cfd is not None and call_wall is not None and cfd >= call_wall:
-        target = s(next_up) if next_up is not None else "Gamma Wall ถัดไป"
-        plan = f"แผน: ยืนเหนือ {s(call_wall)} → มองต่อ {target}"
-    elif cfd is not None and put_wall is not None and cfd <= put_wall:
-        target = s(next_down) if next_down is not None else "Gamma Wall ถัดไป"
-        plan = f"แผน: ยืนใต้ {s(put_wall)} → มองต่อ {target}"
+        if primary_ready and trigger is not None and stop is not None and targets:
+            plan = f"แผน: {action} {s(trigger)} | SL {s(stop)} | TP {s(targets[0])}"
+        elif trigger is not None:
+            pending_parts = [f"Pending {action} {s(trigger)}"]
+            if stop is not None:
+                pending_parts.append(f"SL {s(stop)}")
+            if targets:
+                pending_parts.append(f"TP {s(targets[0])}")
+            plan = "แผน: " + " | ".join(pending_parts) + " — ยังไม่เข้าออเดอร์จนกว่า execution gate จะผ่าน"
+        else:
+            plan = "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
     else:
-        plan = "แผน: รอเหตุการณ์ที่ระดับสำคัญก่อนเลือกฝั่ง"
+        plan = "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
 
     lines = [
         f"<b>GOLD MARKET — {slot}</b>",
