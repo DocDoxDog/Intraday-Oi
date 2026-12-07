@@ -73,12 +73,30 @@ def _get_active_chat_ids_with_emergency() -> list[str]:
         if not _enabled():
             raise
 
+        configured = _configured_active_chat_ids()
+        if configured:
+            os.environ["OI_EMERGENCY_ACTIVE"] = "1"
+            try:
+                save_authorized_chat_ids(configured)
+            except Exception as cache_error:
+                print(
+                    f"    ⚠️ Active Telegram allowlist cache save skipped: {cache_error}",
+                    flush=True,
+                )
+            print(
+                "🟠 DEGRADED CUSTOMER DELIVERY: Supabase customer registry unavailable; "
+                f"using explicit active Telegram allowlist ({len(configured)} recipient(s)). "
+                f"reason={type(exc).__name__}",
+                flush=True,
+            )
+            return configured
+
         cached = load_cached_chat_ids()
         if cached:
             os.environ["OI_EMERGENCY_ACTIVE"] = "1"
             print(
                 "🟠 DEGRADED CUSTOMER DELIVERY: Supabase customer registry unavailable; "
-                f"using last-known authorized Telegram registry ({len(cached)} recipient(s), max age 24h). "
+                f"using last-known authorized Telegram registry ({len(cached)} recipient(s)). "
                 f"reason={type(exc).__name__}",
                 flush=True,
             )
