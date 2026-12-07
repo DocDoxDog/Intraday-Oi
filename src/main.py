@@ -382,7 +382,16 @@ def run():
     today_count = hist_context.get("today", {}).get("count", 0)
     yesterday_count = hist_context.get("yesterday", {}).get("count", 0)
     print(f"    1H: {hr_ago_status} | 2H: {two_hr_status} | today snapshots: {today_count} | yesterday snapshots: {yesterday_count}")
-    parsed = enrich_oi_positioning(parsed, hist_context.get("oi_baseline"))
+    try:
+        parsed = enrich_oi_positioning(parsed, hist_context.get("oi_baseline"))
+    except Exception as e:
+        print(
+            f"⚠️  OI positioning enrichment failed (raw source OI remains available): {e}",
+            file=sys.stderr,
+        )
+        parsed.setdefault("raw_series", {}).setdefault("totals", {})[
+            "oi_baseline_available"
+        ] = False
     oi_totals = (parsed.get("raw_series") or {}).get("totals") or {}
     print(
         f"    OI positioning baseline={'yes' if oi_totals.get('oi_baseline_available') else 'no'} "
@@ -1004,6 +1013,8 @@ def run():
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
         ai_result = analyze(parsed, history=hist_context)
+        if not isinstance(ai_result, dict):
+            raise TypeError(f"analyze() returned {type(ai_result).__name__}, expected dict")
     except Exception as e:
         # กันไว้อีกชั้น เผื่อ analyze.py มี unexpected error ที่ไม่ใช่ RequestException
         # (เช่น bug ใหม่ในอนาคต) — ไม่ให้ข้อมูลที่ scrape มาดีๆ เสียทิ้งทั้งรอบ
@@ -1246,7 +1257,17 @@ def run():
         except Exception as e:
             print(f"⚠️  Telegram DAILY MARKET PLAN failed: {e}", file=sys.stderr)
 
-    cooldown_minutes = max(0, int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")))
+    try:
+        cooldown_minutes = max(
+            0,
+            int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")),
+        )
+    except (TypeError, ValueError):
+        cooldown_minutes = 30
+        print(
+            "🟠 Invalid OI_BOT_NOTIFICATION_COOLDOWN_MINUTES; using 30 minutes",
+            file=sys.stderr,
+        )
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
 
     if delivery_enabled and policy.mode != "daily_plan":
