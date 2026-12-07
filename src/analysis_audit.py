@@ -183,6 +183,62 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
     if direction not in {"", "BULLISH", "BEARISH", "MIXED", "WAIT"}:
         warnings.append("UNKNOWN_ANALYST_DIRECTION_LABEL")
 
+    # 8. Presentation coverage audit: when the evidence exists, the customer
+    # article must actually explain it. This catches the old failure mode where
+    # the engine computed Gamma/IV/squeeze/price journey but Telegram only
+    # printed a generic OI paragraph.
+    try:
+        from src.customer_narrative_writer import build_human_article
+        article = build_human_article(parsed, {}, ai_result)
+    except Exception as exc:
+        article = ""
+        issues.append("CUSTOMER_ARTICLE_RENDER_EXCEPTION")
+        warnings.append(f"CUSTOMER_ARTICLE_RENDER_ERROR_{type(exc).__name__}")
+
+    coverage = {}
+    gamma_available = net_gex is not None or any(_n(gamma.get(k)) is not None for k in ("call_wall", "put_wall", "gamma_flip"))
+    iv_available = _n((state.get("volatility") or {}).get("iv")) is not None or _n(parsed.get("vol")) is not None
+    squeeze_available = bool(psychology.get("squeeze"))
+    journey_available = bool((psychology.get("price_journey") or {}).get("timeframes"))
+    oi_available = bool(psychology.get("positioning_events")) or any(
+        _n(flow.get(k)) is not None for k in ("delta_oi_put", "delta_oi_call", "oi_change_put", "oi_change_call")
+    )
+    wall_response_available = bool(psychology.get("wall_events"))
+    liquidity_available = bool(state.get("liquidity"))
+    structure_available = any(
+        str(((state.get("technical") or {}).get(tf) or {}).get(k) or "").lower() not in {"", "none"}
+        for tf in ("m5", "m15") for k in ("bos", "choch", "sweep")
+    )
+    skew_available = _n((state.get("volatility") or {}).get("skew")) is not None
+    dex_available = _n((state.get("dex") or {}).get("net_dex")) is not None
+    basis_available = _n(parsed.get("basis_diff")) is not None
+
+    required = [
+        ("gamma", gamma_available, "Gamma"),
+        ("iv", iv_available, "IV"),
+        ("squeeze", squeeze_available, "squeeze"),
+        ("price_journey", journey_available, "M15"),
+        ("oi", oi_available, "OI"),
+        ("wall_response", wall_response_available, "ระดับ"),
+        ("liquidity", liquidity_available, "สภาพคล่อง"),
+        ("structure", structure_available, "M5"),
+        ("skew", skew_available, "skew"),
+        ("dex", dex_available, "DEX"),
+        ("basis", basis_available, "Basis"),
+    ]
+    for name, available, token in required:
+        covered = (token.lower() in article.lower()) if article else False
+        coverage[name] = {"available": available, "covered": covered}
+        if available and not covered:
+            warnings.append(f"NARRATIVE_MISSING_{name.upper()}")
+
+    # The core market story is not allowed to silently collapse to an OI-only
+    # note when the richer evidence is present.
+    core_missing = [name for name in ("gamma", "iv", "squeeze", "price_journey", "oi")
+                    if coverage.get(name, {}).get("available") and not coverage.get(name, {}).get("covered")]
+    if len(core_missing) >= 3:
+        issues.append("NARRATIVE_CORE_COVERAGE_TOO_LOW")
+
     # 8. Data-quality awareness.
     runtime = raw.get("runtime_quality") or {}
     if runtime.get("status") == "BLOCKED":
@@ -202,6 +258,7 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         "issues": issues,
         "warnings": warnings,
         "checks": checks,
+        "coverage": coverage,
         "canonical": {
             "current_cfd": current,
             "resistance_current": resistance,
