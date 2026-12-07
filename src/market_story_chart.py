@@ -50,9 +50,13 @@ def _draw_candles(ax, bars):
 def _oi_rows(parsed):
     raw = parsed.get("raw_series") or {}
     rows = raw.get("strike_rows") or raw.get("oi_positioning_rows") or []
+    basis = _n(parsed.get("basis_diff"))
     out = []
     for row in rows:
-        strike = _n(row.get("strike_cfd") if row.get("strike_cfd") is not None else row.get("strike"))
+        strike = _n(row.get("strike_cfd"))
+        if strike is None:
+            raw_strike = _n(row.get("strike"))
+            strike = raw_strike - basis if raw_strike is not None and basis is not None else raw_strike
         call = row.get("oi_delta_call")
         if call is None:
             call = row.get("oiCallChange")
