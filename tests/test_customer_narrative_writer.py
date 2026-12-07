@@ -83,7 +83,8 @@ def test_article_reads_like_a_connected_market_note():
     assert "3,807.58" in article
     assert "3,777.58" in article
     assert "3,832.58" in article
-    assert "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย" in article
+    assert "บอกไม่ได้ว่าใครเป็นฝ่ายซื้อหรือขาย" in article
+    assert "เราไม่เห็นสถานะจริงของผู้เล่นแต่ละราย" in article
     assert "PRICE JOURNEY" not in article
     assert "POSITIONING —" not in article
     assert "DEALER MECHANISM" not in article
@@ -117,11 +118,11 @@ def test_article_explains_effect_of_per_strike_oi_change():
 
 def test_article_does_not_claim_hidden_participant_identity():
     article = build_human_article(_sample(), {}, {})
-    assert "inventory ของ dealer จริง" in article
-    assert "ใครเป็นคนซื้อหรือขาย" in article
+    assert "สถานะจริงของผู้เล่นแต่ละราย" in article
+    assert "ไม่สรุปเจตนาจาก OI เพียงตัวเดียว" in article
     assert "ความหมายของการเพิ่ม/ลด OI" in article
     assert "TWO SIDED VOLATILITY DEMAND" not in article
-    assert "ในมุม dealer" in article
+    assert "Gamma" in article
 
 
 def test_article_leads_with_human_thesis_when_available():
