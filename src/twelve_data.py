@@ -68,7 +68,16 @@ def fetch_spot(symbol: str | None = None, api_key: str | None = None) -> dict[st
 
     now = datetime.now(timezone.utc)
     age_seconds = (now - timestamp).total_seconds()
-    max_age = max(30, int(os.environ.get("TWELVEDATA_MAX_AGE_SECONDS", str(DEFAULT_MAX_AGE_SECONDS))))
+    try:
+        configured_max_age = int(
+            os.environ.get(
+                "TWELVEDATA_MAX_AGE_SECONDS",
+                str(DEFAULT_MAX_AGE_SECONDS),
+            )
+        )
+    except (TypeError, ValueError):
+        configured_max_age = DEFAULT_MAX_AGE_SECONDS
+    max_age = max(30, configured_max_age)
     if age_seconds < -30:
         raise TwelveDataError(f"Twelve Data timestamp อยู่ในอนาคต {abs(age_seconds):.0f}s")
     if age_seconds > max_age:
@@ -123,11 +132,14 @@ def stabilize_basis(
         current_futures = future_price
     anchor_time = _parse_timestamp(observed_at) or now or datetime.now(timezone.utc)
 
-    configured_step = (
-        max_step
-        if max_step is not None
-        else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
-    )
+    try:
+        configured_step = (
+            max_step
+            if max_step is not None
+            else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
+        )
+    except (TypeError, ValueError):
+        configured_step = 0.75
     step_limit = max(0.0, float(configured_step))
 
     try:
