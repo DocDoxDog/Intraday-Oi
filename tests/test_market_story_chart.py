@@ -143,7 +143,7 @@ def test_market_story_chart_accepts_canonical_current_boundaries_and_psychology_
     assert len(data) > 20_000
 
 
-def test_market_story_chart_uses_m5_execution_layer_when_available():
+def test_market_story_chart_ignores_m5_as_a_separate_subplot():
     parsed = {
         "cfd_price": 3795.73,
         "future_price": 3813.60,
@@ -243,3 +243,65 @@ def test_market_story_chart_prefers_m15_when_available():
     data = render_market_story_chart(parsed)
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(data) > 25_000
+
+
+def test_market_story_chart_uses_exact_300_dollar_context():
+    from src.market_story_chart import _fixed_300_window
+
+    candles = [
+        {"high": 3800.0, "low": 3700.0},
+        {"high": 3780.0, "low": 3720.0},
+    ]
+    low, high = _fixed_300_window(candles, 3760.0)
+    assert high - low == 300.0
+    assert low == 3600.0
+    assert high == 3900.0
+
+
+def test_market_story_chart_prefers_locked_oi_sd_snapshot():
+    from src.market_story_chart import _chart_oi_sd
+
+    live = {
+        "status": "VALID",
+        "mean": 3760.0,
+        "std": 10.0,
+        "levels": {"-3SD": 3730.0, "+3SD": 3790.0},
+    }
+    parsed = {
+        "raw_series": {
+            "market_story_chart": {
+                "oi_sd_lock": {
+                    "status": "LOCKED",
+                    "source": "test",
+                    "levels": {"-3SD": 3500.0, "+3SD": 4100.0},
+                }
+            }
+        }
+    }
+    out = _chart_oi_sd(parsed, live)
+    assert out["status"] == "LOCKED_3SD"
+    assert out["levels"]["-3SD"] == 3500.0
+    assert out["levels"]["+3SD"] == 4100.0
+    assert out["lock_source"] == "test"
+
+
+def test_market_story_chart_can_render_pending_setup(monkeypatch):
+    import matplotlib.pyplot as plt
+    from src.market_story_chart import _render_trade_setup
+
+    fig, ax = plt.subplots()
+    plan = {
+        "primary_setup": {
+            "side": "SHORT",
+            "state": "ARMED",
+            "execution_ready": False,
+            "trigger": 3780.0,
+            "stop": 3790.0,
+            "targets": [3760.0, 3740.0],
+        }
+    }
+    out = _render_trade_setup(ax, plan, 3700.0, 3900.0, 64)
+    plt.close(fig)
+    assert out["pending"] is True
+    assert out["side"] == "SHORT"
+    assert out["trigger"] == 3780.0
