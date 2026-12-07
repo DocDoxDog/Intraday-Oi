@@ -1,9 +1,7 @@
 """Stable OI-weighted 3SD snapshot for the market-story chart.
 
-The chart should not redraw its distribution window from scratch every scrape.
-We lock the snapshot for a bounded period and refresh when the option contract
-identity changes or the lock expires. The calculation is deterministic and
-uses the current stabilized CFD basis exactly once.
+The store is stateful and keeps persistence separate from the calculation so
+the lock lifecycle can be tested or replaced without changing chart logic.
 """
 from __future__ import annotations
 
@@ -60,8 +58,7 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
         total = (call or 0.0) + (put or 0.0)
         if total <= 0:
             continue
-        strike_cfd = strike - basis
-        weighted.append((strike_cfd, total))
+        weighted.append((strike - basis, total))
     if len(weighted) < 3:
         return None
 
@@ -80,19 +77,78 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     }
 
 
+class OISDLockStore:
+    """Persistence-aware lock manager for the OI-weighted standard-deviation window."""
+
+    def __init__(self, path: str | os.PathLike[str] | None = None) -> None:
+        self.path = Path(path) if path else state_path()
+
+    def load(self) -> dict[str, Any] | None:
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def save(self, lock: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(
+            json.dumps(lock, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def build(
+        self,
+        parsed: dict[str, Any],
+        *,
+        max_age_hours: float = 4.0,
+        force_refresh: bool = False,
+    ) -> dict[str, Any] | None:
+        contract = _contract(parsed)
+        observed_at = (
+            _parse_ts(parsed.get("observed_at") or parsed.get("retrieved_at"))
+            or datetime.now(timezone.utc)
+        )
+        previous = self.load()
+
+        if previous and not force_refresh and str(previous.get("contract") or "").strip() == contract:
+            locked_at = _parse_ts(previous.get("locked_at"))
+            levels = previous.get("levels")
+            if (
+                locked_at
+                and isinstance(levels, dict)
+                and observed_at - locked_at <= timedelta(hours=max_age_hours)
+            ):
+                return previous
+
+        levels = _compute_levels(parsed)
+        if not levels:
+            return previous
+
+        lock = {
+            "version": "oi-sd-lock-v1",
+            "status": "LOCKED",
+            "source": "oi_weighted_current_snapshot",
+            "contract": contract,
+            "basis_used": _n((parsed.get("price_conversion") or {}).get("used_diff"))
+            or _n(parsed.get("basis_diff")),
+            "locked_at": observed_at.isoformat(),
+            "levels": levels,
+        }
+        try:
+            self.save(lock)
+        except Exception:
+            # Runtime analysis can continue even if the local cache is unwritable.
+            pass
+        return lock
+
+
 def load_lock(path: str | os.PathLike[str] | None = None) -> dict[str, Any] | None:
-    target = Path(path) if path else state_path()
-    try:
-        payload = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return None
-    return payload if isinstance(payload, dict) else None
+    return OISDLockStore(path).load()
 
 
 def save_lock(lock: dict[str, Any], path: str | os.PathLike[str] | None = None) -> None:
-    target = Path(path) if path else state_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(lock, ensure_ascii=False, indent=2), encoding="utf-8")
+    OISDLockStore(path).save(lock)
 
 
 def build_oi_sd_lock(
@@ -101,39 +157,17 @@ def build_oi_sd_lock(
     max_age_hours: float = 4.0,
     force_refresh: bool = False,
 ) -> dict[str, Any] | None:
-    contract = _contract(parsed)
-    observed_at = _parse_ts(parsed.get("observed_at") or parsed.get("retrieved_at")) or datetime.now(timezone.utc)
-    previous = load_lock()
-
-    if (
-        previous
-        and not force_refresh
-        and str(previous.get("contract") or "").strip() == contract
-    ):
-        locked_at = _parse_ts(previous.get("locked_at"))
-        levels = previous.get("levels")
-        if locked_at and isinstance(levels, dict) and observed_at - locked_at <= timedelta(hours=max_age_hours):
-            return previous
-
-    levels = _compute_levels(parsed)
-    if not levels:
-        return previous
-
-    lock = {
-        "version": "oi-sd-lock-v1",
-        "status": "LOCKED",
-        "source": "oi_weighted_current_snapshot",
-        "contract": contract,
-        "basis_used": _n((parsed.get("price_conversion") or {}).get("used_diff")) or _n(parsed.get("basis_diff")),
-        "locked_at": observed_at.isoformat(),
-        "levels": levels,
-    }
-    try:
-        save_lock(lock)
-    except Exception:
-        # The live snapshot still remains usable even when local persistence is unavailable.
-        pass
-    return lock
+    return OISDLockStore().build(
+        parsed,
+        max_age_hours=max_age_hours,
+        force_refresh=force_refresh,
+    )
 
 
-__all__ = ["build_oi_sd_lock", "load_lock", "save_lock", "state_path"]
+__all__ = [
+    "OISDLockStore",
+    "build_oi_sd_lock",
+    "load_lock",
+    "save_lock",
+    "state_path",
+]
