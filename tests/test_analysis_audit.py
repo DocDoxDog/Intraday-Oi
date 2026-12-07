@@ -114,3 +114,31 @@ def test_unmatched_gamma_regime_is_caught():
     parsed["raw_series"]["market_psychology"]["dealer"]["regime"] = "NEGATIVE_GAMMA"
     out = audit_analysis(parsed, _ready_ai())
     assert "PSYCHOLOGY_DEALER_GAMMA_MISMATCH" in out["issues"]
+
+
+def test_audit_blocks_boundaries_that_do_not_bracket_price():
+    parsed = _base_state()
+    parsed["raw_series"]["market_state"]["levels"]["support_current"] = 3775.0
+    parsed["raw_series"]["market_state"]["levels"]["resistance_current"] = 3780.0
+    out = audit_analysis(parsed, _ready_ai())
+    assert "CURRENT_SUPPORT_NOT_BELOW_PRICE" in out["issues"]
+    assert "CURRENT_BOUNDARIES_DO_NOT_BRACKET_PRICE" in out["issues"]
+
+
+def test_audit_blocks_colliding_option_walls():
+    parsed = _base_state()
+    parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3770.0
+    parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3770.0
+    out = audit_analysis(parsed, _ready_ai())
+    assert "OPTION_WALLS_NOT_ORDERED" in out["issues"]
+
+
+def test_audit_rejects_broken_structural_target_chain():
+    parsed = _base_state()
+    parsed["raw_series"]["market_state"]["levels"]["structure_up_chain"] = [3770.0, 3765.0]
+    parsed["raw_series"]["market_state"]["levels"]["structure_down_chain"] = [3740.0, 3750.0]
+    out = audit_analysis(parsed, _ready_ai())
+    assert "UP_STRUCTURE_CHAIN_NOT_ABOVE_RESISTANCE" in out["issues"]
+    assert "UP_STRUCTURE_CHAIN_NOT_MONOTONIC" in out["issues"]
+    assert "DOWN_STRUCTURE_CHAIN_NOT_BELOW_SUPPORT" in out["issues"]
+    assert "DOWN_STRUCTURE_CHAIN_NOT_MONOTONIC" in out["issues"]
