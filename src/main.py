@@ -248,13 +248,13 @@ def run():
     if os.environ.get("TWELVEDATA_API_KEY"):
         try:
             spot_data = fetch_spot()
+            local_basis_memory = load_basis_memory()
+            remote_basis_history = hist_context.get("option_series") or []
+            basis_history = local_basis_memory or remote_basis_history
             enrich_with_basis(
                 parsed,
                 spot_data,
-                basis_history=(
-                    load_basis_memory()
-                    + (hist_context.get("option_series") or [])
-                ),
+                basis_history=basis_history,
             )
             basis_filter = (parsed.get("price_conversion") or {}).get("basis_filter") or {}
             try:
@@ -271,7 +271,7 @@ def run():
                     parsed.get("basis_diff", "UNKNOWN"),
                     basis_filter.get("status", "UNKNOWN"),
                     basis_filter.get("history_count", 0),
-                    max(0, len(load_basis_memory()) - 1),
+                    max(0, len(basis_history) - 1),
                 )
             )
         except TwelveDataError as e:
