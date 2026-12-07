@@ -22,6 +22,7 @@ from src.scraper import scrape, scrape_multi_expiration, ScrapeError
 from src.parser import parse, ParseError
 from src.analyze import analyze
 from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
+from src.basis_memory import load_basis_memory, append_basis_observation
 from src.technical_analysis import build_context
 from src.oi_positioning import enrich as enrich_oi_positioning
 from src.supabase_client import (
@@ -250,14 +251,27 @@ def run():
             enrich_with_basis(
                 parsed,
                 spot_data,
-                basis_history=hist_context.get("option_series") or [],
+                basis_history=(
+                    load_basis_memory()
+                    + (hist_context.get("option_series") or [])
+                ),
             )
+            basis_filter = (parsed.get("price_conversion") or {}).get("basis_filter") or {}
+            try:
+                append_basis_observation(
+                    parsed.get("basis_observed_diff"),
+                    used_basis=parsed.get("basis_diff"),
+                    captured_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
+                )
+            except Exception as memory_error:
+                print(f"⚠️  Basis memory save skipped: {memory_error}", file=sys.stderr)
             print(
-                "    basis observed={} used={} filter={} history_n={}".format(
+                "    basis observed={} used={} filter={} history_n={} local_memory={}".format(
                     parsed.get("basis_observed_diff", "UNKNOWN"),
                     parsed.get("basis_diff", "UNKNOWN"),
-                    (parsed.get("price_conversion") or {}).get("basis_filter", {}).get("status", "UNKNOWN"),
-                    (parsed.get("price_conversion") or {}).get("basis_filter", {}).get("history_count", 0),
+                    basis_filter.get("status", "UNKNOWN"),
+                    basis_filter.get("history_count", 0),
+                    max(0, len(load_basis_memory()) - 1),
                 )
             )
         except TwelveDataError as e:
