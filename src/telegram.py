@@ -315,8 +315,43 @@ def _format_path_message(parsed: dict, ai_result: dict) -> str:
     return "\n".join(lines)
 
 def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
-    """Render the primary trade route only when the deterministic execution gate passes."""  # [run-live] final gate verification  # [run-live] execution gate contract
+    """Render actionable pending orders or the confirmed execution plan."""
     execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+    pending_orders = [
+        x for x in (execution.get("pending_orders") or [])
+        if isinstance(x, dict) and x.get("entry") is not None and x.get("stop") is not None
+    ]
+    schedule = ai_result.get("desk_note_context") or desk_note_schedule(
+        parsed.get("observed_at") or parsed.get("retrieved_at")
+    )
+    valid_until = str(ai_result.get("valid_until_label") or schedule.get("valid_until_label") or "-")
+
+    if pending_orders and str(execution.get("trade_permission") or "").upper() == "PLACE_PENDING_ORDERS":
+        lines = [
+            "<b>🎯 TRADE PLAN</b>",
+            "วางคำสั่งรอได้เลย — ไม่ต้องรอข้อความรอบถัดไป",
+        ]
+        for idx, order in enumerate(pending_orders[:2], 1):
+            side = str(order.get("side") or "").upper()
+            title = "BUY" if side.startswith("LONG") else "SELL"
+            emoji = "🟢" if title == "BUY" else "🔴"
+            order_type = str(order.get("order_type") or "").upper()
+            entry = order.get("entry")
+            stop = order.get("stop")
+            targets = [x for x in (order.get("targets") or []) if x is not None][:4]
+            lines.append(f"{emoji} <b>{order_type} {_show(entry)}</b>")
+            lines.append(f"SL <b>{_escape(_show(stop))}</b>")
+            for i, tp in enumerate(targets, 1):
+                lines.append(f"TP{i} <b>{_escape(_show(tp))}</b>")
+            rr = [x for x in (order.get("rr") or []) if x is not None]
+            if rr:
+                lines.append(f"R:R1 <b>{_escape(_show(rr[0]))}</b>")
+            if idx < min(2, len(pending_orders)):
+                lines.append("—")
+        lines.append("ยกเลิกคำสั่งเมื่อโครงสร้างตามแผนถูกยกเลิก")
+        lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
+        return "\n".join(lines)
+
     primary = execution.get("primary_setup")
     legacy_fallback = False
 
@@ -343,11 +378,6 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     permission = str(execution.get("trade_permission") or "").upper()
     primary_execution_ready = bool(primary.get("execution_ready"))
     execution_ready = primary_execution_ready and permission == "ENTER_CONDITION_SATISFIED"
-
-    schedule = ai_result.get("desk_note_context") or desk_note_schedule(
-        parsed.get("observed_at") or parsed.get("retrieved_at")
-    )
-    valid_until = str(ai_result.get("valid_until_label") or schedule.get("valid_until_label") or "-")
 
     if not execution_ready:
         event_raw = (
@@ -403,7 +433,10 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             f"สถานะ <b>{_escape(state_label)}</b>",
         ]
         if trigger is not None:
-            lines.append(f"โซนสำคัญ <b>{_escape(_show(trigger))}</b>")
+            if primary.get("order_type"):
+                lines.append(f"คำสั่งรอ: <b>{_escape(str(primary.get('order_type')))}</b> ที่ <b>{_escape(_show(trigger))}</b>")
+            else:
+                lines.append(f"โซนสำคัญ <b>{_escape(_show(trigger))}</b>")
         if action:
             lines.append(f"ทางเข้า: {_escape(action)}")
         if event:
