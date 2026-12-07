@@ -67,3 +67,32 @@ def test_psychology_tracks_wall_migration_and_outcomes():
     assert out["wall_migration"]["call_wall"]["status"] == "MOVED"
     assert out["wall_migration"]["call_wall"]["change"] == 3.0
     assert "outcome_m5_15m" in out["wall_events"][0] or "outcome_m15_15m" in out["wall_events"][0]
+
+
+def test_rejected_wall_measures_outcome_in_reversal_direction():
+    from src.market_psychology import _attach_wall_outcomes
+
+    parsed = {
+        "technical_context": {
+            "ohlcv": {
+                "m5": [
+                    {"bar_time": "2026-12-07T01:00:00Z", "open": 100, "high": 105, "low": 99, "close": 100},
+                    {"bar_time": "2026-12-07T01:05:00Z", "open": 100, "high": 102, "low": 95, "close": 96},
+                    {"bar_time": "2026-12-07T01:10:00Z", "open": 96, "high": 98, "low": 90, "close": 91},
+                    {"bar_time": "2026-12-07T01:15:00Z", "open": 91, "high": 94, "low": 88, "close": 89},
+                ],
+                "m15": [],
+            }
+        }
+    }
+    events = [{
+        "wall": "CALL WALL",
+        "reaction": "REJECT_UP",
+        "level": 100,
+        "time": "2026-12-07T01:00:00Z",
+        "close": 100,
+    }]
+    out = _attach_wall_outcomes(parsed, events)
+    outcome = out[0]["outcome_m5_15m"]
+    assert outcome["metrics"]["direction"] == "DOWN"
+    assert outcome["outcome_state"] == "FAVORABLE"
