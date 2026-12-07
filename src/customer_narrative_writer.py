@@ -166,15 +166,21 @@ def _human_article(
     if origin is not None and current is not None and move is not None:
         direction = "ขึ้น" if move > 0 else "ลง" if move < 0 else "แทบไม่เปลี่ยน"
         tape_bits.append(
-            f"M15 เดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการลงประมาณ {_f(abs(move))} จุด"
+            f"ราคาทองเดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการลงประมาณ {_f(abs(move))} จุดบน M15"
             if move < 0
-            else f"M15 เดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการขึ้นประมาณ {_f(abs(move))} จุด"
+            else f"ราคาทองเดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการขึ้นประมาณ {_f(abs(move))} จุดบน M15"
             if move > 0
-            else f"M15 แทบไม่เปลี่ยนจาก {_f(origin)} มาที่ {_f(current)}"
+            else f"ราคาทองแทบไม่เปลี่ยนจาก {_f(origin)} มาที่ {_f(current)} บน M15"
         )
     if last_wall_level is not None and last_reaction:
         tape_bits.append(
             f"ล่าสุดที่ {_f(last_wall_level)} ราคา{_reaction_text(last_reaction)}"
+        )
+    m5_bos = str(technical_m5.get("bos") or "").strip()
+    m15_bos = str(technical_m15.get("bos") or "").strip()
+    if m5_bos or m15_bos:
+        tape_bits.append(
+            f"โครงสร้างสั้น M5={m5_bos or 'ยังไม่ชัด'} / M15={m15_bos or 'ยังไม่ชัด'}"
         )
     if support is not None and resistance is not None:
         tape_bits.append(
@@ -200,11 +206,11 @@ def _human_article(
     if gex is not None:
         if gex > 0:
             options_bits.append(
-                f"Net GEX เป็นบวก {_f(gex / 1_000_000)}M ทำให้แรง hedge มีแนวโน้มช่วยชะลอการเร่งของราคา"
+                f"Gamma ยังเป็นบวก (Net GEX {_f(gex / 1_000_000)}M) ทำให้แรง hedge มีแนวโน้มช่วยชะลอการเร่งของราคา"
             )
         elif gex < 0:
             options_bits.append(
-                f"Net GEX เป็นลบ {_f(gex / 1_000_000)}M ทำให้ถ้าราคาหลุดระดับสำคัญแล้วมีแรงตาม การเคลื่อนที่มีโอกาสถูกขยาย"
+                f"Gamma เป็นลบ (Net GEX {_f(gex / 1_000_000)}M) ทำให้ถ้าราคาหลุดระดับสำคัญแล้วมีแรงตาม การเคลื่อนที่มีโอกาสถูกขยาย"
             )
 
     if iv is not None:
@@ -219,15 +225,12 @@ def _human_article(
             oi_bits.append(f"Put {flow_put:+.0f}")
         if flow_call is not None:
             oi_bits.append(f"Call {flow_call:+.0f}")
-        oi_text = "ความหมายของการเพิ่ม/ลด OI รอบนี้: " + " / ".join(oi_bits)
+        oi_text = "ด้าน OI รอบนี้: " + " / ".join(oi_bits) + " — ความหมายของการเพิ่ม/ลด OI คือ "
         if flow_put is not None and flow_call is not None and flow_put > 0 and flow_call > 0:
-            oi_text += (
-                " เพิ่มพร้อมกัน จึงเห็นการเพิ่มสถานะสองฝั่งมากกว่าเป็นสัญญาณเลือกทาง"
-            )
-        oi_text += (
-            " และ OI เองยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย "
-            "จึงต้องดูว่าราคาและ IV ตอบสนองต่อระดับเหล่านี้อย่างไร"
-        )
+            oi_text += "มีการเพิ่มสถานะสองฝั่งพร้อมกัน มากกว่าจะใช้เป็นสัญญาณเลือกทาง"
+        else:
+            oi_text += "การเปลี่ยนแปลงยังต้องอ่านร่วมกับ price reaction และ IV"
+        oi_text += " และ OI เองยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย จึงต้องดูว่าราคาและ IV ตอบสนองต่อระดับเหล่านี้อย่างไร"
         options_bits.append(oi_text)
 
     if builds:
@@ -247,7 +250,7 @@ def _human_article(
         options_bits.append(
             "ในมุม dealer เราอ่านได้แค่กลไกจาก Gamma: "
             + str(market_game.get("dealer_mechanism"))
-            + " ไม่ใช่การเห็น inventory ของ dealer จริง"
+            + " ไม่ใช่หลักฐานจาก inventory ของ dealer จริง"
         )
     if options_bits:
         paragraphs.append("ฝั่ง options ไม่ได้ให้ทิศทางแยกออกมาเอง แต่ช่วยอธิบายเกมนี้ว่า " + " ".join(options_bits) + ".")
@@ -273,7 +276,7 @@ def _human_article(
     if contradictions:
         risk_bits.append("สิ่งที่ยังค้าน thesis คือ " + " / ".join(contradictions[:2]))
     if invalidation.get("condition"):
-        risk_bits.append("มุมมองนี้จะผิดเมื่อ " + str(invalidation.get("condition")))
+        risk_bits.append("จุดเปลี่ยนของมุมมองคือ " + str(invalidation.get("condition")))
     if support is not None and resistance is not None:
         bull_text = str(bull[0]) if bull else f"ยืนเหนือ {_f(resistance)} แล้วรีเทสต์รับได้"
         bear_text = str(bear[0]) if bear else f"หลุด {_f(support)} แล้วรีเทสต์ไม่ผ่าน"
@@ -281,6 +284,17 @@ def _human_article(
 
     liquidity_gate = str(liquidity.get("gate") or "").upper()
     preferred_event = str(liquidity.get("preferred_event") or "").upper()
+    if preferred_event and liquidity_gate != "SWEEP_DETECTED":
+        wait_map = {
+            "BUY_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งขาย",
+        }
+        risk_bits.append(
+            wait_map.get(preferred_event, "กำลังรอเหตุการณ์ด้านสภาพคล่อง")
+            + " เพื่อดูว่าการเคลื่อนที่ที่ขอบเป็นการรับจริงหรือแค่การกวาดแล้วกลับ"
+        )
+    elif liquidity and not preferred_event:
+        risk_bits.append("สภาพคล่องยังไม่มี sweep ที่ชัดพอ จึงไม่ใช้เป็น trigger เดี่ยว")
     if liquidity_gate == "SWEEP_DETECTED":
         sweep_map = {
             "BUY_SIDE_SWEEP": "เพิ่งกวาด liquidity ฝั่งซื้อ",
