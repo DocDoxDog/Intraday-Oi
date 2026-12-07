@@ -154,6 +154,54 @@ def _pick_profile_rows(
     return sorted(rows[:max_rows], key=lambda r: r["strike"])
 
 
+
+def _draw_gamma_blocks(ax: Any, gamma: dict[str, Any], low: float, high: float) -> None:
+    """Show a few price blocks for positive/negative gamma concentrations without clutter."""
+    blocks = [
+        ("+GAMMA BLOCK", gamma.get("positive_concentrations") or [], GREEN),
+        ("-GAMMA BLOCK", gamma.get("negative_concentrations") or [], RED),
+    ]
+    for label, rows, color in blocks:
+        valid = []
+        for row in rows[:4]:
+            level = _n(row.get("strike_cfd"))
+            value = _n(row.get("aggregate_gex"))
+            if level is not None and value is not None and low <= level <= high:
+                valid.append((level, abs(value)))
+        if not valid:
+            continue
+        for idx, (level, _) in enumerate(valid[:3]):
+            half = 4.0
+            if idx + 1 < len(valid):
+                half = min(8.0, max(3.0, abs(valid[idx + 1][0] - level) * 0.35))
+            block_low = max(low, level - half)
+            block_high = min(high, level + half)
+            ax.axhspan(
+                block_low,
+                block_high,
+                color=color,
+                alpha=0.085,
+                zorder=0.4,
+            )
+            ax.text(
+                len(ax.lines) * 0.0 + 1.0,
+                level,
+                f"{label} {_fmt(level)}",
+                color=color,
+                fontsize=5.4,
+                weight="bold",
+                ha="left",
+                va="center",
+                bbox=dict(
+                    boxstyle="round,pad=0.10",
+                    facecolor="#ffffff",
+                    edgecolor=color,
+                    linewidth=0.5,
+                    alpha=0.88,
+                ),
+                zorder=4,
+            )
+
 def _profile_level_candidates(
     profile: list[dict[str, float | None]],
     current: float | None,
@@ -367,6 +415,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     call_wall = _n(walls.get("call"))
     put_wall = _n(walls.get("put"))
     gamma_flip = _n(walls.get("gamma"))
+    gamma_state = raw.get("gamma") or state.get("gamma") or {}
     wall_cluster = (
         call_wall is not None
         and put_wall is not None
@@ -431,6 +480,8 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
                     bbox=dict(boxstyle="round,pad=0.12", facecolor=DARK, edgecolor=color, linewidth=0.7, alpha=0.90),
                     zorder=8,
                 )
+
+    _draw_gamma_blocks(ax, gamma_state, low, high)
 
     if gamma_flip is not None and low <= gamma_flip <= high:
         ax.axhline(gamma_flip, color=ORANGE, linewidth=1.15, alpha=0.92, zorder=2)
@@ -660,7 +711,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     fig.text(
         0.045, 0.035,
-        f"CFD {_fmt(current)} • RANGE {high-low:.0f}$ • PROFILE {options['profile_mode'].upper()} • M15 {len(candles)}",
+        f"CFD {_fmt(current)} • RANGE {high-low:.0f}$ • WALL / GAMMA BLOCKS • M15 {len(candles)}",
         color=MUTED, fontsize=6.1, va="bottom",
     )
     fig.text(
