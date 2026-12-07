@@ -144,3 +144,36 @@ def test_article_leads_with_human_thesis_when_available():
     assert "WAIT_TRIGGER" not in article
     assert "RANGE" not in article
     assert "สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ" in article
+
+def test_oi_effect_story_respects_strike_location():
+    from src.customer_narrative_writer import _oi_effect_story
+
+    parsed = {
+        "cfd_price": 3752.09,
+        "raw_series": {
+            "market_psychology": {
+                "positioning_intent": {
+                    "hypotheses": [
+                        {
+                            "side": "PUT",
+                            "strike": 3753.09,
+                            "delta_oi": 15,
+                            "hypothesis": "PUT_SUPPORT_OR_HEDGE",
+                            "confidence_score": 5,
+                        },
+                        {
+                            "side": "CALL",
+                            "strike": 3748.09,
+                            "delta_oi": 2,
+                            "hypothesis": "CALL_POSITIONING_VALIDATED",
+                            "confidence_score": 4,
+                        },
+                    ]
+                }
+            }
+        },
+    }
+    text = _oi_effect_story(parsed, 3752.09)
+    assert "PUT เพิ่ม 15 ที่ 3,753.09 (เหนือราคา)" in text
+    assert "ไม่ควรเรียกว่าแนวรับ" in text
+    assert "CALL เพิ่ม 2 ที่ 3,748.09 (ใต้ราคา)" in text
