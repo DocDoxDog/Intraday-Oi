@@ -225,6 +225,10 @@ def _gamma_concentration_fallback(
         level = _n(row.get("strike_cfd"))
         if level is None and anchor is not None:
             level = futures_to_cfd(row.get("strike"), anchor)
+        if level is None:
+            # Unitless fallback for tests/legacy callers whose strike is already
+            # in the chart's price space. Production callers pass the anchor.
+            level = _n(row.get("strike"))
         value = _n(row.get("net_gex"))
         if level is None or value is None or not (low <= level <= high):
             continue
@@ -240,8 +244,8 @@ def _gamma_concentration_fallback(
 def _draw_gamma_blocks(ax: Any, gamma: dict[str, Any], low: float, high: float) -> None:
     """Show positive and negative gamma concentrations with bounded labels."""
     blocks = [
-        ("+GAMMA", gamma.get("positive_concentrations") or [], GREEN),
-        ("-GAMMA", gamma.get("negative_concentrations") or [], RED),
+        ("+GAMMA BLOCK", gamma.get("positive_concentrations") or [], GREEN),
+        ("-GAMMA BLOCK", gamma.get("negative_concentrations") or [], RED),
     ]
     for label, rows, color in blocks:
         valid = []
