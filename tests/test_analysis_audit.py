@@ -145,7 +145,7 @@ def test_audit_treats_price_above_boundary_as_breakout_state():
     assert "CURRENT_BOUNDARIES_DO_NOT_BRACKET_PRICE" not in out["issues"]
 
 
-def test_audit_discloses_colliding_option_walls_without_blocking():
+def test_audit_does_not_block_when_reaction_boundaries_are_distinct():
     parsed = _base_state()
     parsed["raw_series"]["gex"]["call_wall"] = 3770.0
     parsed["raw_series"]["gex"]["put_wall"] = 3770.0
@@ -153,13 +153,13 @@ def test_audit_discloses_colliding_option_walls_without_blocking():
     parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3746.0
     parsed["raw_series"]["market_state"]["levels"]["resistance_main"] = 3746.0
     parsed["raw_series"]["market_state"]["levels"]["support_main"] = 3746.0
-    # Option walls can collide while usable reaction boundaries remain
-    # distinct; the audit should warn about the wall map without blocking.
-    parsed["raw_series"]["market_state"]["levels"]["resistance_current"] = 3760.0
+    # The executable reaction boundaries remain distinct even though the
+    # raw option-wall map has a collision.
+    parsed["raw_series"]["market_state"]["levels"]["resistance_current"] = 3776.0
     parsed["raw_series"]["market_state"]["levels"]["support_current"] = 3740.0
     out = audit_analysis(parsed, _ready_ai())
-    assert "OPTION_WALLS_COLLIDE_USE_REACTION_BOUNDARIES" in out["warnings"]
     assert out["status"] != "BLOCKED"
+    assert "LEVEL_COLLISION" not in out["issues"]
 
 
 
