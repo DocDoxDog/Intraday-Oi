@@ -73,10 +73,14 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     current = _n(parsed.get("cfd_price")) or _n(price.get("cfd"))
     # Keep true option walls separate from the nearest executable boundaries.
     # Generic GEX nodes must never be mislabeled as Put/Call Walls.
-    support = _n(levels.get("support_current"))
-    resistance = _n(levels.get("resistance_current"))
     put_wall = _n(gamma.get("put_wall"))
     call_wall = _n(gamma.get("call_wall"))
+    support = _n(levels.get("support_current"))
+    if support is None:
+        support = put_wall
+    resistance = _n(levels.get("resistance_current"))
+    if resistance is None:
+        resistance = call_wall
     next_up = _n(levels.get("gamma_wall_up_next"))
     next_down = _n(levels.get("gamma_wall_down_next"))
     gex = _n(gamma.get("net_gex"))
