@@ -285,7 +285,17 @@ def render_volatility_profile(
 
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
+    levels = state.get("levels") or {}
+    psychology = raw.get("market_psychology") or {}
     volatility = state.get("volatility") or {}
+
+    nearest_support = _n(levels.get("support_current"))
+    nearest_resistance = _n(levels.get("resistance_current"))
+    wall_cluster = (
+        walls.get("call") is not None
+        and walls.get("put") is not None
+        and abs(walls["call"] - walls["put"]) < 0.05
+    )
     iv = _n(parsed.get("vol")) or _n(volatility.get("iv"))
     basis = _n(anchor.get("anchor_basis"))
     futures = _n(parsed.get("future_price"))
@@ -417,22 +427,125 @@ def render_volatility_profile(
         ax.axhline(mean_cfd,color="#819089",linewidth=0.55,alpha=0.30,zorder=1)
 
     # Structural levels sit behind candles/profile. Labels are compact.
-    wall_specs=(
-        ("CALL WALL",walls.get("call"),BLUE),
-        ("PUT WALL",walls.get("put"),GOLD),
-        ("GAMMA FLIP",walls.get("gamma"),PURPLE),
-    )
-    for label,level,color in wall_specs:
-        if level is None: continue
-        ax.axhline(level,color=color,linewidth=0.95,alpha=0.78,zorder=2)
+    wall_specs = []
+    if wall_cluster:
+        wall_specs.append(("WALL CLUSTER", walls.get("call"), GOLD))
+    else:
+        wall_specs.extend((
+            ("CALL WALL", walls.get("call"), BLUE),
+            ("PUT WALL", walls.get("put"), GOLD),
+        ))
+    wall_specs.append(("GAMMA FLIP", walls.get("gamma"), PURPLE))
+
+    for label, level, color in wall_specs:
+        if level is None:
+            continue
+        ax.axhline(level, color=color, linewidth=0.95, alpha=0.78, zorder=2)
         ax.text(
-            len(candles)*0.62,level,f"{label}  {_fmt(level)}",color=color,fontsize=6.2,
-            weight="bold",ha="left",va="bottom",
-            bbox=dict(boxstyle="round,pad=0.10",facecolor=DARK,edgecolor="none",alpha=0.68),zorder=6,
+            len(candles) * 0.47,
+            level,
+            f"{label}  {_fmt(level)}",
+            color=color,
+            fontsize=6.2,
+            weight="bold",
+            ha="left",
+            va="bottom",
+            bbox=dict(boxstyle="round,pad=0.10", facecolor=DARK, edgecolor="none", alpha=0.68),
+            zorder=6,
+        )
+
+    for label, level, color in (
+        ("NEAREST RES", nearest_resistance, BLUE),
+        ("NEAREST SUP", nearest_support, GOLD),
+    ):
+        if level is None:
+            continue
+        if wall_cluster and abs(level - (walls.get("call") or 0.0)) < 0.05:
+            continue
+        ax.axhline(
+            level,
+            color=color,
+            linewidth=0.55,
+            linestyle=(0, (2, 4)),
+            alpha=0.55,
+            zorder=1,
         )
 
     if current_cfd is not None:
         ax.axhline(current_cfd,color=GREEN,linewidth=0.95,alpha=0.92,zorder=6)
+
+    # ── Psychology event markers ────────────────────────────────────────────
+    # Observable wall reactions are shown on the price journey; interpretation
+    # remains in the text layer so the chart does not become a paragraph.
+    psych_events = [
+        x for x in (psychology.get("wall_events") or [])
+        if isinstance(x, dict)
+    ]
+    time_keys = {
+        str(row.get("datetime") or "")[:16]: idx
+        for idx, row in enumerate(candles)
+    }
+    for event in psych_events[-10:]:
+        event_time = str(event.get("time") or "")[:16]
+        idx = time_keys.get(event_time)
+        if idx is None:
+            for i, row in enumerate(candles):
+                stamp = str(row.get("datetime") or "")
+                if stamp[:13] == event_time[:13]:
+                    idx = i
+                    break
+        level = _n(event.get("level"))
+        if idx is None or level is None or not (low <= level <= high):
+            continue
+
+        reaction = str(event.get("reaction") or "").upper()
+        if reaction in {"ACCEPT_UP", "CROSS_UP"}:
+            marker, color = "▲", GREEN
+        elif reaction in {"ACCEPT_DOWN", "CROSS_DOWN"}:
+            marker, color = "▼", GREEN
+        else:
+            marker, color = "×", RED
+
+        ax.scatter(
+            idx,
+            level,
+            s=34,
+            marker=marker,
+            color=color,
+            edgecolors=DARK,
+            linewidths=0.45,
+            zorder=13,
+        )
+        ax.annotate(
+            reaction.replace("_", " "),
+            (idx, level),
+            xytext=(0, 9 if marker != "×" else -12),
+            textcoords="offset points",
+            color="#d5dfd9",
+            fontsize=5.4,
+            ha="center",
+            va="bottom" if marker != "×" else "top",
+            bbox=dict(
+                boxstyle="round,pad=0.12",
+                facecolor=DARK,
+                edgecolor="none",
+                alpha=0.70,
+            ),
+            zorder=13,
+        )
+
+    squeeze = psychology.get("squeeze") or {}
+    squeeze_label = str(squeeze.get("status") or "UNKNOWN").replace("_", " ")
+    state_label = str(psychology.get("state") or "OBSERVE").replace("_", " ")
+    fig.text(
+        0.965,
+        0.930,
+        f"STATE  {state_label}  •  SQUEEZE  {squeeze_label}",
+        color="#77857d",
+        fontsize=6.3,
+        ha="right",
+        va="top",
+    )
         ax.text(
             0.955,current_cfd,f"{_fmt(current_cfd)}",transform=blended_transform_factory(ax.transAxes,ax.transData),
             color=DARK,fontsize=7.5,weight="bold",ha="right",va="center",
@@ -547,7 +660,14 @@ def render_volatility_profile(
             ax.axhline(level,color=PURPLE,linewidth=0.48,alpha=0.20,zorder=1)
 
     # Footer kept minimal, like a terminal status line.
-    footer_left=f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
+    footer_left=(
+        f"CFD {_fmt(current_cfd)}  •  Mean {_fmt(mean_cfd)}  •  1SD {_fmt(std_cfd)}"
+        + (
+            f"  •  SUP {_fmt(nearest_support)}  •  RES {_fmt(nearest_resistance)}"
+            if nearest_support is not None and nearest_resistance is not None
+            else ""
+        )
+    )
     footer_right=(f"FUT {_fmt(futures)}  •  Basis {basis:+.2f}  •  {timeframe.upper()}  •  {len(candles)} bars"
                   if futures is not None and basis is not None else f"{timeframe.upper()}  •  {len(candles)} bars")
     fig.text(0.025,0.023,footer_left,color="#697770",fontsize=6.2,va="bottom")
