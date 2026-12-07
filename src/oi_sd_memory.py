@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .options_data_quality import assess_options_data
+
 
 def _n(value: Any) -> float | None:
     if value in (None, "") or isinstance(value, bool):
@@ -48,14 +50,18 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     if basis is None:
         return None
 
+    quality = assess_options_data(rows)
+    if not quality["gates"]["oi_sd"]:
+        return None
+
     weighted = []
     for row in rows:
         strike = _n(row.get("strike"))
         call = _n(row.get("oiCall"))
         put = _n(row.get("oiPut"))
-        if strike is None:
+        if strike is None or call is None or put is None:
             continue
-        total = (call or 0.0) + (put or 0.0)
+        total = call + put
         if total <= 0:
             continue
         weighted.append((strike - basis, total))
@@ -129,6 +135,7 @@ class OISDLockStore:
             "version": "oi-sd-lock-v1",
             "status": "LOCKED",
             "source": "oi_weighted_current_snapshot",
+            "data_quality": "OBSERVED_PAIRED_OI",
             "contract": contract,
             "basis_used": _n((parsed.get("price_conversion") or {}).get("used_diff"))
             or _n(parsed.get("basis_diff")),
