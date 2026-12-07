@@ -65,6 +65,7 @@ from src.macro_causality import build_macro_event_causality
 from src.volatility_profile_chart import render_volatility_profile
 from src.market_psychology import build_market_psychology
 from src.market_story_chart import render_market_story_chart
+from src.oi_sd_memory import build_oi_sd_lock
 from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
@@ -926,18 +927,28 @@ def run():
         }
         print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
 
-    # Customer image #4: desk-note price journey + positioning/psychology.
-    # The volatility profile remains a fallback if the new chart cannot render.
+    # Customer image #4: one M15 reference chart + right-side OI profile.
+    # Lock OI 3SD upstream so the evidence window does not jump every scrape.
+    try:
+        sd_lock = build_oi_sd_lock(parsed)
+        if sd_lock:
+            parsed.setdefault("raw_series", {}).setdefault("market_story_chart", {})["oi_sd_lock"] = sd_lock
+            print(
+                "    OI SD lock: {} contract={} locked_at={}".format(
+                    sd_lock.get("status", "UNKNOWN"),
+                    sd_lock.get("contract", "UNKNOWN"),
+                    sd_lock.get("locked_at", "UNKNOWN"),
+                )
+            )
+    except Exception as e:
+        print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
+
     market_story_bytes = None
     try:
         market_story_bytes = render_market_story_chart(parsed)
-        print("    ✅ Image #4 rendered: Price Journey + OI Positioning + Psychology")
+        print("    ✅ Image #4 rendered: M15 Price Journey + OI Positioning")
     except Exception as e:
-        try:
-            market_story_bytes = render_volatility_profile(parsed, timeframe="m15", sd_window=24)
-            print(f"🟡 Market story chart failed; using M15 volatility-profile fallback: {e}", file=sys.stderr)
-        except Exception as fallback_error:
-            print(f"⚠️  Image #4 render failed: {e}; fallback failed: {fallback_error}", file=sys.stderr)
+        print(f"⚠️  Image #4 render failed; no legacy chart fallback is allowed: {e}", file=sys.stderr)
 
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
