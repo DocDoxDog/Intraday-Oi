@@ -71,3 +71,38 @@ def test_selector_prefers_release_over_preparation():
     future = item(now + timedelta(minutes=15), external_id="future")
     actions = select_event_actions([future, release], now=now, limit=2)
     assert actions[0]["event_phase"] == "RELEASE"
+
+
+
+def test_event_clock_has_no_dead_zone_overlap_at_t30():
+    event = datetime(2026, 12, 4, 20, 30, tzinfo=UTC)
+    assert phase_for_event(item(event), now=event - timedelta(minutes=30)) is None
+    assert phase_for_event(item(event), now=event + timedelta(minutes=45)) is None
+
+
+def test_event_clock_pre_windows_are_single_heartbeat_sized():
+    event = datetime(2026, 12, 4, 20, 30, tzinfo=UTC)
+    assert phase_for_event(item(event), now=event - timedelta(minutes=90)) == "PRE_T90"
+    assert phase_for_event(item(event), now=event - timedelta(minutes=60)) is None
+    assert phase_for_event(item(event), now=event - timedelta(minutes=15)) == "PRE_T15"
+
+
+def test_breaking_news_expires_after_twenty_minutes():
+    row = {
+        "source": "GDELT",
+        "external_id": "breaking-old",
+        "headline": "Breaking attack headline",
+        "event_type": "UNSCHEDULED_BREAKING",
+        "impact_tier": "HIGH",
+        "novelty": "NEW",
+        "news_score": 80,
+        "published_at": datetime(2026, 12, 4, 19, 0, tzinfo=UTC),
+    }
+    assert phase_for_event(row, now=datetime(2026, 12, 4, 19, 10, tzinfo=UTC)) == "BREAKING"
+    assert phase_for_event(row, now=datetime(2026, 12, 4, 19, 21, tzinfo=UTC)) is None
+
+
+def test_release_actual_does_not_get_misclassified_as_preparation():
+    event = datetime(2026, 12, 4, 20, 30, tzinfo=UTC)
+    row = item(event, actual="2.8%", forecast="2.6%")
+    assert phase_for_event(row, now=event + timedelta(minutes=2)) == "RELEASE"
