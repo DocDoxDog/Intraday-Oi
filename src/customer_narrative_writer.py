@@ -158,6 +158,10 @@ def _human_article(
     m15_bos = str(technical_m15.get("bos") or "").strip()
     if support is not None and resistance is not None:
         tape.append(f"ตอนนี้กรอบที่ผมมองคือ {_f(support)} ถึง {_f(resistance)}")
+        if next_up is not None and abs(next_up - resistance) > 1e-9:
+            tape.append(f"ถ้าผ่านต้านนี้ได้ node ถัดไปอยู่ที่ {_f(next_up)}")
+        if next_down is not None and abs(next_down - support) > 1e-9:
+            tape.append(f"ถ้าหลุดรับนี้ได้ node ถัดไปอยู่ที่ {_f(next_down)}")
     if reaction_level is not None and reaction:
         reaction_text = _reaction_text(reaction)
         tape.append(f"ปฏิกิริยาที่ระดับล่าสุดคือ{reaction_text}")
@@ -193,7 +197,7 @@ def _human_article(
             oi_read = "รอบนี้เพิ่มทั้ง Put และ Call พร้อมกัน ผมจึงอ่านเป็นการเพิ่ม exposure สองฝั่ง มากกว่าจะตีความว่าเป็นสัญญาณซื้อหรือขาย"
         else:
             oi_read = "รอบนี้ OI เปลี่ยน แต่ยังต้องดู price reaction กับ IV ก่อนจะให้น้ำหนักเรื่องทิศทาง"
-        options.append("OI " + " / ".join(pieces) + " — " + oi_read)
+        options.append("OI " + " / ".join(pieces) + " — " + oi_read + " และ OI เองยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย")
 
     if builds:
         hotspots = []
@@ -214,7 +218,7 @@ def _human_article(
         )
 
     if dealer_mechanism:
-        options.append("ในเชิงกลไก dealer " + dealer_mechanism + " แต่ข้อมูล OI ไม่ได้บอก inventory ของ dealer โดยตรง")
+        options.append("ในมุม dealer " + dealer_mechanism + " แต่ข้อมูลนี้ไม่ใช่หลักฐานจาก inventory ของ dealer จริง")
 
     if options:
         paragraphs.append("ฝั่ง options ตอนนี้ไม่ได้แย่งบทจากราคา แต่ช่วยอธิบายว่าทำไมระดับนี้ถึงสำคัญ: " + " ".join(options) + ".")
