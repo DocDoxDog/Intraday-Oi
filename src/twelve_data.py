@@ -192,7 +192,7 @@ def stabilize_basis(
         if abs(delta) <= deadband:
             step_applied = 0.0
             used = previous_used
-            status = "MEDIAN_ANCHORED_HOLD"
+            status = "MEDIAN_ANCHORED"
         else:
             step_applied = max(-step, min(step, delta))
             used = previous_used + step_applied
