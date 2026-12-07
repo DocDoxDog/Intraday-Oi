@@ -881,10 +881,17 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
                 raise ScrapeError("ไม่พบ Gold expirations ที่มี DTE")
 
             snapshots = []
-            scrape_budget_seconds = max(
-                120,
-                int(os.environ.get("QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS", "840")),
-            )
+            try:
+                configured_budget = int(
+                    os.environ.get("QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS", "840")
+                )
+            except (TypeError, ValueError):
+                configured_budget = 840
+                print(
+                    "🟠 Invalid QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS; using 840s",
+                    flush=True,
+                )
+            scrape_budget_seconds = max(120, configured_budget)
             scrape_deadline = time.monotonic() + scrape_budget_seconds
             for index, candidate in enumerate(candidates):
                 remaining = scrape_deadline - time.monotonic()
