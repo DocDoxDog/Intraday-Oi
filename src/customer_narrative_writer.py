@@ -181,6 +181,7 @@ def _human_article(
         or thesis.get("market_read")
         or ""
     ).strip().rstrip(".")
+    preferred_action = str(thesis.get("preferred_action") or "").strip()
     if support is not None and resistance is not None and current is not None:
         inside = support < current < resistance
         if inside:
@@ -208,6 +209,8 @@ def _human_article(
         if primary_thesis
         else opening_core
     )
+    if preferred_action:
+        opening += f" ดังนั้นตอนนี้ {preferred_action}"
 
     journey = ((raw.get("market_psychology") or {}).get("price_journey") or {}).get("timeframes", {}).get("m15") or {}
     origin_close = _n(journey.get("origin_close"))
@@ -280,7 +283,7 @@ def _human_article(
             "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
         }.get(preferred)
         if wait_event:
-            option_bits.append(f"สภาพคล่องตอนนี้กำลังรอ{wait_event}")
+            option_bits.append(f"ตอนนี้กำลังรอ{wait_event}")
         else:
             option_bits.append("สภาพคล่องยังไม่ส่งสัญญาณเลือกฝั่ง")
 
@@ -335,7 +338,6 @@ def _human_article(
 
     if not state and any(ai_result.get(k) for k in ("what", "why", "positioning")):
         legacy_parts = [
-            _n if False else "",
             str(ai_result.get("what") or "").strip(),
             str(ai_result.get("why") or "").strip(),
             str(ai_result.get("positioning") or "").strip(),
