@@ -880,7 +880,14 @@ def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     technical = state.get("technical") or {}
 
     # Deterministic decision state remains the source of truth.
-    market_read = _human_price_story(parsed, ai_result)
+    # Live presentation now prefers the dedicated price-journey/psychology
+    # writer. The legacy story remains as a compatibility fallback only when
+    # the psychology packet is unavailable.
+    try:
+        from src.customer_narrative_writer import build_human_article
+        market_read = build_human_article(parsed, {}, ai_result)
+    except Exception:
+        market_read = _human_price_story(parsed, ai_result)
 
     technical_llm = _friendly_text(ai_result.get("market_microstructure"))
     h4 = _clean_text((technical.get("h4") or {}).get("trend"))
