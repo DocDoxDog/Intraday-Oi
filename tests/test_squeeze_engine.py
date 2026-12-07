@@ -30,8 +30,8 @@ def _parsed(direction="UP"):
                     "net_gex": -50_000_000,
                     "call_wall": 3800.0,
                     "put_wall": 3760.0,
-                    "volatility": {"iv": 25.0, "iv_change_1h": 0.5},
                 },
+                "volatility": {"iv": 25.0, "iv_change_1h": 0.5},
             },
         },
     }
