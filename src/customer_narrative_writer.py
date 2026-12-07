@@ -158,7 +158,7 @@ def _human_article(
     m5_bos = str(technical_m5.get("bos") or "").strip()
     m15_bos = str(technical_m15.get("bos") or "").strip()
     if support is not None and resistance is not None:
-        tape.append(f"ตอนนี้กรอบที่ผมมองคือ {_f(support)} ถึง {_f(resistance)}")
+        tape.append(f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}")
         if next_up is not None and abs(next_up - resistance) > 1e-9:
             tape.append(f"ถ้าผ่านต้านนี้ได้ node ถัดไปอยู่ที่ {_f(next_up)}")
         if next_down is not None and abs(next_down - support) > 1e-9:
@@ -204,7 +204,7 @@ def _human_article(
             oi_read = "ความหมายของการเพิ่ม/ลด OI รอบนี้คือ ทั้ง Put และ Call เพิ่มพร้อมกัน จึงอ่านเป็นการเพิ่ม exposure สองฝั่ง มากกว่าจะตีความว่าเป็นสัญญาณซื้อหรือขาย"
         else:
             oi_read = "รอบนี้ OI เปลี่ยน แต่ยังต้องดู price reaction กับ IV ก่อนจะให้น้ำหนักเรื่องทิศทาง"
-        options.append("OI " + " / ".join(pieces) + " — " + oi_read + " และ OI เองยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย")
+        options.append("ด้าน OI รอบนี้: " + " / ".join(pieces) + " — " + oi_read + " และ OI เองยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย")
 
     if builds:
         hotspots = []
@@ -255,6 +255,8 @@ def _human_article(
             risk.append(wait_map[preferred] + " เพื่อดูว่าการเคลื่อนที่ที่ขอบเป็นการรับจริงหรือกวาดแล้วกลับ")
         elif gate == "SWEEP_PENDING":
             risk.append("สภาพคล่องยังไม่ถูกกวาด จึงไม่ควรไล่ราคากลางทาง")
+        elif gate in {"WAITING", "WAIT_LIQUIDITY"} and not preferred:
+            risk.append("สภาพคล่องยังไม่มี sweep ที่ชัดพอ จึงยังไม่ใช้เป็น trigger เดี่ยว")
         elif gate == "SWEEP_DETECTED":
             sweep_map = {
                 "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อแล้ว",
