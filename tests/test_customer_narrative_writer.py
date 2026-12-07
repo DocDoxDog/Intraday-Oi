@@ -111,7 +111,7 @@ def test_article_explains_effect_of_per_strike_oi_change():
     assert "CALL เพิ่ม 120 ที่ 3,797.58" in article
     assert "อยู่เหนือราคาและกำลังเป็นจุดที่ต้องพิสูจน์" in article
     assert "PUT เพิ่ม 90 ที่ 3,782.58" in article
-    assert "จุดนี้กำลังเป็นฐานที่ต้องดูว่ารับอยู่หรือไม่" in article
+    assert "อยู่ใต้ราคาและมีลักษณะเป็นฐานมากกว่า" in article
     assert "ไม่ใช้ OI อย่างเดียวตัดสินทิศทาง" in article
 
 
