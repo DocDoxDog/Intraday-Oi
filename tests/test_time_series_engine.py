@@ -85,3 +85,32 @@ def test_post_news_window_available_after_horizon():
     assert window["response_ready"] is True
     assert window["post_5m_price"] is not None
     assert window["post_30m_price"] is None
+
+
+def test_news_event_windows_include_long_horizon_reactions():
+    from datetime import datetime, timezone, timedelta
+    from src.time_series_engine import build_time_series_context
+
+    event = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+    bars = []
+    for i in range(0, 24 * 5 + 1):
+        ts = event - timedelta(minutes=90) + timedelta(minutes=5 * i)
+        px = 3700.0 + i
+        bars.append({
+            "datetime": ts.isoformat(),
+            "open": px - 0.2,
+            "high": px + 0.3,
+            "low": px - 0.3,
+            "close": px,
+            "is_final": True,
+        })
+
+    ctx = build_time_series_context(
+        {"ohlcv": {"m5": bars}},
+        as_of=event + timedelta(days=1, minutes=5),
+        news_items=[{"external_id": "evt1", "headline": "NFP", "event_time": event.isoformat()}],
+    )
+    row = ctx["news_event_windows"][0]
+    assert "pre_90m_return" in row
+    assert "post_4h_return" in row
+    assert "next_day_return" in row
