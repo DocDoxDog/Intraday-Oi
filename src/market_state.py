@@ -270,23 +270,38 @@ def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
         elif net_gex < 0:
             below_nodes.append(level)
 
-    def nearest_above(values: list[float], price: float) -> float | None:
-        unique = sorted({round(v, 5) for v in values if v > price})
-        return unique[0] if unique else None
+    def nearest_above(values: list[tuple[float, str]], price: float) -> tuple[float, str] | None:
+        candidates = sorted(
+            ((round(v, 5), source) for v, source in values if v > price),
+            key=lambda item: item[0],
+        )
+        return candidates[0] if candidates else None
 
-    def nearest_below(values: list[float], price: float) -> float | None:
-        unique = sorted({round(v, 5) for v in values if v < price}, reverse=True)
-        return unique[0] if unique else None
+    def nearest_below(values: list[tuple[float, str]], price: float) -> tuple[float, str] | None:
+        candidates = sorted(
+            ((round(v, 5), source) for v, source in values if v < price),
+            key=lambda item: item[0],
+            reverse=True,
+        )
+        return candidates[0] if candidates else None
 
-    resistance_candidates = list(above_nodes)
+    resistance_candidates: list[tuple[float, str]] = [
+        (v, "MULTI_EXPIRY_GAMMA") for v in above_nodes
+    ]
     if resistance_main is not None:
-        resistance_candidates.append(resistance_main)
-    support_candidates = list(below_nodes)
+        resistance_candidates.append((resistance_main, "CALL_WALL"))
+    support_candidates: list[tuple[float, str]] = [
+        (v, "MULTI_EXPIRY_GAMMA") for v in below_nodes
+    ]
     if support_main is not None:
-        support_candidates.append(support_main)
+        support_candidates.append((support_main, "PUT_WALL"))
 
-    resistance_current = nearest_above(resistance_candidates, cfd)
-    support_current = nearest_below(support_candidates, cfd)
+    resistance_pick = nearest_above(resistance_candidates, cfd)
+    support_pick = nearest_below(support_candidates, cfd)
+    resistance_current = resistance_pick[0] if resistance_pick else None
+    support_current = support_pick[0] if support_pick else None
+    resistance_source = resistance_pick[1] if resistance_pick else None
+    support_source = support_pick[1] if support_pick else None
 
     next_up = _next_gamma_walls(parsed, above=True, anchor=resistance_current or cfd)
     next_down = _next_gamma_walls(parsed, above=False, anchor=support_current or cfd)
@@ -309,6 +324,10 @@ def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
         "gamma_wall_down_next": next_down[0] if next_down else None,
         "gamma_wall_up_chain": next_up[:5],
         "gamma_wall_down_chain": next_down[:5],
+        "structure_up_chain": next_up[:5],
+        "structure_down_chain": next_down[:5],
+        "resistance_current_source": resistance_source,
+        "support_current_source": support_source,
         "level_collision": level_collision,
     }
 
