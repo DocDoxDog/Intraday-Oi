@@ -171,7 +171,7 @@ def _score(persona: Persona, text: str, action: dict[str, Any], expected: dict[s
         "POTENTIALLY_NEGATIVE",
         "POTENTIALLY_SUPPORTIVE",
     )
-    required_human = ("ตีความข่าว", "Policy path", "News verdict", "Option Walls", "OI flow")
+    required_human = ("ข่าว:", "Macro:", "News verdict", "Walls:", "OI flow")
     if any(token in text for token in raw_internal):
         score -= 25
         complaints.append("พบ enum ภายในใน customer copy")
