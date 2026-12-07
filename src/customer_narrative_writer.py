@@ -317,7 +317,7 @@ def _human_article(
 
     action = str(thesis.get("preferred_action") or narrative.get("action") or decision.get("preferred_action") or "").strip()
     if not action:
-        action = "รอเงื่อนไขจาก execution plan แล้วค่อยตามราคา ไม่ไล่กลางกรอบ"
+        action = "รอเงื่อนไขจาก execution plan แล้วค่อยตามราคา ไม่ไล่ราคากลางกรอบ"
     conclusion = f"ดังนั้น {action.rstrip('.')}."
 
     context = []
