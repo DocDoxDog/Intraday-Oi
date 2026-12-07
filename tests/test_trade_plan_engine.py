@@ -187,3 +187,34 @@ def test_mixed_market_does_not_force_a_direction_in_the_middle_of_range():
     assert plan["preferred_setup"] == "WAIT_RANGE"
     assert plan["primary_setup"]["side"] == "WAIT"
     assert plan["trade_permission"] == "WAIT_NO_ZONE"
+
+
+def test_routes_expose_broker_order_type_for_pending_execution():
+    state = _state(price=4190.0)
+    plan = build_trade_execution_plan(state)
+    assert plan["long_reclaim"]["order_type"] == "BUY_STOP"
+    assert plan["long_support"]["order_type"] == "BUY_LIMIT"
+    assert plan["short_rejection"]["order_type"] == "SELL_LIMIT"
+    assert plan["short_breakdown"]["order_type"] == "SELL_STOP"
+
+
+def test_mid_range_prepares_pending_breakout_orders_without_waiting_for_liquidity_gate():
+    state = _state(price=4187.0)
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
+    state["decision"] = {"structural_bias": "MIXED"}
+    state["levels"] = {"resistance_current": 4200.0, "support_current": 4175.0}
+    state["market_map"] = {
+        "long_reclaim_trigger": 4200.0,
+        "long_reclaim_stop": 4190.0,
+        "long_reclaim_trade_targets": [4230.0, 4250.0, 4270.0, 4300.0],
+        "short_breakdown_trigger": 4175.0,
+        "short_breakdown_stop": 4185.0,
+        "short_breakdown_trade_targets": [4145.0, 4120.0, 4100.0, 4080.0],
+    }
+    state["action_zones"] = {"setups": {}}
+    state["order_flow"] = {}
+    plan = build_trade_execution_plan(state)
+    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+    assert len(plan["pending_orders"]) == 2
+    assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
+    assert all(len(x["targets"]) >= 3 for x in plan["pending_orders"])
