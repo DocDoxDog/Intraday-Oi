@@ -196,7 +196,9 @@ def _human_article(
     if h4 and h1 and h4 != h1:
         structure = f"H4 {_direction_label(h4)} แต่ H1 {_direction_label(h1)} ยังค้านกัน"
     else:
-        structure = f"M15 {_direction_label(m15)} / M5 {_direction_label(m5)}"
+        structure = f"H4 {_direction_label(h4) if h4 else 'ยังไม่ชัด'} / H1 {_direction_label(h1) if h1 else 'ยังไม่ชัด'}"
+
+    structure += f"; M15 {_direction_label(m15)} / M5 {_direction_label(m5)}"
 
     opening_prefix = "ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ "
     opening = f"{opening_prefix}{primary}."
@@ -212,6 +214,9 @@ def _human_article(
 
     if put_wall is not None and call_wall is not None:
         opening += f" ส่วน Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)}"
+    preferred_action = str(thesis.get("preferred_action") or "").strip()
+    if preferred_action:
+        opening += f" ดังนั้นตอนนี้ {preferred_action}"
 
     # Paragraph 2: OI psychology, with strike placement.
     oi_text = _oi_psychology(
@@ -305,7 +310,15 @@ def _human_article(
         )
         execution_text = f"ตรงกลางกรอบยังไม่ใช่จุดเข้า. {boundary}"
         if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
-            execution_text += " สภาพคล่องยังรอ event ก่อนเลือกฝั่ง"
+            preferred = str(liquidity.get("preferred_event") or "").upper()
+            wait_event = {
+                "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+                "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+            }.get(preferred)
+            if wait_event:
+                execution_text += f" ตอนนี้กำลังรอ{wait_event}"
+            else:
+                execution_text += " สภาพคล่องยังรอ event ก่อนเลือกฝั่ง"
 
     # Human close: one sentence, no generic "execution gate" lecture.
     close = "สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ price acceptance/rejection ที่ระดับสำคัญ; ตอนนี้ผมจะไม่ไล่ราคากลางกรอบ"
