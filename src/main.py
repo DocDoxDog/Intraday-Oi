@@ -1037,6 +1037,10 @@ def run():
         ai_result["structural_path"] = flow_context.get("path") or {}
         ai_result["price_memory"] = flow_context.get("price_memory") or {}
         ai_result["structural_nodes"] = flow_context.get("nodes") or []
+    # Expose the same deterministic thesis to all renderers/persistence.
+    # It is explanatory context only; execution authority remains in trade_plan.
+    ai_result["market_thesis"] = (parsed.get("raw_series") or {}).get("market_state", {}).get("thesis") or {}
+
     print(
         f"    analyst guardrails: status={ai_result.get('analysis_status')} "
         f"trade_plan={((ai_result.get('trade_plan') or {}).get('status') or 'UNKNOWN')} "
