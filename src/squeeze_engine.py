@@ -176,6 +176,34 @@ def build_squeeze_playbook(
     if iv_expanding:
         squeeze_reasons.append("IV_EXPANSION")
 
+    flow = state.get("flow") or {}
+    put_change = _n(flow.get("delta_oi_put"))
+    call_change = _n(flow.get("delta_oi_call"))
+    liquidity = state.get("liquidity") or {}
+    liquidity_gate = str(liquidity.get("gate") or "").upper()
+    liquidity_event = str(liquidity.get("preferred_event") or "").upper()
+
+    gamma_squeeze = negative_gamma and wall_broken and acceptance
+    liquidity_squeeze = (
+        liquidity_gate == "SWEEP_DETECTED"
+        and liquidity_event in {"BUY_SIDE_SWEEP", "SELL_SIDE_SWEEP"}
+        and range_expansion >= 1.25
+        and bos_aligned
+    )
+    volatility_squeeze = iv_expanding and range_expansion >= 1.25
+    positioning_squeeze = (
+        wall_broken
+        and put_change is not None
+        and call_change is not None
+        and (put_change > 0 or call_change > 0)
+    )
+    squeeze_types = {
+        "gamma": "TRIGGERED" if gamma_squeeze else "DEVELOPING" if negative_gamma and wall_broken else "NOT_READY",
+        "liquidity": "TRIGGERED" if liquidity_squeeze else "DEVELOPING" if liquidity_gate == "SWEEP_DETECTED" else "NOT_READY",
+        "volatility": "TRIGGERED" if volatility_squeeze else "DEVELOPING" if iv_expanding else "NOT_READY",
+        "positioning": "DEVELOPING" if positioning_squeeze else "NOT_READY",
+    }
+
     evidence_score = sum([
         2 if negative_gamma else 0,
         2 if wall_broken else 0,
@@ -237,6 +265,7 @@ def build_squeeze_playbook(
         "direction": direction,
         "evidence_score": evidence_score,
         "reason_codes": squeeze_reasons,
+        "types": squeeze_types,
         "negative_gamma": negative_gamma,
         "gamma_regime": gamma_regime,
         "in_negative_gamma_zone": in_negative_zone,
