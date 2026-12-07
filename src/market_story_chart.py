@@ -903,7 +903,11 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         px.axhline(current, color=GREEN, linewidth=0.80, alpha=0.86, zorder=6)
 
     # Time labels for the full 60-candle journey.
-    for i in sorted(set(np_linspace_idx(len(candles), 7))):
+    tick_idx = [
+        round(i * (len(candles) - 1) / 6)
+        for i in range(7)
+    ] if len(candles) > 1 else [0]
+    for i in sorted(set(tick_idx)):
         stamp = str(candles[i].get("datetime") or "")
         label = stamp[5:16].replace("T", " ") if len(stamp) >= 16 else stamp
         ax.text(i, low, label, color=MUTED, fontsize=6.2, ha="center", va="top")
