@@ -98,7 +98,7 @@ def stabilize_basis(
     observed_basis: float,
     history: list[dict[str, Any]] | None = None,
     *,
-    window: int = 11,
+    window: int = 15,
     contract: str | None = None,
     max_step: float | None = None,
 ) -> dict[str, Any]:
@@ -146,7 +146,7 @@ def stabilize_basis(
             step_limit = (
                 float(max_step)
                 if max_step is not None
-                else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
+                else float(os.environ.get("OI_BASIS_MAX_STEP", "0.35"))
             )
             step = max(0.0, step_limit)
             delta = target - previous_used
