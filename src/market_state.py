@@ -633,6 +633,7 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
         "technical": technical_summary,
         "news": [
             {
+                "external_id": item.get("external_id"),
                 "headline": item.get("headline"),
                 "source": item.get("source"),
                 "published_at": item.get("published_at"),
@@ -641,10 +642,22 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
                 "forecast": item.get("forecast"),
                 "previous": item.get("previous"),
                 "relevance": item.get("relevance"),
-                "priority": "HIGH" if item.get("relevance") == "HIGH" else "MEDIUM",
+                "priority": item.get("impact_tier") or (
+                    "HIGH" if item.get("relevance") == "HIGH" else "MEDIUM"
+                ),
+                "impact_tier": item.get("impact_tier"),
+                "news_score": item.get("news_score"),
+                "gold_bias": item.get("gold_bias"),
+                "gold_channel": item.get("gold_channel"),
+                "novelty": item.get("novelty"),
+                "event_type": item.get("event_type"),
                 "category": item.get("category"),
                 "market_channels": item.get("market_channels") or [],
                 "freshness": item.get("freshness") or "UNKNOWN",
+                "cross_source_count": item.get("cross_source_count"),
+                "surprise": item.get("surprise"),
+                "macro_causality": item.get("macro_causality"),
+                "calendar_data_status": item.get("calendar_data_status"),
             }
             for item in (parsed.get("news_context") or [])[:8]
             if isinstance(item, dict)
