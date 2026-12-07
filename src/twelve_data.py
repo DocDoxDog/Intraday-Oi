@@ -225,6 +225,16 @@ def stabilize_basis(
     if day_anchor is None and current_day_rows:
         day_anchor = float(median([r["basis_diff"] for r in current_day_rows]))
 
+    if day_anchor is None and fresh:
+        # Legacy/minimal history may omit captured_at. Preserve the historical
+        # used-basis level when available. Its median represents the stabilized
+        # anchor better than raw basis (which may contain a persistent futures
+        # premium shift), while still leaving the per-run step limit intact.
+        used_values = [r["used_basis"] for r in fresh if r.get("used_basis") is not None]
+        day_anchor = float(median(used_values)) if used_values else float(
+            median([r["basis_diff"] for r in fresh])
+        )
+
     if day_anchor is None:
         # Degraded mode: history may be unavailable (for example a restricted
         # Supabase project). Anchor to the current raw observation instead of
