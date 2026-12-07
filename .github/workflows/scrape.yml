@@ -31,7 +31,7 @@ on:
         default: "true"
   repository_dispatch:
     types: [run-analysis]
-# [run-live] emergency recovery trigger
+# [run-live] emergency recovery trigger - recipient cache decrypt must always run after cache restore
 
 concurrency:
   group: oi-live-analysis
@@ -64,11 +64,16 @@ jobs:
           python-version: "3.11"
 
       - name: Decrypt cached Telegram recipient registry
-        if: hashFiles('.runtime/telegram_recipients.enc') != ''
+        if: always()
         env:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           mkdir -p .runtime
+          if [ ! -f .runtime/telegram_recipients.enc ]; then
+            echo "ℹ️ No encrypted Telegram recipient registry was restored"
+            exit 0
+          fi
+
           if openssl enc -d -aes-256-cbc -pbkdf2 \
               -in .runtime/telegram_recipients.enc \
               -out .runtime/telegram_recipients.json \
@@ -77,7 +82,7 @@ jobs:
             echo "✅ Decrypted last-known Telegram recipient registry"
           else
             rm -f .runtime/telegram_recipients.json
-            echo "🟠 Cached Telegram recipient registry could not be decrypted; owner fallback remains available"
+            echo "🟠 Cached Telegram recipient registry could not be decrypted; active allowlist/owner fallback remains available"
             cat /tmp/recipient-cache-error || true
           fi
 
@@ -159,10 +164,15 @@ jobs:
         run: python scripts/run_live_with_emergency.py
 
       - name: Encrypt Telegram recipient registry
-        if: always() && hashFiles('.runtime/telegram_recipients.json') != ''
+        if: always()
         env:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
+          if [ ! -f .runtime/telegram_recipients.json ]; then
+            echo "ℹ️ No plaintext Telegram recipient registry to encrypt"
+            exit 0
+          fi
+
           openssl enc -aes-256-cbc -salt -pbkdf2 \
             -in .runtime/telegram_recipients.json \
             -out .runtime/telegram_recipients.enc \
