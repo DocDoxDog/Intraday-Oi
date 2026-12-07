@@ -411,3 +411,37 @@ def test_profile_rows_can_be_compacted_for_readability():
     out = _pick_profile_rows(rows, 3775.0, max_rows=22)
     assert len(out) == 22
     assert out == sorted(out, key=lambda row: row["strike"])
+
+
+def test_reference_style_profile_keeps_every_populated_strike_in_window():
+    from src.market_story_chart import _profile_rows_for_chart
+
+    rows = [
+        {"strike": 3700 + i * 5, "call": 100 + i, "put": 200 - i}
+        for i in range(31)
+    ]
+    out = _profile_rows_for_chart(rows, 3700.0, 3850.0)
+    assert len(out) == 31
+    assert [row["strike"] for row in out] == sorted(row["strike"] for row in out)
+
+
+def test_reference_style_profile_excludes_strikes_outside_window_without_thinning_inside():
+    from src.market_story_chart import _profile_rows_for_chart
+
+    rows = [
+        {"strike": 3600.0, "call": 900, "put": 900},
+        {"strike": 3700.0, "call": 10, "put": 20},
+        {"strike": 3750.0, "call": 20, "put": 30},
+        {"strike": 3800.0, "call": 30, "put": 40},
+        {"strike": 3900.0, "call": 1000, "put": 1000},
+    ]
+    out = _profile_rows_for_chart(rows, 3700.0, 3800.0)
+    assert [row["strike"] for row in out] == [3700.0, 3750.0, 3800.0]
+
+
+def test_oi_profile_font_sizes_adapt_to_dense_strike_ladders():
+    from src.market_story_chart import _oi_profile_font_sizes
+
+    assert _oi_profile_font_sizes(20) == (5.4, 5.8)
+    assert _oi_profile_font_sizes(40) == (4.9, 5.3)
+    assert _oi_profile_font_sizes(55) == (4.4, 4.9)
