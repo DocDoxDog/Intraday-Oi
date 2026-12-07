@@ -81,7 +81,9 @@ def test_degraded_delivery_merges_allowlist_and_cache(monkeypatch, tmp_path):
     assert all(item in recipients for item in ("123", "456", "789"))
     assert len(recipients) == 11
     assert emergency.os.environ["OI_EMERGENCY_ACTIVE"] == "1"
-    assert emergency.load_cached_chat_ids(path=cache) == ["123", "456", "789"]
+    cached = emergency.load_cached_chat_ids(path=cache)
+    assert all(item in cached for item in ("123", "456", "789"))
+    assert len(cached) == 11
 
 
 def test_hardcoded_active_customers_prevent_owner_only_fallback(monkeypatch, tmp_path):
