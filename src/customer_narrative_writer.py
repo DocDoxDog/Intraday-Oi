@@ -321,8 +321,8 @@ def _human_article(
         if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
             preferred = str(liquidity.get("preferred_event") or "").upper()
             wait_event = {
-                "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
-                "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+                "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
+                "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
             }.get(preferred)
             if wait_event:
                 execution_text += f" ตอนนี้กำลังรอ{wait_event}"
