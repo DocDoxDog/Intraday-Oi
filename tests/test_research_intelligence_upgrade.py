@@ -125,3 +125,31 @@ def test_plan_outcome_records_positive_target_r():
     assert result["status"] == "TP1"
     assert result["r_multiple"] == 2.0
     assert result["entry_hit_at"].startswith("2026-12-08T00:05:00")
+
+
+def test_plan_outcome_does_not_close_before_horizon_is_covered():
+    plan_time = datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
+    plan = {
+        "as_of": plan_time.isoformat(),
+        "entry": 100,
+        "stop": 98,
+        "side": "LONG",
+        "targets": [104],
+    }
+    bars = [
+        {
+            "bar_time": (plan_time + timedelta(minutes=5)).isoformat(),
+            "high": 101,
+            "low": 99,
+            "close": 100.5,
+        }
+    ]
+
+    result = evaluate_plan(
+        plan,
+        bars,
+        now=plan_time + timedelta(minutes=10),
+        horizon_seconds=4 * 3600,
+    )
+
+    assert result is None
