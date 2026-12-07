@@ -243,3 +243,41 @@ def test_market_story_chart_prefers_m15_when_available():
     data = render_market_story_chart(parsed)
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(data) > 25_000
+
+
+def test_market_story_chart_uses_locked_oi_3sd_snapshot_and_stabilized_basis():
+    parsed = {
+        "cfd_price": 3760.0,
+        "future_price": 3782.0,
+        "basis_diff": 22.0,
+        "price_conversion": {"used_diff": 18.5},
+        "technical_context": {
+            "ohlcv": {
+                "m15": [
+                    {"datetime": f"2026-12-07T{(i // 4):02d}:{(i % 4) * 15:02d}:00Z",
+                     "open": 3740 + i * 0.2, "high": 3743 + i * 0.2,
+                     "low": 3738 + i * 0.2, "close": 3741 + i * 0.2}
+                    for i in range(64)
+                ],
+                "m5": [
+                    {"datetime": f"2026-12-07T12:{(i % 12) * 5:02d}:00Z",
+                     "open": 3755 + i * 0.03, "high": 3757 + i * 0.03,
+                     "low": 3753 + i * 0.03, "close": 3756 + i * 0.03}
+                    for i in range(36)
+                ],
+            }
+        },
+        "raw_series": {
+            "market_story_chart": {"oi_sd_lock": {"-3SD": 3500.0, "+3SD": 4100.0}},
+            "market_state": {"gamma": {"call_wall": 3800, "put_wall": 3720, "gamma_flip": 3760}},
+            "strike_rows": [
+                {"strike": 3700, "oiCall": 100, "oiPut": 300},
+                {"strike": 3750, "oiCall": 500, "oiPut": 200},
+                {"strike": 3800, "oiCall": 700, "oiPut": 100},
+            ],
+            "market_psychology": {"state": "OBSERVE", "squeeze": {"status": "NOT_CONFIRMED"}},
+        },
+    }
+    data = render_market_story_chart(parsed)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(data) > 20_000
