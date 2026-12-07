@@ -403,7 +403,17 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             lines.append(f"ทางเข้า: {_escape(action)}")
         if event:
             lines.append(f"ต้องเห็นก่อนเข้า: {_escape(event)}")
-        lines.append("ยังไม่ส่ง Entry/SL/TP จนกว่าเงื่อนไขราคากับ Risk Gate จะผ่านครบ")
+        pending_entry = primary.get("trigger") or primary.get("entry_reference") or primary.get("entry")
+        pending_stop = primary.get("stop")
+        pending_targets = [x for x in (primary.get("targets") or []) if x is not None][:3]
+        if pending_entry is not None and pending_stop is not None and pending_targets:
+            lines.append(f"Pending Entry <b>{_escape(_show(pending_entry))}</b>")
+            lines.append(f"SL <b>{_escape(_show(pending_stop))}</b>")
+            for i, tp in enumerate(pending_targets, 1):
+                lines.append(f"TP{i} <b>{_escape(_show(tp))}</b>")
+            lines.append("ยังไม่เข้าออเดอร์ — รอ execution gate ผ่านครบก่อน")
+        else:
+            lines.append("ยังไม่ส่ง Entry/SL/TP จนกว่าเงื่อนไขราคากับ Risk Gate จะผ่านครบ")
         lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
         return "\\n".join(lines)
 
