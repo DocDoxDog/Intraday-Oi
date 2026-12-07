@@ -112,6 +112,17 @@ def _macro_causality(action: dict[str, Any]) -> dict[str, Any]:
     return row if isinstance(row, dict) else {}
 
 
+def _gold_bias_text(value: Any) -> str:
+    raw = str(value or "").strip().upper()
+    return {
+        "POTENTIALLY_NEGATIVE": "มีแรงกดดันทอง",
+        "NEGATIVE": "มีแรงกดดันทอง",
+        "POTENTIALLY_POSITIVE": "มีแรงหนุนทอง",
+        "POSITIVE": "มีแรงหนุนทอง",
+        "NEUTRAL": "ยังไม่ชี้ทางทองชัด",
+    }.get(raw, _clean(value, "ยังไม่ชี้ทางทองชัด"))
+
+
 def _action_line(phase: str) -> str:
     return {
         "PRE_T90": "Action: เตรียม scenario จากระดับจริงก่อนข่าว และไม่ไล่ราคาในกลางกรอบ",
@@ -173,7 +184,7 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
     source = _clean(action.get("source"))
     event_time = _clean(action.get("event_time"))
     priority = _clean(action.get("event_priority"))
-    gold_bias = _clean(action.get("gold_bias"))
+    gold_bias = _gold_bias_text(action.get("gold_bias"))
     why = _clean(action.get("why_it_matters"))
     snap = _market_snapshot(parsed)
 
