@@ -233,10 +233,10 @@ def test_telegram_hides_trade_levels_until_execution_gate_passes():
     }
     message = telegram._format_trade_plan_message(parsed, ai)
     assert "🔴 <b>SELL</b>" in message
-    assert "Pending Entry <b>3,989.00</b>" in message
-    assert "SL <b>3,994.00</b>" in message
-    assert "TP1 <b>3,964.00</b>" in message
-    assert "ยังไม่เข้าออเดอร์" in message
+    assert "Entry <b>" not in message
+    assert "SL <b>" not in message
+    assert "TP1" not in message
+    assert "ยังไม่เข้าออเดอร์" not in message
 
 
 def test_telegram_article_removes_raw_telemetry_and_keeps_distinct_analysis():
