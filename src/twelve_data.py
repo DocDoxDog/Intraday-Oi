@@ -277,6 +277,8 @@ def enrich_with_basis(
         raw_diff,
         basis_history,
         contract=parsed.get("contract"),
+        current_futures=futures,
+        observed_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
     )
     diff = float(basis_state["used_basis"])
     parsed["spot_price"] = spot
