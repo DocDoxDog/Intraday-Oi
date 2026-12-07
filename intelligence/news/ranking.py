@@ -9,6 +9,7 @@ from typing import Any
 
 from intelligence.news.dedupe import cluster_news
 from intelligence.news.normalization import normalize_news
+from intelligence.news.usd_filter import is_usd_news
 
 
 _SOURCE_SCORE = {
@@ -364,6 +365,11 @@ def rank_news(items: list[dict[str, Any]], *, detected_at: datetime | None = Non
     previous_items = previous_items or []
     if now.tzinfo is None:
         raise ValueError("DETECTED_AT_MUST_BE_TIMEZONE_AWARE")
+    if not items:
+        return []
+
+    # Defense-in-depth: only USD/U.S. macro evidence reaches ranking and delivery.
+    items = [row for row in items if isinstance(row, dict) and is_usd_news(row)]
     if not items:
         return []
 
