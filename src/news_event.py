@@ -50,8 +50,10 @@ def _market_snapshot(parsed: dict[str, Any]) -> dict[str, Any]:
         "iv": _num(parsed.get("vol")) or _num(volatility.get("iv")),
         "net_gex": _num(gamma.get("net_gex")),
         "gex_change_1h": _num(((state.get("history") or {}).get("1h") or {}).get("gex")),
-        "put_wall": _num(gamma.get("put_wall")) or _num(levels.get("support_current")),
-        "call_wall": _num(gamma.get("call_wall")) or _num(levels.get("resistance_current")),
+        "put_wall": _num(gamma.get("put_wall")),
+        "call_wall": _num(gamma.get("call_wall")),
+        "support": _num(levels.get("support_current")),
+        "resistance": _num(levels.get("resistance_current")),
         "m5_close": _num(m5.get("close")),
         "m5_prev": _num(m5.get("previous_close")),
         "m5_sweep": _clean(m5.get("sweep"), "none").lower(),
@@ -188,7 +190,8 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
             f"Net GEX {_show(snap['net_gex'] / 1_000_000, 2) if snap['net_gex'] is not None else '—'}M"
         )
         parts.append(
-            f"Gamma map: Put Wall {_show(snap['put_wall'])} | Call Wall {_show(snap['call_wall'])}"
+            f"Option Walls: Put {_show(snap['put_wall'])} | Call {_show(snap['call_wall'])} | "
+            f"Reaction boundaries: S {_show(snap['support'])} / R {_show(snap['resistance'])}"
         )
         if phase == "PRE_T90":
             parts.append(
@@ -198,7 +201,7 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
         elif phase == "PRE_T15":
             parts.append(
                 f"เข้าสู่ช่วง volatility risk สูง: ลดการเปิดสถานะใหม่กลางทาง, "
-                f"จับตา {_show(snap['put_wall'])}–{_show(snap['call_wall'])} และอย่าใช้ headline เป็น entry โดยลำพัง"
+                f"จับตาแนวรับ {_show(snap['support'])}–แนวต้าน {_show(snap['resistance'])} และอย่าใช้ headline เป็น entry โดยลำพัง"
             )
         else:
             parts.append(
@@ -233,14 +236,21 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
         parts.extend(_macro_reaction_lines(action))
         parts.append(
             f"CFD {_show(snap['cfd'])} | IV {_show(snap['iv'])}% | "
-            f"Put Wall {_show(snap['put_wall'])} | Call Wall {_show(snap['call_wall'])}"
+            f"Option Walls: Put {_show(snap['put_wall'])} / Call {_show(snap['call_wall'])} | "
+            f"Reaction boundaries: S {_show(snap['support'])} / R {_show(snap['resistance'])}"
         )
-        if snap["cfd"] is not None and snap["call_wall"] is not None and snap["cfd"] >= snap["call_wall"]:
-            location = "ราคายอมรับเหนือ Call Wall"
-        elif snap["cfd"] is not None and snap["put_wall"] is not None and snap["cfd"] <= snap["put_wall"]:
-            location = "ราคายอมรับใต้ Put Wall"
+        if snap["cfd"] is not None and snap["resistance"] is not None and snap["cfd"] >= snap["resistance"]:
+            location = "ราคายอมรับเหนือแนวต้านใกล้สุด"
+        elif snap["cfd"] is not None and snap["support"] is not None and snap["cfd"] <= snap["support"]:
+            location = "ราคายอมรับใต้แนวรับใกล้สุด"
+        elif (
+            snap["put_wall"] is not None
+            and snap["call_wall"] is not None
+            and abs(snap["put_wall"] - snap["call_wall"]) < 1e-9
+        ):
+            location = "Option Walls ชนกัน; ใช้แนวรับ/แนวต้านปัจจุบันเป็น reaction gate"
         else:
-            location = "ราคายังอยู่ระหว่าง Gamma Walls"
+            location = "ราคายังอยู่ระหว่างแนวรับ/แนวต้านปัจจุบัน"
         parts.append(
             f"{location}; ข่าวมีผลต่อราคาแล้ว แต่ thesis จะให้น้ำหนักต่อเมื่อ reaction อยู่เหนือ/ใต้ node และไม่ถูกดูดกลับ"
         )
