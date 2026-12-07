@@ -156,11 +156,10 @@ def _oi_hypotheses(state) -> list[dict[str, Any]]:
 
 
 def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | None) -> tuple[float, str | None, dict[str, Any] | None]:
-    """Use per-strike OI effects as a moderate scoring criterion, never as a sole signal."""
-    wanted_side = "CALL" if str(side).upper().startswith("LONG") else "PUT"
+    """Use both Call and Put per-strike OI effects as a moderate criterion."""
     hypotheses = [
         x for x in _oi_hypotheses(state)
-        if str(x.get("side") or "").upper() == wanted_side and _n(x.get("strike")) is not None
+        if str(x.get("side") or "").upper() in {"CALL", "PUT"} and _n(x.get("strike")) is not None
     ]
     if not hypotheses:
         return 0.0, None, None
@@ -181,37 +180,57 @@ def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | No
             abs((_n(x.get("strike")) or 0.0) - entry) if entry is not None else 1e9,
         ),
     )[0]
+
+    option_side = str(item.get("side") or "").upper()
     label = str(item.get("hypothesis") or "")
     delta = _n(item.get("delta_oi")) or 0.0
     trade_side = "LONG" if str(side).upper().startswith("LONG") else "SHORT"
 
     supportive = {
-        "LONG": {"CALL_POSITIONING_VALIDATED", "UPSIDE_DEMAND_OR_HEDGE"},
-        "SHORT": {"PUT_POSITIONING_VALIDATED", "DOWNSIDE_DEMAND_OR_HEDGE"},
+        "LONG": {
+            "CALL_POSITIONING_VALIDATED",
+            "UPSIDE_DEMAND_OR_HEDGE",
+            "PUT_SUPPORT_OR_HEDGE",
+        },
+        "SHORT": {
+            "PUT_POSITIONING_VALIDATED",
+            "DOWNSIDE_DEMAND_OR_HEDGE",
+            "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
+        },
     }
     conflicting = {
-        "LONG": {"CALL_BREAKOUT_TRAP_OR_SUPPLY", "CALL_SUPPLY_OR_OVERHEAD_HEDGE"},
-        "SHORT": {"PUT_BREAKDOWN_TRAP_OR_SUPPORT", "PUT_SUPPORT_OR_HEDGE"},
+        "LONG": {
+            "CALL_BREAKOUT_TRAP_OR_SUPPLY",
+            "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
+            "PUT_BREAKDOWN_TRAP_OR_SUPPORT",
+            "DOWNSIDE_DEMAND_OR_HEDGE",
+        },
+        "SHORT": {
+            "PUT_BREAKDOWN_TRAP_OR_SUPPORT",
+            "PUT_SUPPORT_OR_HEDGE",
+            "CALL_BREAKOUT_TRAP_OR_SUPPLY",
+            "UPSIDE_DEMAND_OR_HEDGE",
+            "CALL_POSITIONING_VALIDATED",
+        },
     }
 
-    if label in supportive[trade_side]:
+    if label in supportive[trade_side] and label not in conflicting[trade_side]:
         score = 5.0
-        reason = f"OI {wanted_side} ที่ {(_n(item.get('strike')) or 0):,.2f} สนับสนุนฝั่งนี้"
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} สนับสนุนฝั่งนี้"
     elif label in conflicting[trade_side]:
         score = -5.0
-        reason = f"OI {wanted_side} ที่ {(_n(item.get('strike')) or 0):,.2f} กำลังกด/ขวางฝั่งนี้"
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} กำลังกด/ขวางฝั่งนี้"
     elif label.endswith("RISK_REDUCTION"):
         score = 1.0
-        reason = f"OI {wanted_side} ที่ {(_n(item.get('strike')) or 0):,.2f} ลดลง เป็นการลดสถานะ ไม่ใช่กลับตัวอัตโนมัติ"
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} ลดลง เป็นการลดสถานะ ไม่ใช่กลับตัวอัตโนมัติ"
     elif delta != 0:
         score = 1.0
-        reason = f"OI {wanted_side} ที่ {(_n(item.get('strike')) or 0):,.2f} เปลี่ยน แต่ผลยังไม่ชัด"
+        reason = f"OI {option_side} ที่ {(_n(item.get('strike')) or 0):,.2f} เปลี่ยน แต่ผลยังไม่ชัด"
     else:
         score = 0.0
         reason = None
 
     return score, reason, item
-
 
 def _psych(state):
     f=state.get("flow") or {}; g=state.get("gamma") or {}; t=state.get("technical") or {}; m=[]
