@@ -318,8 +318,10 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     """Render the primary trade route only when the deterministic execution gate passes."""  # [run-live] final gate verification  # [run-live] execution gate contract
     execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
     primary = execution.get("primary_setup")
+    legacy_fallback = False
 
     if not isinstance(primary, dict):
+        legacy_fallback = True
         # Legacy payloads may expose only route arrays. Keep the customer contract
         # conservative: without an explicit execution gate, never publish fills.
         bias = str(ai_result.get("structural_bias") or ai_result.get("bias") or "").upper()
@@ -339,7 +341,8 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
 
     state_name = str(primary.get("state") or "").upper()
     permission = str(execution.get("trade_permission") or "").upper()
-    execution_ready = bool(primary.get("execution_ready")) and permission == "ENTER_CONDITION_SATISFIED"
+    primary_execution_ready = bool(primary.get("execution_ready"))
+    execution_ready = primary_execution_ready and permission == "ENTER_CONDITION_SATISFIED"
 
     schedule = ai_result.get("desk_note_context") or desk_note_schedule(
         parsed.get("observed_at") or parsed.get("retrieved_at")
@@ -404,10 +407,27 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             lines.append(f"ทางเข้า: {_escape(action)}")
         if event:
             lines.append(f"ต้องเห็นก่อนเข้า: {_escape(event)}")
+        pending_states = {
+            "PENDING_LIQUIDITY_SWEEP",
+            "WAIT_LIQUIDITY_SWEEP",
+            "TRIGGERED_WAIT_CONFIRMATION",
+            "TRIGGERED_WAIT_RISK_REWARD",
+            "ARMED",
+            "APPROACHING",
+            "IN_ZONE",
+            "PENDING",
+            "WAITING",
+            "READY",
+        }
+        can_publish_pending = (
+            not legacy_fallback
+            and state_name in pending_states
+            and not execution_ready
+        )
         pending_entry = primary.get("trigger") or primary.get("entry_reference") or primary.get("entry")
         pending_stop = primary.get("stop")
         pending_targets = [x for x in (primary.get("targets") or []) if x is not None][:3]
-        if pending_entry is not None and pending_stop is not None and pending_targets:
+        if can_publish_pending and pending_entry is not None and pending_stop is not None and pending_targets:
             lines.append(f"Pending Entry <b>{_escape(_show(pending_entry))}</b>")
             lines.append(f"SL <b>{_escape(_show(pending_stop))}</b>")
             for i, tp in enumerate(pending_targets, 1):
