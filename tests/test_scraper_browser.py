@@ -1,5 +1,3 @@
-import pytest
-
 from src import scraper
 
 
