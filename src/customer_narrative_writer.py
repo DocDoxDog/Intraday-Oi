@@ -71,14 +71,12 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     decision = state.get("decision") or {}
 
     current = _n(parsed.get("cfd_price")) or _n(price.get("cfd"))
-    # Use the same current support/resistance map used by execution logic.
-    # Raw Gamma walls remain structural references only.
-    put_wall = _n(levels.get("support_current"))
-    if put_wall is None:
-        put_wall = _n(gamma.get("put_wall"))
-    call_wall = _n(levels.get("resistance_current"))
-    if call_wall is None:
-        call_wall = _n(gamma.get("call_wall"))
+    # Keep true option walls separate from the nearest executable boundaries.
+    # Generic GEX nodes must never be mislabeled as Put/Call Walls.
+    support = _n(levels.get("support_current"))
+    resistance = _n(levels.get("resistance_current"))
+    put_wall = _n(gamma.get("put_wall"))
+    call_wall = _n(gamma.get("call_wall"))
     next_up = _n(levels.get("gamma_wall_up_next"))
     next_down = _n(levels.get("gamma_wall_down_next"))
     gex = _n(gamma.get("net_gex"))
@@ -93,6 +91,8 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     h1 = _thai_trend(_trend(state, "h1"))
 
     evidence_present = any([
+        support is not None,
+        resistance is not None,
         put_wall is not None,
         call_wall is not None,
         gex is not None,
@@ -114,13 +114,13 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     paragraphs: list[str] = []
 
     # 1) Human opening: where price is and what matters right now.
-    if current is not None and put_wall is not None and call_wall is not None:
-        if current < put_wall:
-            location = f"ตอนนี้ทองอยู่ใต้ {_f(put_wall)}"
-        elif current > call_wall:
-            location = f"ตอนนี้ทองอยู่เหนือ {_f(call_wall)}"
+    if current is not None and support is not None and resistance is not None:
+        if current < support:
+            location = f"ตอนนี้ทองอยู่ใต้แนวรับใกล้สุด {_f(support)}"
+        elif current > resistance:
+            location = f"ตอนนี้ทองอยู่เหนือแนวต้านใกล้สุด {_f(resistance)}"
         else:
-            location = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(put_wall)}–{_f(call_wall)}"
+            location = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}"
     elif current is not None:
         location = f"ตอนนี้ทองอยู่แถว {_f(current)}"
     else:
@@ -131,7 +131,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
         opening = f"{location} และสิ่งที่คุมเกมตอนนี้คือ {gamma_word}"
         if h4 != "ยังไม่ชัด" or h1 != "ยังไม่ชัด":
             opening += f" ขณะที่ภาพใหญ่ H4 อยู่ฝั่ง{h4} และ H1 อยู่ฝั่ง{h1}"
-        if put_wall is not None and call_wall is not None and put_wall < current < call_wall:
+        if support is not None and resistance is not None and support < current < resistance:
             opening += " เพราะฉะนั้นยังไม่ใช่จุดที่ได้เปรียบจากการไล่ราคา ต้องดูว่าราคาจะเลือกขอบไหนก่อน"
     else:
         opening = str(narrative.get("market_read") or "ข้อมูลรอบนี้ยังไม่พอสำหรับเล่าโครงสร้างราคา")
@@ -166,8 +166,10 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
             mechanism.append("Gamma ลบหมายความว่าเมื่อราคาออกจากระดับสำคัญ การเคลื่อนไหวมีโอกาสถูกขยายมากกว่าปกติ")
         elif gex > 0:
             mechanism.append("Gamma บวกมีแนวโน้มช่วยให้ราคาดูดซับแรงและแกว่งรอบระดับสำคัญได้มากกว่า")
-    if put_wall is not None and call_wall is not None:
-        mechanism.append(f"โซนที่ตลาดต้องตอบคำถามคือ {_f(put_wall)} ด้านล่าง กับ {_f(call_wall)} ด้านบน")
+    if support is not None and resistance is not None:
+        mechanism.append(f"โซนที่ตลาดต้องตอบคำถามคือแนวรับใกล้สุด {_f(support)} กับแนวต้านใกล้สุด {_f(resistance)}")
+    if put_wall is not None and call_wall is not None and put_wall != call_wall:
+        mechanism.append(f"Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)}")
     if liquidity:
         gate = str(liquidity.get("gate") or "").upper()
         preferred = str(liquidity.get("preferred_event") or "").upper()
@@ -198,15 +200,15 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
 
     # 4) Two-sided map: make the article useful even when there is no trade.
     paths: list[str] = []
-    if call_wall is not None:
-        upper = f"ถ้ายืนเหนือ {_f(call_wall)} ได้จริง"
+    if resistance is not None:
+        upper = f"ถ้ายืนเหนือ {_f(resistance)} ได้จริง"
         if next_up is not None:
             upper += f" เป้าหมายโครงสร้างถัดไปอยู่แถว {_f(next_up)}"
         else:
             upper += " ให้มองระดับด้านบนถัดไปจากโครงสร้างที่มี"
         paths.append(upper)
-    if put_wall is not None:
-        lower = f"ถ้าหลุด {_f(put_wall)} แล้วรีเทสต์ไม่ผ่าน"
+    if support is not None:
+        lower = f"ถ้าหลุด {_f(support)} แล้วรีเทสต์ไม่ผ่าน"
         if next_down is not None:
             lower += f" จะเปิดทางลงหา {_f(next_down)}"
         else:
