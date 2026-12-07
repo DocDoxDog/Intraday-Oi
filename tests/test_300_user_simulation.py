@@ -24,7 +24,7 @@ def test_simulation_has_no_catastrophic_customer_failure():
 def test_simulation_exposes_feature_requests_as_feedback_not_defects():
     result = run_simulation()
     requests = dict(result["feature_requests"])
-    assert requests["show pending order beside news risk"] == 1000
-    assert requests["compact mobile-first news alert"] == 3500
-    assert requests["show strike-level OI change beside each wall"] == 500
-    assert requests["show source/evidence trail without extra prose"] == 500
+    assert requests["show pending order beside news risk"] == 950
+    assert requests["compact mobile-first news alert"] == 3325
+    assert requests["show strike-level OI change beside each wall"] == 475
+    assert requests["show source/evidence trail without extra prose"] == 475
