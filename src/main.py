@@ -104,7 +104,20 @@ def _filter_telegram_recipients(
         if force_notify:
             eligible.append(cid)
             continue
-        allowed, remaining = can_notify_fn("telegram", cooldown_minutes, recipient_id=cid)
+        try:
+            allowed, remaining = can_notify_fn("telegram", cooldown_minutes, recipient_id=cid)
+        except Exception as exc:
+            # When Supabase is unavailable, recipient authorization has already
+            # been resolved by the degraded-delivery wrapper. Do not let the
+            # separate cooldown table become a second delivery outage.
+            if os.environ.get("OI_EMERGENCY_ACTIVE", "").strip().lower() in {"1", "true", "yes", "on"}:
+                eligible.append(cid)
+                print(
+                    f"    🟠 Telegram cooldown unavailable in degraded mode for {cid}; sending: {type(exc).__name__}",
+                    flush=True,
+                )
+                continue
+            raise
         if allowed:
             eligible.append(cid)
         else:
