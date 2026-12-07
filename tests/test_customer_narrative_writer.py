@@ -108,6 +108,7 @@ def test_article_leads_with_human_thesis_when_available():
         "contradictions": ["ระยะสั้นสวนโครงสร้างหลัก"],
         "invalidation": {"condition": "ยืนเหนือแนวต้านแล้ว acceptance ต่อเนื่อง"},
     }
+    parsed["raw_series"]["market_psychology"]["wall_events"] = []
 
     article = build_human_article(parsed, {}, {})
 
