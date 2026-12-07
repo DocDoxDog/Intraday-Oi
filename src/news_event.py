@@ -243,6 +243,10 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
             f"Gamma: Net GEX {_show(snap['net_gex'] / 1_000_000, 2) if snap['net_gex'] is not None else '—'}M | "
             f"1H change {_show(snap['gex_change_1h'] / 1_000_000, 2) if snap['gex_change_1h'] is not None else '—'}M"
         )
+        parts.append(
+            f"Option Walls: Put {_show(snap['put_wall'])} | Call {_show(snap['call_wall'])} | "
+            f"Reaction boundaries: S {_show(snap['support'])} / R {_show(snap['resistance'])}"
+        )
         parts.extend(_macro_release_lines(action))
     elif phase in {"POST_T5", "POST_T30"}:
         parts.append(_numeric_surprise(action))
