@@ -761,9 +761,61 @@ def run():
         print(f"⚠️  Historical memory unavailable (analysis continues): {e}", file=sys.stderr)
 
     # Deterministic state is prepared AFTER news so the same governed input
-    # reaches both the analyst and the Telegram/LINE renderers.
-    parsed = enrich_market_state(parsed, hist_context)
-    parsed = enrich_quant_metrics(parsed, hist_context)
+    # reaches both the analyst and the Telegram/LINE renderers. These enrichers
+    # are important but additive: a regression here must not kill a live scrape.
+    try:
+        parsed = enrich_market_state(parsed, hist_context)
+    except Exception as e:
+        raw_series = parsed.setdefault("raw_series", {})
+        raw_series["market_state"] = {
+            "version": "market-state-v2",
+            "status": "DEGRADED",
+            "flow": {},
+            "volatility": {"iv": parsed.get("vol")},
+            "gamma": {
+                "net_gex": None,
+                "call_wall": None,
+                "put_wall": None,
+            },
+            "price": {
+                "futures": parsed.get("future_price"),
+                "cfd": parsed.get("cfd_price"),
+                "basis": parsed.get("basis_diff"),
+                "dte": parsed.get("dte"),
+            },
+            "levels": {
+                "resistance_far": None,
+                "resistance_main": None,
+                "resistance_current": None,
+                "support_current": None,
+                "support_main": None,
+                "support_deep": None,
+            },
+            "cfd_complete": all(
+                parsed.get(key) is not None
+                for key in ("future_price", "cfd_price", "basis_diff")
+            ),
+            "data_health": {"status": "DEGRADED", "error": type(e).__name__},
+        }
+        print(
+            f"⚠️  Canonical market-state enrichment failed; "
+            f"continuing in degraded mode: {e}",
+            file=sys.stderr,
+        )
+
+    try:
+        parsed = enrich_quant_metrics(parsed, hist_context)
+    except Exception as e:
+        parsed.setdefault("raw_series", {}).setdefault("market_state", {})[
+            "quant_metrics"
+        ] = {
+            "status": "UNAVAILABLE",
+            "error": type(e).__name__,
+        }
+        print(
+            f"⚠️  Quant metrics enrichment failed (analysis continues): {e}",
+            file=sys.stderr,
+        )
     try:
         flow_context = build_flow_context(parsed)
         parsed.setdefault("raw_series", {})["market_flow"] = flow_context
@@ -780,6 +832,9 @@ def run():
         f"Today={'OK' if hist_context.get('today', {}).get('count') else 'UNKNOWN'} | "
         f"Yesterday={'OK' if hist_context.get('yesterday', {}).get('count') else 'UNKNOWN'}"
     )
+    market_psychology = {}
+    execution_for_context = {}
+
     # Deterministic psychology layer: observed price/OI/gamma relationships first;
     # participant intent remains a hypothesis with explicit invalidation.
     try:
@@ -976,7 +1031,39 @@ def run():
     # Hard post-processing boundary: the LLM may narrate, but it cannot
     # replace deterministic CFD levels, history coverage, or the requirement
     # to emit a conditional trade roadmap.
-    ai_result = normalize_analyst_output(parsed, hist_context, ai_result)
+    try:
+        ai_result = normalize_analyst_output(parsed, hist_context, ai_result)
+    except Exception as e:
+        # Normalization is a safety boundary. If a future regression breaks it,
+        # keep the deterministic/LLM result but force degraded, conditional
+        # semantics instead of terminating a valid scrape.
+        from src.deterministic_analyst import build_deterministic_fallback
+        try:
+            ai_result = build_deterministic_fallback(
+                parsed,
+                hist_context,
+                error=f"NORMALIZER_EXCEPTION: {type(e).__name__}: {e}",
+            )
+        except Exception:
+            ai_result = {
+                "analysis_status": "DEGRADED",
+                "bias": "WAIT",
+                "market_overview": "ข้อมูลตลาดถูกเก็บแล้ว แต่ชั้นสรุปผลมีข้อผิดพลาด จึงงดตีความทิศทาง",
+                "trade_plan": {
+                    "status": "NO_TRADE",
+                    "direction": "WAIT",
+                    "market_condition": "DEGRADED",
+                },
+                "data_limitations": [
+                    f"ANALYST_NORMALIZER_EXCEPTION: {type(e).__name__}",
+                ],
+            }
+        ai_result["normalization_status"] = "DEGRADED"
+        ai_result["normalization_error"] = type(e).__name__
+        print(
+            f"⚠️  Analyst normalization failed; forcing degraded output: {e}",
+            file=sys.stderr,
+        )
 
     # Final deterministic analyst audit: verify the text/trade plan is coherent
     # with the same canonical levels and psychology packet used by the charts.
@@ -1016,7 +1103,26 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
-    runtime_quality = audit_runtime_payload(parsed)
+    try:
+        runtime_quality = audit_runtime_payload(parsed)
+    except Exception as e:
+        # Fail closed when the quality gate itself breaks: raw data can still
+        # be persisted, but customer delivery must not receive an unverified state.
+        runtime_quality = {
+            "version": "runtime-quality-v1",
+            "status": "BLOCKED",
+            "delivery_allowed": False,
+            "age_minutes": None,
+            "max_age_minutes": 45.0,
+            "critical_fields": {},
+            "issues": ["RUNTIME_GUARD_EXCEPTION"],
+            "warnings": [type(e).__name__],
+            "error": type(e).__name__,
+        }
+        print(
+            f"🛑 Runtime quality guard failed; customer delivery blocked safely: {e}",
+            file=sys.stderr,
+        )
     parsed.setdefault("raw_series", {})["runtime_quality"] = runtime_quality
     if runtime_quality.get("status") == "BLOCKED":
         print(
