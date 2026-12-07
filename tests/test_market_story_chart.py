@@ -31,9 +31,23 @@ def test_market_story_chart_renders_dark_terminal_png():
                 }
             },
             "market_psychology": {
-                "state": "OBSERVE",
+                "state": "FAILED_BREAKOUT",
                 "walls": {"call_wall": 3770, "put_wall": 3710, "gamma_flip": 3740},
-                "squeeze": {"status": "DEVELOPING", "score": 3},
+                "wall_events": [
+                    {
+                        "time": "2026-12-05T18:00:00Z",
+                        "wall": "CALL WALL",
+                        "level": 3770,
+                        "reaction": "REJECT_UP",
+                    },
+                    {
+                        "time": "2026-12-06T06:00:00Z",
+                        "wall": "PUT WALL",
+                        "level": 3710,
+                        "reaction": "ACCEPT_DOWN",
+                    },
+                ],
+                "squeeze": {"status": "SQUEEZE_FAILURE", "score": 3},
             },
             "strike_rows": [
                 {"strike": 3740, "oiCall": 500, "oiPut": 100, "oiCallChange": 50, "oiPutChange": 10},
@@ -55,3 +69,56 @@ def test_market_story_chart_renders_dark_terminal_png():
 
     image = Image.open(BytesIO(data)).convert("RGB")
     assert image.getpixel((20, 20))[0] < 80
+
+
+def test_market_story_chart_accepts_canonical_current_boundaries_and_psychology_events():
+    parsed = {
+        "cfd_price": 3769.6,
+        "future_price": 3797.2,
+        "basis_diff": 27.6,
+        "vol": 22.28,
+        "dte": 0.45,
+        "technical_context": {
+            "ohlcv": {
+                "h1": [
+                    {
+                        "datetime": f"2026-12-0{3 + (i // 24)}T{i % 24:02d}:00:00Z",
+                        "open": 3720 + i,
+                        "high": 3728 + i,
+                        "low": 3718 + i,
+                        "close": 3724 + i,
+                    }
+                    for i in range(0, 72)
+                ]
+            }
+        },
+        "raw_series": {
+            "market_state": {
+                "gamma": {
+                    "call_wall": 3772.4,
+                    "put_wall": 3772.4,
+                    "gamma_flip": 3769.0,
+                },
+                "levels": {
+                    "support_current": 3767.4,
+                    "resistance_current": 3772.4,
+                },
+            },
+            "market_psychology": {
+                "state": "FAILED_BREAKOUT",
+                "wall_events": [
+                    {"time": "2026-12-06T04:00:00Z", "wall": "CALL WALL", "level": 3772.4, "reaction": "REJECT_UP"},
+                ],
+                "squeeze": {"status": "SQUEEZE_FAILURE"},
+            },
+            "strike_rows": [
+                {"strike": 3740, "oiCall": 500, "oiPut": 100},
+                {"strike": 3760, "oiCall": 200, "oiPut": 400},
+                {"strike": 3780, "oiCall": 700, "oiPut": 300},
+            ],
+        },
+    }
+
+    data = render_market_story_chart(parsed)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(data) > 20_000
