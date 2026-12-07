@@ -26,11 +26,17 @@ def _enabled() -> bool:
 
 
 def _emergency_ids() -> list[str]:
-    # Emergency delivery is intentionally separate from the normal customer
-    # recipient secret. Never inherit TELEGRAM_CHAT_ID because that secret may
-    # contain a customer/group recipient rather than the owner.
+    # Preferred path: explicit owner-only emergency recipients.
     raw = os.environ.get("OI_EMERGENCY_ADMIN_CHAT_IDS", "").strip()
-    return [item.strip() for item in raw.split(",") if item.strip()]
+    recipients = [item.strip() for item in raw.split(",") if item.strip()]
+    if recipients:
+        return recipients
+
+    # Recovery path: use the bot's existing TELEGRAM_CHAT_ID only when the
+    # workflow explicitly enables emergency delivery. This keeps the fallback
+    # bounded to one configured destination without weakening normal delivery.
+    fallback = os.environ.get("OI_EMERGENCY_FALLBACK_CHAT_ID", "").strip()
+    return [fallback] if fallback else []
 
 
 _original_get_active_chat_ids = main.get_active_chat_ids

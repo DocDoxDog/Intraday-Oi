@@ -65,6 +65,7 @@ from src.volatility_profile_chart import render_volatility_profile
 from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
 from src.cme_market import enrich_parsed_with_cme
+from src.json_safety import to_json_safe
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 
 
@@ -910,7 +911,7 @@ def run():
     try:
         row = insert_snapshot(
             parsed,
-            ai_summary=json.dumps(ai_result, ensure_ascii=False),
+            ai_summary=json.dumps(to_json_safe(ai_result), ensure_ascii=False),
             screenshot_path=screenshot_path,
             screenshot_url=screenshot_url,
             gamma_table_path=gamma_table_path,
@@ -1065,10 +1066,16 @@ def run():
         if policy.mode == "daily_plan":
             print("⏭️  Standard analyst bundle skipped for daily_plan mode")
         else:
-            print(
-                f"⏭️  Telegram cooldown active — skip delivery for ~{remaining / 60:.1f} min. "
-                "Set OI_BOT_FORCE_NOTIFY=1 to force a test delivery."
-            )
+            if remaining is None:
+                print(
+                    "⏭️  Telegram delivery blocked — cooldown state unavailable "
+                    "and no emergency delivery recipient was configured."
+                )
+            else:
+                print(
+                    f"⏭️  Telegram cooldown active — skip delivery for ~{remaining / 60:.1f} min. "
+                    "Set OI_BOT_FORCE_NOTIFY=1 to force a test delivery."
+                )
 
     # Regular headline announcement and scheduled lifecycle events are separate
     # channels. Event alerts are never gated by the analyst cooldown.
