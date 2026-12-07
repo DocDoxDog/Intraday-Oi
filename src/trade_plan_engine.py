@@ -166,7 +166,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             else ""
         )
         gate = str(liquidity.get("gate") or "").upper()
-        liquidity_present = bool(liquidity)
+        liquidity_present = bool(preferred_event or gate)
         if expected_event and liquidity_present and gate != "SWEEP_DETECTED":
             # When liquidity evidence is explicitly present, it is an execution
             # gate. Missing/unknown preferred_event therefore fails closed.
