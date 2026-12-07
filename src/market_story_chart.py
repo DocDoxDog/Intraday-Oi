@@ -401,21 +401,22 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
             zorder=19,
         )
 
-    color = GREEN if is_long else BLUE
+    target_color = GREEN if is_long else RED
+    target_x = max(0.26, 0.70 - lane * 0.20)
     for idx, target in enumerate(targets, start=1):
         if not (low <= target <= high):
             continue
         rr_values = order.get("rr") or []
         rr = _n(rr_values[idx - 1]) if idx - 1 < len(rr_values) else None
         rr_text = f"  {rr:.2f}R" if rr is not None else ""
-        ax.axhline(target, color=color, linewidth=0.82, linestyle=(0, (4, 4)), alpha=0.88, zorder=8)
+        ax.axhline(target, color=target_color, linewidth=0.82, linestyle=(0, (4, 4)), alpha=0.88, zorder=8)
         ax.text(
-            0.70,
+            target_x,
             target,
             f"TP{idx} {_fmt(target)}{rr_text}",
             transform=ax.get_yaxis_transform(),
-            color=color, fontsize=6.0, weight="bold", ha="left", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL, edgecolor=color, linewidth=0.5, alpha=0.93),
+            color=target_color, fontsize=6.0, weight="bold", ha="left", va="bottom",
+            bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL, edgecolor=target_color, linewidth=0.5, alpha=0.93),
             zorder=17,
         )
 
