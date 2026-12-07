@@ -64,6 +64,7 @@ from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
 from src.market_psychology import build_market_psychology
 from src.market_story_chart import render_market_story_chart
+from src.squeeze_engine import build_squeeze_playbook
 from src.oi_sd_memory import build_oi_sd_lock
 from src.utility_layer import build_utility_layer
 from src.daily_intelligence import build_daily_market_plan, format_daily_market_plan
@@ -828,6 +829,30 @@ def run():
             "error": type(e).__name__,
         }
         print(f"⚠️  Market psychology enrichment failed (analysis continues): {e}", file=sys.stderr)
+
+    # Squeeze playbook is an execution context, not a permission to chase.
+    try:
+        squeeze_playbook = build_squeeze_playbook(
+            parsed,
+            psychology=market_psychology if isinstance(market_psychology, dict) else None,
+        )
+        parsed.setdefault("raw_series", {})["squeeze_playbook"] = squeeze_playbook
+        market_state["squeeze_playbook"] = squeeze_playbook
+        print(
+            "    squeeze playbook: status={} action={} direction={} score={}".format(
+                squeeze_playbook.get("status"),
+                squeeze_playbook.get("action"),
+                squeeze_playbook.get("direction"),
+                squeeze_playbook.get("evidence_score"),
+            )
+        )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["squeeze_playbook"] = {
+            "version": "squeeze-playbook-v1",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  Squeeze playbook unavailable (analysis continues): {e}", file=sys.stderr)
 
     # Final thesis pass: psychology/squeeze is now available, so the customer
     # thesis is recomposed from the complete deterministic evidence packet.
