@@ -408,7 +408,7 @@ def _human_article(
                 extra.append("Put OI " + ", ".join(_f(x[0]) for x in secondary_put[:2]))
             if secondary_call:
                 extra.append("Call OI " + ", ".join(_f(x[0]) for x in secondary_call[:2]))
-            option_wall_text += " และมี OI concentrations ที่ " + " / ".join(extra)
+            option_wall_text += " และมีจุด OI ที่กำลังเปลี่ยนที่ " + " / ".join(extra)
         option_wall_text += ". ระดับเหล่านี้เป็นจุดที่ควรดู reaction ไม่ได้แปลว่าทุกระดับจะหยุดราคาเสมอ"
     else:
         option_wall_text = ""
