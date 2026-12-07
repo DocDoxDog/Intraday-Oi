@@ -247,7 +247,7 @@ def _human_article(
     mechanism = "ภาพจากราคาคือ " + ("; ".join(journey_bits) if journey_bits else "ยังไม่มี price-path evidence เพิ่มเติม") + "."
     if option_bits:
         mechanism += " ฝั่ง options สนับสนุนภาพนี้ว่า " + " ; ".join(option_bits) + "."
-        mechanism += " OI/ΔOI ใช้บอกการเปลี่ยนแปลงของสถานะ ไม่ได้บอกว่าใครเป็นคนซื้อหรือขายโดยลำพัง."
+        mechanism += " OI/ΔOI ใช้บอกการเปลี่ยนแปลงของสถานะ; ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI เพียงอย่างเดียว."
 
     # Conflict + liquidity + squeeze are treated as one execution gate.
     conflicts = [str(x).strip() for x in (thesis.get("contradictions") or []) if str(x).strip()]
@@ -289,7 +289,10 @@ def _human_article(
 
     action = str(thesis.get("preferred_action") or narrative.get("action") or decision.get("preferred_action") or "").strip()
     if not action:
-        action = "รอให้ราคาเลือกทางแล้วค่อยตาม confirmation"
+        if current is not None and support is not None and resistance is not None and support < current < resistance:
+            action = "รอขอบกรอบ — ไม่ไล่ราคากลางกรอบ"
+        else:
+            action = "รอให้ราคาเลือกทางแล้วค่อยตาม confirmation"
     conclusion = f"ดังนั้น {action.rstrip('.')}."
 
     context = []
