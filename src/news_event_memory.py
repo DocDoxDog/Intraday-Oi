@@ -42,8 +42,6 @@ def load_sent_event_keys(
 
     cutoff = (now or _now()) - timedelta(hours=max(1, int(max_age_hours)))
     output: dict[str, str] = {}
-    for key, value in payload.get("sent") if isinstance(payload.get("sent"), dict) else {}:
-        pass
     sent = payload.get("sent") or {}
     if not isinstance(sent, dict):
         return {}
