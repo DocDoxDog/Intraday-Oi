@@ -65,3 +65,25 @@ def test_squeeze_prefers_retest_over_chase_when_extended():
 def test_squeeze_rules_never_mean_market_order():
     out = build_squeeze_playbook(_parsed("DOWN"), psychology={})
     assert "Do not chase a squeeze solely because gamma is negative." in out["rules"]
+
+
+def test_squeeze_classifies_multiple_mechanisms_separately():
+    parsed = _parsed("UP")
+    parsed["raw_series"]["market_state"]["flow"] = {
+        "delta_oi_put": 500,
+        "delta_oi_call": 300,
+    }
+    parsed["raw_series"]["market_state"]["liquidity"] = {
+        "gate": "SWEEP_DETECTED",
+        "preferred_event": "SELL_SIDE_SWEEP",
+    }
+    out = build_squeeze_playbook(
+        parsed,
+        psychology={
+            "price_journey": {"timeframes": {"m5": {"range_expansion": 1.8}}},
+        },
+    )
+    assert out["types"]["gamma"] == "TRIGGERED"
+    assert out["types"]["volatility"] == "TRIGGERED"
+    assert out["types"]["liquidity"] == "TRIGGERED"
+    assert out["types"]["positioning"] == "DEVELOPING"
