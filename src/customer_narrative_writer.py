@@ -142,17 +142,18 @@ def _human_article(
         if primary:
             paragraphs.append("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ " + primary)
     else:
+        canonical_read = str((narrative or {}).get("market_read") or "").strip()
         overview = str(ai_result.get("market_overview") or ai_result.get("what") or "").strip()
-        paragraphs.append(overview or "ตอนนี้ตลาดยังไม่มีหลักฐานมากพอให้ผมเลือกฝั่งเดียว")
+        paragraphs.append(canonical_read or overview or "ตอนนี้ตลาดยังไม่มีหลักฐานมากพอให้ผมเลือกฝั่งเดียว")
 
     tape: list[str] = []
     if origin is not None and current is not None and move is not None:
         if move > 0:
-            tape.append(f"ราคาบน M15 เดินจาก {_f(origin)} ขึ้นมาที่ {_f(current)} เพิ่มประมาณ {_f(abs(move))} จุด")
+            tape.append(f"ราคาทองเดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการขึ้นประมาณ {_f(abs(move))} จุดบน M15")
         elif move < 0:
-            tape.append(f"ราคาบน M15 เดินจาก {_f(origin)} ลงมาที่ {_f(current)} ลดประมาณ {_f(abs(move))} จุด")
+            tape.append(f"ราคาทองเดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการลงประมาณ {_f(abs(move))} จุดบน M15")
         else:
-            tape.append(f"ราคาบน M15 แทบไม่เปลี่ยนจาก {_f(origin)} มาที่ {_f(current)}")
+            tape.append(f"ราคาทองแทบไม่เปลี่ยนจาก {_f(origin)} มาที่ {_f(current)} บน M15")
 
     m5_bos = str(technical_m5.get("bos") or "").strip()
     m15_bos = str(technical_m15.get("bos") or "").strip()
@@ -169,7 +170,13 @@ def _human_article(
         tape.append(f"M5={m5_bos or 'ยังไม่ชัด'} และ M15={m15_bos or 'ยังไม่ชัด'}")
 
     if tape:
-        paragraphs.append("ภาพจากราคายืนยันเรื่องนี้มากกว่า indicator ตัวไหนตัวหนึ่ง: " + " และ ".join(tape) + ".")
+        tape_text = " และ ".join(tape)
+        if not thesis and not psych:
+            legacy_bits = [str(ai_result.get("why") or "").strip(), str(ai_result.get("positioning") or "").strip()]
+            legacy_bits = [x for x in legacy_bits if x]
+            if legacy_bits:
+                tape_text += " " + " ".join(legacy_bits)
+        paragraphs.append("ภาพจากราคายืนยันเรื่องนี้มากกว่า indicator ตัวไหนตัวหนึ่ง: " + tape_text + ".")
 
     # Options are supporting evidence, folded into the same argument.
     options: list[str] = []
@@ -217,6 +224,11 @@ def _human_article(
             + "ระดับนี้"
         )
 
+    put_wall = _n(gamma.get("put_wall"))
+    call_wall = _n(gamma.get("call_wall"))
+    if put_wall is not None and call_wall is not None and abs(put_wall - call_wall) > 1e-9:
+        options.append(f"Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)}")
+
     if dealer_mechanism:
         options.append("ในมุม dealer " + dealer_mechanism + " แต่ข้อมูลนี้ไม่ใช่หลักฐานจาก inventory ของ dealer จริง")
 
@@ -235,10 +247,20 @@ def _human_article(
     if liquidity:
         gate = str(liquidity.get("gate") or "").upper()
         preferred = str(liquidity.get("preferred_event") or "").upper()
-        if gate == "SWEEP_PENDING":
-            risk.append("liquidity ยังไม่ถูกกวาด จึงไม่ควรไล่ราคากลางทาง")
+        wait_map = {
+            "BUY_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งขาย",
+        }
+        if gate in {"WAITING", "SWEEP_PENDING", "WAIT_LIQUIDITY"} and preferred in wait_map:
+            risk.append(wait_map[preferred] + " เพื่อดูว่าการเคลื่อนที่ที่ขอบเป็นการรับจริงหรือกวาดแล้วกลับ")
+        elif gate == "SWEEP_PENDING":
+            risk.append("สภาพคล่องยังไม่ถูกกวาด จึงไม่ควรไล่ราคากลางทาง")
         elif gate == "SWEEP_DETECTED":
-            risk.append("มี sweep แล้ว ต้องดู acceptance/rejection หลังการกวาดก่อนถือว่าทางนั้นชนะ")
+            sweep_map = {
+                "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อแล้ว",
+                "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขายแล้ว",
+            }
+            risk.append(sweep_map.get(preferred, "เกิด liquidity sweep แล้ว") + " ต้องดู acceptance/rejection หลังการกวาดก่อนถือว่าทางนั้นชนะ")
 
     if squeeze_status in {"NOT_CONFIRMED", "DEVELOPING"}:
         if squeeze_score is not None:
@@ -261,6 +283,10 @@ def _human_article(
     if risk:
         paragraphs.append("ส่วนที่ผมยังไม่ยอมเชื่อคือ " + " ".join(risk) + ".")
 
+    if not thesis and not psych:
+        legacy_why = str(ai_result.get("why") or "").strip()
+        if legacy_why:
+            paragraphs.append("เหตุผลที่ใช้ประกอบคือ " + legacy_why.rstrip(".") + ".")
     action = str(thesis.get("preferred_action") or narrative.get("action") or "").strip()
     if action:
         paragraphs.append("ดังนั้น " + action.rstrip(".") + ".")
