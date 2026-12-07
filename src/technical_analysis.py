@@ -95,6 +95,37 @@ def _rsi(closes: list[float], period: int = 14) -> float | None:
     return round(100.0 - (100.0 / (1.0 + avg_gain / avg_loss)), 5)
 
 
+def _bollinger(closes: list[float], period: int = 20, deviations: float = 2.0) -> dict[str, float | None]:
+    if len(closes) < period:
+        return {
+            "period": period,
+            "deviations": deviations,
+            "middle": None,
+            "upper": None,
+            "lower": None,
+            "bandwidth": None,
+            "percent_b": None,
+        }
+    window = closes[-period:]
+    mean = sum(window) / period
+    variance = sum((x - mean) ** 2 for x in window) / period
+    std = variance ** 0.5
+    upper = mean + deviations * std
+    lower = mean - deviations * std
+    bandwidth = ((upper - lower) / mean * 100.0) if mean else None
+    last = closes[-1]
+    percent_b = ((last - lower) / (upper - lower)) if upper != lower else None
+    return {
+        "period": period,
+        "deviations": deviations,
+        "middle": round(mean, 5),
+        "upper": round(upper, 5),
+        "lower": round(lower, 5),
+        "bandwidth": round(bandwidth, 5) if bandwidth is not None else None,
+        "percent_b": round(percent_b, 5) if percent_b is not None else None,
+    }
+
+
 def _pivot_sequence(candles: list[dict], left: int = 2, right: int = 2) -> dict:
     highs, lows = [], []
     for i in range(left, len(candles) - right):
@@ -203,11 +234,34 @@ def _structure(candles: list[dict]) -> dict:
     momentum_5 = round(last["close"] - closes[-6], 5) if len(closes) >= 6 else None
     momentum_pct_5 = round((last["close"] / closes[-6] - 1) * 100, 5) if len(closes) >= 6 and closes[-6] else None
 
+    ema14 = _ema(closes, 14)
+    ema21 = _ema(closes, 21)
+    ema34 = _ema(closes, 34)
+    rsi21 = _rsi(closes, 21)
+    rsi34 = _rsi(closes, 34)
+    bollinger = _bollinger(closes, 20, 2.0)
+    ema_stack = "unknown"
+    if None not in (ema14, ema21, ema34):
+        if ema14 > ema21 > ema34:
+            ema_stack = "bullish"
+        elif ema14 < ema21 < ema34:
+            ema_stack = "bearish"
+        else:
+            ema_stack = "mixed"
+
     return {
         "timestamp": last.get("datetime"),
         "close": last["close"],
         "ema50": ema50,
         "ema200": ema200,
+        "ema14": ema14,
+        "ema21": ema21,
+        "ema34": ema34,
+        "ema_alignment": ema_stack,
+        "rsi14": _rsi(closes, 14),
+        "rsi21": rsi21,
+        "rsi34": rsi34,
+        "bollinger": bollinger,
         "trend": trend,
         "sweep": sweep,
         "bos": bos,
