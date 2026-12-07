@@ -317,10 +317,7 @@ def _human_article(
 
     action = str(thesis.get("preferred_action") or narrative.get("action") or decision.get("preferred_action") or "").strip()
     if not action:
-        if current is not None and support is not None and resistance is not None and support < current < resistance:
-            action = "รอขอบกรอบ — ไม่ไล่ราคากลางกรอบ"
-        else:
-            action = "รอให้ราคาเลือกทางแล้วค่อยตาม confirmation"
+        action = "รอเงื่อนไขจาก execution plan แล้วค่อยตามราคา ไม่ไล่กลางกรอบ"
     conclusion = f"ดังนั้น {action.rstrip('.')}."
 
     context = []
