@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import src.main as main
+from src.recipient_memory import load_cached_chat_ids, save_authorized_chat_ids
 
 
 def _enabled() -> bool:
@@ -44,15 +45,38 @@ _original_get_active_chat_ids = main.get_active_chat_ids
 
 def _get_active_chat_ids_with_emergency() -> list[str]:
     try:
-        return _original_get_active_chat_ids()
+        recipients = _original_get_active_chat_ids()
+        try:
+            save_authorized_chat_ids(recipients)
+            print(
+                f"    ✅ Cached {len(recipients)} authorized Telegram recipient(s) for degraded recovery",
+                flush=True,
+            )
+        except Exception as cache_error:
+            print(
+                f"    ⚠️ Telegram recipient cache save skipped: {cache_error}",
+                flush=True,
+            )
+        return recipients
     except Exception as exc:
         if not _enabled():
             raise
+
+        cached = load_cached_chat_ids()
+        if cached:
+            os.environ["OI_EMERGENCY_ACTIVE"] = "1"
+            print(
+                "🟠 DEGRADED CUSTOMER DELIVERY: Supabase customer registry unavailable; "
+                f"using last-known authorized Telegram registry ({len(cached)} recipient(s), max age 24h). "
+                f"reason={type(exc).__name__}",
+                flush=True,
+            )
+            return cached
+
         recipients = _emergency_ids()
         if not recipients:
             raise
-        # Tell the main pipeline that the explicit owner-only fallback was used.
-        # This is the only condition that may fail-open the delivery cooldown.
+
         os.environ["OI_EMERGENCY_ACTIVE"] = "1"
         print(
             "🟠 EMERGENCY DELIVERY: Supabase customer registry unavailable; "
