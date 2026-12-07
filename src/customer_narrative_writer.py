@@ -70,7 +70,10 @@ def _human_article(
     gamma = state.get("gamma") or {}
     vol = state.get("volatility") or {}
     flow = state.get("flow") or {}
-    technical = state.get("technical") or {}
+    # Live technical data is stored in parsed["technical_context"]["timeframes"].
+    # Older state snapshots may contain a compact mirrored copy.
+    technical_source = parsed.get("technical_context") or {}
+    technical = state.get("technical") or (technical_source.get("timeframes") or {})
     liquidity = state.get("liquidity") or {}
     decision = state.get("decision") or {}
 
@@ -91,8 +94,18 @@ def _human_article(
 
     technical_m5 = technical.get("m5") or {}
     technical_m15 = technical.get("m15") or {}
-    h4 = str((technical.get("h4") or {}).get("trend") or "").lower()
-    h1 = str((technical.get("h1") or {}).get("trend") or "").lower()
+    technical_h4 = technical.get("h4") or {}
+    technical_h1 = technical.get("h1") or {}
+    h4 = str(technical_h4.get("trend") or "").lower()
+    h1 = str(technical_h1.get("trend") or "").lower()
+    m15_trend = str(technical_m15.get("trend") or "").lower()
+    m5_trend = str(technical_m5.get("trend") or "").lower()
+    m15_bos = str(technical_m15.get("bos") or "").lower()
+    m5_bos = str(technical_m5.get("bos") or "").lower()
+    m15_sweep = str(technical_m15.get("sweep") or "").lower()
+    m5_sweep = str(technical_m5.get("sweep") or "").lower()
+    m15_rsi = _n(technical_m15.get("rsi14"))
+    m5_rsi = _n(technical_m5.get("rsi14"))
 
     journey = psych.get("price_journey") or {}
     m15_journey = (journey.get("timeframes") or {}).get("m15") or {}
@@ -128,7 +141,14 @@ def _human_article(
 
     paragraphs: list[str] = []
 
-    # Lead from observed tape, not from a generic regime label.
+    # Lead from observed tape, not a generic "transition" sentence.
+    structure_lead = None
+    atr_m15 = _n(technical_m15.get("atr14"))
+    if current is not None and atr_m15 and atr_m15 > 0:
+        if resistance is not None and abs(current - resistance) <= atr_m15 * 0.35:
+            structure_lead = f"ราคากำลังชนโซนต้าน {_f(resistance)} และสิ่งที่ต้องดูคือ M15 จะยอมรับเหนือโซนหรือถูกขายกลับ"
+        elif support is not None and abs(current - support) <= atr_m15 * 0.35:
+            structure_lead = f"ราคากำลังทดสอบโซนรับ {_f(support)} และจุดชี้ขาดคือ M15 จะรับอยู่หรือหลุดแล้วรีเทสต์ไม่ผ่าน"
     if reaction in {"REJECT_UP", "ACCEPT_UP", "REJECT_DOWN", "ACCEPT_DOWN"} and reaction_level is not None:
         lead_map = {
             "REJECT_UP": f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ ราคาขึ้นไปทดสอบ {_f(reaction_level)} แล้วถูกกดกลับ",
@@ -142,7 +162,26 @@ def _human_article(
         # Remove the mechanical "market is in transition/range" framing when a
         # more concrete sentence can be built from the tape.
         if primary:
-            paragraphs.append("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ " + primary)
+            lower_primary = primary.lower()
+            generic_transition = any(
+                phrase in lower_primary
+                for phrase in (
+                    "ตลาดอยู่ในช่วงเปลี่ยนผ่าน",
+                    "โครงสร้างหลักและพฤติกรรมระยะสั้นยังไม่ให้คำตอบเดียวกัน",
+                    "ตลาดยังอยู่ในช่วง transition",
+                )
+            )
+            if structure_lead:
+                paragraphs.append("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ " + structure_lead)
+            elif generic_transition and h4 == h1 and h4 in {"bullish", "bearish"}:
+                paragraphs.append(
+                    "ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ "
+                    + ("โครงสร้างใหญ่ยังเป็นขาขึ้น และ M15/M5 กำลังใช้ระดับสำคัญเป็นตัวตัดสินว่าจะไปต่อหรือย่อ"
+                       if h4 == "bullish" else
+                       "โครงสร้างใหญ่ยังเป็นขาลง และ M15/M5 กำลังใช้ระดับสำคัญเป็นตัวตัดสินว่าจะลงต่อหรือเด้งกลับ")
+                )
+            else:
+                paragraphs.append("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ " + primary)
     else:
         canonical_read = str((narrative or {}).get("market_read") or "").strip()
         overview = str(ai_result.get("market_overview") or ai_result.get("what") or "").strip()
@@ -157,8 +196,8 @@ def _human_article(
         else:
             tape.append(f"ราคาทองแทบไม่เปลี่ยนจาก {_f(origin)} มาที่ {_f(current)} บน M15")
 
-    m5_bos = str(technical_m5.get("bos") or "").strip()
-    m15_bos = str(technical_m15.get("bos") or "").strip()
+    m5_bos_label = {"bullish_bos": "BOS ขึ้น", "bearish_bos": "BOS ลง", "none": "ยังไม่มี BOS"}.get(m5_bos, "ยังไม่มี BOS")
+    m15_bos_label = {"bullish_bos": "BOS ขึ้น", "bearish_bos": "BOS ลง", "none": "ยังไม่มี BOS"}.get(m15_bos, "ยังไม่มี BOS")
     if support is not None and resistance is not None:
         tape.append(f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}")
         if next_up is not None and abs(next_up - resistance) > 1e-9:
@@ -168,8 +207,26 @@ def _human_article(
     if reaction_level is not None and reaction:
         reaction_text = _reaction_text(reaction)
         tape.append(f"ปฏิกิริยาที่ระดับล่าสุดคือ{reaction_text}")
-    if m5_bos or m15_bos:
-        tape.append(f"M5={m5_bos or 'ยังไม่ชัด'} และ M15={m15_bos or 'ยังไม่ชัด'}")
+    if technical_m15 or technical_m5:
+        structure_bits = [
+            f"M15 {m15_trend or 'unknown'} / {m15_bos_label}",
+            f"M5 {m5_trend or 'unknown'} / {m5_bos_label}",
+        ]
+        if m15_sweep not in {"", "none"} or m5_sweep not in {"", "none"}:
+            sweeps = []
+            if m15_sweep not in {"", "none"}:
+                sweeps.append(f"M15 sweep={m15_sweep.replace('_', ' ')}")
+            if m5_sweep not in {"", "none"}:
+                sweeps.append(f"M5 sweep={m5_sweep.replace('_', ' ')}")
+            structure_bits.extend(sweeps)
+        tape.append(" / ".join(structure_bits))
+        momentum_bits = []
+        if m15_rsi is not None:
+            momentum_bits.append(f"M15 RSI {m15_rsi:.1f}")
+        if m5_rsi is not None:
+            momentum_bits.append(f"M5 RSI {m5_rsi:.1f}")
+        if momentum_bits:
+            tape.append(" | ".join(momentum_bits))
 
     if tape:
         tape_text = " และ ".join(tape)
