@@ -173,13 +173,23 @@ def _human_article(
             )
             if structure_lead:
                 paragraphs.append("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ " + structure_lead)
-            elif generic_transition and h4 == h1 and h4 in {"bullish", "bearish"}:
-                paragraphs.append(
-                    "ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ "
-                    + ("โครงสร้างใหญ่ยังเป็นขาขึ้น และ M15/M5 กำลังใช้ระดับสำคัญเป็นตัวตัดสินว่าจะไปต่อหรือย่อ"
-                       if h4 == "bullish" else
-                       "โครงสร้างใหญ่ยังเป็นขาลง และ M15/M5 กำลังใช้ระดับสำคัญเป็นตัวตัดสินว่าจะลงต่อหรือเด้งกลับ")
-                )
+            elif generic_transition:
+                if h4 == h1 and h4 in {"bullish", "bearish"}:
+                    lead = (
+                        "โครงสร้างใหญ่ยังเป็นขาขึ้น และ M15/M5 กำลังใช้ระดับสำคัญเป็นตัวตัดสินว่าจะไปต่อหรือย่อ"
+                        if h4 == "bullish"
+                        else "โครงสร้างใหญ่ยังเป็นขาลง และ M15/M5 กำลังใช้ระดับสำคัญเป็นตัวตัดสินว่าจะลงต่อหรือเด้งกลับ"
+                    )
+                elif m15_trend == m5_trend and m15_trend in {"bullish", "bearish"}:
+                    lead = (
+                        "H4/H1 ยังไม่ตรงกัน แต่ M15 กับ M5 เดินไปทางเดียวกัน จึงให้น้ำหนักกับโครงสร้างระยะสั้นมากกว่าคำว่า transition"
+                    )
+                else:
+                    lead = (
+                        f"H4={h4 or 'unknown'} / H1={h1 or 'unknown'} และ M15={m15_trend or 'unknown'} / M5={m5_trend or 'unknown'} "
+                        "ยังไม่ลงรอยกัน จึงต้องรอระดับสำคัญเป็นตัวตัดสิน"
+                    )
+                paragraphs.append("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ " + lead)
             else:
                 paragraphs.append("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ " + primary)
     else:
