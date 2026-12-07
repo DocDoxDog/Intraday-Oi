@@ -23,12 +23,14 @@ UTC = timezone.utc
 # Windows intentionally fit a 15-minute heartbeat. A phase should normally
 # be eligible on one heartbeat, not on every heartbeat for an hour.
 _PHASE_WINDOWS = (
-    ("PRE_T90", 78, 105),   # minutes before event
-    ("PRE_T15", 7, 23),
-    ("LOCK", -2, 7),        # straddles release by a few minutes
-    ("RELEASE", 0, 4),      # actual is expected in this first window
-    ("POST_T5", 4, 18),     # next available heartbeat after release
-    ("POST_T30", 22, 41),
+    # The production heartbeat is 15 minutes. Keep each lifecycle phase close
+    # to one heartbeat so the same event is not selected on multiple runs.
+    ("PRE_T90", 82.5, 97.5),
+    ("PRE_T15", 7.5, 22.5),
+    ("LOCK", -4.0, 7.5),
+    ("RELEASE", -4.0, 4.0),
+    ("POST_T5", 4.0, 22.5),
+    ("POST_T30", 22.5, 37.5),
 )
 
 
@@ -84,10 +86,19 @@ def phase_for_event(item: dict[str, Any], *, now: datetime) -> str | None:
     novelty = str(item.get("novelty") or "").upper()
     event_type = str(item.get("event_type") or "").upper()
 
-    # Unscheduled breaking news: alert immediately when genuinely new or updated.
+    # Unscheduled breaking news: alert immediately only while the headline is
+    # genuinely new/recent. A stale "NEW" record restored from a cache must not
+    # keep firing on every 15-minute heartbeat.
     if event_time is None:
+        published = _dt(item.get("published_at"))
         if event_type == "UNSCHEDULED_BREAKING" and novelty in {"NEW", "UPDATE"}:
-            return "BREAKING"
+            if published is None:
+                return "BREAKING"
+            age_minutes = max(
+                0.0,
+                (now.astimezone(UTC) - published).total_seconds() / 60.0,
+            )
+            return "BREAKING" if age_minutes <= 20.0 else None
         return None
 
     minutes = _minutes_to_event(event_time, now)
@@ -96,26 +107,25 @@ def phase_for_event(item: dict[str, Any], *, now: datetime) -> str | None:
 
     # Once an Actual exists, the story has crossed the release boundary.
     # The release phase is deliberately preferred over the lock phase.
-    if actual not in (None, "") and -0.5 <= minutes <= 4:
+    if actual not in (None, "") and -4.0 <= minutes <= 4.0:
         return "RELEASE"
 
     # For calendar feeds with delayed Actual values, keep the release-time lock
     # visible rather than pretending an unverified release value exists.
-    if -2 <= minutes <= 7 and actual in (None, ""):
+    if -4.0 <= minutes <= 7.5 and actual in (None, ""):
         return "LOCK"
 
-    # Post-release windows should only happen after the scheduled timestamp.
-    if -0.5 > minutes >= -4:
-        return "RELEASE"
-    if 4 < -minutes <= 18:
+    # Post-release windows are intentionally centered on the next 15-minute
+    # heartbeat rather than spanning several heartbeats.
+    if 4.0 < -minutes <= 22.5:
         return "POST_T5"
-    if 22 < -minutes <= 41:
+    if 22.5 < -minutes <= 37.5:
         return "POST_T30"
 
     # Pre-release windows.
-    if 78 <= minutes <= 105:
+    if 82.5 <= minutes <= 97.5:
         return "PRE_T90"
-    if 7 <= minutes <= 23:
+    if 7.5 <= minutes <= 22.5:
         return "PRE_T15"
 
     return None
