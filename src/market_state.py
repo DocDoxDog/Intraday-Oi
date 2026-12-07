@@ -187,33 +187,39 @@ def _next_gamma_walls(parsed: dict[str, Any], *, above: bool, anchor: float | No
 
     zones = raw.get("multi_expiry_gamma_zones") or {}
     source = zones.get("resistance_nodes") if above else zones.get("support_nodes")
-    values: list[float] = []
+    # Combine multi-expiry structural nodes with single-chain GEX rows.
+    # The old fallback discarded chain rows whenever one multi-expiry node
+    # existed, which could create an artificial jump such as 3,767 -> 3,630.
+    candidates: list[tuple[float, float]] = []
     for value in source or []:
         level = _cfd_level(value, future, cfd)
         if level is not None and ((level > anchor) if above else (level < anchor)):
-            values.append(level)
+            candidates.append((level, 0.0))
 
-    if not values:
-        rows = [
-            row for row in (raw.get("gex") or {}).get("rows", [])
-            if isinstance(row, dict) and _num(row.get("strike")) is not None
-            and _num(row.get("net_gex")) is not None
-        ]
-        candidates: list[tuple[float, float]] = []
-        for row in rows:
-            gex = _num(row.get("net_gex"))
-            if gex is None:
-                continue
-            if above and gex <= 0:
-                continue
-            if not above and gex >= 0:
-                continue
-            level = _cfd_level(row.get("strike"), future, cfd)
-            if level is None or not ((level > anchor) if above else (level < anchor)):
-                continue
-            candidates.append((level, abs(gex)))
-        candidates.sort(key=lambda item: (abs(item[0] - anchor), -item[1]))
-        values = [level for level, _ in candidates[:5]]
+    for row in (raw.get("gex") or {}).get("rows", []):
+        if not isinstance(row, dict):
+            continue
+        gex = _num(row.get("net_gex"))
+        if gex is None:
+            continue
+        if above and gex <= 0:
+            continue
+        if not above and gex >= 0:
+            continue
+        level = _cfd_level(row.get("strike"), future, cfd)
+        if level is None or not ((level > anchor) if above else (level < anchor)):
+            continue
+        candidates.append((level, abs(gex)))
+
+    # Only expose the nearest structural nodes, then order them by price.
+    # Strength is a tie-breaker, never a reason to skip a closer level.
+    candidates.sort(key=lambda item: (abs(item[0] - anchor), -item[1]))
+    values = []
+    for level, _strength in candidates:
+        if all(abs(level - existing) > 1e-5 for existing in values):
+            values.append(level)
+        if len(values) >= 5:
+            break
 
     return _unique_sorted(values, reverse=not above)
 
