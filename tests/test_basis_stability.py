@@ -12,6 +12,7 @@ def _row(ts: int, future: float, spot: float) -> dict:
         "future_price": future,
         "spot_price": spot,
         "basis_diff": future - spot,
+        "used_basis": future - spot,
     }
 
 
