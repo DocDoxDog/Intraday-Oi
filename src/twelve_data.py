@@ -233,7 +233,7 @@ def stabilize_basis(
         status = "MEDIAN_CLAMP" if outlier else "ROLLING_MEDIAN"
         step_applied = None
     elif reanchor:
-        used = float(median(tail + [raw]))
+        used = float(median(tail))
         status = "REANCHOR"
         step_applied = used - previous_used
     else:
