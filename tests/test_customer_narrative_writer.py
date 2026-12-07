@@ -111,7 +111,7 @@ def test_article_explains_effect_of_per_strike_oi_change():
     assert "CALL เพิ่ม 120 ที่ 3,797.58" in article
     assert "ถ้าราคาผ่านและยืนเหนือจุดนี้ได้" in article
     assert "PUT เพิ่ม 90 ที่ 3,782.58" in article
-    assert "ถ้าราคาลงแล้วรับอยู่" not in article  # support phrasing is hypothesis-specific
+    assert "ถ้าราคาลงแล้วรับอยู่" in article
     assert "ไม่ใช้ OI อย่างเดียวตัดสินทิศทาง" in article
 
 
