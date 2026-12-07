@@ -142,3 +142,18 @@ def test_audit_rejects_broken_structural_target_chain():
     assert "UP_STRUCTURE_CHAIN_NOT_MONOTONIC" in out["issues"]
     assert "DOWN_STRUCTURE_CHAIN_NOT_BELOW_SUPPORT" in out["issues"]
     assert "DOWN_STRUCTURE_CHAIN_NOT_MONOTONIC" in out["issues"]
+
+
+def test_levels_keep_nearest_chain_node_when_multi_expiry_has_a_far_node():
+    parsed = _base_state()
+    parsed["raw_series"]["multi_expiry_gamma_zones"] = {
+        "support_nodes": [3630.0],
+        "resistance_nodes": [3800.0],
+    }
+    parsed["raw_series"]["gex"]["rows"].extend([
+        {"strike": 3750.0, "net_gex": -200.0},
+        {"strike": 3805.0, "net_gex": 250.0},
+    ])
+    levels = _levels(parsed)
+    assert levels["support_current"] == 3746.0
+    assert levels["gamma_wall_down_chain"][0] == 3726.0
