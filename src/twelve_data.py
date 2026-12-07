@@ -181,7 +181,7 @@ def stabilize_basis(
         step_limit = (
             float(max_step)
             if max_step is not None
-            else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75"))
+            else float(os.environ.get("OI_BASIS_MAX_STEP", "0.25"))
         )
         step = max(0.0, step_limit)
         try:
