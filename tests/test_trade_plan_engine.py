@@ -223,6 +223,7 @@ def test_mid_range_prepares_pending_breakout_orders_without_waiting_for_liquidit
 def test_pending_plan_survives_risk_gate_warning():
     state = _state(price=4190.0)
     state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_tp1"] = 4205.0
     state["market_map"]["long_reclaim_stop"] = 4175.0
     state["market_map"]["short_rejection_trade_targets"] = [4195.0]
     state["market_map"]["short_rejection_stop"] = 4205.0
