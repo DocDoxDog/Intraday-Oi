@@ -737,15 +737,10 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             rendered_trades = []
 
     profile_in_window = [r for r in profile_all if low <= r["strike"] <= high]
-    profile = _pick_profile_rows(profile_in_window or profile_all, current, max_rows=32 if options["mobile"] else 34)
+    profile = _pick_profile_rows(profile_in_window or profile_all, current, max_rows=16 if options["mobile"] else 22)
     strikes = sorted(float(r["strike"]) for r in profile)
     min_step = min([b-a for a,b in zip(strikes, strikes[1:]) if b > a] or [5.0])
     bar_h = min(max(min_step*0.34, 0.46), (high-low)/max(len(profile),1)*0.72)
-    max_oi = max(
-        max((r.get("call") or 0.0) for r in profile),
-        max((r.get("put") or 0.0) for r in profile),
-        1.0,
-    )
 
     # ── Call/Put OI bars: wide, readable, centered on exact strikes ────────
     bx.set_xlim(-1.08, 1.08)
