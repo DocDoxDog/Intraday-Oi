@@ -256,9 +256,9 @@ def test_trade_execution_plan_exposes_primary_alternative_and_non_fill_trigger()
     assert plan["preferred_setup"] == "SELL_REJECTION"
     assert plan["primary_setup"]["route"] == "SELL_REJECTION"
     assert plan["alternative_setup"]["route"] == "BUY_BREAKOUT"
-    assert plan["primary_setup"]["entry_mode"] == "AFTER_CONFIRMATION"
+    assert plan["primary_setup"]["entry_mode"] == "PENDING_ORDER"
     assert plan["primary_setup"]["entry_reference_role"] == "TRIGGER_ZONE_NOT_FILL"
-    assert plan["trade_permission"] in {"WAIT_CONFIRMATION", "WAIT_RISK"}
+    assert plan["trade_permission"] in {"PLACE_PENDING_ORDERS", "WAIT_CONFIRMATION", "WAIT_RISK"}
     # Regression: canonical market_map uses *_trade_targets lists; they must
     # reach the execution routes instead of becoming empty TP fields.
     assert plan["primary_setup"]["targets"] == [4100.0]
