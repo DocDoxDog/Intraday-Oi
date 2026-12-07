@@ -596,6 +596,145 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         overall = "WAIT"
 
     pending_orders = []
+
+    def _prepare_boundary_pending(
+        route: dict[str, Any],
+        *,
+        side: str,
+        trigger: float | None,
+        stop: float | None,
+        targets: list[float | None],
+        action: str,
+        cancel_if: str,
+    ) -> dict[str, Any] | None:
+        """Prepare a source-derived boundary order even before the next scrape.
+
+        This is a planning layer only. It never submits a broker order and it
+        does not manufacture prices: trigger/stop/targets must come from the
+        deterministic market map.
+        """
+        if trigger is None or stop is None:
+            return None
+        valid_targets = []
+        is_long = side == "LONG"
+        for value in targets:
+            value = _n(value)
+            if value is None:
+                continue
+            if (is_long and value <= trigger) or ((not is_long) and value >= trigger):
+                continue
+            if value not in valid_targets:
+                valid_targets.append(value)
+        if not valid_targets:
+            return None
+
+        risk = evaluate_setup_risk(
+            side, trigger, stop, valid_targets,
+            atr=atr, spread=spread, slippage=None,
+        )
+        order_type = "BUY_STOP" if is_long else "SELL_STOP"
+        rr = [_risk_reward(side, trigger, stop, target) for target in valid_targets]
+        route.update({
+            "side": side,
+            "route": "BUY_BREAKOUT" if is_long else "SELL_BREAKDOWN",
+            "entry_mode": "PENDING_ORDER",
+            "entry_reference_role": "BOUNDARY_TRIGGER",
+            "order_type": order_type,
+            "pending_order_ready": True,
+            "execution_ready": False,
+            "title": "BUY — เบรกกรอบ" if is_long else "SELL — หลุดกรอบ",
+            "strategy": "BOUNDARY_BREAKOUT",
+            "state": "ARMED",
+            "trigger": trigger,
+            "entry_reference": trigger,
+            "stop": stop,
+            "targets": valid_targets[:5],
+            "rr": rr[:5],
+            "risk": risk,
+            "risk_blocked": risk.get("status") != "PASS",
+            "pending_plan_ready": True,
+            "risk_plan_status": "PASS" if risk.get("status") == "PASS" else "WARNING",
+            "risk_plan_warning": None if risk.get("status") == "PASS" else str(
+                risk.get("reason") or risk.get("message") or "Risk Gate warning"
+            ),
+            "action": action,
+            "confirmation": [
+                "pending order activates only when price reaches the boundary",
+                "M5 confirmation is used as context, not as a prerequisite for the pending trigger",
+            ],
+            "event_required": "PRICE_REACHES_BOUNDARY",
+            "zone_state": "BOUNDARY_PENDING",
+            "cancel_if": cancel_if,
+            "execution_authority": "NONE",
+        })
+        return route
+
+    if str(primary.get("route") or "").upper() == "WAIT_RANGE":
+        resistance = _n(levels.get("resistance_current"))
+        support = _n(levels.get("support_current"))
+        up_nodes = []
+        down_nodes = []
+        for key in ("resistance_far", "gamma_wall_up_next"):
+            value = _n(levels.get(key))
+            if value is not None:
+                up_nodes.append(value)
+        for key in ("support_deep", "gamma_wall_down_next"):
+            value = _n(levels.get(key))
+            if value is not None:
+                down_nodes.append(value)
+        for value in (levels.get("gamma_wall_up_chain") or levels.get("structure_up_chain") or []):
+            value = _n(value)
+            if value is not None:
+                up_nodes.append(value)
+        for value in (levels.get("gamma_wall_down_chain") or levels.get("structure_down_chain") or []):
+            value = _n(value)
+            if value is not None:
+                down_nodes.append(value)
+
+        # If the market is between two source-derived boundaries, those
+        # boundaries themselves provide the trigger/invalidation geometry.
+        # Targets are the next source-derived structural nodes beyond them.
+        if resistance is not None and support is not None:
+            buy_targets = [x for x in sorted(set(up_nodes)) if x > resistance]
+            sell_targets = [x for x in sorted(set(down_nodes), reverse=True) if x < support]
+
+            # A locked OI SD ladder is source-derived too and can complete the
+            # target map when gamma chains are sparse.
+            sd_levels = state.get("oi_sd") or state.get("sd") or {}
+            sd_map = sd_levels.get("levels") if isinstance(sd_levels, dict) else {}
+            if isinstance(sd_map, dict):
+                for key in ("+1SD", "+2SD", "+3SD"):
+                    value = _n(sd_map.get(key))
+                    if value is not None and value > resistance:
+                        buy_targets.append(value)
+                for key in ("-1SD", "-2SD", "-3SD"):
+                    value = _n(sd_map.get(key))
+                    if value is not None and value < support:
+                        sell_targets.append(value)
+
+            buy_targets = sorted(set(buy_targets))
+            sell_targets = sorted(set(sell_targets), reverse=True)
+            if buy_targets:
+                _prepare_boundary_pending(
+                    long_reclaim,
+                    side="LONG",
+                    trigger=resistance,
+                    stop=support,
+                    targets=buy_targets,
+                    action="ราคาทะลุขอบบน → BUY STOP; ใช้ M5 เป็นตัวกรองคุณภาพหลัง trigger",
+                    cancel_if="กรอบถูกยกเลิกหรือราคากลับลงใต้ขอบล่างก่อน trigger",
+                )
+            if sell_targets:
+                _prepare_boundary_pending(
+                    short_breakdown,
+                    side="SHORT",
+                    trigger=support,
+                    stop=resistance,
+                    targets=sell_targets,
+                    action="ราคาหลุดขอบล่าง → SELL STOP; ใช้ M5 เป็นตัวกรองคุณภาพหลัง trigger",
+                    cancel_if="กรอบถูกยกเลิกหรือราคากลับเหนือขอบบนก่อน trigger",
+                )
+
     # In the middle of a range we can prepare both breakout orders now.
     # This is deliberately independent of the live liquidity sweep gate:
     # the pending order itself becomes the trigger mechanism.
