@@ -21,10 +21,10 @@ from matplotlib.patches import Rectangle
 
 from src.volatility_profile_chart import (
     _cfd_ohlcv,
-    _rolling_sd,
     _walls,
     _profile,
     _price_window_from_hilo,
+    _oi_weighted_sd_levels,
 )
 from src.cfd_anchor import build_cfd_price_anchor
 
@@ -195,12 +195,12 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         raise ValueError("MARKET_STORY_NO_OHLC")
 
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
-    stats = _rolling_sd(candles, window=min(len(candles), 32))
-    mean_cfd = stats.get("mean")
-    std_cfd = stats.get("std")
 
     walls = _walls(parsed, anchor)
     profile_all = _profile(parsed, anchor)
+    oi_sd = _oi_weighted_sd_levels(profile_all)
+    oi_mean_cfd = oi_sd.get("mean")
+    oi_std_cfd = oi_sd.get("std")
 
     # M15 needs a tighter camera than the H1 chart. Let observed price action
     # determine the window first, with a 160-point target before expanding.
@@ -273,14 +273,14 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     )
     ax.tick_params(axis="x", colors="#78867e", labelsize=7, length=0, pad=6)
 
-    if mean_cfd is not None and std_cfd is not None:
+    if oi_sd.get("status") == "VALID":
         for label, level, color, alpha in (
-            ("+1 SD", mean_cfd + std_cfd, CYAN, 0.55),
-            ("-1 SD", mean_cfd - std_cfd, CYAN, 0.55),
-            ("+2 SD", mean_cfd + 2 * std_cfd, PURPLE, 0.38),
-            ("-2 SD", mean_cfd - 2 * std_cfd, PURPLE, 0.38),
-            ("+3 SD", mean_cfd + 3 * std_cfd, PURPLE, 0.28),
-            ("-3 SD", mean_cfd - 3 * std_cfd, PURPLE, 0.28),
+            ("OI +1SD", oi_sd["levels"]["+1SD"], CYAN, 0.55),
+            ("OI -1SD", oi_sd["levels"]["-1SD"], CYAN, 0.55),
+            ("OI +2SD", oi_sd["levels"]["+2SD"], PURPLE, 0.38),
+            ("OI -2SD", oi_sd["levels"]["-2SD"], PURPLE, 0.38),
+            ("OI +3SD", oi_sd["levels"]["+3SD"], PURPLE, 0.28),
+            ("OI -3SD", oi_sd["levels"]["-3SD"], PURPLE, 0.28),
         ):
             if low <= level <= high:
                 ax.axhline(
@@ -651,7 +651,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
         ("PRICE", _fmt(current), GREEN),
         ("FUT", _fmt(futures), TEXT),
         ("BASIS", f"{basis:+.2f}" if basis is not None else "—", GOLD),
-        ("1SD", f"±{std_cfd:.2f}" if std_cfd is not None else "—", CYAN),
+        ("OI 1SD", f"±{oi_std_cfd:.2f}" if oi_std_cfd is not None else "—", CYAN),
         ("IV", f"{iv:.2f}%" if iv is not None else "—", GREEN),
         ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),
     )
@@ -690,7 +690,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     fig.text(
         0.035,
         0.035,
-        f"CFD {_fmt(current)} • MEAN {_fmt(mean_cfd)} • 1SD ±{_fmt(std_cfd)} • {len(candles)} × M15",
+        f"CFD {_fmt(current)} • OI-MEAN {_fmt(oi_mean_cfd)} • OI-1SD ±{_fmt(oi_std_cfd)} • {len(candles)} × M15",
         color=MUTED,
         fontsize=6.1,
         va="bottom",
