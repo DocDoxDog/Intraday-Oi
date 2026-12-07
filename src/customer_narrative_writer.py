@@ -71,8 +71,14 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     decision = state.get("decision") or {}
 
     current = _n(parsed.get("cfd_price")) or _n(price.get("cfd"))
-    put_wall = _n(gamma.get("put_wall")) or _n(levels.get("support_current"))
-    call_wall = _n(gamma.get("call_wall")) or _n(levels.get("resistance_current"))
+    # Use the same current support/resistance map used by execution logic.
+    # Raw Gamma walls remain structural references only.
+    put_wall = _n(levels.get("support_current"))
+    if put_wall is None:
+        put_wall = _n(gamma.get("put_wall"))
+    call_wall = _n(levels.get("resistance_current"))
+    if call_wall is None:
+        call_wall = _n(gamma.get("call_wall"))
     next_up = _n(levels.get("gamma_wall_up_next"))
     next_down = _n(levels.get("gamma_wall_down_next"))
     gex = _n(gamma.get("net_gex"))
