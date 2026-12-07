@@ -182,6 +182,27 @@ class ScrapeError(Exception):
     pass
 
 
+def _launch_browser(playwright):
+    """Prefer runner-provided Chrome; fall back to Playwright Chromium."""
+    launch_args = ["--no-sandbox", "--disable-dev-shm-usage"]
+    channel = os.environ.get("PLAYWRIGHT_BROWSER_CHANNEL", "").strip()
+    if channel:
+        try:
+            print(f"[browser] launching Playwright channel={channel}", flush=True)
+            return playwright.chromium.launch(
+                channel=channel,
+                headless=True,
+                args=launch_args,
+            )
+        except Exception as exc:
+            print(
+                f"⚠️  Browser channel {channel!r} unavailable; "
+                f"falling back to bundled Chromium: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
+    return playwright.chromium.launch(headless=True, args=launch_args)
+
+
 def _select_preferred_expiration(page) -> dict:
     """เลือก Gold option expiry ตาม policy ของงานนี้.
 
@@ -395,10 +416,7 @@ def scrape(url: str | None = None) -> dict:
         raise ScrapeError("QUIKSTRIKE_URL ว่างเปล่า")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage"],
-        )
+        browser = _launch_browser(p)
         context_options = {
             "viewport": {"width": 1600, "height": 1000},
             "extra_http_headers": {"Referer": QUIKSTRIKE_REFERER},
@@ -843,10 +861,7 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
         raise ScrapeError("QUIKSTRIKE_URL ว่างเปล่า")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage"],
-        )
+        browser = _launch_browser(p)
         context_options = {
             "viewport": {"width": 1600, "height": 1000},
             "extra_http_headers": {"Referer": QUIKSTRIKE_REFERER},
@@ -866,10 +881,17 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
                 raise ScrapeError("ไม่พบ Gold expirations ที่มี DTE")
 
             snapshots = []
-            scrape_budget_seconds = max(
-                120,
-                int(os.environ.get("QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS", "840")),
-            )
+            try:
+                configured_budget = int(
+                    os.environ.get("QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS", "840")
+                )
+            except (TypeError, ValueError):
+                configured_budget = 840
+                print(
+                    "🟠 Invalid QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS; using 840s",
+                    flush=True,
+                )
+            scrape_budget_seconds = max(120, configured_budget)
             scrape_deadline = time.monotonic() + scrape_budget_seconds
             for index, candidate in enumerate(candidates):
                 remaining = scrape_deadline - time.monotonic()

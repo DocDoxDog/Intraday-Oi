@@ -184,7 +184,16 @@ def run():
 
     print("[2/9] Scraping QuikStrike...")
     try:
-        max_expirations = max(1, int(os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "12")))
+        try:
+            max_expirations = max(
+                1, int(os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "12"))
+            )
+        except (TypeError, ValueError):
+            max_expirations = 12
+            print(
+                "🟠 Invalid QUIKSTRIKE_MAX_EXPIRATIONS; using 12",
+                file=sys.stderr,
+            )
         if max_expirations > 1:
             raw = scrape_multi_expiration(quikstrike_url, limit=max_expirations)
             print(f"    multi-expiration enabled: {len(raw.get('expiration_snapshots') or [])} expirations")
@@ -232,24 +241,49 @@ def run():
     parsed.setdefault("raw_series", {})["run_policy"] = policy.as_dict()
     expiry_snapshots = parsed.get("expiration_snapshots") or []
     if expiry_snapshots:
-        gamma_matrix = build_gamma_matrix(expiry_snapshots, current_price=parsed.get("future_price"))
-        gamma_matrix = merge_expected_expirations(
-            gamma_matrix,
-            as_of=parsed.get("observed_at"),
-            count=max(7, int(os.environ.get("QUIKSTRIKE_DISPLAY_EXPIRATIONS", "7"))),
-        )
-        gamma_zones = summarize_gamma_zones(gamma_matrix)
-        parsed.setdefault("raw_series", {})["multi_expiry_gamma"] = gamma_matrix
-        parsed["raw_series"]["multi_expiry_gamma_zones"] = gamma_zones
-        parsed["raw_series"]["gold_series_window"] = build_gold_weekly_series_window(
-            as_of=parsed.get("observed_at"),
-            count=max(7, int(os.environ.get("QUIKSTRIKE_DISPLAY_EXPIRATIONS", "7"))),
-        )
-        observed_columns = sum(1 for c in gamma_matrix["columns"] if c.get("status") == "OBSERVED")
-        print(
-            f"    gamma matrix: {len(gamma_matrix['columns'])} display expirations "
-            f"(observed {observed_columns}) x {len(gamma_matrix['strikes'])} strikes"
-        )
+        try:
+            try:
+                display_expirations = max(
+                    7, int(os.environ.get("QUIKSTRIKE_DISPLAY_EXPIRATIONS", "7"))
+                )
+            except (TypeError, ValueError):
+                display_expirations = 7
+                print(
+                    "🟠 Invalid QUIKSTRIKE_DISPLAY_EXPIRATIONS; using 7",
+                    file=sys.stderr,
+                )
+            gamma_matrix = build_gamma_matrix(
+                expiry_snapshots, current_price=parsed.get("future_price")
+            )
+            gamma_matrix = merge_expected_expirations(
+                gamma_matrix,
+                as_of=parsed.get("observed_at"),
+                count=display_expirations,
+            )
+            gamma_zones = summarize_gamma_zones(gamma_matrix)
+            parsed.setdefault("raw_series", {})["multi_expiry_gamma"] = gamma_matrix
+            parsed["raw_series"]["multi_expiry_gamma_zones"] = gamma_zones
+            parsed["raw_series"]["gold_series_window"] = build_gold_weekly_series_window(
+                as_of=parsed.get("observed_at"),
+                count=display_expirations,
+            )
+            observed_columns = sum(
+                1 for c in gamma_matrix["columns"] if c.get("status") == "OBSERVED"
+            )
+            print(
+                f"    gamma matrix: {len(gamma_matrix['columns'])} display expirations "
+                f"(observed {observed_columns}) x {len(gamma_matrix['strikes'])} strikes"
+            )
+        except Exception as e:
+            parsed.setdefault("raw_series", {})["multi_expiry_gamma"] = {
+                "status": "ERROR",
+                "error": type(e).__name__,
+            }
+            parsed["raw_series"]["multi_expiry_gamma_zones"] = {}
+            print(
+                f"⚠️  Multi-expiry gamma build failed; continuing without term-structure layer: {e}",
+                file=sys.stderr,
+            )
     print(f"    product={parsed.get('product_symbol') or 'UNKNOWN'} contract={parsed['contract']} future={parsed['future_price']} "
           f"dte={parsed.get('dte')} retrieved_at={parsed['retrieved_at']}")
     if parsed.get("dte_low_confidence"):
@@ -382,7 +416,16 @@ def run():
     today_count = hist_context.get("today", {}).get("count", 0)
     yesterday_count = hist_context.get("yesterday", {}).get("count", 0)
     print(f"    1H: {hr_ago_status} | 2H: {two_hr_status} | today snapshots: {today_count} | yesterday snapshots: {yesterday_count}")
-    parsed = enrich_oi_positioning(parsed, hist_context.get("oi_baseline"))
+    try:
+        parsed = enrich_oi_positioning(parsed, hist_context.get("oi_baseline"))
+    except Exception as e:
+        print(
+            f"⚠️  OI positioning enrichment failed (raw source OI remains available): {e}",
+            file=sys.stderr,
+        )
+        parsed.setdefault("raw_series", {}).setdefault("totals", {})[
+            "oi_baseline_available"
+        ] = False
     oi_totals = (parsed.get("raw_series") or {}).get("totals") or {}
     print(
         f"    OI positioning baseline={'yes' if oi_totals.get('oi_baseline_available') else 'no'} "
@@ -761,9 +804,61 @@ def run():
         print(f"⚠️  Historical memory unavailable (analysis continues): {e}", file=sys.stderr)
 
     # Deterministic state is prepared AFTER news so the same governed input
-    # reaches both the analyst and the Telegram/LINE renderers.
-    parsed = enrich_market_state(parsed, hist_context)
-    parsed = enrich_quant_metrics(parsed, hist_context)
+    # reaches both the analyst and the Telegram/LINE renderers. These enrichers
+    # are important but additive: a regression here must not kill a live scrape.
+    try:
+        parsed = enrich_market_state(parsed, hist_context)
+    except Exception as e:
+        raw_series = parsed.setdefault("raw_series", {})
+        raw_series["market_state"] = {
+            "version": "market-state-v2",
+            "status": "DEGRADED",
+            "flow": {},
+            "volatility": {"iv": parsed.get("vol")},
+            "gamma": {
+                "net_gex": None,
+                "call_wall": None,
+                "put_wall": None,
+            },
+            "price": {
+                "futures": parsed.get("future_price"),
+                "cfd": parsed.get("cfd_price"),
+                "basis": parsed.get("basis_diff"),
+                "dte": parsed.get("dte"),
+            },
+            "levels": {
+                "resistance_far": None,
+                "resistance_main": None,
+                "resistance_current": None,
+                "support_current": None,
+                "support_main": None,
+                "support_deep": None,
+            },
+            "cfd_complete": all(
+                parsed.get(key) is not None
+                for key in ("future_price", "cfd_price", "basis_diff")
+            ),
+            "data_health": {"status": "DEGRADED", "error": type(e).__name__},
+        }
+        print(
+            f"⚠️  Canonical market-state enrichment failed; "
+            f"continuing in degraded mode: {e}",
+            file=sys.stderr,
+        )
+
+    try:
+        parsed = enrich_quant_metrics(parsed, hist_context)
+    except Exception as e:
+        parsed.setdefault("raw_series", {}).setdefault("market_state", {})[
+            "quant_metrics"
+        ] = {
+            "status": "UNAVAILABLE",
+            "error": type(e).__name__,
+        }
+        print(
+            f"⚠️  Quant metrics enrichment failed (analysis continues): {e}",
+            file=sys.stderr,
+        )
     try:
         flow_context = build_flow_context(parsed)
         parsed.setdefault("raw_series", {})["market_flow"] = flow_context
@@ -780,6 +875,9 @@ def run():
         f"Today={'OK' if hist_context.get('today', {}).get('count') else 'UNKNOWN'} | "
         f"Yesterday={'OK' if hist_context.get('yesterday', {}).get('count') else 'UNKNOWN'}"
     )
+    market_psychology = {}
+    execution_for_context = {}
+
     # Deterministic psychology layer: observed price/OI/gamma relationships first;
     # participant intent remains a hypothesis with explicit invalidation.
     try:
@@ -949,6 +1047,8 @@ def run():
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
         ai_result = analyze(parsed, history=hist_context)
+        if not isinstance(ai_result, dict):
+            raise TypeError(f"analyze() returned {type(ai_result).__name__}, expected dict")
     except Exception as e:
         # กันไว้อีกชั้น เผื่อ analyze.py มี unexpected error ที่ไม่ใช่ RequestException
         # (เช่น bug ใหม่ในอนาคต) — ไม่ให้ข้อมูลที่ scrape มาดีๆ เสียทิ้งทั้งรอบ
@@ -976,7 +1076,39 @@ def run():
     # Hard post-processing boundary: the LLM may narrate, but it cannot
     # replace deterministic CFD levels, history coverage, or the requirement
     # to emit a conditional trade roadmap.
-    ai_result = normalize_analyst_output(parsed, hist_context, ai_result)
+    try:
+        ai_result = normalize_analyst_output(parsed, hist_context, ai_result)
+    except Exception as e:
+        # Normalization is a safety boundary. If a future regression breaks it,
+        # keep the deterministic/LLM result but force degraded, conditional
+        # semantics instead of terminating a valid scrape.
+        from src.deterministic_analyst import build_deterministic_fallback
+        try:
+            ai_result = build_deterministic_fallback(
+                parsed,
+                hist_context,
+                error=f"NORMALIZER_EXCEPTION: {type(e).__name__}: {e}",
+            )
+        except Exception:
+            ai_result = {
+                "analysis_status": "DEGRADED",
+                "bias": "WAIT",
+                "market_overview": "ข้อมูลตลาดถูกเก็บแล้ว แต่ชั้นสรุปผลมีข้อผิดพลาด จึงงดตีความทิศทาง",
+                "trade_plan": {
+                    "status": "NO_TRADE",
+                    "direction": "WAIT",
+                    "market_condition": "DEGRADED",
+                },
+                "data_limitations": [
+                    f"ANALYST_NORMALIZER_EXCEPTION: {type(e).__name__}",
+                ],
+            }
+        ai_result["normalization_status"] = "DEGRADED"
+        ai_result["normalization_error"] = type(e).__name__
+        print(
+            f"⚠️  Analyst normalization failed; forcing degraded output: {e}",
+            file=sys.stderr,
+        )
 
     # Final deterministic analyst audit: verify the text/trade plan is coherent
     # with the same canonical levels and psychology packet used by the charts.
@@ -1016,7 +1148,26 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
-    runtime_quality = audit_runtime_payload(parsed)
+    try:
+        runtime_quality = audit_runtime_payload(parsed)
+    except Exception as e:
+        # Fail closed when the quality gate itself breaks: raw data can still
+        # be persisted, but customer delivery must not receive an unverified state.
+        runtime_quality = {
+            "version": "runtime-quality-v1",
+            "status": "BLOCKED",
+            "delivery_allowed": False,
+            "age_minutes": None,
+            "max_age_minutes": 45.0,
+            "critical_fields": {},
+            "issues": ["RUNTIME_GUARD_EXCEPTION"],
+            "warnings": [type(e).__name__],
+            "error": type(e).__name__,
+        }
+        print(
+            f"🛑 Runtime quality guard failed; customer delivery blocked safely: {e}",
+            file=sys.stderr,
+        )
     parsed.setdefault("raw_series", {})["runtime_quality"] = runtime_quality
     if runtime_quality.get("status") == "BLOCKED":
         print(
@@ -1140,7 +1291,17 @@ def run():
         except Exception as e:
             print(f"⚠️  Telegram DAILY MARKET PLAN failed: {e}", file=sys.stderr)
 
-    cooldown_minutes = max(0, int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")))
+    try:
+        cooldown_minutes = max(
+            0,
+            int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")),
+        )
+    except (TypeError, ValueError):
+        cooldown_minutes = 30
+        print(
+            "🟠 Invalid OI_BOT_NOTIFICATION_COOLDOWN_MINUTES; using 30 minutes",
+            file=sys.stderr,
+        )
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
 
     if delivery_enabled and policy.mode != "daily_plan":

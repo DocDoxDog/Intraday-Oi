@@ -62,6 +62,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
 
       - name: Decrypt cached Telegram recipient registry
         if: always()
@@ -97,7 +99,32 @@ jobs:
       - name: Install Intraday-Oi dependencies
         run: |
           python -m pip install -r requirements.txt
-          playwright install --with-deps chromium
+
+          # ubuntu-latest ships Google Chrome. Prefer the supported Chrome
+          # channel so a 15-minute heartbeat does not download Playwright's
+          # managed Chromium + headless shell (~325 MiB) and apt dependencies.
+          # Keep a fast smoke test; only fall back to the full Playwright
+          # Chromium install when the runner's Chrome channel cannot launch.
+          if python - <<'PY'
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(
+                  channel="chrome",
+                  headless=True,
+                  args=["--no-sandbox", "--disable-dev-shm-usage"],
+              )
+              browser.close()
+          print("CHROME_CHANNEL_OK")
+          PY
+          then
+            echo "PLAYWRIGHT_BROWSER_CHANNEL=chrome" >> "$GITHUB_ENV"
+            echo "✅ Using preinstalled Google Chrome; managed browser download skipped"
+          else
+            echo "🟠 Chrome channel unavailable; installing Playwright Chromium fallback"
+            python -m playwright install --with-deps chromium
+          fi
+
           python -m pip install pytest
 
       - name: Supabase service preflight (non-blocking)
@@ -132,7 +159,7 @@ jobs:
         run: |
           python -m compileall -q src scripts
           python -c "import src.main; from src.local_supabot import generate_market_narrative; print('✅ Intraday-Oi package imports OK')"
-          python -m pytest -q tests/test_supabot_llm.py tests/test_telegram_analyst.py tests/test_parser_expected_ranges.py tests/test_run_policy.py tests/test_15m_article_narrative.py tests/test_runtime_guard.py tests/test_emergency_delivery.py tests/test_news_event_clock.py tests/test_macro_causality.py tests/test_cfd_anchor.py tests/test_volatility_profile_chart.py tests/test_time_series_engine.py tests/test_utility_layer.py tests/test_json_safety.py
+          python -m pytest -q tests/test_supabot_llm.py tests/test_telegram_analyst.py tests/test_parser_expected_ranges.py tests/test_run_policy.py tests/test_15m_article_narrative.py tests/test_runtime_guard.py tests/test_emergency_delivery.py tests/test_news_event_clock.py tests/test_macro_causality.py tests/test_cfd_anchor.py tests/test_scraper_browser.py tests/test_volatility_profile_chart.py tests/test_time_series_engine.py tests/test_utility_layer.py tests/test_json_safety.py
 
       - name: Run live Intraday-Oi pipeline with local supaBOT core
         env:

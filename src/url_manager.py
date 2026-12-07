@@ -23,6 +23,7 @@ import time
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
+from .scraper import _launch_browser
 from .supabase_client import get_client
 
 CONFIG_KEY = "quikstrike_url"
@@ -89,19 +90,19 @@ class UrlManager:
     def validate(self, url: str) -> bool:
         """ตรวจแบบเร็วเท่านั้น; validation ห้ามกลายเป็นคอขวดของ live scrape."""
         started = time.monotonic()
-        timeout_seconds = max(
-            5,
-            min(
-                15,
-                int(os.environ.get("QUIKSTRIKE_URL_VALIDATE_TIMEOUT_SECONDS", DEFAULT_VALIDATE_TIMEOUT_SECONDS)),
-            ),
-        )
+        try:
+            configured_timeout = int(
+                os.environ.get(
+                    "QUIKSTRIKE_URL_VALIDATE_TIMEOUT_SECONDS",
+                    DEFAULT_VALIDATE_TIMEOUT_SECONDS,
+                )
+            )
+        except (TypeError, ValueError):
+            configured_timeout = DEFAULT_VALIDATE_TIMEOUT_SECONDS
+        timeout_seconds = max(5, min(15, configured_timeout))
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(
-                    headless=True,
-                    args=["--no-sandbox", "--disable-dev-shm-usage"],
-                )
+                browser = _launch_browser(p)
                 context_options = {
                     "viewport": {"width": 1600, "height": 1000},
                     "extra_http_headers": {"Referer": REFERER},
@@ -305,10 +306,7 @@ class UrlManager:
 
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(
-                    headless=True,
-                    args=["--no-sandbox", "--disable-dev-shm-usage"],
-                )
+                browser = _launch_browser(p)
                 context = browser.new_context(extra_http_headers={"Referer": REFERER})
                 page = context.new_page()
 

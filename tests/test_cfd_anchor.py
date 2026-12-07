@@ -32,3 +32,18 @@ def test_basis_stabilization_degrades_to_raw_without_history(monkeypatch):
     assert result["used_basis"] == 5.5
     assert result["daily_anchor"] == 5.5
     assert result["daily_drift"] == 0.0
+
+
+
+def test_basis_step_env_falls_back_when_malformed(monkeypatch):
+    monkeypatch.setenv("OI_BASIS_MAX_STEP", "not-a-number")
+    from src.twelve_data import stabilize_basis
+
+    result = stabilize_basis(
+        5.5,
+        history=[],
+        future_price=3750.0,
+        observed_at="2026-12-07T16:00:00+00:00",
+    )
+
+    assert result["step_limit"] == 0.75
