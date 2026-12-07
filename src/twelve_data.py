@@ -221,7 +221,7 @@ def stabilize_basis(
     threshold = max(1.0, 3.0 * mad)
     outlier = abs(raw - med) > threshold
 
-    tail = values[-5:]
+    tail = (values + [raw])[-5:]
     reanchor = False
     if previous_used is not None and len(tail) >= 5:
         same_up = all(v > previous_used for v in tail)
