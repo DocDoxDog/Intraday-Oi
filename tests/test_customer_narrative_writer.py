@@ -50,7 +50,6 @@ def _sample():
                     {"side": "CALL", "strike": 3797.58, "delta_oi": 66, "near_wall": True},
                     {"side": "PUT", "strike": 3782.58, "delta_oi": 113, "near_wall": True},
                 ],
-,
                 "positioning_intent": {
                     "market_game": {
                         "hypothesis": "TWO_SIDED_VOLATILITY_DEMAND",
