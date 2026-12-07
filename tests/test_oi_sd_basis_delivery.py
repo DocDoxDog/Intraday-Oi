@@ -80,6 +80,8 @@ def test_basis_used_for_cfd_level_conversion_is_stabilized():
 
     assert out["basis_observed_diff"] == pytest.approx(6.0)
     assert out["basis_diff"] == pytest.approx(5.0)
+    assert out["cfd_price"] == pytest.approx(95.0)
+    assert out["future_price"] - out["cfd_price"] == pytest.approx(out["basis_diff"])
     assert out["raw_series"]["strike_rows"][0]["strike_cfd"] == pytest.approx(105.0)
 
 
