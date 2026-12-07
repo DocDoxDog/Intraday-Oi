@@ -15,7 +15,7 @@ def test_usd_gate_rejects_non_usd_calendar():
         "headline": "EUR — ECB Rate Decision",
     })
     assert accepted is False
-    assert reason == "not_usd"
+    assert reason == "currency:not_USD"
 
 def test_ranker_defense_in_depth_drops_non_usd_items():
     rows = [
