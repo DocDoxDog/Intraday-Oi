@@ -188,7 +188,7 @@ def _human_article(
             opening_core = (
                 f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} และอยู่แถว {_f(current)}. "
                 f"H4 {h4} / H1 {h1} แต่ M15 {m15} / M5 {m5}. "
-                f"ระดับที่ต้องดูคือ {_f(resistance)} ด้านบน และ {_f(support)} ด้านล่าง."
+                f"ระดับที่ต้องดูคือ {_f(resistance)} ด้านบน และ {_f(support)} ด้านล่าง. ตอนนี้ไม่ไล่ราคากลางกรอบ."
             )
         elif current >= resistance:
             opening_core = (
