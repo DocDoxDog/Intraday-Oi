@@ -62,6 +62,13 @@ def _fmt_delta(v: float | None) -> str:
     return "—" if v is None else f"{v:+.0f}"
 
 
+def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
+    """Keep data-space labels inside the plot even when a level sits on a boundary."""
+    span = max(high - low, 1.0)
+    margin = span * margin_ratio
+    return min(max(level, low + margin), high - margin)
+
+
 def _font_setup() -> None:
     import os
     from matplotlib.font_manager import FontProperties
@@ -262,7 +269,7 @@ def _draw_gamma_blocks(ax: Any, gamma: dict[str, Any], low: float, high: float) 
             ax.axhspan(max(low, level-half), min(high, level+half),
                        color=color, alpha=0.085, zorder=0.4)
             ax.text(
-                0.03 if label.startswith("+") else 0.19, level,
+                0.03 if label.startswith("+") else 0.19, _label_y(level, low, high),
                 f"{label}  {_fmt(level)}",
                 transform=ax.get_yaxis_transform(), color=color,
                 fontsize=5.7, weight="bold", ha="left", va="center",
@@ -393,7 +400,7 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
     if low <= entry <= high:
         ax.axhline(entry, color=accent, linewidth=1.55, linestyle=(0, (7, 4)), alpha=1.0, zorder=11)
         ax.text(
-            0.02 + lane * 0.20, entry,
+            0.02 + lane * 0.20, _label_y(entry, low, high),
             f"{order_type} {_fmt(entry)}",
             transform=ax.get_yaxis_transform(),
             color=accent, fontsize=6.8, weight="bold", ha="left", va="top",
@@ -412,7 +419,7 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
         ax.axhline(target, color=target_color, linewidth=0.82, linestyle=(0, (4, 4)), alpha=0.88, zorder=8)
         ax.text(
             target_x,
-            target,
+            _label_y(target, low, high),
             f"TP{idx} {_fmt(target)}{rr_text}",
             transform=ax.get_yaxis_transform(),
             color=target_color, fontsize=6.0, weight="bold", ha="left", va="bottom",
@@ -744,7 +751,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
                 alpha=alpha, linestyle=(0, (3, 5)), zorder=1,
             )
             ax.text(
-                x_label, level, f"{label} {_fmt(level)}",
+                x_label, _label_y(level, low, high), f"{label} {_fmt(level)}",
                 transform=tf, color=color, fontsize=5.5, weight="bold",
                 ha="right", va="bottom",
                 bbox=dict(boxstyle="round,pad=0.07", facecolor=DARK,
@@ -811,7 +818,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
             ax.axhline(level, color=color, linewidth=0.58,
                        linestyle=(0, (2, 4)), alpha=0.52, zorder=1)
             ax.text(
-                x_label, level, f"{label} {_fmt(level)}",
+                x_label, _label_y(level, low, high), f"{label} {_fmt(level)}",
                 transform=tf, color=color, fontsize=5.2, ha="right", va="bottom",
                 bbox=dict(boxstyle="round,pad=0.06", facecolor=DARK,
                           edgecolor=color, linewidth=0.30, alpha=0.76),
