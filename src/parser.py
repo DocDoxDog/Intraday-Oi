@@ -295,6 +295,9 @@ def _parse_legacy(raw):
     heading=raw.get("page_heading") or c.get("title") or ""
     future=next((p.get("value") for p in c.get("plotLines",[]) if str(p.get("label","")).startswith("Future:")),None)
     dte,low=_extract_dte(heading,raw.get("page_text"))
+    def summed(field):
+        values = [r.get(field) for r in rows if r.get(field) is not None]
+        return sum(values) if values else None
     totals={
         "open_interest_view_put": sum(r["oiPut"] or 0 for r in rows),
         "open_interest_view_call": sum(r["oiCall"] or 0 for r in rows),
