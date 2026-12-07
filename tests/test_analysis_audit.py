@@ -127,12 +127,16 @@ def test_audit_blocks_boundaries_that_do_not_bracket_price():
     assert "CURRENT_BOUNDARIES_DO_NOT_BRACKET_PRICE" in out["issues"]
 
 
-def test_audit_blocks_colliding_option_walls():
+def test_audit_discloses_colliding_option_walls_without_blocking():
     parsed = _base_state()
     parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3770.0
     parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3770.0
+    parsed["raw_series"]["market_state"]["levels"]["resistance_main"] = 3746.0
+    parsed["raw_series"]["market_state"]["levels"]["support_main"] = 3746.0
     out = audit_analysis(parsed, _ready_ai())
-    assert "OPTION_WALLS_NOT_ORDERED" in out["issues"]
+    assert "OPTION_WALLS_COLLIDE_USE_REACTION_BOUNDARIES" in out["warnings"]
+    assert out["status"] != "BLOCKED"
+
 
 
 def test_audit_rejects_broken_structural_target_chain():
