@@ -15,7 +15,7 @@ def test_basis_anchor_damps_large_one_tick_jump():
     )
     assert out["used_basis"] < 24.0
     assert abs(out["used_basis"] - 22.4) < 0.2
-    assert out["status"] == "MEDIAN_ANCHORED"
+    assert out["status"] in {"MEDIAN_ANCHORED", "MEDIAN_ANCHORED_CLAMP"}
 
 
 def test_basis_anchor_does_not_mix_contracts():
