@@ -57,300 +57,222 @@ def _human_article(
     narrative: dict[str, Any],
     ai_result: dict[str, Any],
 ) -> str:
+    """Write one connected analyst note, not a concatenation of indicator modules."""
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
-    psych = raw.get("market_psychology") or {}
-    price = state.get("price") or {}
+    psych = state.get("psychology") or state.get("market_psychology") or {}
+    if not psych:
+        psych = raw.get("market_psychology") or {}
+
+    thesis = state.get("thesis") or {}
+    price_state = state.get("price") or {}
+    levels = state.get("levels") or {}
     gamma = state.get("gamma") or {}
     vol = state.get("volatility") or {}
     flow = state.get("flow") or {}
-    levels = state.get("levels") or {}
     technical = state.get("technical") or {}
     liquidity = state.get("liquidity") or {}
-    thesis = state.get("thesis") or {}
+    decision = state.get("decision") or {}
 
-    current = _n(parsed.get("cfd_price")) or _n(price.get("cfd"))
-    futures = _n(parsed.get("future_price")) or _n(price.get("futures"))
-    basis = _n(parsed.get("basis_diff")) or _n(price.get("basis"))
+    current = _n(parsed.get("cfd_price")) or _n(price_state.get("cfd"))
+    futures = _n(parsed.get("future_price")) or _n(price_state.get("futures"))
+    basis = _n(parsed.get("basis_diff")) or _n(price_state.get("basis"))
     iv = _n(parsed.get("vol")) or _n(vol.get("iv"))
     iv_change = _n(vol.get("iv_change_1h"))
-    skew = _n(vol.get("skew"))
-    dte = _n(parsed.get("dte")) or _n(price.get("dte"))
+    dte = _n(parsed.get("dte")) or _n(price_state.get("dte"))
     gex = _n(gamma.get("net_gex"))
-    call_wall = _n(gamma.get("call_wall"))
-    put_wall = _n(gamma.get("put_wall"))
+    gamma_flip = _n(gamma.get("gamma_flip")) or _n(gamma.get("gamma_pivot"))
     support = _n(levels.get("support_current"))
     resistance = _n(levels.get("resistance_current"))
-    gamma_flip = _n(gamma.get("gamma_flip")) or _n(gamma.get("gamma_pivot"))
     next_up = _n(levels.get("gamma_wall_up_next"))
     next_down = _n(levels.get("gamma_wall_down_next"))
 
-    technical_m15 = technical.get("m15") or {}
     technical_m5 = technical.get("m5") or {}
+    technical_m15 = technical.get("m15") or {}
+    h4 = str((technical.get("h4") or {}).get("trend") or "").lower()
+    h1 = str((technical.get("h1") or {}).get("trend") or "").lower()
 
     journey = psych.get("price_journey") or {}
-    m15_j = (journey.get("timeframes") or {}).get("m15") or {}
-    origin = _n(m15_j.get("origin_close"))
-    move = _n(m15_j.get("move_from_origin"))
+    m15_journey = (journey.get("timeframes") or {}).get("m15") or {}
+    origin = _n(m15_journey.get("origin_close"))
+    move = _n(m15_journey.get("move_from_origin"))
 
     wall_events = psych.get("wall_events") or []
-    last_wall = wall_events[-1] if isinstance(wall_events, list) and wall_events else {}
-    last_reaction = str(last_wall.get("reaction") or "").upper()
-    last_wall_level = _n(last_wall.get("level"))
+    last_wall = wall_events[-1] if wall_events else {}
+    reaction = str(last_wall.get("reaction") or "").upper()
+    reaction_level = _n(last_wall.get("level"))
 
-    squeeze = psych.get("squeeze") or {}
-    squeeze_status = str(squeeze.get("status") or "NOT_CONFIRMED").upper()
-    squeeze_score = _n(squeeze.get("score"))
+    flow_put = _n(flow.get("delta_oi_put"))
+    flow_call = _n(flow.get("delta_oi_call"))
+    flow_put = flow_put if flow_put is not None else _n(flow.get("oi_change_put"))
+    flow_call = flow_call if flow_call is not None else _n(flow.get("oi_change_call"))
 
-    positioning_events = psych.get("positioning_events") or []
-    builds = [
-        x for x in positioning_events
-        if isinstance(x, dict)
-        and _n(x.get("delta_oi")) is not None
-        and _n(x.get("delta_oi")) > 0
-    ]
+    positioning = psych.get("positioning_events") or []
     builds = sorted(
-        builds,
+        [
+            x for x in positioning
+            if isinstance(x, dict) and (_n(x.get("delta_oi")) or 0) != 0
+        ],
         key=lambda x: abs(_n(x.get("delta_oi")) or 0),
         reverse=True,
     )[:2]
 
-    intent = psych.get("positioning_intent") or {}
-    market_game = intent.get("market_game") or {}
+    squeeze = psych.get("squeeze") or {}
+    squeeze_status = str(squeeze.get("status") or "").upper()
+    squeeze_score = _n(squeeze.get("score"))
 
-    flow_put = _n(flow.get("delta_oi_put"))
-    flow_call = _n(flow.get("delta_oi_call"))
-    if flow_put is None:
-        flow_put = _n(flow.get("oi_change_put"))
-    if flow_call is None:
-        flow_call = _n(flow.get("oi_change_call"))
-
-    evidence_dimensions = sum(bool(x) for x in (
-        thesis,
-        psych,
-        gex is not None,
-        iv is not None,
-        support is not None or resistance is not None,
-        flow,
-        liquidity,
-    ))
-    fallback = str(ai_result.get("market_overview") or ai_result.get("what") or "").strip()
-    if evidence_dimensions < 2 and fallback:
-        why = str(ai_result.get("why") or "").strip()
-        return f"{fallback} {why}".strip()
+    market_game = (psych.get("positioning_intent") or {}).get("market_game") or {}
+    dealer_mechanism = str(market_game.get("dealer_mechanism") or "").strip()
 
     paragraphs: list[str] = []
 
-    # 1) One market argument. This replaces the old indicator-by-indicator opening.
-    if isinstance(thesis, dict) and thesis.get("primary_thesis"):
-        lead = str(thesis.get("primary_thesis")).strip()
-        regime = _label_regime(thesis.get("regime"))
-        execution = _label_execution(thesis.get("execution_state"))
-        action = str(thesis.get("preferred_action") or "").strip()
-        line = f"มุมมองหลัก: {lead}"
-        line += f" ตอนนี้อยู่ในโหมด{regime} และ{execution}"
-        if action:
-            line += f" ดังนั้นแผนคือ {action}"
-        paragraphs.append(line + ".")
+    # Lead from observed tape, not from a generic regime label.
+    if reaction in {"REJECT_UP", "ACCEPT_UP", "REJECT_DOWN", "ACCEPT_DOWN"} and reaction_level is not None:
+        lead_map = {
+            "REJECT_UP": f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ ราคาขึ้นไปทดสอบ {_f(reaction_level)} แล้วถูกกดกลับ",
+            "ACCEPT_UP": f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ ราคาเพิ่งผ่าน {_f(reaction_level)} และกำลังพิสูจน์ว่าจะยืนเหนือระดับนี้ได้จริงหรือไม่",
+            "REJECT_DOWN": f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ ราคาไหลลงทดสอบ {_f(reaction_level)} แล้วมีแรงรับกลับ",
+            "ACCEPT_DOWN": f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ ราคาเริ่มยอมรับต่ำกว่า {_f(reaction_level)}",
+        }
+        paragraphs.append(lead_map[reaction])
+    elif thesis.get("primary_thesis"):
+        primary = str(thesis.get("primary_thesis")).strip()
+        # Remove the mechanical "market is in transition/range" framing when a
+        # more concrete sentence can be built from the tape.
+        if primary:
+            paragraphs.append("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ " + primary)
     else:
-        legacy_read = str(narrative.get("market_read") or "").strip() if isinstance(narrative, dict) else ""
-        if legacy_read:
-            paragraphs.append(legacy_read)
-        elif current is not None:
-            paragraphs.append(f"ตอนนี้ทองอยู่แถว {_f(current)} และกำลังรอให้ระดับสำคัญเป็นตัวเลือกทาง")
-        else:
-            paragraphs.append("รอบนี้ข้อมูลยังไม่พอสำหรับสรุป thesis หลัก")
+        overview = str(ai_result.get("market_overview") or ai_result.get("what") or "").strip()
+        paragraphs.append(overview or "ตอนนี้ตลาดยังไม่มีหลักฐานมากพอให้ผมเลือกฝั่งเดียว")
 
-    # 2) Explain the tape that actually supports the thesis.
-    tape_bits: list[str] = []
+    tape: list[str] = []
     if origin is not None and current is not None and move is not None:
-        direction = "ขึ้น" if move > 0 else "ลง" if move < 0 else "แทบไม่เปลี่ยน"
-        tape_bits.append(
-            f"ราคาทองเดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการลงประมาณ {_f(abs(move))} จุดบน M15"
-            if move < 0
-            else f"ราคาทองเดินจาก {_f(origin)} มาที่ {_f(current)} เป็นการขึ้นประมาณ {_f(abs(move))} จุดบน M15"
-            if move > 0
-            else f"ราคาทองแทบไม่เปลี่ยนจาก {_f(origin)} มาที่ {_f(current)} บน M15"
-        )
-    if last_wall_level is not None and last_reaction:
-        tape_bits.append(
-            f"ล่าสุดที่ {_f(last_wall_level)} ราคา{_reaction_text(last_reaction)}"
-        )
+        if move > 0:
+            tape.append(f"ราคาบน M15 เดินจาก {_f(origin)} ขึ้นมาที่ {_f(current)} เพิ่มประมาณ {_f(abs(move))} จุด")
+        elif move < 0:
+            tape.append(f"ราคาบน M15 เดินจาก {_f(origin)} ลงมาที่ {_f(current)} ลดประมาณ {_f(abs(move))} จุด")
+        else:
+            tape.append(f"ราคาบน M15 แทบไม่เปลี่ยนจาก {_f(origin)} มาที่ {_f(current)}")
+
     m5_bos = str(technical_m5.get("bos") or "").strip()
     m15_bos = str(technical_m15.get("bos") or "").strip()
-    if m5_bos or m15_bos:
-        tape_bits.append(
-            f"โครงสร้างสั้น M5={m5_bos or 'ยังไม่ชัด'} / M15={m15_bos or 'ยังไม่ชัด'}"
-        )
     if support is not None and resistance is not None:
-        tape_bits.append(
-            f"โซนตัดสินใจตอนนี้ {_f(support)}–{_f(resistance)}"
-        )
-    if call_wall is not None or put_wall is not None:
-        tape_bits.append(
-            "Option Walls จริงอยู่ที่ "
-            + (f"Put {_f(put_wall)}" if put_wall is not None else "Put —")
-            + " / "
-            + (f"Call {_f(call_wall)}" if call_wall is not None else "Call —")
-        )
-    next_nodes = []
-    if next_up is not None and (resistance is None or abs(next_up - resistance) > 1e-9):
-        next_nodes.append(f"ด้านบน {_f(next_up)}")
-    if next_down is not None and (support is None or abs(next_down - support) > 1e-9):
-        next_nodes.append(f"ด้านล่าง {_f(next_down)}")
-    if next_nodes:
-        tape_bits.append("node ถัดไปคือ " + " / ".join(next_nodes))
-    if tape_bits:
-        paragraphs.append("สิ่งที่ทำให้มุมมองนี้มีน้ำหนักคือ " + " และ ".join(tape_bits) + ".")
+        tape.append(f"ตอนนี้กรอบที่ผมมองคือ {_f(support)} ถึง {_f(resistance)}")
+    if reaction_level is not None and reaction:
+        reaction_text = _reaction_text(reaction)
+        tape.append(f"ปฏิกิริยาที่ระดับล่าสุดคือ{reaction_text}")
+    if m5_bos or m15_bos:
+        tape.append(f"M5={m5_bos or 'ยังไม่ชัด'} และ M15={m15_bos or 'ยังไม่ชัด'}")
 
-    # 3) Only the options evidence that changes the thesis.
-    options_bits: list[str] = []
+    if tape:
+        paragraphs.append("ภาพจากราคายืนยันเรื่องนี้มากกว่า indicator ตัวไหนตัวหนึ่ง: " + " และ ".join(tape) + ".")
+
+    # Options are supporting evidence, folded into the same argument.
+    options: list[str] = []
     if gex is not None:
         if gex > 0:
-            options_bits.append(
-                f"Gamma ยังเป็นบวก (Net GEX {_f(gex / 1_000_000)}M) ทำให้แรง hedge มีแนวโน้มช่วยชะลอการเร่งของราคา"
-            )
+            options.append(f"Gamma ยังเป็นบวกที่ {_f(gex / 1_000_000)}M จึงมีแนวโน้มช่วยลดความเร็วของราคาเมื่อเข้าใกล้ระดับสำคัญ")
         elif gex < 0:
-            options_bits.append(
-                f"Gamma เป็นลบ (Net GEX {_f(gex / 1_000_000)}M) ทำให้ถ้าราคาหลุดระดับสำคัญแล้วมีแรงตาม การเคลื่อนที่มีโอกาสถูกขยาย"
-            )
+            options.append(f"Gamma เป็นลบที่ {_f(gex / 1_000_000)}M ดังนั้นถ้าหลุดระดับสำคัญแล้วมีแรงตาม move มีโอกาสถูกขยาย")
 
-    if iv is not None:
-        iv_text = f"IV {_f(iv)}%"
-        if iv_change is not None and iv_change != 0:
-            iv_text += f" ({'เพิ่ม' if iv_change > 0 else 'ลด'} {_f(abs(iv_change))} จุดจาก 1H)"
-        options_bits.append(iv_text)
+    if iv is not None and iv_change is not None:
+        if iv_change > 0.15:
+            options.append(f"IV {iv:.2f}% กำลังขยายขึ้น ซึ่งเข้ากับการที่ตลาดเริ่มรับความเสี่ยงด้านการแกว่ง")
+        elif iv_change < -0.15:
+            options.append(f"IV {iv:.2f}% กำลังลดลง จึงยังไม่เห็นแรงเร่งจาก volatility มาช่วยยืนยัน")
+        else:
+            options.append(f"IV {iv:.2f}% ยังทรงตัว จึงยังไม่ใช่ตัวเร่งหลัก")
 
     if flow_put is not None or flow_call is not None:
-        oi_bits = []
+        pieces = []
         if flow_put is not None:
-            oi_bits.append(f"Put {flow_put:+.0f}")
+            pieces.append(f"Put {flow_put:+.0f}")
         if flow_call is not None:
-            oi_bits.append(f"Call {flow_call:+.0f}")
-        oi_text = "ด้าน OI รอบนี้: " + " / ".join(oi_bits) + " — ความหมายของการเพิ่ม/ลด OI คือ "
+            pieces.append(f"Call {flow_call:+.0f}")
         if flow_put is not None and flow_call is not None and flow_put > 0 and flow_call > 0:
-            oi_text += "มีการเพิ่มสถานะสองฝั่งพร้อมกัน มากกว่าจะใช้เป็นสัญญาณเลือกทาง"
+            oi_read = "รอบนี้เพิ่มทั้ง Put และ Call พร้อมกัน ผมจึงอ่านเป็นการเพิ่ม exposure สองฝั่ง มากกว่าจะตีความว่าเป็นสัญญาณซื้อหรือขาย"
         else:
-            oi_text += "การเปลี่ยนแปลงยังต้องอ่านร่วมกับ price reaction และ IV"
-        oi_text += " และ OI เองยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย จึงต้องดูว่าราคาและ IV ตอบสนองต่อระดับเหล่านี้อย่างไร"
-        options_bits.append(oi_text)
+            oi_read = "รอบนี้ OI เปลี่ยน แต่ยังต้องดู price reaction กับ IV ก่อนจะให้น้ำหนักเรื่องทิศทาง"
+        options.append("OI " + " / ".join(pieces) + " — " + oi_read)
 
     if builds:
         hotspots = []
         for item in builds:
-            side = "Call" if str(item.get("side")).upper() == "CALL" else "Put"
-            hotspots.append(
-                f"{side} {_f(item.get('strike'))} ({_f(item.get('delta_oi'), 0)})"
-            )
-        options_bits.append("จุดที่ OI ขยับเด่นรอบนี้คือ " + ", ".join(hotspots))
+            side = "Call" if str(item.get("side") or "").upper() == "CALL" else "Put"
+            strike = _n(item.get("strike"))
+            delta_oi = _n(item.get("delta_oi"))
+            if strike is not None and delta_oi is not None:
+                hotspots.append(f"{side} {_f(strike)} ({delta_oi:+.0f})")
+        if hotspots:
+            options.append("จุดที่ OI ขยับเด่นคือ " + " และ ".join(hotspots))
 
     if gamma_flip is not None and current is not None:
-        side = "เหนือ" if current >= gamma_flip else "ใต้"
-        options_bits.append(f"Gamma Flip อยู่ที่ {_f(gamma_flip)} และราคาอยู่{side}ระดับนี้")
-
-    if isinstance(market_game, dict) and market_game.get("dealer_mechanism"):
-        options_bits.append(
-            "ในมุม dealer เราอ่านได้แค่กลไกจาก Gamma: "
-            + str(market_game.get("dealer_mechanism"))
-            + " ไม่ใช่หลักฐานจาก inventory ของ dealer จริง"
+        options.append(
+            f"Gamma Flip อยู่ที่ {_f(gamma_flip)} และราคาปัจจุบันอยู่"
+            + ("เหนือ" if current >= gamma_flip else "ใต้")
+            + "ระดับนี้"
         )
-    if options_bits:
-        paragraphs.append("ฝั่ง options ไม่ได้ให้ทิศทางแยกออกมาเอง แต่ช่วยอธิบายเกมนี้ว่า " + " ".join(options_bits) + ".")
 
-    # 4) Contradiction + what changes the view, rather than a generic "two-sided scenarios" dump.
+    if dealer_mechanism:
+        options.append("ในเชิงกลไก dealer " + dealer_mechanism + " แต่ข้อมูล OI ไม่ได้บอก inventory ของ dealer โดยตรง")
+
+    if options:
+        paragraphs.append("ฝั่ง options ตอนนี้ไม่ได้แย่งบทจากราคา แต่ช่วยอธิบายว่าทำไมระดับนี้ถึงสำคัญ: " + " ".join(options) + ".")
+
+    # What is missing / what changes the view.
+    risk: list[str] = []
     contradictions = [
-        str(x).strip()
-        for x in (thesis.get("contradictions") or [])
-        if str(x).strip()
+        str(x).strip() for x in (thesis.get("contradictions") or []) if str(x).strip()
     ]
-    change = thesis.get("thesis_change") or {}
-    if isinstance(change, dict):
-        change_status = str(change.get("status") or "").upper()
-        change_headline = str(change.get("headline") or "").strip()
-        if change_status in {"VIEW_SHIFT", "REGIME_SHIFT", "EXECUTION_SHIFT"} and change_headline:
-            contradictions.insert(0, change_headline)
+    if contradictions:
+        risk.append("สิ่งที่ยังค้านมุมมองคือ " + " / ".join(contradictions[:2]))
+    elif h4 and h1 and h4 != h1:
+        risk.append("H4 กับ H1 ยังเดินคนละทาง")
+    if liquidity:
+        gate = str(liquidity.get("gate") or "").upper()
+        preferred = str(liquidity.get("preferred_event") or "").upper()
+        if gate == "SWEEP_PENDING":
+            risk.append("liquidity ยังไม่ถูกกวาด จึงไม่ควรไล่ราคากลางทาง")
+        elif gate == "SWEEP_DETECTED":
+            risk.append("มี sweep แล้ว ต้องดู acceptance/rejection หลังการกวาดก่อนถือว่าทางนั้นชนะ")
+
+    if squeeze_status in {"NOT_CONFIRMED", "DEVELOPING"}:
+        if squeeze_score is not None:
+            risk.append(f"squeeze ยังไม่ครบ ({squeeze_score:.0f}/5) จึงยังไม่ใช้เป็นเหตุผลหลักของการไล่ราคา")
+        else:
+            risk.append("squeeze ยังไม่ยืนยัน จึงยังไม่ใช้เป็นเหตุผลหลัก")
 
     invalidation = thesis.get("invalidation") or {}
+    invalidation_text = str(invalidation.get("condition") or "").strip()
     bull = (thesis.get("bull_case") or {}).get("confirm") or []
     bear = (thesis.get("bear_case") or {}).get("confirm") or []
 
-    risk_bits: list[str] = []
-    if contradictions:
-        risk_bits.append("สิ่งที่ยังค้าน thesis คือ " + " / ".join(contradictions[:2]))
-    if invalidation.get("condition"):
-        risk_bits.append("จุดเปลี่ยนของมุมมองคือ " + str(invalidation.get("condition")))
-    if support is not None and resistance is not None:
-        bull_text = str(bull[0]) if bull else f"ยืนเหนือ {_f(resistance)} แล้วรีเทสต์รับได้"
+    if invalidation_text:
+        risk.append("สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ " + invalidation_text)
+    elif support is not None and resistance is not None:
+        bull_text = str(bull[0]) if bull else f"ยืนเหนือ {_f(resistance)} แล้วรีเทสต์ไม่หลุด"
         bear_text = str(bear[0]) if bear else f"หลุด {_f(support)} แล้วรีเทสต์ไม่ผ่าน"
-        risk_bits.append(f"ฝั่งขึ้นต้องเห็น {bull_text}; ฝั่งลงต้องเห็น {bear_text}")
+        risk.append(f"ฝั่งขึ้นต้องเห็น {bull_text}; ฝั่งลงต้องเห็น {bear_text}")
 
-    liquidity_gate = str(liquidity.get("gate") or "").upper()
-    preferred_event = str(liquidity.get("preferred_event") or "").upper()
-    if preferred_event and liquidity_gate != "SWEEP_DETECTED":
-        wait_map = {
-            "BUY_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งซื้อ",
-            "SELL_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งขาย",
-        }
-        risk_bits.append(
-            wait_map.get(preferred_event, "กำลังรอเหตุการณ์ด้านสภาพคล่อง")
-            + " เพื่อดูว่าการเคลื่อนที่ที่ขอบเป็นการรับจริงหรือแค่การกวาดแล้วกลับ"
-        )
-    elif liquidity and not preferred_event:
-        risk_bits.append("สภาพคล่องยังไม่มี sweep ที่ชัดพอ จึงไม่ใช้เป็น trigger เดี่ยว")
-    if liquidity_gate == "SWEEP_DETECTED":
-        sweep_map = {
-            "BUY_SIDE_SWEEP": "เพิ่งกวาด liquidity ฝั่งซื้อ",
-            "SELL_SIDE_SWEEP": "เพิ่งกวาด liquidity ฝั่งขาย",
-        }
-        risk_bits.append(
-            sweep_map.get(preferred_event, "เพิ่งเกิด liquidity sweep")
-            + " ดังนั้นต้องอ่าน acceptance/rejection หลังการกวาด ไม่ใช่เดาจากแท่งเดียว"
-        )
-    elif liquidity_gate == "SWEEP_PENDING":
-        risk_bits.append("execution ยังรอ liquidity sweep เป็น gate จึงไม่ควรไล่ราคากลางทาง")
+    if risk:
+        paragraphs.append("ส่วนที่ผมยังไม่ยอมเชื่อคือ " + " ".join(risk) + ".")
 
-    if squeeze_status == "NOT_CONFIRMED" and squeeze_score is not None:
-        risk_bits.append(f"Squeeze ยังไม่ยืนยัน ({squeeze_score:.0f}/5) จึงยังไม่ใช้เป็นเหตุผลหลักของการไล่ราคา")
-    if squeeze_status in {"DEVELOPING", "CONFIRMED_PROXY", "SQUEEZE_FAILURE"}:
-        if squeeze_status == "CONFIRMED_PROXY":
-            risk_bits.append("Squeeze เริ่มมีหลักฐานรองรับ แต่ยังต้องดู acceptance ของราคา")
-        elif squeeze_status == "DEVELOPING":
-            risk_bits.append("Squeeze เริ่มก่อตัว แต่ยังไม่ครบจนใช้เป็นเหตุผลหลัก")
-        elif squeeze_status == "SQUEEZE_FAILURE":
-            risk_bits.append("Squeeze ก่อนหน้าถูกยกเลิกเพราะราคาไม่ยืนต่อ")
-    elif squeeze_score is not None and squeeze_score >= 3:
-        risk_bits.append(f"Squeeze evidence {squeeze_score:.0f}/5 เริ่มมีน้ำหนัก")
-
-    if risk_bits:
-        paragraphs.append("จุดที่ต้องระวังและสิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ " + " ".join(risk_bits) + ".")
-
-    # 5) One short analyst conclusion. No repeated indicator summary.
-    action = str(thesis.get("preferred_action") or "").strip()
-    if not action:
-        action = str(narrative.get("action") or "").strip()
+    action = str(thesis.get("preferred_action") or narrative.get("action") or "").strip()
     if action:
-        paragraphs.append("ดังนั้นตอนนี้ " + action + ".")
+        paragraphs.append("ดังนั้น " + action.rstrip(".") + ".")
 
-    # Keep context at the end so Basis is not mistaken for a directional signal.
-    context_bits: list[str] = []
+    # Keep the final line compact. These are context, not directional evidence.
+    context = []
     if basis is not None:
-        context_bits.append(f"Basis {basis:+.2f}")
+        context.append(f"Basis {basis:+.2f}")
+    if futures is not None:
+        context.append(f"FUT {_f(futures)}")
     if dte is not None:
-        context_bits.append(f"DTE {_f(dte, 2)} วัน")
-    if skew is not None:
-        context_bits.append(f"skew {_f(skew)}")
-    dex = _n((state.get("dex") or {}).get("net_dex"))
-    if dex is not None:
-        context_bits.append(f"DEX {_f(dex / 1_000_000)}M")
-    if futures is not None and basis is not None:
-        context_bits.append(f"FUT {_f(futures)}")
-    if context_bits:
-        paragraphs.append(
-            "บริบทที่ใช้ประกอบ ไม่ใช่ signal แยก: " + " • ".join(context_bits) + "."
-        )
+        context.append(f"DTE {_f(dte, 2)}")
+    if context:
+        paragraphs.append("ตัวเลขที่ใช้เป็นบริบท: " + " • ".join(context))
 
-    return "\n\n".join(x.strip() for x in paragraphs if x and x.strip())
-
+    return "\n\n".join(p.strip() for p in paragraphs if p.strip())
 
 def build_human_article(
     parsed: dict[str, Any],
