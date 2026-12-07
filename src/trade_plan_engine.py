@@ -565,7 +565,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         overall = "WAIT"
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
-    if executable_primary:
+    if str(primary.get("route") or "").upper() == "WAIT_RANGE":
+        permission = "WAIT_NO_ZONE"
+    elif executable_primary:
         permission = "ENTER_CONDITION_SATISFIED"
     elif primary.get("risk_blocked"):
         permission = "WAIT_RISK"
