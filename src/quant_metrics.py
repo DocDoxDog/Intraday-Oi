@@ -105,7 +105,7 @@ def _options_surface(rows: list[dict[str, Any]], underlying: float | None) -> di
         )
         pain.append((payout, abs(settle - underlying), settle))
     pain.sort(key=lambda x: (x[0], x[1]))
-    max_pain = pain[0][2] if pain else None
+    max_pain = pain[0][2] if pain and len(paired) == len(clean) else None
 
     wing = [x for x in clean if x["distance"] > 0]
     max_dist = max((x["distance"] for x in wing), default=0.0)
