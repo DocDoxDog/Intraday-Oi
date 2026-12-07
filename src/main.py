@@ -248,7 +248,7 @@ def run():
     if os.environ.get("TWELVEDATA_API_KEY"):
         try:
             spot_data = fetch_spot()
-            local_basis_memory = load_basis_memory()
+            local_basis_memory = load_basis_memory(contract=parsed.get("contract"))
             remote_basis_history = hist_context.get("option_series") or []
             basis_history = local_basis_memory or remote_basis_history
             enrich_with_basis(
@@ -262,6 +262,7 @@ def run():
                     parsed.get("basis_observed_diff"),
                     used_basis=parsed.get("basis_diff"),
                     captured_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
+                    contract=parsed.get("contract"),
                 )
             except Exception as memory_error:
                 print(f"⚠️  Basis memory save skipped: {memory_error}", file=sys.stderr)
