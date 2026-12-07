@@ -1,5 +1,4 @@
-from scripts.simulate_300_users import build_personas, run_simulation
-
+from scripts.simulate_300_users import build_personas, build_scenarios, run_simulation
 
 def test_simulation_has_exactly_300_users_across_diverse_personas():
     users = build_personas()
@@ -7,17 +6,25 @@ def test_simulation_has_exactly_300_users_across_diverse_personas():
     assert len({u.kind for u in users}) == 12
     assert all(sum(u.kind == kind for u in users) == 25 for kind in {u.kind for u in users})
 
-
-def test_simulation_exercises_customer_contract_and_finds_no_catastrophic_failure():
+def test_simulation_runs_20_rounds_and_6000_user_runs():
+    scenarios = build_scenarios()
     result = run_simulation()
-    assert result["users"] == 300
-    assert result["persona_types"] == 12
-    assert result["pass_70"] >= 270
+    assert len(scenarios) == 20
+    assert result["rounds"] == 20
+    assert result["users_per_round"] == 300
+    assert result["total_user_runs"] == 6000
+
+def test_simulation_has_no_catastrophic_customer_failure():
+    result = run_simulation()
     assert result["lowest"] >= 60
-    assert result["feature_requests"]
-
-
-def test_simulation_keeps_news_inside_analysis_context():
-    result = run_simulation()
+    assert result["pass_70"] >= 5400
+    assert result["pass_80"] >= 4800
     assert result["average_score"] >= 80
-    assert result["pass_80"] >= 240
+
+def test_simulation_exposes_feature_requests_as_feedback_not_defects():
+    result = run_simulation()
+    requests = dict(result["feature_requests"])
+    assert requests["show pending order beside news risk"] == 1000
+    assert requests["compact mobile-first news alert"] == 3500
+    assert requests["show strike-level OI change beside each wall"] == 500
+    assert requests["show source/evidence trail without extra prose"] == 500
