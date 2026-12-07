@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any
 
 import requests
@@ -98,71 +98,121 @@ def stabilize_basis(
     observed_basis: float,
     history: list[dict[str, Any]] | None = None,
     *,
-    window: int = 15,
+    window: int = 49,
     contract: str | None = None,
     max_step: float | None = None,
+    current_futures: float | None = None,
+    observed_at: str | None = None,
 ) -> dict[str, Any]:
-    """Stabilize basis without hiding raw noise or chasing stale snapshots.
-
-    The displayed basis is an anchor, not a live tick. A robust median removes
-    short-lived timestamp/venue mismatch, while a bounded step prevents CFD
-    conversion from jumping several dollars between 15-minute runs.
-    """
+    """Stabilize Futures-minus-spot basis against stale Futures observations."""
     raw = float(observed_basis)
     expected_contract = str(contract or "").strip()
+    step_limit = max(
+        0.0,
+        float(max_step)
+        if max_step is not None
+        else float(os.environ.get("OI_BASIS_MAX_STEP", "0.75")),
+    )
+
     rows = []
     for row in history or []:
+        if not isinstance(row, dict):
+            continue
         try:
             row_contract = str(row.get("contract") or "").strip()
             if expected_contract and row_contract and row_contract != expected_contract:
                 continue
-            value = row.get("basis_diff")
-            if value is not None:
-                rows.append({
-                    "basis_diff": float(value),
-                    "used_basis": (
-                        float(row["used_basis"])
-                        if row.get("used_basis") is not None
-                        else None
-                    ),
-                })
+            future = float(row["future_price"]) if row.get("future_price") is not None else None
+            spot = float(row["spot_price"]) if row.get("spot_price") is not None else None
+            # Prefer the original Futures - spot observation when both legs exist.
+            value = future - spot if future is not None and spot is not None else row.get("basis_diff")
+            if value is None:
+                continue
+            rows.append({
+                "basis_diff": float(value),
+                "used_basis": float(row["used_basis"]) if row.get("used_basis") is not None else None,
+                "future_price": future,
+                "captured_at": row.get("captured_at"),
+            })
         except (TypeError, ValueError, AttributeError):
             continue
 
-    rows = rows[-max(0, int(window) - 1):]
-    history_values = [row["basis_diff"] for row in rows]
-    sample = history_values + [raw]
+    rows.sort(
+        key=lambda r: _parse_timestamp(r.get("captured_at"))
+        or datetime.min.replace(tzinfo=timezone.utc)
+    )
+    anchor = _parse_timestamp(observed_at)
+    if anchor is None:
+        anchor = next(
+            (_parse_timestamp(r.get("captured_at")) for r in reversed(rows)
+             if _parse_timestamp(r.get("captured_at")) is not None),
+            datetime.now(timezone.utc),
+        )
+    cutoff = anchor - timedelta(hours=24)
+    rows = [
+        r for r in rows
+        if _parse_timestamp(r.get("captured_at")) is None
+        or _parse_timestamp(r.get("captured_at")) >= cutoff
+    ][-max(0, int(window) - 1):]
+
+    # Remove repeated Futures prints: a frozen Futures quote must not become
+    # the median simply because it was repeated for several snapshots.
+    fresh = []
+    previous_future = None
+    for row in rows:
+        future = row.get("future_price")
+        if future is not None and previous_future is not None and future == previous_future:
+            continue
+        fresh.append(row)
+        if future is not None:
+            previous_future = future
+
     previous_used = next(
-        (row["used_basis"] for row in reversed(rows) if row.get("used_basis") is not None),
+        (r["used_basis"] for r in reversed(fresh) if r.get("used_basis") is not None),
+        None,
+    )
+    latest_future = next(
+        (r["future_price"] for r in reversed(fresh) if r.get("future_price") is not None),
         None,
     )
 
-    if len(sample) < 3:
-        target = raw if previous_used is None else float(median([previous_used, raw]))
-        if previous_used is None:
-            used = target
-            status = "RAW_INSUFFICIENT_HISTORY"
-        else:
-            step_limit = (
-                float(max_step)
-                if max_step is not None
-                else float(os.environ.get("OI_BASIS_MAX_STEP", "0.25"))
-            )
-            step = max(0.0, step_limit)
-            delta = target - previous_used
-            used = previous_used + max(-step, min(step, delta))
-            status = "ANCHOR_RAMP"
+    # Current Futures unchanged from the latest good print: hold the last good
+    # basis instead of allowing the newer spot tick to manufacture a jump.
+    if (
+        current_futures is not None
+        and latest_future is not None
+        and float(current_futures) == latest_future
+        and previous_used is not None
+    ):
         return {
             "raw_basis": raw,
-            "used_basis": round(used, 5),
-            "status": status,
-            "method": "anchor_ramp" if previous_used is not None else "none",
-            "history_count": len(history_values),
-            "median_basis": round(target, 5),
+            "used_basis": round(previous_used, 5),
+            "status": "STALE_FUTURES_HOLD",
+            "method": "stale_futures_hold",
+            "history_count": len(fresh),
+            "median_basis": round(previous_used, 5),
             "previous_used_basis": previous_used,
-            "step_limit": round(step, 5) if previous_used is not None else None,
-            "step_applied": round(used - previous_used, 5) if previous_used is not None else None,
+            "step_limit": step_limit,
+            "step_applied": 0.0,
+            "outlier": True,
+            "stale_futures": True,
+        }
+
+    values = [r["basis_diff"] for r in fresh]
+    sample = values + [raw]
+    if previous_used is None and len(sample) < 3:
+        return {
+            "raw_basis": raw,
+            "used_basis": raw,
+            "status": "RAW_INSUFFICIENT_HISTORY",
+            "method": "none",
+            "history_count": len(values),
+            "median_basis": raw,
+            "previous_used_basis": None,
+            "step_limit": step_limit,
+            "step_applied": None,
             "outlier": False,
+            "stale_futures": False,
         }
 
     med = float(median(sample))
@@ -171,47 +221,44 @@ def stabilize_basis(
     threshold = max(1.0, 3.0 * mad)
     outlier = abs(raw - med) > threshold
 
-    target = med
+    tail = (values + [raw])[-5:]
+    reanchor = False
+    if previous_used is not None and len(tail) >= 5:
+        same_up = all(v > previous_used for v in tail)
+        same_down = all(v < previous_used for v in tail)
+        reanchor = (same_up or same_down) and abs(float(median(tail)) - previous_used) > step_limit
+
     if previous_used is None:
-        used = target
+        used = med
         status = "MEDIAN_CLAMP" if outlier else "ROLLING_MEDIAN"
         step_applied = None
-        step_limit = None
+    elif reanchor:
+        used = float(median(tail))
+        status = "REANCHOR"
+        step_applied = used - previous_used
     else:
-        step_limit = (
-            float(max_step)
-            if max_step is not None
-            else float(os.environ.get("OI_BASIS_MAX_STEP", "0.25"))
-        )
-        step = max(0.0, step_limit)
-        try:
-            deadband = max(0.0, float(os.environ.get("OI_BASIS_DEADBAND", "0.20")))
-        except (TypeError, ValueError):
-            deadband = 0.20
-        delta = target - previous_used
-        if abs(delta) <= deadband:
-            step_applied = 0.0
-            used = previous_used
-            status = "MEDIAN_ANCHORED"
-        else:
-            step_applied = max(-step, min(step, delta))
-            used = previous_used + step_applied
-            status = "MEDIAN_ANCHORED_CLAMP" if outlier else "MEDIAN_ANCHORED"
+        delta = med - previous_used
+        step_applied = max(-step_limit, min(step_limit, delta))
+        used = previous_used + step_applied
+        status = "MEDIAN_ANCHORED_CLAMP" if outlier else "MEDIAN_ANCHORED"
+
     return {
         "raw_basis": raw,
         "used_basis": round(used, 5),
         "status": status,
-        "method": f"rolling_median_{len(sample)}_anchored",
-        "history_count": len(history_values),
-        "median_basis": round(target, 5),
+        "method": f"rolling_median_24h_{len(sample)}_anchored",
+        "history_count": len(values),
+        "median_basis": round(med, 5),
         "previous_used_basis": previous_used,
-        "step_limit": round(step_limit, 5) if previous_used is not None else None,
-        "step_applied": round(step_applied, 5) if previous_used is not None else None,
+        "step_limit": round(step_limit, 5),
+        "step_applied": round(step_applied, 5) if step_applied is not None else None,
         "mad": round(mad, 5),
         "threshold": round(threshold, 5),
         "outlier": outlier,
+        "stale_futures": False,
+        "fresh_history_count": len(fresh),
+        "reanchored": reanchor,
     }
-
 
 def enrich_with_basis(
     parsed: dict,
