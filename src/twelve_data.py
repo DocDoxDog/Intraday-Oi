@@ -154,16 +154,18 @@ def enrich_with_basis(
     parsed["spot_price"] = spot
     parsed["basis_observed_diff"] = raw_diff
     parsed["basis_diff"] = diff
-    parsed["cfd_price"] = spot
+    cfd_price = round(futures - diff, 5)
+    parsed["cfd_price"] = cfd_price
     parsed["price_conversion"] = {
-        "formula": "CFD = Futures level - basis_used_diff",
+        "formula": "CFD = Futures level - stabilized basis",
         "futures_price": futures,
         "spot_price": spot,
         "raw_diff": raw_diff,
         "diff": diff,
         "used_diff": diff,
         "basis_filter": basis_state,
-        "cfd_price": spot,
+        "cfd_price": cfd_price,
+        "cfd_source": "futures_minus_stabilized_basis",
         "source": spot_data,
         "source_name": "twelve_data",
         "source_symbol": spot_data.get("symbol") or os.environ.get("TWELVEDATA_SYMBOL", DEFAULT_SYMBOL),
