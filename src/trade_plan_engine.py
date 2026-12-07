@@ -746,7 +746,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         boundary_side = None
         if primary_route in {"SELL_BREAKDOWN", "SHORT_BREAKDOWN"}:
             boundary_trigger = _n(levels.get("support_current"))
-            boundary_stop = _n(levels.get("resistance_current"))
+            boundary_stop = _n(market_map.get("short_breakdown_stop"))
+            if boundary_stop is None or boundary_stop <= _n(levels.get("support_current") or 0):
+                boundary_stop = _n(levels.get("resistance_current"))
             boundary_targets = [
                 _n(x) for x in (
                     levels.get("support_deep"),
@@ -757,7 +759,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             boundary_side = "SHORT"
         elif primary_route in {"BUY_BREAKOUT", "LONG_RECLAIM"}:
             boundary_trigger = _n(levels.get("resistance_current"))
-            boundary_stop = _n(levels.get("support_current"))
+            boundary_stop = _n(market_map.get("long_reclaim_stop"))
+            if boundary_stop is None or boundary_stop >= _n(levels.get("resistance_current") or 0):
+                boundary_stop = _n(levels.get("support_current"))
             boundary_targets = [
                 _n(x) for x in (
                     levels.get("resistance_far"),
