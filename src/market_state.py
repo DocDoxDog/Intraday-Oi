@@ -936,23 +936,17 @@ def _deterministic_trade_levels(
         risk = anchor - stop if side == "LONG" else stop - anchor
         if risk <= 0:
             return []
-        try:
-            minimum_rr = max(0.0, float(os.environ.get("MIN_RR1", "1.0")))
-        except (TypeError, ValueError):
-            minimum_rr = 1.0
-
-        # Only significant structural nodes are candidates. A target must be
-        # beyond the trigger and offer the configured minimum reward/risk.
-        # Missing targets remain UNKNOWN; never synthesize a fixed-price ladder
-        # or fill gaps with adjacent option strikes.
+        # Pending plans may show the next real structural nodes even when
+        # TP1 does not yet clear the minimum RR. Risk/entry permission is still
+        # handled downstream by the execution engine; we never manufacture
+        # prices to make a setup look tradeable.
         qualified = []
         for level in structural:
             reward = level - anchor if side == "LONG" else anchor - level
-            if reward <= 0 or reward / risk < minimum_rr:
+            if reward <= 0:
                 continue
             qualified.append(level)
-        qualified = sorted(set(qualified), reverse=side == "SHORT")
-        return qualified[:5]
+        return sorted(set(qualified), reverse=side == "SHORT")[:5]
 
     long_candidates = source_candidates("LONG", long_trigger)
     short_candidates = source_candidates("SHORT", short_trigger)
