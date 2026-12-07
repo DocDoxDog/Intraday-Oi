@@ -827,6 +827,22 @@ def run():
         }
         print(f"⚠️  Market psychology enrichment failed (analysis continues): {e}", file=sys.stderr)
 
+    # Final thesis pass: psychology/squeeze is now available, so the customer
+    # thesis is recomposed from the complete deterministic evidence packet.
+    try:
+        from src.thesis_engine import build_market_thesis
+        market_state["thesis"] = build_market_thesis(market_state)
+        parsed.setdefault("raw_series", {})["market_state"] = market_state
+        print(
+            "    thesis: regime={} view={} execution={}".format(
+                (market_state["thesis"] or {}).get("regime"),
+                (market_state["thesis"] or {}).get("market_view"),
+                (market_state["thesis"] or {}).get("execution_state"),
+            )
+        )
+    except Exception as e:
+        print(f"⚠️  Thesis recomposition failed (analysis continues): {e}", file=sys.stderr)
+
 
     # Build the same deterministic multi-domain evidence before the LLM call.
     # The model can explain the evidence, but the ranker still owns the plans.
