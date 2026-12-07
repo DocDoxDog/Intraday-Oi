@@ -106,7 +106,7 @@ def _human_article(parsed: dict[str, Any], narrative: dict[str, Any], ai_result:
     # packet contains fewer than two independent evidence dimensions. Do not
     # fabricate structure just because a current price exists.
     evidence_dimensions = sum(bool(x) for x in (
-        psychology,
+        psych,
         gex is not None,
         iv is not None,
         support is not None or resistance is not None,
