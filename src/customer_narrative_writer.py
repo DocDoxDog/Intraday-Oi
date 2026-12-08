@@ -239,6 +239,56 @@ def _oi_effect_story(parsed: dict[str, Any], current: float | None) -> str:
     )
 
 
+def _pending_condition(order: dict[str, Any]) -> str:
+    """Render the execution gate for a pending route without inventing conditions."""
+    if not isinstance(order, dict):
+        return "รอเงื่อนไขจาก execution plan"
+
+    event = str(
+        order.get("event_required")
+        or order.get("preferred_liquidity_event")
+        or ""
+    ).strip().upper()
+    event_map = {
+        "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อแล้วดู rejection/acceptance",
+        "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขายแล้วดู rejection/acceptance",
+        "BUY_SIDE_LIQUIDITY": "ทดสอบสภาพคล่องฝั่งซื้อแล้วดู price reaction",
+        "SELL_SIDE_LIQUIDITY": "ทดสอบสภาพคล่องฝั่งขายแล้วดู price reaction",
+    }
+
+    confirmation = order.get("confirmation") or order.get("conditions") or []
+    if isinstance(confirmation, str):
+        confirmation_items = [confirmation]
+    elif isinstance(confirmation, (list, tuple)):
+        confirmation_items = [str(x).strip() for x in confirmation if str(x).strip()]
+    else:
+        confirmation_items = []
+
+    action = str(order.get("action") or "").strip()
+    if action:
+        return action
+
+    if event in event_map and confirmation_items:
+        return f"{event_map[event]}; " + " → ".join(confirmation_items[:2])
+    if event in event_map:
+        return event_map[event]
+    if confirmation_items:
+        return " → ".join(confirmation_items[:2])
+
+    route = str(order.get("route") or order.get("strategy") or "").strip()
+    route_map = {
+        "LONG_RECLAIM": "เบรกขึ้นแล้ว retest ยืนได้",
+        "BUY_BREAKOUT": "เบรกขึ้นแล้ว retest ยืนได้",
+        "LONG_SUPPORT": "แตะรับแล้วมีแรงตอบสนองขึ้น",
+        "BUY_SUPPORT": "แตะรับแล้วมีแรงตอบสนองขึ้น",
+        "SHORT_REJECTION": "ทดสอบต้านแล้ว rejection",
+        "SELL_REJECTION": "ทดสอบต้านแล้ว rejection",
+        "SHORT_BREAKDOWN": "หลุดแนวรับแล้ว retest ไม่ผ่าน",
+        "SELL_BREAKDOWN": "หลุดแนวรับแล้ว retest ไม่ผ่าน",
+    }
+    return route_map.get(route.upper(), "รอเงื่อนไขตาม execution plan")
+
+
 def _human_article(
     parsed: dict[str, Any],
     narrative: dict[str, Any],
