@@ -48,6 +48,52 @@ def _show(value: object, digits: int = 2) -> str:
         return text
 
 
+def _pending_condition(order: dict) -> str:
+    order_type = str(order.get("order_type") or "").upper()
+    return {
+        "BUY_LIMIT": "ย่อถึงขอบล่างแล้วเห็นแรงรับ",
+        "SELL_LIMIT": "ขึ้นทดสอบขอบบนแล้วถูกกดกลับ",
+        "BUY_STOP": "ทะลุขอบบนแล้วราคายืนเหนือได้",
+        "SELL_STOP": "หลุดขอบล่างแล้วราคายืนต่ำได้",
+    }.get(order_type, "ผ่านเงื่อนไขของ route ก่อนเข้า")
+
+
+def _collect_pending_orders(execution: dict) -> list[dict]:
+    pending = [
+        x for x in (execution.get("pending_orders") or [])
+        if isinstance(x, dict) and x.get("entry") is not None and x.get("stop") is not None
+    ]
+    if pending:
+        return pending
+
+    # Some delivery paths carry route objects but not the compact list.
+    # Reuse only source-derived geometry; never invent Entry/SL/TP here.
+    for key in ("long_support", "short_rejection", "long_reclaim", "short_breakdown"):
+        candidate = execution.get(key)
+        if not isinstance(candidate, dict):
+            continue
+        if not candidate.get("pending_order_ready") or not candidate.get("worthwhile", True):
+            continue
+        entry = candidate.get("trigger") or candidate.get("entry_reference") or candidate.get("entry")
+        stop = candidate.get("stop")
+        if entry is None or stop is None:
+            continue
+        pending.append({
+            "route": candidate.get("route"),
+            "side": candidate.get("side"),
+            "order_type": candidate.get("order_type"),
+            "entry": entry,
+            "stop": stop,
+            "targets": candidate.get("targets") or [],
+            "rr": candidate.get("rr") or [],
+            "state": candidate.get("state"),
+            "risk_status": candidate.get("risk_plan_status"),
+            "risk_warning": candidate.get("risk_plan_warning"),
+            "worthwhile": candidate.get("worthwhile", True),
+        })
+    return pending
+
+
 def _text(value: object) -> str:
     return str(value or "-").strip()
 
@@ -358,46 +404,92 @@ def _format_path_message(parsed: dict, ai_result: dict) -> str:
 def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     """Render actionable pending orders or the confirmed execution plan."""
     execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
-    pending_orders = [
-        x for x in (execution.get("pending_orders") or [])
-        if isinstance(x, dict) and x.get("entry") is not None and x.get("stop") is not None
-    ]
+    pending_orders = _collect_pending_orders(execution)
     schedule = ai_result.get("desk_note_context") or desk_note_schedule(
         parsed.get("observed_at") or parsed.get("retrieved_at")
     )
     valid_until = str(ai_result.get("valid_until_label") or schedule.get("valid_until_label") or "-")
 
+    wait_range = str(execution.get("preferred_setup") or "").upper() == "WAIT_RANGE"
+    primary_route = str((execution.get("primary_setup") or {}).get("route") or "").upper()
+    if primary_route == "WAIT_RANGE":
+        wait_range = True
+
     if pending_orders and str(execution.get("trade_permission") or "").upper() == "PLACE_PENDING_ORDERS":
         lines = [
             "<b>🎯 TRADE PLAN</b>",
-            "วางคำสั่งรอได้เลย — ไม่ต้องรอข้อความรอบถัดไป",
+            (
+                "WAIT RANGE — ยังไม่เลือก BUY/SELL เป็นทิศทางหลัก; ใช้ pending ตามเงื่อนไข"
+                if wait_range
+                else "วางคำสั่งรอได้เลย — ไม่ต้องรอข้อความรอบถัดไป"
+            ),
         ]
-        for idx, order in enumerate(pending_orders[:2], 1):
-            side = str(order.get("side") or "").upper()
-            title = "BUY" if side.startswith("LONG") else "SELL"
-            emoji = "🟢" if title == "BUY" else "🔴"
+        display_orders = pending_orders[:4] if wait_range else pending_orders[:2]
+        for idx, order in enumerate(display_orders, 1):
             order_type = str(order.get("order_type") or "").upper()
             entry = order.get("entry")
             stop = order.get("stop")
             targets = [x for x in (order.get("targets") or []) if x is not None][:4]
-            lines.append(f"{emoji} <b>{order_type} {_show(entry)}</b>")
+            if entry is None or stop is None:
+                continue
+
+            if wait_range:
+                title = order_type
+                emoji = "🟡"
+            else:
+                side = str(order.get("side") or "").upper()
+                title = "BUY" if side.startswith("LONG") else "SELL"
+                emoji = "🟢" if title == "BUY" else "🔴"
+
+            lines.append(f"{emoji} <b>{_escape(title)} {_show(entry)}</b>")
             lines.append(f"SL <b>{_escape(_show(stop))}</b>")
             for i, tp in enumerate(targets, 1):
                 lines.append(f"TP{i} <b>{_escape(_show(tp))}</b>")
+            lines.append(f"เงื่อนไข: {_escape(_pending_condition(order))}")
+
             rr = [x for x in (order.get("rr") or []) if x is not None]
             if rr:
                 lines.append(f"R:R1 <b>{_escape(_show(rr[0]))}</b>")
             risk_status = str(order.get("risk_status") or "").upper()
             risk_warning = str(order.get("risk_warning") or "").strip()
             if risk_status == "WARNING":
-                lines.append("⚠️ <b>Risk Gate ยังไม่ผ่าน</b> — เป็นแผน Pending สำหรับวางล่วงหน้า ต้องตรวจ risk ก่อนส่งจริง")
+                lines.append("⚠️ <b>Risk Gate ยังไม่ผ่าน</b> — เป็น Pending scenario สำหรับวางล่วงหน้า ต้องตรวจ risk ก่อนส่งจริง")
                 if risk_warning:
                     lines.append(f"เหตุผล: {_escape(risk_warning)}")
-            if idx < min(2, len(pending_orders)):
+            if idx < len(display_orders):
                 lines.append("—")
-        lines.append("ยกเลิกคำสั่งเมื่อโครงสร้างตามแผนถูกยกเลิก")
+        lines.append(
+            "เมื่อคำสั่งหนึ่งทำงาน ให้ยกเลิก route อื่น; ถ้าโครงสร้างถูกยกเลิก ให้ยกเลิกทั้งแผน."
+        )
         lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
         return "\n".join(lines)
+
+    # WAIT_RANGE is a state, not a direction. If pending routes exist,
+    # never fall through to a single BUY/SELL primary route for presentation.
+    if wait_range:
+        if pending_orders:
+            lines = [
+                "<b>🎯 TRADE PLAN</b>",
+                "WAIT RANGE — รอให้ขอบกรอบถูกทดสอบ; ใช้ pending ตามเงื่อนไข",
+            ]
+            for idx, order in enumerate(pending_orders[:4], 1):
+                order_type = str(order.get("order_type") or "").upper()
+                entry = order.get("entry")
+                stop = order.get("stop")
+                targets = [x for x in (order.get("targets") or []) if x is not None][:4]
+                if entry is None or stop is None:
+                    continue
+                lines.append(f"🟡 <b>{_escape(order_type)} {_show(entry)}</b>")
+                lines.append(f"SL <b>{_escape(_show(stop))}</b>")
+                for i, tp in enumerate(targets, 1):
+                    lines.append(f"TP{i} <b>{_escape(_show(tp))}</b>")
+                lines.append(f"เงื่อนไข: {_escape(_pending_condition(order))}")
+                if idx < min(4, len(pending_orders)):
+                    lines.append("—")
+            lines.append("ยังไม่เลือกฝั่งหลักจนกว่าจะมี trigger ตาม route; ใช้เฉพาะแผนที่ผ่าน 1R และ Risk Gate.")
+            lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
+            return "\n".join(lines)
+        return "<b>🎯 TRADE PLAN</b>\nWAIT RANGE — ยังไม่มี geometry สำหรับ pending order"
 
     primary = execution.get("primary_setup")
     legacy_fallback = False
