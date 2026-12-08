@@ -854,13 +854,15 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             primary_risk_pass = str(primary.get("risk_plan_status") or "").upper() == "PASS"
             alternative_risk_pass = str(alternative.get("risk_plan_status") or "").upper() == "PASS"
 
-            # If the structural map is in transition and the chosen primary is
+            # Only in MIXED/transition structure: if the chosen primary is
             # blocked by poor risk geometry while the contingency is genuinely
             # executable, select the better-qualified route instead of publishing
-            # a contradictory pair. This is a quality gate, not a directional
-            # forecast.
+            # a contradictory pair. A clear bullish/bearish structure is never
+            # flipped merely because the opposite route has better RR.
+            transition_state = structural_bias == "MIXED" or route_bias == "MIXED"
             if (
-                not primary_risk_pass
+                transition_state
+                and not primary_risk_pass
                 and alternative_risk_pass
                 and alternative_quality >= primary_quality
             ):
