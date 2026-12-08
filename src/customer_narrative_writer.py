@@ -336,17 +336,17 @@ def _human_article(
             f"ด้าน OI รอบนี้เป็น {put_text} / {call_text}. "
             "แปลว่ามีการเพิ่มหรือลดสถานะในออปชัน แต่ OI อย่างเดียวบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย. "
         )
-        if put_change is not None and put_change > 0:
-            put_target = _f(put_nodes[0][0]) if put_nodes else _f(put_wall)
-            if put_target != "—":
-                oi_text += f"ฝั่ง Put กำลังเปลี่ยนแถว {_f(put_target)}"
-        if call_change is not None and call_change > 0:
-            call_target = _f(call_nodes[0][0]) if call_nodes else _f(call_wall)
-            if call_target != "—":
-                if not oi_text.endswith(" "):
-                    oi_text += " และ "
-                oi_text += f"ฝั่ง Call กำลังเปลี่ยนแถว {_f(call_target)}"
-        oi_text += ". ตอนราคามาถึงจุดเหล่านี้ ให้ดูว่ารับอยู่หรือถูกดันกลับก่อนเลือกฝั่ง. ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคา, Gamma และ IV. ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่ได้เห็น inventory ของ dealer จริง. ในมุม dealer ใช้เป็นเพียงสมมติฐานเรื่องการ hedge ไม่ใช่ข้อสรุปว่า dealer ตั้งใจดันหรือกดราคา."
+        changed_points = []
+        if call_nodes:
+            changed_points.append(f"Call {_f(call_nodes[0][0])}")
+        if put_nodes:
+            changed_points.append(f"Put {_f(put_nodes[0][0])}")
+        if changed_points:
+            oi_text += "จุดที่ต้องดู price reaction ตอนนี้คือ " + " / ".join(changed_points) + ". "
+        oi_text += (
+            "อ่าน OI คู่กับตำแหน่ง strike, ราคา, Gamma และ IV; "
+            "เราไม่เห็นสถานะจริงของผู้เล่นแต่ละราย จึงไม่สรุปเจตนาจาก OI เพียงตัวเดียว."
+        )
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
 
@@ -428,19 +428,38 @@ def _human_article(
         if isinstance(order, dict)
     ]
     if pending_orders:
-        order_lines = ["แผนเทรดตอนนี้สามารถวางคำสั่งรอได้เลย:"]
-        for order in pending_orders[:2]:
+        wait_range = str(execution.get("preferred_setup") or "").upper() == "WAIT_RANGE"
+        order_lines = [
+            "TRADE PLAN — WAIT RANGE" if wait_range else "แผนเทรดตอนนี้สามารถวางคำสั่งรอได้เลย:"
+        ]
+        display_orders = pending_orders[:4] if wait_range else pending_orders[:2]
+        shown = 0
+        for order in display_orders:
             order_type = str(order.get("order_type") or "").upper()
             entry = _n(order.get("entry"))
             stop = _n(order.get("stop"))
             targets = [_n(x) for x in (order.get("targets") or [])[:4] if _n(x) is not None]
             if entry is None or stop is None:
                 continue
+            condition = _pending_condition(order)
             line = f"{order_type} {_f(entry)} | SL {_f(stop)}"
             if targets:
                 line += " | " + " | ".join(f"TP{i} {_f(tp)}" for i, tp in enumerate(targets, 1))
+            line += f" | เงื่อนไข: {condition}"
             order_lines.append(line)
-        order_lines.append("เมื่อคำสั่งใดคำสั่งหนึ่งทำงาน ให้ยกเลิกคำสั่งอีกฝั่งที่ไม่ต้องการ. ถ้าเงื่อนไขยกเลิกเกิดขึ้น ให้ยกเลิกทั้งแผน.")
+            shown += 1
+        if wait_range:
+            order_lines.append(
+                "ตอนนี้ยังไม่เลือก BUY/SELL เป็นทิศทางหลัก; ทั้ง 4 route เป็น conditional scenario "
+                "และให้ใช้ route ที่ trigger ก่อน. ระบบจะเปิดเผยเฉพาะแผนที่มีอย่างน้อย 1R."
+            )
+        else:
+            order_lines.append(
+                "เลือกชนิดคำสั่งตามตำแหน่ง: BUY LIMIT=รับขอบล่าง, SELL LIMIT=ขายขอบบน, "
+                "BUY STOP=ตามเบรกขึ้น, SELL STOP=ตามหลุดลง. ระบบจะเลือกเฉพาะแผนที่มีอย่างน้อย 1R."
+            )
+        if shown:
+            order_lines.append("เมื่อคำสั่งหนึ่งทำงาน ให้ยกเลิกอีกฝั่ง; ถ้าโครงสร้างถูกยกเลิก ให้ยกเลิกทั้งแผน.")
         execution_text = "\n".join(order_lines)
     else:
         primary = execution.get("primary_setup") or {}
