@@ -449,14 +449,6 @@ def _human_article(
         or ""
     ).strip().rstrip(".")
 
-    thesis = state.get("thesis") or {}
-    primary_thesis = str(
-        thesis.get("primary_thesis")
-        or thesis.get("primary")
-        or thesis.get("market_read")
-        or ""
-    ).strip().rstrip(".")
-
     if support is not None and resistance is not None and current is not None:
         if support < current < resistance:
             opening = (
@@ -481,8 +473,11 @@ def _human_article(
     origin_close = _n(journey.get("origin_close"))
     if origin_close is not None and current is not None:
         opening += f" ราคาทองเดินจาก {_f(origin_close)} มาบริเวณ {_f(current)}"
+    preferred_action = str(thesis.get("preferred_action") or "").strip()
     if primary_thesis:
         opening = f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ {primary_thesis}. " + opening
+    if preferred_action:
+        opening += f" ตอนนี้ {preferred_action}. "
 
     put_change = _n(flow.get("oi_change_put"))
     call_change = _n(flow.get("oi_change_call"))
