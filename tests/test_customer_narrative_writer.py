@@ -240,3 +240,39 @@ def test_oi_summary_has_no_placeholder_change_locations():
     assert "กำลังเปลี่ยนแถว —" not in article
     assert "ฝั่ง Put กำลังเปลี่ยนแถว —" not in article
     assert "ฝั่ง Call กำลังเปลี่ยนแถว —" not in article
+
+
+def test_article_shows_both_negative_and_positive_iv_sd_levels_and_oi_sd():
+    parsed = _sample()
+    parsed["cfd_price"] = 3780.04
+    parsed["future_price"] = 3804.80
+    parsed["basis_diff"] = 24.76
+    parsed["raw_series"]["market_state"]["quant_metrics"] = {
+        "volatility": {
+            "expected_range": {
+                "one_sigma": 60.00,
+                "two_sigma": 120.00,
+                "three_sigma": 180.00,
+            }
+        }
+    }
+    parsed["raw_series"]["market_story_chart"] = {
+        "oi_sd_lock": {
+            "mean": 3780.00,
+            "levels": {
+                "-3SD": 3720.00,
+                "-2SD": 3740.00,
+                "-1SD": 3760.00,
+                "+1SD": 3800.00,
+                "+2SD": 3820.00,
+                "+3SD": 3840.00,
+            },
+        }
+    }
+    article = build_human_article(parsed, {}, {})
+    assert "1SD WIDTH ±60.00" in article
+    assert "IV SD: -1 3,720.04 / +1 3,840.04" in article
+    assert "-2 3,660.04 / +2 3,900.04" in article
+    assert "-3 3,600.04 / +3 3,960.04" in article
+    assert "OI SD: -3 3,720.00 | -2 3,740.00 | -1 3,760.00 | Mean 3,780.00 | +1 3,800.00 | +2 3,820.00 | +3 3,840.00" in article
+    assert "แยกจาก IV expected move" in article
