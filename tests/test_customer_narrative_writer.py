@@ -178,3 +178,65 @@ def test_oi_effect_story_respects_strike_location():
     assert "PUT เพิ่ม 15 ที่ 3,753.09 (เหนือราคา)" in text
     assert "ไม่ควรเรียกว่าแนวรับ" in text
     assert "CALL เพิ่ม 2 ที่ 3,748.09 (ใต้ราคา)" in text
+
+
+def test_article_prioritizes_wall_location_and_expected_range():
+    parsed = _sample()
+    parsed["cfd_price"] = 3780.04
+    parsed["future_price"] = 3804.80
+    parsed["basis_diff"] = 24.76
+    parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3775.24
+    parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3875.24
+    parsed["raw_series"]["market_state"]["quant_metrics"] = {
+        "volatility": {
+            "expected_range": {
+                "one_sigma": 60.00,
+                "two_sigma": 120.00,
+            }
+        }
+    }
+    article = build_human_article(parsed, {}, {})
+    assert "CALL WALL 3,775.24 — ใต้ราคา" in article
+    assert "PUT WALL 3,875.24 — เหนือราคา" in article
+    assert "1SD WIDTH ±60.00" in article
+    assert "ไม่ใช่แนวรับ/แนวต้านโดยอัตโนมัติ" in article
+
+
+def test_wait_range_shows_conditional_pending_routes_not_a_directional_thesis():
+    parsed = _sample()
+    parsed["cfd_price"] = 3780.04
+    parsed["raw_series"]["market_state"]["levels"] = {
+        "support_current": 3770.24,
+        "resistance_current": 3790.24,
+    }
+    ai_result = {
+        "trade_plan": {
+            "execution_plan": {
+                "preferred_setup": "WAIT_RANGE",
+                "pending_orders": [
+                    {"route": "BUY_SUPPORT", "order_type": "BUY_LIMIT", "entry": 3770.24,
+                     "stop": 3760.24, "targets": [3790.24, 3810.24], "worthwhile": True},
+                    {"route": "SELL_REJECTION", "order_type": "SELL_LIMIT", "entry": 3790.24,
+                     "stop": 3800.24, "targets": [3770.24, 3750.24], "worthwhile": True},
+                    {"route": "BUY_BREAKOUT", "order_type": "BUY_STOP", "entry": 3790.24,
+                     "stop": 3770.24, "targets": [3810.24, 3830.24], "worthwhile": True},
+                    {"route": "SELL_BREAKDOWN", "order_type": "SELL_STOP", "entry": 3770.24,
+                     "stop": 3790.24, "targets": [3750.24, 3730.24], "worthwhile": True},
+                ],
+            }
+        }
+    }
+    article = build_human_article(parsed, {}, ai_result)
+    assert "TRADE PLAN — WAIT RANGE" in article
+    for order_type in ("BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP"):
+        assert order_type in article
+    assert "ตอนนี้ยังไม่เลือก BUY/SELL เป็นทิศทางหลัก" in article
+    assert "SELL — ต้านไม่ผ่าน" not in article
+    assert "เงื่อนไข:" in article
+
+
+def test_oi_summary_has_no_placeholder_change_locations():
+    article = build_human_article(_sample(), {}, {})
+    assert "กำลังเปลี่ยนแถว —" not in article
+    assert "ฝั่ง Put กำลังเปลี่ยนแถว —" not in article
+    assert "ฝั่ง Call กำลังเปลี่ยนแถว —" not in article
