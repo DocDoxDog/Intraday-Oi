@@ -554,6 +554,90 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
     return "\n".join(lines)
 
+def _fallback_analysis_message(parsed: dict, ai_result: dict) -> str:
+    """Render a minimal deterministic customer message when narrative rendering fails."""
+    observed = parsed.get("observed_at") or parsed.get("retrieved_at")
+    schedule = ai_result.get("desk_note_context") or desk_note_schedule(observed)
+    slot = str(schedule.get("slot") or "-")
+    valid_until = str(ai_result.get("valid_until_label") or schedule.get("valid_until_label") or "-")
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    decision = state.get("decision") or {}
+    levels = state.get("levels") or {}
+    cfd = _show(parsed.get("cfd_price"))
+    fut = _show(parsed.get("future_price"))
+    basis = _show(parsed.get("basis_diff"))
+    iv = _show(parsed.get("vol"))
+    dte = _show(parsed.get("dte"))
+    bias = str(
+        decision.get("structural_bias")
+        or ai_result.get("structural_bias")
+        or ai_result.get("bias")
+        or "MIXED"
+    ).upper()
+    overview = _single_line(
+        ai_result.get("market_overview")
+        or ai_result.get("liquidity_story")
+        or ai_result.get("what")
+        or "ข้อมูลตลาดพร้อมแล้ว แต่บทวิเคราะห์ฉบับเต็มมีปัญหาชั่วคราว"
+    )
+    support = levels.get("support_current")
+    resistance = levels.get("resistance_current")
+    location = []
+    if support is not None:
+        location.append(f"Support {_show(support)}")
+    if resistance is not None:
+        location.append(f"Resistance {_show(resistance)}")
+    context = " | ".join(x for x in location if x)
+    lines = [
+        f"<b>GOLD MARKET — {slot}</b>",
+        _escape(f"CFD {cfd} | FUT. {fut} | BASIS {basis} | IV {iv}% | DTE {dte}"),
+        _escape(f"Bias: {bias}"),
+        _escape(overview),
+    ]
+    if context:
+        lines.append(_escape(context))
+    lines.append("⚠️ บทวิเคราะห์ฉบับเต็มขัดข้องชั่วคราว จึงใช้ deterministic fallback และยังไม่สรุปทิศทางจาก OI เพียงอย่างเดียว")
+    lines.append(_escape(f"ใช้ได้ถึง: {valid_until}"))
+    return "\n".join(lines)
+
+
+def _fallback_trade_plan_message(parsed: dict, ai_result: dict) -> str:
+    """Render a deterministic trade-plan fallback without invoking narrative code."""
+    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+    pending = [
+        x for x in (execution.get("pending_orders") or [])
+        if isinstance(x, dict) and x.get("entry") is not None
+    ]
+    if pending:
+        lines = ["<b>🎯 TRADE PLAN</b>", "แผน Pending จาก execution engine:"]
+        for order in pending[:4]:
+            order_type = str(order.get("order_type") or "PENDING").upper()
+            entry = _show(order.get("entry"))
+            stop = _show(order.get("stop"))
+            targets = [x for x in (order.get("targets") or []) if x is not None][:4]
+            line = f"{order_type} {entry}"
+            if order.get("stop") is not None:
+                line += f" | SL {_escape(stop)}"
+            for i, target in enumerate(targets, 1):
+                line += f" | TP{i} {_escape(_show(target))}"
+            lines.append(line)
+        lines.append("ใช้เฉพาะเมื่อ trigger และ Risk Gate ของ execution plan ผ่าน")
+        return "\n".join(lines)
+    primary = execution.get("primary_setup") or {}
+    if isinstance(primary, dict) and (primary.get("trigger") is not None or primary.get("entry_reference") is not None):
+        entry = primary.get("trigger") or primary.get("entry_reference")
+        lines = ["<b>🎯 TRADE PLAN</b>", f"รอเงื่อนไขที่ {_escape(_show(entry))}"]
+        if primary.get("stop") is not None:
+            lines.append(f"SL {_escape(_show(primary.get('stop')))}")
+        targets = [x for x in (primary.get("targets") or []) if x is not None][:4]
+        for i, target in enumerate(targets, 1):
+            lines.append(f"TP{i} {_escape(_show(target))}")
+        lines.append("ยังไม่ส่งคำสั่งจนกว่า execution gate จะผ่าน")
+        return "\n".join(lines)
+    return "<b>🎯 TRADE PLAN</b>\nยังไม่มี execution plan ที่ยืนยันได้ — รอข้อมูลรอบถัดไป"
+
+
 def format_message(parsed: dict, ai_result: dict) -> str:
     return _format_analysis_message(parsed, ai_result)
 
@@ -729,17 +813,35 @@ def send(
                     photo_failures.append(f"{caption}: {exc}")
                     print(f"⚠️ Telegram photo failed ({caption}) for {cid}: {exc}", flush=True)
 
-            for message in (
-                _format_analysis_message(parsed, ai_result),
-                _format_trade_plan_message(parsed, ai_result),
-            ):
-                for chunk in _chunk(message):
-                    _post_with_retry(
-                        TELEGRAM_API.format(token=token),
-                        {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+            # Text delivery is isolated from narrative/plan rendering. A single
+            # renderer regression must never erase the customer text after images succeed.
+            text_jobs = (
+                (_format_analysis_message, _fallback_analysis_message, "analysis"),
+                (_format_trade_plan_message, _fallback_trade_plan_message, "trade plan"),
+            )
+            for renderer, fallback, label in text_jobs:
+                try:
+                    message = renderer(parsed, ai_result)
+                except Exception as exc:
+                    print(
+                        f"⚠️ Telegram {label} renderer failed for {cid}: {exc}; using deterministic fallback",
+                        flush=True,
                     )
-                    sent_messages += 1
-                    time.sleep(0.25)
+                    message = fallback(parsed, ai_result)
+                for chunk in _chunk(message):
+                    try:
+                        _post_with_retry(
+                            TELEGRAM_API.format(token=token),
+                            {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+                        )
+                        sent_messages += 1
+                        time.sleep(0.25)
+                    except Exception as exc:
+                        print(
+                            f"⚠️ Telegram {label} text send failed for {cid}: {exc}",
+                            flush=True,
+                        )
+                        raise
 
             if audit_callback:
                 audit_callback(
