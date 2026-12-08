@@ -760,11 +760,10 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         facecolor=DARK,
     )
 
-    # Price is dominant. Call/Put bars are the main right-side visual.
-    # OI positioning is the narrowest panel on the far right.
-    ax = fig.add_axes([0.035, 0.105, 0.555, 0.775], facecolor=PANEL)
-    bx = fig.add_axes([0.605, 0.105, 0.235, 0.775], sharey=ax, facecolor=PROFILE)
-    px = fig.add_axes([0.850, 0.105, 0.135, 0.775], sharey=ax, facecolor=PROFILE)
+    # Price journey + one integrated OI profile. The profile shares the exact
+    # CFD price axis with the candles; there is no separate OI table panel.
+    ax = fig.add_axes([0.035, 0.105, 0.610, 0.775], facecolor=PANEL)
+    bx = fig.add_axes([0.650, 0.105, 0.315, 0.775], sharey=ax, facecolor=PROFILE)
 
     _draw_candles(ax, candles)
     ax.set_xlim(-1, len(candles) - 0.1)
@@ -984,10 +983,41 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         if delta_values else float("inf")
     )
 
+    # Integrated OI profile: bars + compact C/P/Δ labels share the same
+    # price geometry as the candles. This is the visual contract used by
+    # the supplied reference images; no separate OI positioning table exists.
+    row_count = len(profile)
+    table_size, strike_size = _oi_profile_font_sizes(row_count)
+    strikes = [float(row["strike"]) for row in profile]
+    min_step = min([b - a for a, b in zip(strikes, strikes[1:]) if b > a] or [5.0])
+    row_h = min(
+        max(min_step * 0.31, 0.38),
+        (high - low) / max(row_count, 1) * 0.66,
+    )
+
+    max_put = max([float(row.get("put") or 0.0) for row in profile] or [1.0])
+    max_call = max([float(row.get("call") or 0.0) for row in profile] or [1.0])
+    max_put = max(max_put, 1.0)
+    max_call = max(max_call, 1.0)
+
+    delta_values = sorted([
+        max(
+            abs(_n(row.get("call_change")) or 0.0),
+            abs(_n(row.get("put_change")) or 0.0),
+        )
+        for row in profile
+    ])
+    hot_threshold = (
+        delta_values[
+            max(0, min(len(delta_values) - 1, int(len(delta_values) * 0.85)))
+        ]
+        if delta_values else float("inf")
+    )
+
     bx.set_xlim(-1.02, 1.02)
     bx.set_ylim(low, high)
     bx.set_axisbelow(True)
-    bx.grid(axis="y", color=GRID, linewidth=0.42, alpha=0.34)
+    bx.grid(axis="y", color=GRID, linewidth=0.42, alpha=0.28)
     bx.grid(axis="x", visible=False)
     for spine in bx.spines.values():
         spine.set_color(BORDER)
@@ -995,124 +1025,91 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     bx.spines["left"].set_visible(False)
     bx.spines["right"].set_visible(False)
     bx.spines["top"].set_visible(False)
-    bx.tick_params(axis="y", left=False, labelleft=False)
+    bx.spines["bottom"].set_visible(False)
+    bx.tick_params(axis="y", left=False, labelleft=False, right=False, labelright=False)
     bx.tick_params(axis="x", bottom=False, top=True, labeltop=True,
                    colors=MUTED, labelsize=5.8, length=0, pad=4)
-    bx.set_xticks([-0.62, 0.0, 0.62])
+    bx.set_xticks([0.02, 0.50, 0.98])
     bx.set_xticklabels(["PUT OI", "STRIKE", "CALL OI"])
-    bx.axvline(0.0, color=BORDER, linewidth=0.65, alpha=0.92)
+    bx.axvline(0.50, color=BORDER, linewidth=0.55, alpha=0.85)
 
     if current is not None and low <= current <= high:
-        bx.axhline(current, color=GREEN, linewidth=0.95, alpha=0.88, zorder=6)
+        bx.axhline(current, color=GREEN, linewidth=1.05, alpha=0.90, zorder=6)
 
     for row in profile:
         y = float(row["strike"])
-        call, put = float(row.get("call") or 0.0), float(row.get("put") or 0.0)
-        cdelta, pdelta = _n(row.get("call_change")), _n(row.get("put_change"))
+        call = float(row.get("call") or 0.0)
+        put = float(row.get("put") or 0.0)
+        cdelta = _n(row.get("call_change"))
+        pdelta = _n(row.get("put_change"))
         is_live = current is not None and abs(y-current) <= min_step*0.52
-        is_wall = any(w is not None and abs(y-w) <= min_step*0.52
-                      for w in (call_wall, put_wall))
+        is_wall = any(
+            w is not None and abs(y-w) <= min_step*0.52
+            for w in (call_wall, put_wall)
+        )
         delta_impact = max(abs(cdelta or 0.0), abs(pdelta or 0.0))
         is_delta_hot = delta_impact > 0 and delta_impact >= hot_threshold
 
         if is_live:
-            bx.axhspan(y-row_h*0.95, y+row_h*0.95, color=GREEN, alpha=0.09, zorder=0)
+            bx.axhspan(y-row_h*0.95, y+row_h*0.95, color=GREEN, alpha=0.10, zorder=0)
         elif is_wall:
-            bx.axhspan(y-row_h*0.95, y+row_h*0.95, color=GOLD, alpha=0.055, zorder=0)
+            bx.axhspan(y-row_h*0.95, y+row_h*0.95, color=GOLD, alpha=0.06, zorder=0)
         elif is_delta_hot:
-            bx.axhspan(y-row_h*0.88, y+row_h*0.88, color=CYAN, alpha=0.028, zorder=0)
+            bx.axhspan(y-row_h*0.88, y+row_h*0.88, color=CYAN, alpha=0.03, zorder=0)
 
-        put_width = 0.80 * (put / max_put)
-        call_width = 0.80 * (call / max_call)
+        # Bars grow toward the strike center. Put = left, call = right.
+        put_width = 0.34 * (put / max_put)
+        call_width = 0.34 * (call / max_call)
         if options["show_oi"] and put_width > 0:
             bx.add_patch(Rectangle(
-                (-0.94, y-row_h*0.48), put_width, row_h*0.96,
+                (0.50 - put_width, y-row_h*0.44),
+                put_width, row_h*0.88,
                 facecolor=GOLD, edgecolor="none", alpha=0.92, zorder=3,
             ))
         if options["show_oi"] and call_width > 0:
             bx.add_patch(Rectangle(
-                (0.14, y-row_h*0.48), call_width, row_h*0.96,
+                (0.50, y-row_h*0.44),
+                call_width, row_h*0.88,
                 facecolor=BLUE, edgecolor="none", alpha=0.92, zorder=3,
             ))
 
+        # Compact evidence label sits on the profile row itself, as in the
+        # reference images, instead of using a second table panel.
+        label_color = DARK if is_live else TEXT
+        label_face = GREEN if is_live else PROFILE
+        label_edge = GREEN if is_live else BORDER
+        label = f"C {call:,.0f} {_fmt_delta(cdelta)}   P {put:,.0f} {_fmt_delta(pdelta)}"
         bx.text(
-            0.0, y, f"{y:,.2f}",
-            color=DARK if is_live else TEXT,
-            fontsize=strike_size + (0.7 if is_live else 0.0),
-            weight="bold", ha="center", va="center", zorder=8,
+            0.50, y, label,
+            color=label_color,
+            fontsize=max(4.2, table_size + (0.25 if is_live else 0.0)),
+            weight="bold",
+            ha="center", va="center", zorder=8,
             bbox=dict(
-                boxstyle="round,pad=0.07",
-                facecolor=GREEN if is_live else PROFILE,
-                edgecolor=GREEN if is_live else BORDER,
-                linewidth=0.36,
-                alpha=0.96 if is_live else 0.72,
+                boxstyle="round,pad=0.06",
+                facecolor=label_face,
+                edgecolor=label_edge,
+                linewidth=0.30,
+                alpha=0.91 if is_live else 0.72,
             ),
+            clip_on=True,
         )
-
-    # Far-right positioning: compact, readable, exact columns.
-    px.set_xlim(0, 1)
-    px.set_ylim(low, high)
-    px.set_axisbelow(True)
-    px.grid(axis="y", color=GRID, linewidth=0.28, alpha=0.22)
-    px.grid(axis="x", visible=False)
-    for spine in px.spines.values():
-        spine.set_color(BORDER)
-        spine.set_linewidth(0.60)
-    px.spines["left"].set_visible(False)
-    px.spines["top"].set_visible(False)
-    px.spines["right"].set_visible(False)
-    px.tick_params(axis="y", left=False, labelleft=False, right=False, labelright=False)
-    px.tick_params(axis="x", bottom=False, labelbottom=False, length=0)
-
-    px.text(0.50, high, "OI POSITIONING", color=TEXT, fontsize=6.0,
-            weight="bold", ha="center", va="bottom", clip_on=True)
-    px.text(
-        0.50, high - (high-low)*0.035,
-        "CALL OI   ΔCALL   STRIKE   PUT OI   ΔPUT",
-        color=MUTED, fontsize=max(4.0, table_size-0.1),
-        weight="bold", ha="center", va="top",
-    )
-
-    for row in profile:
-        y = float(row["strike"])
-        call, put = float(row.get("call") or 0.0), float(row.get("put") or 0.0)
-        cdelta, pdelta = _n(row.get("call_change")), _n(row.get("put_change"))
-        is_live = current is not None and abs(y-current) <= min_step*0.52
-        is_wall = any(w is not None and abs(y-w) <= min_step*0.52
-                      for w in (call_wall, put_wall))
-        if is_live:
-            px.axhspan(y-row_h*0.95, y+row_h*0.95, color=GREEN, alpha=0.08, zorder=0)
-        elif is_wall:
-            px.axhspan(y-row_h*0.95, y+row_h*0.95, color=GOLD, alpha=0.045, zorder=0)
-
-        px.text(0.01, y, f"{call:,.0f}", color=BLUE, clip_on=True,
-                fontsize=table_size, weight="bold", ha="left", va="center")
-        px.text(0.245, y, _fmt_delta(cdelta),
-                color=GREEN if (cdelta or 0) >= 0 else RED,
-                fontsize=table_size, weight="bold", ha="left", va="center")
-        px.text(0.50, y, f"{y:,.2f}",
-                color=DARK if is_live else TEXT,
-                fontsize=table_size+0.15, weight="bold", ha="center", va="center")
-        px.text(0.755, y, f"{put:,.0f}", color=GOLD, clip_on=True,
-                fontsize=table_size, weight="bold", ha="right", va="center")
-        px.text(0.99, y, _fmt_delta(pdelta),
-                color=GREEN if (pdelta or 0) >= 0 else RED,
-                fontsize=table_size, weight="bold", ha="right", va="center")
-
-    # Mirror the same rails on the OI map so the shared vertical price geometry
-    # is visually obvious.
+    # Mirror the same SD rails on the integrated OI profile.
     if options["show_sd"] and oi_sd.get("status") in {"VALID", "LOCKED_3SD"}:
         for label, level, color, width, alpha in sd_rows:
             if level is None or not (low <= level <= high):
                 continue
-            bx.axhline(level, color=color, linewidth=max(0.35, width if label in {"MEAN","-3SD","+3SD"} else 0.38),
-                       alpha=alpha*0.78, linestyle=(0, (3,5)), zorder=2)
-            px.axhline(level, color=color, linewidth=max(0.28, width*0.70),
-                       alpha=alpha*0.65, linestyle=(0, (3,5)), zorder=2)
+            bx.axhline(
+                level,
+                color=color,
+                linewidth=max(0.30, width if label in {"MEAN", "-3SD", "+3SD"} else 0.38),
+                alpha=alpha * 0.76,
+                linestyle=(0, (3, 5)),
+                zorder=2,
+            )
 
     if current is not None and low <= current <= high:
-        bx.axhline(current, color=GREEN, linewidth=0.95, alpha=0.90, zorder=6)
-        px.axhline(current, color=GREEN, linewidth=0.80, alpha=0.86, zorder=6)
+        bx.axhline(current, color=GREEN, linewidth=1.0, alpha=0.90, zorder=6)
 
     # Time labels for the full 60-candle journey.
     tick_idx = [
@@ -1175,7 +1172,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
              f"CFD {_fmt(current)} • RANGE {_fmt(high-low,0)}$ • {timeframe.upper()} {len(candles)}",
              color=MUTED, fontsize=6.2, va="bottom")
     fig.text(0.965, 0.035,
-             "CALL OI / ΔCALL / STRIKE / PUT OI / ΔPUT",
+             "OI PROFILE • CALL / ΔCALL / PUT / ΔPUT • CFD-ALIGNED",
              color=MUTED, fontsize=6.0, ha="right", va="bottom")
 
     out = BytesIO()
