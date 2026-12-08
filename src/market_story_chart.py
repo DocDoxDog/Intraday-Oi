@@ -1037,6 +1037,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     bg.set_ylim(low, high)
     bg.set_xlim(0, 1)
     bg.set_axisbelow(True)
+    bg.patch.set_alpha(0.62)
     bg.grid(axis="y", color=GRID, linewidth=0.50, alpha=0.58)
     bg.grid(axis="x", visible=False)
     for spine in bg.spines.values():
@@ -1066,11 +1067,11 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
 
     # Clear profile header and divider: the OI map is one shared price ladder,
     # not a separate table.
-    bg.axvline(zone, color=PROFILE_DIVIDER, linewidth=0.9, alpha=0.85, zorder=2)
+    bg.axvline(STRIKE_X, color=PROFILE_DIVIDER, linewidth=0.9, alpha=0.85, zorder=2)
     bg.text(
         BAR_RIGHT - BAR_MAX_W * 0.96,
         high,
-        "PUT OI  ←  STRIKE  →  CALL OI",
+        "PUT OI       STRIKE       CALL OI",
         transform=btf,
         color=MUTED,
         fontsize=5.8,
@@ -1083,7 +1084,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     bg.text(
         BAR_RIGHT,
         high - max((high - low) * 0.018, 0.8),
-        "BAR SIZE = OI   •   LABEL = OI + ΔOI",
+        "BAR = OI   •   LABEL = OI / ΔOI",
         transform=btf,
         color=MUTED,
         fontsize=4.8,
@@ -1159,8 +1160,8 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         if options["show_oi"] and cw > 0:
             bg.add_patch(
                 Rectangle(
-                    (BAR_RIGHT - cw, y + bar_gap),
-                    cw,
+                    (CALL_BAR_LEFT, y + bar_gap),
+                    min(cw, BAR_RIGHT - CALL_BAR_LEFT),
                     max(half_h - bar_gap, 0.05),
                     transform=btf,
                     facecolor=CALL_COLOR,
@@ -1173,8 +1174,8 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         if options["show_oi"] and pw > 0:
             bg.add_patch(
                 Rectangle(
-                    (BAR_RIGHT - pw, y - half_h),
-                    pw,
+                    (PUT_BAR_RIGHT - min(pw, PUT_BAR_RIGHT - PUT_BAR_LEFT), y - half_h),
+                    min(pw, PUT_BAR_RIGHT - PUT_BAR_LEFT),
                     max(half_h - bar_gap, 0.05),
                     transform=btf,
                     facecolor=PUT_COLOR,
@@ -1190,20 +1191,29 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
             continue
         if dense and not (is_live or is_wall or is_delta_hot) and max(call, put) < 0.12 * max_oi:
             continue
+        # Reference-style compact data column, kept outside both OI bar lanes.
         parts = [(f"C {call:,.0f}", CALL_COLOR)]
         if cdelta:
             parts.append((f" {cdelta:+.0f}", GREEN if cdelta > 0 else RED))
-        parts.append(("  |  ", MUTED))
-        parts.append((f"P {put:,.0f}", PUT_COLOR))
+        parts.append(("  P ", PUT_COLOR))
+        parts.append((f"{put:,.0f}", PUT_COLOR))
         if pdelta:
             parts.append((f" {pdelta:+.0f}", GREEN if pdelta > 0 else RED))
-        _row_label(
-            ox,
-            fig,
-            max(zone + 0.02, BAR_RIGHT - max(cw, pw) - LABEL_GAP),
+        _row_label(ox, fig, LABEL_X, y, parts, size=label_size)
+
+        ox.text(
+            STRIKE_X,
             y,
-            parts,
-            size=label_size,
+            f"{y:,.2f}",
+            transform=otf,
+            color=TEXT if is_live else MUTED,
+            fontsize=max(4.4, label_size * 0.92),
+            weight="bold" if is_live or is_wall else "normal",
+            ha="center",
+            va="center",
+            zorder=11,
+            clip_on=False,
+            path_effects=[pe.withStroke(linewidth=1.6, foreground=DARK, alpha=0.95)],
         )
 
     if current is not None and low <= current <= high:
