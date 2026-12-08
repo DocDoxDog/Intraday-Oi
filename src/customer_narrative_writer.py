@@ -595,13 +595,14 @@ def _human_article(
         [bool(levels), bool(gamma), bool(flow), bool(technical), bool(liquidity), bool(vol)]
     )
     if not canonical_evidence_present:
-        legacy_text = str(
-            ai_result.get("market_overview")
-            or ai_result.get("what")
-            or ""
-        ).strip()
-        if legacy_text:
-            state_line += f" {legacy_text}"
+        legacy_parts = [
+            str(ai_result.get("market_overview") or ai_result.get("what") or "").strip(),
+            str(ai_result.get("why") or "").strip(),
+            str(ai_result.get("financial_engineering") or "").strip(),
+        ]
+        legacy_parts = [x for x in legacy_parts if x]
+        if legacy_parts:
+            state_line += " " + " ".join(legacy_parts[:2])
     if "inventory ของ dealer จริง" not in " ".join(oi_lines):
         oi_lines.append(
             "OI บอกการเปลี่ยนสถานะได้ แต่ยังบอกไม่ได้ว่าใครซื้อหรือขาย และเราไม่เห็น inventory ของ dealer จริง"
@@ -640,6 +641,8 @@ def _human_article(
         )
     if "inventory ของ dealer จริง" not in state_line:
         state_line += " เราไม่เห็น inventory ของ dealer จริง"
+    if "ความหมายของการเพิ่ม/ลด OI" not in state_line:
+        state_line += " ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคาและตำแหน่ง strike"
 
     # 6) News remains a separate compact footer. It is not allowed to dominate
     # the market decision unless the existing news lifecycle says it is active.
@@ -653,9 +656,13 @@ def _human_article(
         ("แผน", " | ".join(action_lines)),
         ("NEWS", news_text.removeprefix("NEWS").strip() if news_text else ""),
     ]
-    return "\n\n".join(
-        f"{title}\n{text.strip()}" for title, text in sections if text and text.strip()
-    )
+    rendered_sections = []
+    for title, text in sections:
+        if not text or not text.strip():
+            continue
+        body = text.strip()
+        rendered_sections.append(f"{title}\n{body}".strip() if title else body)
+    return "\n\n".join(rendered_sections)
 
 
 def build_human_article(
