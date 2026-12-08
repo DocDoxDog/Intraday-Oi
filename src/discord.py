@@ -260,26 +260,124 @@ def _context_note(item: dict[str, Any]) -> str:
     return "\n".join(extra)
 
 
-def _post_webhook(content: str) -> None:
+def _trade_plan_text(ai_result: dict[str, Any]) -> str:
+    """Render the same source-derived execution plan used by Telegram, compactly."""
+    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+    pending = [
+        x
+        for x in (execution.get("pending_orders") or [])
+        if isinstance(x, dict) and x.get("entry") is not None
+    ]
+    lines = ["**🎯 TRADE PLAN**"]
+    if pending:
+        for order in pending[:4]:
+            order_type = str(order.get("order_type") or "PENDING").upper()
+            entry = order.get("entry")
+            stop = order.get("stop")
+            targets = [x for x in (order.get("targets") or []) if x is not None][:4]
+            line = f"{order_type} {entry}"
+            if stop is not None:
+                line += f" | SL {stop}"
+            for idx, target in enumerate(targets, 1):
+                line += f" | TP{idx} {target}"
+            lines.append(line)
+        lines.append("ใช้เมื่อ trigger และ Risk Gate ของ execution plan ผ่าน")
+        return "\n".join(lines)
+
+    primary = execution.get("primary_setup") or {}
+    if isinstance(primary, dict) and (
+        primary.get("trigger") is not None
+        or primary.get("entry_reference") is not None
+        or primary.get("entry") is not None
+    ):
+        entry = primary.get("trigger") or primary.get("entry_reference") or primary.get("entry")
+        lines.append(f"รอเงื่อนไขที่ **{entry}**")
+        if primary.get("stop") is not None:
+            lines.append(f"SL **{primary.get('stop')}**")
+        for idx, target in enumerate(
+            [x for x in (primary.get("targets") or []) if x is not None][:4], 1
+        ):
+            lines.append(f"TP{idx} **{target}**")
+        lines.append("ยังไม่ส่งคำสั่งจนกว่า execution gate จะผ่าน")
+        return "\n".join(lines)
+
+    direction = str((ai_result.get("trade_plan") or {}).get("direction") or "WAIT").upper()
+    lines.append(f"สถานะ **{direction}**")
+    lines.append("ยังไม่มี source-derived Entry/SL/TP ที่ยืนยันได้")
+    return "\n".join(lines)
+
+
+def _post_webhook(
+    content: str,
+    *,
+    attachments: list[tuple[str, bytes, str]] | None = None,
+) -> None:
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not url:
         raise RuntimeError("DISCORD_WEBHOOK_URL is not configured")
-    response = requests.post(
-        url,
-        json={
-            "username": os.environ.get("DISCORD_USERNAME", "Intraday-Oi"),
-            "content": content[:1900],
-            "allowed_mentions": {"parse": []},
-        },
-        timeout=max(5, int(os.environ.get("DISCORD_TIMEOUT_SECONDS", "15"))),
-    )
+
+    payload = {
+        "username": os.environ.get("DISCORD_USERNAME", "Intraday-Oi"),
+        "content": content[:1900],
+        "allowed_mentions": {"parse": []},
+    }
+    files: list[tuple[str, tuple[str, bytes, str]]] = []
+    if attachments:
+        payload["attachments"] = [
+            {"id": str(index), "filename": filename}
+            for index, (filename, _, _) in enumerate(attachments)
+        ]
+        files = [
+            (f"files[{index}]", (filename, data, mime))
+            for index, (filename, data, mime) in enumerate(attachments)
+            if data
+        ]
+
+    timeout = max(5, int(os.environ.get("DISCORD_TIMEOUT_SECONDS", "15")))
+    if files:
+        response = requests.post(
+            url,
+            data={"payload_json": json.dumps(payload, ensure_ascii=False)},
+            files=files,
+            timeout=timeout,
+        )
+    else:
+        response = requests.post(url, json=payload, timeout=timeout)
     response.raise_for_status()
+
+
+def _build_attachments(
+    *,
+    gamma_table_bytes: bytes | None = None,
+    gamma_table_full_bytes: bytes | None = None,
+    screenshot_bytes: bytes | None = None,
+    market_story_bytes: bytes | None = None,
+    volatility_profile_bytes: bytes | None = None,
+) -> list[tuple[str, bytes, str]]:
+    """Build the four-image Discord bundle directly from in-memory chart bytes."""
+    candidates = [
+        ("01_gamma.png", gamma_table_bytes),
+        ("02_gamma_full.png", gamma_table_full_bytes),
+        ("03_oi_source.png", screenshot_bytes),
+        ("04_market_story.png", market_story_bytes or volatility_profile_bytes),
+    ]
+    return [
+        (filename, data, "image/png")
+        for filename, data in candidates
+        if data
+    ]
 
 
 def send_event_updates(
     parsed: dict[str, Any],
     ai_result: dict[str, Any],
     event_actions: list[dict[str, Any]] | None = None,
+    *,
+    gamma_table_bytes: bytes | None = None,
+    gamma_table_full_bytes: bytes | None = None,
+    screenshot_bytes: bytes | None = None,
+    market_story_bytes: bytes | None = None,
+    volatility_profile_bytes: bytes | None = None,
 ) -> list[str]:
     """Send only due Discord events; return successfully delivered event keys."""
     if not enabled():
@@ -321,9 +419,20 @@ def send_event_updates(
         if note:
             parts.append(note)
         parts.append(article.strip())
+        parts.append(_trade_plan_text(ai_result))
         content = "\n\n".join(x for x in parts if x)
+        attachments = _build_attachments(
+            gamma_table_bytes=gamma_table_bytes,
+            gamma_table_full_bytes=gamma_table_full_bytes,
+            screenshot_bytes=screenshot_bytes,
+            market_story_bytes=market_story_bytes,
+            volatility_profile_bytes=volatility_profile_bytes,
+        )
         try:
-            _post_webhook(content)
+            if attachments:
+                _post_webhook(content, attachments=attachments)
+            else:
+                _post_webhook(content)
         except Exception as exc:
             print(f"⚠️ Discord delivery failed for {key}: {exc}", flush=True)
             continue
@@ -331,7 +440,17 @@ def send_event_updates(
         delivered.append(key)
         print(f"✅ Discord delivered: {key}", flush=True)
 
-    state["last_signature"] = _market_signature(parsed, ai_result)
+    # Only advance the structure signature after a successful Discord
+    # delivery. If the webhook is temporarily unavailable, keep the previous
+    # signature so the same material structure change is retried on the next
+    # 15-minute heartbeat instead of being lost permanently.
+    structure_keys = {
+        str(item["key"])
+        for item in plan
+        if str(item.get("context") or "") == "STRUCTURE_CHANGE"
+    }
+    if structure_keys.intersection(delivered):
+        state["last_signature"] = _market_signature(parsed, ai_result)
     try:
         _save_state(state)
     except OSError as exc:
