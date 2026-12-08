@@ -83,7 +83,8 @@ def test_article_reads_like_a_connected_market_note():
     assert "3,807.58" in article
     assert "3,777.58" in article
     assert "3,832.58" in article
-    assert "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย" in article
+    assert "บอกไม่ได้ว่าใครเป็นฝ่ายซื้อหรือขาย" in article
+    assert "เราไม่เห็นสถานะจริงของผู้เล่นแต่ละราย" in article
     assert "PRICE JOURNEY" not in article
     assert "POSITIONING —" not in article
     assert "DEALER MECHANISM" not in article
@@ -109,19 +110,19 @@ def test_article_explains_effect_of_per_strike_oi_change():
     ]
     article = build_human_article(parsed, {}, {})
     assert "CALL เพิ่ม 120 ที่ 3,797.58" in article
-    assert "อยู่เหนือราคาและกำลังเป็นจุดที่ต้องพิสูจน์" in article
+    assert "อยู่เหนือราคา" in article
     assert "PUT เพิ่ม 90 ที่ 3,782.58" in article
-    assert "อยู่ใต้ราคาและมีลักษณะเป็นฐานมากกว่า" in article
+    assert "อยู่ใต้ราคา" in article
     assert "ไม่ใช้ OI อย่างเดียวตัดสินทิศทาง" in article
 
 
 def test_article_does_not_claim_hidden_participant_identity():
     article = build_human_article(_sample(), {}, {})
-    assert "inventory ของ dealer จริง" in article
-    assert "ใครเป็นคนซื้อหรือขาย" in article
+    assert "สถานะจริงของผู้เล่นแต่ละราย" in article
+    assert "ไม่สรุปเจตนาจาก OI เพียงตัวเดียว" in article
     assert "ความหมายของการเพิ่ม/ลด OI" in article
     assert "TWO SIDED VOLATILITY DEMAND" not in article
-    assert "ในมุม dealer" in article
+    assert "Gamma" in article
 
 
 def test_article_leads_with_human_thesis_when_available():
@@ -177,6 +178,105 @@ def test_oi_effect_story_respects_strike_location():
     assert "PUT เพิ่ม 15 ที่ 3,753.09 (เหนือราคา)" in text
     assert "ไม่ควรเรียกว่าแนวรับ" in text
     assert "CALL เพิ่ม 2 ที่ 3,748.09 (ใต้ราคา)" in text
+
+
+def test_article_prioritizes_wall_location_and_expected_range():
+    parsed = _sample()
+    parsed["cfd_price"] = 3780.04
+    parsed["future_price"] = 3804.80
+    parsed["basis_diff"] = 24.76
+    parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3775.24
+    parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3875.24
+    parsed["raw_series"]["market_state"]["quant_metrics"] = {
+        "volatility": {
+            "expected_range": {
+                "one_sigma": 60.00,
+                "two_sigma": 120.00,
+            }
+        }
+    }
+    article = build_human_article(parsed, {}, {})
+    assert "CALL WALL 3,775.24 — ใต้ราคา" in article
+    assert "PUT WALL 3,875.24 — เหนือราคา" in article
+    assert "1SD WIDTH ±60.00" in article
+    assert "ไม่ใช่แนวรับ/แนวต้านโดยอัตโนมัติ" in article
+
+
+def test_wait_range_shows_conditional_pending_routes_not_a_directional_thesis():
+    parsed = _sample()
+    parsed["cfd_price"] = 3780.04
+    parsed["raw_series"]["market_state"]["levels"] = {
+        "support_current": 3770.24,
+        "resistance_current": 3790.24,
+    }
+    ai_result = {
+        "trade_plan": {
+            "execution_plan": {
+                "preferred_setup": "WAIT_RANGE",
+                "pending_orders": [
+                    {"route": "BUY_SUPPORT", "order_type": "BUY_LIMIT", "entry": 3770.24,
+                     "stop": 3760.24, "targets": [3790.24, 3810.24], "worthwhile": True},
+                    {"route": "SELL_REJECTION", "order_type": "SELL_LIMIT", "entry": 3790.24,
+                     "stop": 3800.24, "targets": [3770.24, 3750.24], "worthwhile": True},
+                    {"route": "BUY_BREAKOUT", "order_type": "BUY_STOP", "entry": 3790.24,
+                     "stop": 3770.24, "targets": [3810.24, 3830.24], "worthwhile": True},
+                    {"route": "SELL_BREAKDOWN", "order_type": "SELL_STOP", "entry": 3770.24,
+                     "stop": 3790.24, "targets": [3750.24, 3730.24], "worthwhile": True},
+                ],
+            }
+        }
+    }
+    article = build_human_article(parsed, {}, ai_result)
+    assert "TRADE PLAN — WAIT RANGE" in article
+    for order_type in ("BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP"):
+        assert order_type in article
+    assert "ตอนนี้ยังไม่เลือก BUY/SELL เป็นทิศทางหลัก" in article
+    assert "SELL — ต้านไม่ผ่าน" not in article
+    assert "เงื่อนไข:" in article
+
+
+def test_oi_summary_has_no_placeholder_change_locations():
+    article = build_human_article(_sample(), {}, {})
+    assert "กำลังเปลี่ยนแถว —" not in article
+    assert "ฝั่ง Put กำลังเปลี่ยนแถว —" not in article
+    assert "ฝั่ง Call กำลังเปลี่ยนแถว —" not in article
+
+
+def test_article_shows_both_negative_and_positive_iv_sd_levels_and_oi_sd():
+    parsed = _sample()
+    parsed["cfd_price"] = 3780.04
+    parsed["future_price"] = 3804.80
+    parsed["basis_diff"] = 24.76
+    parsed["raw_series"]["market_state"]["quant_metrics"] = {
+        "volatility": {
+            "expected_range": {
+                "one_sigma": 60.00,
+                "two_sigma": 120.00,
+                "three_sigma": 180.00,
+            }
+        }
+    }
+    parsed["raw_series"]["market_story_chart"] = {
+        "oi_sd_lock": {
+            "mean": 3780.00,
+            "levels": {
+                "-3SD": 3720.00,
+                "-2SD": 3740.00,
+                "-1SD": 3760.00,
+                "+1SD": 3800.00,
+                "+2SD": 3820.00,
+                "+3SD": 3840.00,
+            },
+        }
+    }
+    article = build_human_article(parsed, {}, {})
+    assert "1SD WIDTH ±60.00" in article
+    assert "IV SD: -1 3,720.04 / +1 3,840.04" in article
+    assert "-2 3,660.04 / +2 3,900.04" in article
+    assert "-3 3,600.04 / +3 3,960.04" in article
+    assert "OI SD: -3 3,720.00 | -2 3,740.00 | -1 3,760.00 | Mean 3,780.00 | +1 3,800.00 | +2 3,820.00 | +3 3,840.00" in article
+    assert "แยกจาก IV expected move" in article
+
 
 
 def test_article_surfaces_verified_expiry_roll_hypothesis():
