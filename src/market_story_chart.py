@@ -17,6 +17,7 @@ from typing import Any
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
 from matplotlib.patches import Rectangle
 
 from src.volatility_profile_chart import (
@@ -60,6 +61,36 @@ def _fmt(v: float | None, d: int = 2) -> str:
 
 def _fmt_delta(v: float | None) -> str:
     return "—" if v is None else f"{v:+.0f}"
+
+
+# Right-side OI ladder geometry (fractions of the full chart width).
+CANDLE_ZONE = 0.62      # candles + their labels live in the left 62%
+BAR_RIGHT = 0.992       # OI bars anchor to the right edge
+BAR_MAX_W = 0.46        # longest OI bar = 46% of chart width
+LABEL_GAP = 0.006
+
+
+def _pill(ax: Any, x: float, y: float, text: str, color: str, *, size: float = 7.4, z: float = 12) -> None:
+    ax.text(
+        x, y, text, transform=ax.get_yaxis_transform(), color=color, fontsize=size,
+        weight="bold", ha="center", va="center", zorder=z,
+        bbox=dict(boxstyle="round,pad=0.28,rounding_size=0.5", facecolor=DARK,
+                  edgecolor=color, linewidth=1.0),
+    )
+
+
+def _row_label(ax: Any, fig: Any, x_right: float, y: float,
+               parts: list[tuple[str, str]], *, size: float = 7.8) -> None:
+    """Draw 'C 244 +84 P 0' with per-part colours, right-aligned at x_right."""
+    renderer = fig.canvas.get_renderer()
+    stroke = [pe.withStroke(linewidth=2.2, foreground=DARK, alpha=0.85)]
+    trans = ax.get_yaxis_transform()
+    ax_w = ax.bbox.width
+    x = x_right
+    for text, color in reversed(parts):
+        t = ax.text(x, y, text, transform=trans, color=color, fontsize=size, weight="bold",
+                    ha="right", va="center", zorder=9, path_effects=stroke, clip_on=False)
+        x -= t.get_window_extent(renderer).width / ax_w + 0.0045
 
 
 def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
@@ -373,6 +404,8 @@ def _metric_profile_rows(parsed: dict[str, Any], anchor: dict[str, Any], profile
         output.append((strike, nearest))
     return output
 
+
+REWARD = "#2bbfa4"
 
 def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float, candle_count: int, lane: int = 0) -> dict[str, Any] | None:
     entry = _n(order.get("entry"))
