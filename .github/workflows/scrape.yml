@@ -56,6 +56,7 @@ jobs:
             .runtime/basis_state.json
             .runtime/telegram_recipients.enc
             .runtime/news_event_delivery.json
+            .runtime/discord_event_delivery.json
           key: intraday-oi-state-main-${{ github.run_id }}
           restore-keys: |
             intraday-oi-state-main-
@@ -199,6 +200,12 @@ jobs:
           OI_TELEGRAM_RECIPIENT_CACHE_PATH: .runtime/telegram_recipients.json
           OI_TELEGRAM_RECIPIENT_CACHE_MAX_AGE_HOURS: "168"
           OI_ACTIVE_TELEGRAM_CHAT_IDS: ${{ secrets.OI_ACTIVE_TELEGRAM_CHAT_IDS }}
+          # Discord is event-driven but runs inside this same 15-minute heartbeat.
+          V4_DISCORD: "1"
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_USERNAME: "Intraday-Oi"
+          DISCORD_TIMEOUT_SECONDS: "15"
+          OI_DISCORD_EVENT_STATE_PATH: .runtime/discord_event_delivery.json
         run: python scripts/run_live_with_emergency.py
 
       - name: Encrypt Telegram recipient registry
