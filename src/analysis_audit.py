@@ -210,7 +210,40 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         if ready and str(execution.get("trade_permission") or "").upper() != "ENTER_CONDITION_SATISFIED":
             warnings.append("PRIMARY_EXECUTION_READY_WITHOUT_PERMISSION")
 
-    # 7. Structural target chain must move away from the trigger boundary.
+    # 7. Execution must not present a directional primary while mixed HTF
+    # structure and genuinely mid-range price still say WAIT_RANGE.
+    structural_bias = str(
+        (state.get("decision") or {}).get("structural_bias")
+        or (((state.get("decision_framework") or {}).get("steps") or {})
+            .get("1_market_state") or {}).get("htf_structure")
+        or "mixed"
+    ).lower()
+    squeeze_status = str((psychology.get("squeeze") or {}).get("status") or "").upper()
+    technical_exec = state.get("technical") or {}
+    atr = _n(((technical_exec.get("m5") or {}).get("atr14")))
+    distance_limit = max(1.0, (atr or 0.0) * 0.35)
+    midrange = bool(
+        current is not None
+        and support is not None
+        and resistance is not None
+        and support < current < resistance
+        and (current - support) > distance_limit
+        and (resistance - current) > distance_limit
+    )
+    preferred_setup = str(execution.get("preferred_setup") or "").upper()
+    primary_exec = execution.get("primary_setup")
+    primary_route = str((primary_exec or {}).get("route") or "").upper() if isinstance(primary_exec, dict) else ""
+    primary_side = str((primary_exec or {}).get("side") or "").upper() if isinstance(primary_exec, dict) else ""
+    if structural_bias == "mixed" and midrange and squeeze_status != "TRIGGERED":
+        checks["midrange_execution"] = "WAIT_RANGE_REQUIRED"
+        if preferred_setup != "WAIT_RANGE" or primary_route != "WAIT_RANGE" or primary_side != "WAIT":
+            issues.append("MIXED_MIDRANGE_PRIMARY_DIRECTION")
+        if not (execution.get("pending_orders") or []):
+            warnings.append("WAIT_RANGE_PENDING_ROUTES_MISSING")
+    else:
+        checks["midrange_execution"] = "NOT_APPLICABLE"
+
+    # Structural target chain must move away from the trigger boundary.
     up_chain = [
         _n(x) for x in (levels.get("structure_up_chain") or levels.get("gamma_wall_up_chain") or [])
         if _n(x) is not None
