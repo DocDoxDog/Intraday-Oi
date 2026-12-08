@@ -86,35 +86,42 @@ _original_get_active_chat_ids = main.get_active_chat_ids
 def _get_active_chat_ids_with_emergency() -> list[str]:
     try:
         registry_recipients = _original_get_active_chat_ids()
-        # Supabase is authoritative when available. The emergency allowlist
-        # must not bypass active-customer entitlement while the registry is healthy.
+        # Supabase is authoritative when it returns authorized recipients.
+        # An empty result during emergency mode is treated as a degraded
+        # registry state, not as a silent "send to nobody" decision.
         recipients = _clean_chat_ids(registry_recipients)
-        try:
-            save_authorized_chat_ids(recipients)
+        if recipients:
+            try:
+                save_authorized_chat_ids(recipients)
+                print(
+                    f"    ✅ Cached {len(recipients)} authorized Telegram recipient(s) for degraded recovery",
+                    flush=True,
+                )
+            except Exception as cache_error:
+                print(
+                    f"    ⚠️ Telegram recipient cache save skipped: {cache_error}",
+                    flush=True,
+                )
             print(
-                f"    ✅ Cached {len(recipients)} authorized Telegram recipient(s) for degraded recovery",
+                f"    📣 Telegram customer delivery source=supabase registry recipients={len(recipients)}",
                 flush=True,
             )
-        except Exception as cache_error:
-            print(
-                f"    ⚠️ Telegram recipient cache save skipped: {cache_error}",
-                flush=True,
-            )
-        print(
-            f"    📣 Telegram customer delivery source=supabase registry recipients={len(recipients)}",
-            flush=True,
-        )
-        return recipients
-    except Exception as exc:
+            return recipients
+
         if not _enabled():
-            raise
+            print(
+                "    🟠 Telegram customer registry returned zero authorized recipients; "
+                "emergency recovery is disabled, so no fallback is applied",
+                flush=True,
+            )
+            return []
 
         configured = _configured_active_chat_ids()
         cached = load_cached_chat_ids()
 
-        # In degraded mode, merge BOTH known customer sources. The old code
-        # selected configured OR cache, which meant a partially-seeded source
-        # could silently exclude valid customers.
+        # Empty registry responses are indistinguishable from a transient
+        # registry/entitlement failure at the delivery boundary. In explicit
+        # emergency mode, merge the known active allowlist and last-known cache.
         merged = _merge_recipient_sources(configured, cached)
         if merged:
             os.environ["OI_EMERGENCY_ACTIVE"] = "1"
@@ -125,13 +132,56 @@ def _get_active_chat_ids_with_emergency() -> list[str]:
                     f"    ⚠️ Active Telegram registry cache refresh skipped: {cache_error}",
                     flush=True,
                 )
-
             sources = []
             if configured:
                 sources.append(f"allowlist={len(configured)}")
             if cached:
                 sources.append(f"cache={len(cached)}")
+            print(
+                "🟠 DEGRADED CUSTOMER DELIVERY: Supabase customer registry returned "
+                f"zero authorized recipients; merged known active Telegram recipients "
+                f"({len(merged)} total; {', '.join(sources)}).",
+                flush=True,
+            )
+            return merged
 
+        recipients = _emergency_ids()
+        if not recipients:
+            print(
+                "    ❌ Emergency Telegram recovery has no configured recipient fallback",
+                file=sys.stderr,
+            )
+            return []
+
+        os.environ["OI_EMERGENCY_ACTIVE"] = "1"
+        print(
+            "🟠 EMERGENCY DELIVERY INCOMPLETE: Supabase customer registry returned zero "
+            "authorized recipients and no active customer registry/cache was available; "
+            f"sending only {len(recipients)} configured owner/admin recipient(s).",
+            flush=True,
+        )
+        return recipients
+    except Exception as exc:
+        if not _enabled():
+            raise
+
+        configured = _configured_active_chat_ids()
+        cached = load_cached_chat_ids()
+        merged = _merge_recipient_sources(configured, cached)
+        if merged:
+            os.environ["OI_EMERGENCY_ACTIVE"] = "1"
+            try:
+                save_authorized_chat_ids(merged)
+            except Exception as cache_error:
+                print(
+                    f"    ⚠️ Active Telegram registry cache refresh skipped: {cache_error}",
+                    flush=True,
+                )
+            sources = []
+            if configured:
+                sources.append(f"allowlist={len(configured)}")
+            if cached:
+                sources.append(f"cache={len(cached)}")
             print(
                 "🟠 DEGRADED CUSTOMER DELIVERY: Supabase customer registry unavailable; "
                 f"merged all known active Telegram recipients ({len(merged)} total; "

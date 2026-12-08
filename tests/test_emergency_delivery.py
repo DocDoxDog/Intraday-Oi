@@ -105,6 +105,33 @@ def test_hardcoded_active_customers_prevent_owner_only_fallback(monkeypatch, tmp
     assert "999" not in recipients
 
 
+def test_empty_registry_uses_known_recipients_in_explicit_emergency_mode(monkeypatch, tmp_path):
+    import scripts.run_live_with_emergency as emergency
+    cache = tmp_path / "recipients.json"
+    from src.recipient_memory import save_authorized_chat_ids
+
+    save_authorized_chat_ids(["789"], path=cache)
+    monkeypatch.setenv("OI_EMERGENCY_DELIVERY", "1")
+    monkeypatch.setenv("OI_TELEGRAM_RECIPIENT_CACHE_PATH", str(cache))
+    monkeypatch.setenv("OI_ACTIVE_TELEGRAM_CHAT_IDS", "123,456")
+    monkeypatch.setenv("OI_EMERGENCY_ADMIN_CHAT_IDS", "999")
+    monkeypatch.setattr(emergency, "_original_get_active_chat_ids", lambda: [])
+
+    recipients = emergency._get_active_chat_ids_with_emergency()
+
+    assert recipients == sorted(set(emergency.HARDCODED_ACTIVE_TELEGRAM_CHAT_IDS) | {"123", "456", "789"})
+    assert emergency.os.environ["OI_EMERGENCY_ACTIVE"] == "1"
+
+
+def test_empty_registry_does_not_fallback_when_emergency_disabled(monkeypatch):
+    import scripts.run_live_with_emergency as emergency
+
+    monkeypatch.delenv("OI_EMERGENCY_DELIVERY", raising=False)
+    monkeypatch.setattr(emergency, "_original_get_active_chat_ids", lambda: [])
+
+    assert emergency._get_active_chat_ids_with_emergency() == []
+
+
 def test_invalid_registry_values_are_discarded_when_supabase_is_reachable(monkeypatch):
     import scripts.run_live_with_emergency as emergency
 
