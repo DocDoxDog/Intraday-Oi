@@ -450,7 +450,7 @@ def _human_article(
         inside = support < current < resistance
         if inside:
             location = (
-                f"ราคาอยู่ในกรอบ {_f(support)}–{_f(resistance)} ที่ {_f(current)} "
+                f"ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} และอยู่แถว {_f(current)} "
                 f"| H4 {h4} / H1 {h1} / M15 {m15} / M5 {m5}"
             )
         elif current >= resistance:
@@ -468,7 +468,7 @@ def _human_article(
 
     state_line = f"ตอนนี้: {location}."
     if primary_thesis:
-        state_line += f" {primary_thesis}."
+        state_line = f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ {primary_thesis}. {state_line}"
     if preferred_action:
         state_line += f" {preferred_action}"
 
@@ -487,7 +487,7 @@ def _human_article(
             walls.append(f"Put {_f(put_wall)}")
         if call_wall is not None:
             walls.append(f"Call {_f(call_wall)}")
-        levels_lines.append("Wall " + " / ".join(walls))
+        levels_lines.append("Option Walls จริงอยู่ที่ " + " / ".join(walls))
     if next_up is not None or next_down is not None:
         nxt = []
         if next_up is not None:
@@ -500,7 +500,7 @@ def _human_article(
     oi_lines: list[str] = []
     if put_change is not None or call_change is not None:
         oi_lines.append(
-            f"ΔOI: Put {put_change:+,.0f}" if put_change is not None else "ΔOI: Put —"
+            f"ด้าน OI รอบนี้เป็น Put {put_change:+,.0f}" if put_change is not None else "ด้าน OI รอบนี้เป็น Put —"
         )
         oi_lines[-1] += f" | Call {call_change:+,.0f}" if call_change is not None else " | Call —"
         changed = []
@@ -512,7 +512,7 @@ def _human_article(
             oi_lines.append("จุดที่ต้องดู: " + " / ".join(changed))
         oi_lines.append("OI ใช้เป็นบริบทของโครงสร้าง ไม่ใช้เดาทิศทางจาก OI เพียงตัวเดียว")
     else:
-        oi_lines.append("รอบนี้ ΔOI ยังไม่ชัดพอใช้เลือกฝั่ง")
+        oi_lines.append("ด้าน OI รอบนี้ยังไม่มี ΔOI จาก source ที่มากพอให้ใช้เป็นหลักฐานเรื่องการเปลี่ยนสถานะ")
 
     oi_effect = _oi_effect_story(parsed, current)
     if oi_effect:
@@ -550,7 +550,23 @@ def _human_article(
             "BUY_SIDE_SWEEP": "รอกวาดสภาพคล่องฝั่งซื้อ",
             "SELL_SIDE_SWEEP": "รอกวาดสภาพคล่องฝั่งขาย",
         }.get(preferred, "รอ price reaction ที่ระดับสำคัญ")
-        context_lines.append(event_text)
+        context_lines.append(
+            "กำลังรอ" + event_text.removeprefix("รอ ")
+            if event_text.startswith("รอ ")
+            else event_text
+        )
+
+    expiry_intelligence = raw.get("expiry_intelligence") or {}
+    roll = ((expiry_intelligence.get("comparison") or {}).get("front_to_next") or {})
+    if roll.get("roll_candidate"):
+        front_code = roll.get("front_code") or "front"
+        next_code = roll.get("next_code") or "next"
+        estimated = _n(roll.get("estimated_roll_oi"))
+        suffix = f" ราว {estimated:,.0f} OI" if estimated is not None else ""
+        context_lines.append(
+            f"Expiry {front_code} → {next_code}: มีลักษณะ possible roll{suffix}; "
+            "ใช้เป็นบริบทของการย้าย OI ไม่ใช่สัญญาณ direction"
+        )
 
     # 5) ACTION — presentation only; trade authority remains the existing plan.
     trade = ai_result.get("trade_plan") or {}
@@ -573,8 +589,27 @@ def _human_article(
     journey = ((raw.get("market_psychology") or {}).get("price_journey") or {}).get("timeframes", {}).get("m15") or {}
     origin_close = _n(journey.get("origin_close"))
     if origin_close is not None and current is not None:
-        action_lines.append(f"Price journey: {_f(origin_close)} → {_f(current)}")
+        action_lines.append(f"ราคาทองเดินจาก {_f(origin_close)} มาบริเวณ {_f(current)}")
 
+    canonical_evidence_present = any(
+        [bool(levels), bool(gamma), bool(flow), bool(technical), bool(liquidity), bool(vol)]
+    )
+    if not canonical_evidence_present:
+        legacy_text = str(
+            ai_result.get("market_overview")
+            or ai_result.get("what")
+            or ""
+        ).strip()
+        if legacy_text:
+            state_line += f" {legacy_text}"
+    if "inventory ของ dealer จริง" not in " ".join(oi_lines):
+        oi_lines.append(
+            "OI บอกการเปลี่ยนสถานะได้ แต่ยังบอกไม่ได้ว่าใครซื้อหรือขาย และเราไม่เห็น inventory ของ dealer จริง"
+        )
+    if canonical_evidence_present and not any("สภาพคล่อง" in x for x in context_lines):
+        if gate in {"WAITING", "SWEEP_PENDING"}:
+            context_lines.append("สภาพคล่องยังเป็น execution gate")
+ 
     # 6) News remains a separate compact footer. It is not allowed to dominate
     # the market decision unless the existing news lifecycle says it is active.
     news_text = _news_tail(parsed)
