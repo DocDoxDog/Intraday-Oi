@@ -1050,26 +1050,21 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
                 facecolor=BLUE, edgecolor="none", alpha=0.92, zorder=3,
             ))
 
-        # Compact evidence label sits on the profile row itself, as in the
-        # reference images, instead of using a second table panel.
-        label_color = DARK if is_live else TEXT
-        label_face = GREEN if is_live else PROFILE
-        label_edge = GREEN if is_live else BORDER
-        label = f"C {call:,.0f} {_fmt_delta(cdelta)}   P {put:,.0f} {_fmt_delta(pdelta)}"
-        bx.text(
-            0.50, y, label,
-            color=label_color,
-            fontsize=max(4.2, table_size + (0.25 if is_live else 0.0)),
-            weight="bold",
-            ha="center", va="center", zorder=8,
-            bbox=dict(
-                boxstyle="round,pad=0.06",
-                facecolor=label_face,
-                edgecolor=label_edge,
-                linewidth=0.30,
-                alpha=0.91 if is_live else 0.72,
-            ),
-            clip_on=True,
+        # Compact evidence label is anchored to the right edge of the
+        # integrated profile so the OI bars remain visible, matching the
+        # supplied reference style without creating a second table panel.
+        _row_label(
+            bx,
+            fig,
+            0.975,
+            y,
+            [
+                (f"C {call:,.0f}", BLUE),
+                (f" {_fmt_delta(cdelta)}", GREEN if (cdelta or 0) >= 0 else RED),
+                (f" P {put:,.0f}", GOLD),
+                (f" {_fmt_delta(pdelta)}", GREEN if (pdelta or 0) >= 0 else RED),
+            ],
+            size=max(4.2, table_size + (0.25 if is_live else 0.0)),
         )
     # Mirror the same SD rails on the integrated OI profile.
     if options["show_sd"] and oi_sd.get("status") in {"VALID", "LOCKED_3SD"}:
