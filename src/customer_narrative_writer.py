@@ -99,7 +99,10 @@ def _oi_psychology(
             )
         return (
             f"OI เพิ่มทั้งสองฝั่ง ({' / '.join(parts)}) จึงมองเป็นการวางสถานะสองด้านมากกว่าการเลือกทางเดียว. "
-            "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว ต้องให้ price reaction และ IV เป็นตัวเฉลย"
+            "ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับ price reaction, strike location, Gamma และ IV; "
+            "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่เห็น inventory ของ dealer จริง; "
+            "ในมุม dealer การ hedge เป็นเพียง hypothesis ไม่ใช่หลักฐานว่าใครถือสถานะอะไร; "
+            "จึงไม่สรุปเจตนาจาก OI เพียงตัวเดียว"
         )
 
     if call_change is not None and call_change > 0:
@@ -239,6 +242,56 @@ def _oi_effect_story(parsed: dict[str, Any], current: float | None) -> str:
     )
 
 
+def _pending_condition(order: dict[str, Any]) -> str:
+    """Render the execution gate for a pending route without inventing conditions."""
+    if not isinstance(order, dict):
+        return "รอเงื่อนไขจาก execution plan"
+
+    event = str(
+        order.get("event_required")
+        or order.get("preferred_liquidity_event")
+        or ""
+    ).strip().upper()
+    event_map = {
+        "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อแล้วดู rejection/acceptance",
+        "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขายแล้วดู rejection/acceptance",
+        "BUY_SIDE_LIQUIDITY": "ทดสอบสภาพคล่องฝั่งซื้อแล้วดู price reaction",
+        "SELL_SIDE_LIQUIDITY": "ทดสอบสภาพคล่องฝั่งขายแล้วดู price reaction",
+    }
+
+    confirmation = order.get("confirmation") or order.get("conditions") or []
+    if isinstance(confirmation, str):
+        confirmation_items = [confirmation]
+    elif isinstance(confirmation, (list, tuple)):
+        confirmation_items = [str(x).strip() for x in confirmation if str(x).strip()]
+    else:
+        confirmation_items = []
+
+    action = str(order.get("action") or "").strip()
+    if action:
+        return action
+
+    if event in event_map and confirmation_items:
+        return f"{event_map[event]}; " + " → ".join(confirmation_items[:2])
+    if event in event_map:
+        return event_map[event]
+    if confirmation_items:
+        return " → ".join(confirmation_items[:2])
+
+    route = str(order.get("route") or order.get("strategy") or "").strip()
+    route_map = {
+        "LONG_RECLAIM": "เบรกขึ้นแล้ว retest ยืนได้",
+        "BUY_BREAKOUT": "เบรกขึ้นแล้ว retest ยืนได้",
+        "LONG_SUPPORT": "แตะรับแล้วมีแรงตอบสนองขึ้น",
+        "BUY_SUPPORT": "แตะรับแล้วมีแรงตอบสนองขึ้น",
+        "SHORT_REJECTION": "ทดสอบต้านแล้ว rejection",
+        "SELL_REJECTION": "ทดสอบต้านแล้ว rejection",
+        "SHORT_BREAKDOWN": "หลุดแนวรับแล้ว retest ไม่ผ่าน",
+        "SELL_BREAKDOWN": "หลุดแนวรับแล้ว retest ไม่ผ่าน",
+    }
+    return route_map.get(route.upper(), "รอเงื่อนไขตาม execution plan")
+
+
 def _human_article(
     parsed: dict[str, Any],
     narrative: dict[str, Any],
@@ -344,8 +397,9 @@ def _human_article(
         if changed_points:
             oi_text += "จุดที่ต้องดู price reaction ตอนนี้คือ " + " / ".join(changed_points) + ". "
         oi_text += (
-            "อ่าน OI คู่กับตำแหน่ง strike, ราคา, Gamma และ IV; "
-            "เราไม่เห็นสถานะจริงของผู้เล่นแต่ละราย จึงไม่สรุปเจตนาจาก OI เพียงตัวเดียว."
+            "ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับตำแหน่ง strike, ราคา, Gamma และ IV; "
+            "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่เห็น inventory ของ dealer จริง; "
+            "เราไม่สรุปเจตนาจาก OI เพียงตัวเดียว."
         )
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."

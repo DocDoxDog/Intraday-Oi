@@ -197,3 +197,15 @@ def test_article_surfaces_verified_expiry_roll_hypothesis():
     assert "Expiry G1 → G2" in article
     assert "possible roll" in article
     assert "ไม่ใช้เป็น direction เดี่ยว" in article
+
+
+def test_pending_order_condition_is_rendered_without_name_error():
+    from src.customer_narrative_writer import _pending_condition
+
+    assert "กวาดสภาพคล่องฝั่งซื้อ" in _pending_condition({
+        "order_type": "SELL_STOP",
+        "event_required": "BUY_SIDE_SWEEP",
+    })
+    assert "เบรกขึ้นแล้ว retest ยืนได้" in _pending_condition({
+        "route": "BUY_BREAKOUT",
+    })
