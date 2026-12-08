@@ -47,7 +47,7 @@ def test_discord_news_selects_pre_and_post_only():
     ]
     now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
     events = discord.build_event_plan(_parsed(), {}, actions, now=now, state={"sent": {}, "last_signature": None})
-    contexts = {x["context"] for x in events if x["kind"] if "kind" in x}
+    contexts = {x["context"] for x in events if "context" in x}
     assert "PRE_T15" in contexts
     assert "POST_T5" in contexts
     assert "PRE_T90" not in contexts
