@@ -10,6 +10,7 @@ from typing import Any
 from src.confirmation_engine import confirm_setup
 from src.risk_engine import evaluate_setup_risk
 from src.direction_gate import resolve_execution_bias
+from src.trade_plan_ranking import rank_trade_routes
 
 
 def _n(v: Any) -> float | None:
@@ -539,16 +540,12 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         }
         return next((x for x in candidates if str(x.get("state") or "WAIT").upper() in active_states), candidates[0])
 
+    # Select a conservative structural candidate first. The final choice is
+    # made later by comparing all four order geometries after source-derived
+    # Entry/SL/TP values have been prepared.
     if squeeze_setup is not None and squeeze_status == "TRIGGERED":
-        if squeeze_direction == "UP" and route_bias != "BEARISH_TACTICAL_BREACH":
-            primary = squeeze_setup
-            alternative = _pick_active([short_rejection, short_breakdown, long_reclaim, long_support])
-        elif squeeze_direction == "DOWN" and route_bias != "BULLISH_TACTICAL_BREACH":
-            primary = squeeze_setup
-            alternative = _pick_active([long_reclaim, long_support, short_rejection, short_breakdown])
-        else:
-            primary = None
-            alternative = None
+        primary = squeeze_setup
+        alternative = _pick_active([short_rejection, short_breakdown, long_reclaim, long_support])
     elif route_bias == "BEARISH_TACTICAL_BREACH":
         primary = _pick_active([short_breakdown, short_rejection])
         alternative = _pick_active([long_reclaim, long_support])
@@ -562,31 +559,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         primary = _pick_active([long_reclaim, long_support])
         alternative = _pick_active([short_rejection, short_breakdown])
     else:
-        # Mixed/transition: choose by live location first, short-term price
-        # behavior second. Otherwise stay WAIT instead of manufacturing a side.
-        distance_limit = max(1.0, (atr or 0.0) * 0.35)
-        near_resistance = current is not None and levels.get("resistance_current") is not None and abs(current - float(levels["resistance_current"])) <= distance_limit
-        near_support = current is not None and levels.get("support_current") is not None and abs(current - float(levels["support_current"])) <= distance_limit
-        m15_bear = _trend(state, "m15") == "bearish"
-        m5_bear = _trend(state, "m5") == "bearish"
-        m15_bull = _trend(state, "m15") == "bullish"
-        m5_bull = _trend(state, "m5") == "bullish"
-
-        if near_resistance:
-            primary = _pick_active([short_rejection, long_reclaim])
-            if m15_bull and m5_bull:
-                primary = _pick_active([long_reclaim, short_rejection])
-        elif near_support:
-            primary = _pick_active([short_breakdown, long_support])
-            if m15_bull and m5_bull:
-                primary = _pick_active([long_support, short_breakdown])
-        else:
-            primary = _range_wait_setup()
-        alternative = (
-            long_reclaim if str(primary.get("route")) in {"SELL_REJECTION", "SELL_BREAKDOWN"}
-            else short_rejection if str(primary.get("route")) in {"BUY_BREAKOUT", "BUY_SUPPORT"}
-            else _range_wait_setup()
-        )
+        primary = _range_wait_setup()
+        alternative = _range_wait_setup()
 
     if primary is None:
         primary = _pick_active([short_rejection, short_breakdown, long_reclaim, long_support])
@@ -615,6 +589,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         """
         if trigger is None or stop is None:
             return None
+        original_route = str(route.get("route") or "").upper()
         valid_targets = []
         is_long = side == "LONG"
         for value in targets:
@@ -628,15 +603,25 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         if not valid_targets:
             return None
 
+        # Keep the source-derived scenario for diagnostics, but mark it
+        # unworthy when no target reaches 1R. The delivery layer can hide it
+        # instead of turning a bad setup into a fake "trade opportunity".
         risk = evaluate_setup_risk(
             side, trigger, stop, valid_targets,
             atr=atr, spread=spread, slippage=None,
         )
-        order_type = "BUY_STOP" if is_long else "SELL_STOP"
+        risk_per_unit = abs(trigger - stop)
+        worthwhile_targets = [
+            target for target in valid_targets
+            if risk_per_unit > 0 and _risk_reward(side, trigger, stop, target) >= 1.0
+        ]
+        worthwhile = bool(worthwhile_targets)
+        order_type = _pending_order_type(original_route, side)
+        route_name = original_route or ("BUY_BREAKOUT" if is_long else "SELL_BREAKDOWN")
         rr = [_risk_reward(side, trigger, stop, target) for target in valid_targets]
         route.update({
             "side": side,
-            "route": "BUY_BREAKOUT" if is_long else "SELL_BREAKDOWN",
+            "route": route_name,
             "entry_mode": "PENDING_ORDER",
             "entry_reference_role": "BOUNDARY_TRIGGER",
             "order_type": order_type,
@@ -653,7 +638,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "risk": risk,
             "risk_blocked": risk.get("status") != "PASS",
             "pending_plan_ready": True,
-            "risk_plan_status": "PASS" if risk.get("status") == "PASS" else "WARNING",
+            "worthwhile": worthwhile,
+            "risk_plan_status": "PASS" if risk.get("status") == "PASS" and worthwhile else "WARNING",
             "risk_plan_warning": None if risk.get("status") == "PASS" else str(
                 risk.get("reason") or risk.get("message") or "Risk Gate warning"
             ),
@@ -721,7 +707,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     trigger=resistance,
                     stop=support,
                     targets=buy_targets,
-                    action="ราคาทะลุขอบบน → BUY STOP; ใช้ M5 เป็นตัวกรองคุณภาพหลัง trigger",
+                    action="BUY STOP: ใช้เมื่อราคาผ่านขอบบนและต้องการตามแรงเบรก",
                     cancel_if="กรอบถูกยกเลิกหรือราคากลับลงใต้ขอบล่างก่อน trigger",
                 )
             if sell_targets:
@@ -731,9 +717,33 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     trigger=support,
                     stop=resistance,
                     targets=sell_targets,
-                    action="ราคาหลุดขอบล่าง → SELL STOP; ใช้ M5 เป็นตัวกรองคุณภาพหลัง trigger",
+                    action="SELL STOP: ใช้เมื่อราคาหลุดขอบล่างและต้องการตามแรงลง",
                     cancel_if="กรอบถูกยกเลิกหรือราคากลับเหนือขอบบนก่อน trigger",
                 )
+
+            # A range also creates two mean-reversion entries. These are
+            # LIMIT orders because the desired fill is at the boundary before
+            # a breakout: buy the lower boundary / sell the upper boundary.
+            range_up_targets = [resistance] + buy_targets
+            range_down_targets = [support] + sell_targets
+            _prepare_boundary_pending(
+                long_support,
+                side="LONG",
+                trigger=support,
+                stop=_n(market_map.get("long_support_invalidation")),
+                targets=range_up_targets,
+                action="BUY LIMIT: รอรับที่ขอบล่าง; ใช้เมื่อราคายังแกว่งในกรอบ",
+                cancel_if="ราคาหลุดขอบล่างและยืนต่ำกว่ากรอบ",
+            )
+            _prepare_boundary_pending(
+                short_rejection,
+                side="SHORT",
+                trigger=resistance,
+                stop=_n(market_map.get("short_rejection_stop")),
+                targets=range_down_targets,
+                action="SELL LIMIT: รอขายที่ขอบบน; ใช้เมื่อราคายังแกว่งในกรอบ",
+                cancel_if="ราคาทะลุขอบบนและยืนเหนือกรอบ",
+            )
 
     # If price is already working a boundary, prepare that boundary order
     # immediately. Do not wait for the next scrape merely to populate Entry/SL/TP.
@@ -794,7 +804,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     # This is deliberately independent of the live liquidity sweep gate:
     # the pending order itself becomes the trigger mechanism.
     if str(primary.get("route") or "").upper() == "WAIT_RANGE":
-        for candidate in (long_reclaim, short_breakdown):
+        for candidate in (long_support, short_rejection, long_reclaim, short_breakdown):
             if bool(candidate.get("pending_order_ready")):
                 pending_orders.append({
                     "role": "PRIMARY" if not pending_orders else "ALTERNATIVE",
@@ -809,6 +819,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     "cancel_if": candidate.get("cancel_if"),
                     "risk_status": candidate.get("risk_plan_status"),
                     "risk_warning": candidate.get("risk_plan_warning"),
+                    "worthwhile": bool(candidate.get("worthwhile", True)),
                 })
 
     if str(primary.get("route") or "").upper() != "WAIT_RANGE" and bool(primary.get("pending_order_ready")):
@@ -825,8 +836,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "cancel_if": primary.get("cancel_if"),
             "risk_status": primary.get("risk_plan_status"),
             "risk_warning": primary.get("risk_plan_warning"),
+            "worthwhile": bool(primary.get("worthwhile", True)),
         })
-        if isinstance(alternative, dict) and bool(alternative.get("pending_order_ready")):
+        if isinstance(alternative, dict) and bool(alternative.get("pending_order_ready")) and bool(alternative.get("worthwhile", True)):
             pending_orders.append({
                 "role": "ALTERNATIVE",
                 "side": alternative.get("side"),
@@ -840,7 +852,64 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 "cancel_if": alternative.get("cancel_if"),
                 "risk_status": alternative.get("risk_plan_status"),
                 "risk_warning": alternative.get("risk_plan_warning"),
+                "worthwhile": bool(alternative.get("worthwhile", True)),
             })
+
+    # Compare BUY_LIMIT / SELL_LIMIT / BUY_STOP / SELL_STOP only after
+    # their final source-derived geometry exists. Structural bias is a score
+    # input, not permission to blindly choose BUY_STOP or SELL_STOP.
+    route_candidates = [long_support, short_rejection, long_reclaim, short_breakdown]
+    route_ranking = rank_trade_routes(route_candidates, state)
+    route_lookup = {str(x.get("route") or "").upper(): x for x in route_candidates}
+    eligible_names = [
+        str(item.get("route") or "").upper()
+        for item in (route_ranking.get("ranking") or [])
+        if item.get("pending_order_ready") and item.get("worthwhile")
+    ]
+    ranked_routes = [route_lookup[name] for name in eligible_names if name in route_lookup]
+    support_for_rank = _n(levels.get("support_current"))
+    resistance_for_rank = _n(levels.get("resistance_current"))
+    distance_limit = max(1.0, (atr or 0.0) * 0.35)
+    midrange = bool(
+        current is not None
+        and support_for_rank is not None
+        and resistance_for_rank is not None
+        and support_for_rank < current < resistance_for_rank
+        and (current - support_for_rank) > distance_limit
+        and (resistance_for_rank - current) > distance_limit
+    )
+    if ranked_routes and (squeeze_setup is None or squeeze_status != "TRIGGERED"):
+        if midrange:
+            # Price location is an execution gate. Even with a bullish/bearish
+            # structural bias, a mid-range market has no current fill edge.
+            # Keep the directional bias for ranking diagnostics, but make the
+            # live primary state WAIT_RANGE and keep source-derived pending
+            # scenarios available on both sides.
+            primary = _range_wait_setup()
+            alternative = _range_wait_setup()
+            overall = "WAIT"
+        else:
+            primary = ranked_routes[0]
+            alternative = ranked_routes[1] if len(ranked_routes) > 1 else _range_wait_setup()
+    elif not ranked_routes and (squeeze_setup is None or squeeze_status != "TRIGGERED"):
+        primary = _range_wait_setup()
+        alternative = _range_wait_setup()
+        overall = "WAIT"
+
+    if pending_orders:
+        order_lookup = {str(x.get("route") or "").upper(): x for x in pending_orders}
+        ordered_orders = []
+        for item in (route_ranking.get("ranking") or []):
+            route_name = str(item.get("route") or "").upper()
+            order = order_lookup.get(route_name)
+            if order is None or not item.get("worthwhile", True):
+                continue
+            order = dict(order)
+            order["role"] = "BEST" if not ordered_orders else "ALTERNATIVE"
+            order["rank_score"] = item.get("score")
+            order["selection_reasons"] = item.get("reasons") or []
+            ordered_orders.append(order)
+        pending_orders = ordered_orders
 
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
@@ -858,7 +927,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         permission = "WAIT_CONFIRMATION"
 
     return {
-        "version": "trade-plan-v4-two-scenario",
+        "version": "trade-plan-v5-ranked-four-routes",
         "state": overall,
         "htf_context": htf,
         "structural_bias": structural_bias,
@@ -873,6 +942,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "trade_permission": permission,
         "execution_ready": executable_primary,
         "pending_orders": pending_orders,
+        "route_ranking": route_ranking,
         "long": primary_long,
         "long_support": long_support,
         "short": primary_short,
@@ -883,7 +953,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "rules": [
             "A structural zone is not an entry price.",
             "Entry becomes actionable only after route confirmation and risk gate pass.",
-            "Primary follows the shared direction gate (structural bias unless a tactical breach changes execution side); alternative is the contingency route.",
+            "Primary is the highest-ranked worthwhile route among BUY_LIMIT / SELL_LIMIT / BUY_STOP / SELL_STOP; structural bias is a scoring input, not an automatic entry.",
             "TP1-TP5 must come from source-derived structural nodes; missing levels stay UNKNOWN.",
             "No structural target means NO_TRADE rather than a fabricated price ladder.",
             "Risk failure blocks execution and renders WAIT/NO_TRADE.",
