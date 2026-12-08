@@ -24,7 +24,7 @@ def _f(value: Any, digits: int = 2) -> str:
 
 
 def _expected_range_context(parsed: dict[str, Any], current: float | None) -> dict[str, float | None]:
-    """Return the ATM-IV 1SD range mapped onto the CFD coordinate."""
+    """Return the ATM-IV SD ladder mapped from futures onto the CFD coordinate."""
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
     quant = state.get("quant_metrics") or raw.get("quant_metrics") or {}
@@ -33,15 +33,67 @@ def _expected_range_context(parsed: dict[str, Any], current: float | None) -> di
     expected = expected if isinstance(expected, dict) else {}
 
     width = _n(expected.get("one_sigma"))
+    two_width = _n(expected.get("two_sigma")) or (width * 2.0 if width is not None else None)
+    three_width = _n(expected.get("three_sigma")) or (width * 3.0 if width is not None else None)
+
     futures = _n(parsed.get("future_price"))
     basis = _n(parsed.get("basis_diff"))
     center_cfd = futures - basis if futures is not None and basis is not None else current
-    if width is None or center_cfd is None:
-        return {"width": None, "low": None, "high": None}
+    if center_cfd is None or width is None:
+        return {
+            "center": center_cfd,
+            "width": None,
+            "one_low": None,
+            "one_high": None,
+            "two_low": None,
+            "two_high": None,
+            "three_low": None,
+            "three_high": None,
+        }
     return {
+        "center": center_cfd,
         "width": width,
-        "low": center_cfd - width,
-        "high": center_cfd + width,
+        "one_low": center_cfd - width,
+        "one_high": center_cfd + width,
+        "two_low": center_cfd - two_width if two_width is not None else None,
+        "two_high": center_cfd + two_width if two_width is not None else None,
+        "three_low": center_cfd - three_width if three_width is not None else None,
+        "three_high": center_cfd + three_width if three_width is not None else None,
+    }
+
+
+def _oi_sd_context(parsed: dict[str, Any]) -> dict[str, float | None]:
+    """Return the locked OI-weighted SD ladder, kept separate from IV expected move."""
+    raw = parsed.get("raw_series") or {}
+    chart_state = raw.get("market_story_chart") or {}
+    lock = chart_state.get("oi_sd_lock") or chart_state.get("oi_3sd_lock")
+    if not isinstance(lock, dict):
+        return {
+            "mean": None,
+            "-3SD": None, "-2SD": None, "-1SD": None,
+            "+1SD": None, "+2SD": None, "+3SD": None,
+        }
+    levels = lock.get("levels") if isinstance(lock.get("levels"), dict) else lock
+    mean = _n(lock.get("mean")) or _n(levels.get("mean"))
+    std = _n(lock.get("std"))
+    if std is None:
+        low3 = _n(levels.get("-3SD"))
+        high3 = _n(levels.get("+3SD"))
+        if low3 is not None and high3 is not None:
+            std = abs(high3 - low3) / 6.0
+    if mean is None:
+        low3 = _n(levels.get("-3SD"))
+        high3 = _n(levels.get("+3SD"))
+        if low3 is not None and high3 is not None:
+            mean = (low3 + high3) / 2.0
+    return {
+        "mean": mean,
+        "-3SD": _n(levels.get("-3SD")) if isinstance(levels, dict) else None,
+        "-2SD": _n(levels.get("-2SD")) if isinstance(levels, dict) else None,
+        "-1SD": _n(levels.get("-1SD")) if isinstance(levels, dict) else None,
+        "+1SD": _n(levels.get("+1SD")) if isinstance(levels, dict) else None,
+        "+2SD": _n(levels.get("+2SD")) if isinstance(levels, dict) else None,
+        "+3SD": _n(levels.get("+3SD")) if isinstance(levels, dict) else None,
     }
 
 
@@ -304,6 +356,7 @@ def _human_article(
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
     expected_ctx = _expected_range_context(parsed, current)
     one_sigma = _n(expected_ctx.get("width"))
+    oi_sd = _oi_sd_context(parsed)
     thesis = state.get("thesis") or {}
     support = _n(levels.get("support_current"))
     resistance = _n(levels.get("resistance_current"))
@@ -444,8 +497,19 @@ def _human_article(
         )
     if one_sigma is not None:
         option_bits.append(
-            f"1SD WIDTH ±{_f(one_sigma)} | RANGE {_f(expected_ctx.get('low'))}–{_f(expected_ctx.get('high'))}"
-            " โดยช่วงนี้เป็น expected move จาก IV ไม่ใช่ forecast ทิศทาง"
+            f"1SD WIDTH ±{_f(one_sigma)} | "
+            f"IV SD: -1 {_f(expected_ctx.get('one_low'))} / +1 {_f(expected_ctx.get('one_high'))} | "
+            f"-2 {_f(expected_ctx.get('two_low'))} / +2 {_f(expected_ctx.get('two_high'))} | "
+            f"-3 {_f(expected_ctx.get('three_low'))} / +3 {_f(expected_ctx.get('three_high'))}"
+            " โดยเป็น expected move จาก ATM IV ไม่ใช่ forecast ทิศทาง"
+        )
+    if oi_sd.get("mean") is not None:
+        option_bits.append(
+            "OI SD: "
+            f"-3 {_f(oi_sd.get('-3SD'))} | -2 {_f(oi_sd.get('-2SD'))} | -1 {_f(oi_sd.get('-1SD'))} | "
+            f"Mean {_f(oi_sd.get('mean'))} | "
+            f"+1 {_f(oi_sd.get('+1SD'))} | +2 {_f(oi_sd.get('+2SD'))} | +3 {_f(oi_sd.get('+3SD'))}. "
+            "ชุดนี้เป็น OI-weighted distribution แยกจาก IV expected move"
         )
     futures = _n(parsed.get("future_price"))
     basis = _n((parsed.get("price_conversion") or {}).get("used_diff")) or _n(parsed.get("basis_diff"))
