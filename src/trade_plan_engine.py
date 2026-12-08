@@ -100,6 +100,62 @@ def _risk_reward(side: str, entry: float | None, stop: float | None, tp: float |
     return round(reward / risk, 2)
 
 
+def validate_pending_orders(
+    orders: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Reject (never silently clip) pending orders whose geometry is incoherent.
+
+    - unknown side, or missing entry/stop            -> rejected
+    - stop on the wrong side of entry (risk <= 0)    -> rejected
+    - targets on the same side as the stop           -> dropped; none left -> rejected
+    Surviving targets are ordered nearest-first (TP1 = closest) and R:R is
+    recomputed with the engine's own formula so every number stays consistent.
+    Nothing is invented: only existing source-derived levels are kept or removed."""
+    valid: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+
+    def reject(order: dict[str, Any], reason: str) -> None:
+        rejected.append({
+            "role": order.get("role"), "side": order.get("side"),
+            "route": order.get("route"), "reason": reason,
+        })
+
+    for order in orders or []:
+        if not isinstance(order, dict):
+            continue
+        side = str(order.get("side") or "").upper()
+        if not (side.startswith("LONG") or side.startswith("SHORT")):
+            reject(order, "UNKNOWN_SIDE")
+            continue
+        is_long = side.startswith("LONG")
+        entry, stop = _n(order.get("entry")), _n(order.get("stop"))
+        if entry is None or stop is None:
+            reject(order, "MISSING_ENTRY_OR_STOP")
+            continue
+        if (entry - stop if is_long else stop - entry) <= 0:
+            reject(order, "STOP_ON_WRONG_SIDE_OF_ENTRY")
+            continue
+        seen: set[float] = set()
+        targets: list[float] = []
+        for raw in order.get("targets") or []:
+            t = _n(raw)
+            if t is None or t in seen:
+                continue
+            if (t <= entry) if is_long else (t >= entry):
+                continue
+            seen.add(t)
+            targets.append(t)
+        if not targets:
+            reject(order, "NO_TARGET_ON_REWARD_SIDE")
+            continue
+        targets.sort(key=lambda t: abs(t - entry))
+        fixed = dict(order)
+        fixed["targets"] = targets[:4]
+        fixed["rr"] = [_risk_reward(side, entry, stop, t) for t in targets[:4]]
+        valid.append(fixed)
+    return valid, rejected
+
+
 def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     """Build a deterministic conditional trade map.
 
@@ -842,6 +898,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 "risk_warning": alternative.get("risk_plan_warning"),
             })
 
+    pending_orders, coherence_rejections = validate_pending_orders(pending_orders)
+
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
     if pending_orders:
@@ -873,6 +931,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "trade_permission": permission,
         "execution_ready": executable_primary,
         "pending_orders": pending_orders,
+        "coherence_rejections": coherence_rejections,
         "long": primary_long,
         "long_support": long_support,
         "short": primary_short,
