@@ -436,9 +436,8 @@ def _human_article(
         put_text = f"Put {put_change:+,.0f}" if put_change is not None else "Put —"
         call_text = f"Call {call_change:+,.0f}" if call_change is not None else "Call —"
         oi_text = (
-            f"OI รอบนี้ {put_text} / {call_text}. "
-            "ความต่างระหว่างสองฝั่งบอกได้แค่ว่าการเปิด/ปิดสถานะรอบนี้หนักไปทางไหน "
-            "แต่ OI อย่างเดียวบอกไม่ได้ว่าใครเป็นฝ่ายซื้อหรือขาย. "
+            f"ด้าน OI รอบนี้เป็น {put_text} / {call_text}. "
+            "แปลว่ามีการเพิ่มหรือลดสถานะในออปชัน แต่ OI อย่างเดียวบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย. "
         )
         changed_points = []
         if call_nodes:
@@ -470,8 +469,9 @@ def _human_article(
             }.get(relevance, "เชิงโครงสร้าง")
             wall_parts.append(f"{label} {_f(level)} — {relation}, {tag}")
         option_wall_text = (
-            "Option Walls: " + " | ".join(wall_parts) +
-            ". Wall เป็นโครงสร้างจาก Options ไม่ใช่แนวรับ/แนวต้านโดยอัตโนมัติ."
+            "Option Walls จริงอยู่ที่ " + " / ".join(wall_parts) +
+            " (กำแพง Call/Put ที่ตลาดต้องตอบสนอง). "
+            "Wall เป็นโครงสร้างจาก Options ไม่ใช่แนวรับ/แนวต้านโดยอัตโนมัติ."
         )
     else:
         option_wall_text = ""
