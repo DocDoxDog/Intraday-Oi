@@ -280,3 +280,17 @@ def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
     assert order["risk_status"] == "PASS"
     assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
     assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+
+
+def test_clear_structure_never_flips_direction_for_risk_only():
+    state = _state(price=4200.0)
+    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_stop"] = 4175.0
+    state["market_map"]["short_rejection_trade_targets"] = [4190.0]
+    state["market_map"]["short_rejection_stop"] = 4205.0
+    plan = build_trade_execution_plan(state)
+
+    assert plan["structural_bias"] == "BULLISH"
+    assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
