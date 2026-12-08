@@ -441,6 +441,14 @@ def _human_article(
     else:
         main_view = "ภาพใหญ่ยังไม่เลือกทาง"
 
+    thesis = state.get("thesis") or {}
+    primary_thesis = str(
+        thesis.get("primary_thesis")
+        or thesis.get("primary")
+        or thesis.get("market_read")
+        or ""
+    ).strip().rstrip(".")
+
     if support is not None and resistance is not None and current is not None:
         if support < current < resistance:
             opening = (
@@ -460,6 +468,13 @@ def _human_article(
             )
     else:
         opening = f"ตอนนี้ทองอยู่แถว {_f(current)}. {main_view}; H4 {h4} / H1 {h1} / M15 {m15} / M5 {m5}."
+
+    journey = ((raw.get("market_psychology") or {}).get("price_journey") or {}).get("timeframes", {}).get("m15") or {}
+    origin_close = _n(journey.get("origin_close"))
+    if origin_close is not None and current is not None:
+        opening += f" ราคาทองเดินจาก {_f(origin_close)} มาบริเวณ {_f(current)}"
+    if primary_thesis:
+        opening = f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ {primary_thesis}. " + opening
 
     put_change = _n(flow.get("oi_change_put"))
     call_change = _n(flow.get("oi_change_call"))
@@ -489,7 +504,7 @@ def _human_article(
             "OI บอกได้ว่ามีการเปลี่ยนสถานะ แต่ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย "
             "และเราไม่เห็น inventory ของ dealer จริง. "
             "ในมุม dealer การ hedge เป็นเพียง hypothesis ไม่ใช่หลักฐานว่าใครถือสถานะอะไร. "
-            "ดังนั้น OI ใช้ประกอบราคา ไม่ใช้ OI ตัวเดียวตัดสินทิศทาง."
+            "ความหมายของการเพิ่ม/ลด OI ต้องดูราคาและตำแหน่งของ strike ร่วมกัน. ดังนั้น OI ใช้ประกอบราคา ไม่ใช้ OI ตัวเดียวตัดสินทิศทาง."
         )
     else:
         oi_text = "รอบนี้ OI ยังไม่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
@@ -497,6 +512,12 @@ def _human_article(
     oi_effect_text = _oi_effect_story(parsed, current)
 
     option_bits: list[str] = []
+    next_up = _n(levels.get("gamma_wall_up_next"))
+    next_down = _n(levels.get("gamma_wall_down_next"))
+    if next_up is not None:
+        option_bits.append(f"ถ้าผ่านโซนต้าน เป้าหมายถัดไปที่ข้อมูลชี้ไว้คือ {_f(next_up)}.")
+    if next_down is not None:
+        option_bits.append(f"ถ้าหลุดโซนรับ จุดถัดไปที่ต้องจับตาคือ {_f(next_down)}.")
     if put_wall is not None and call_wall is not None:
         option_bits.append(
             f"โซนที่ตลาดต้องตอบสนองคือรับแถว {_f(put_wall)} และต้านแถว {_f(call_wall)}."
