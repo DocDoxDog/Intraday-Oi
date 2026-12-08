@@ -460,7 +460,7 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
             continue
         rr_values = order.get("rr") or []
         rr = _n(rr_values[idx - 1]) if idx - 1 < len(rr_values) else None
-        rr_text = f"  {rr:.2f}R" if rr is not None else ""
+        rr_text = (f"  {rr:.1f}R" if rr is not None and rr >= 5 and float(rr).is_integer() else f"  {rr:.2f}R" if rr is not None else "")
         ax.axhline(target, color=target_color, linewidth=0.82, linestyle=(0, (4, 4)), alpha=0.88, zorder=8)
         ax.text(
             target_x,
