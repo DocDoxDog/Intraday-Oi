@@ -370,7 +370,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     if pending_orders and str(execution.get("trade_permission") or "").upper() == "PLACE_PENDING_ORDERS":
         lines = [
             "<b>🎯 TRADE PLAN</b>",
-            "วางคำสั่งรอได้เลย — ไม่ต้องรอข้อความรอบถัดไป",
+            "แผนรอราคา — ใช้ระดับนี้เป็นเงื่อนไข ไม่ใช่คำสั่งเข้าเดี๋ยวนี้",
         ]
         for idx, order in enumerate(pending_orders[:2], 1):
             side = str(order.get("side") or "").upper()
@@ -390,12 +390,12 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             risk_status = str(order.get("risk_status") or "").upper()
             risk_warning = str(order.get("risk_warning") or "").strip()
             if risk_status == "WARNING":
-                lines.append("⚠️ <b>Risk Gate ยังไม่ผ่าน</b> — เป็นแผน Pending สำหรับวางล่วงหน้า ต้องตรวจ risk ก่อนส่งจริง")
+                lines.append("⚠️ <b>Risk Gate ยังไม่ผ่าน</b> — ยังไม่ควรส่งคำสั่งจริง จนกว่าเงื่อนไขความเสี่ยงจะผ่าน")
                 if risk_warning:
                     lines.append(f"เหตุผล: {_escape(risk_warning)}")
             if idx < min(2, len(pending_orders)):
                 lines.append("—")
-        lines.append("ยกเลิกคำสั่งเมื่อโครงสร้างตามแผนถูกยกเลิก")
+        lines.append("ยกเลิกแผนทันทีเมื่อระดับยกเลิกตามแผนถูกทำลาย")
         lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
         return "\n".join(lines)
 
@@ -610,7 +610,7 @@ def _fallback_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         if isinstance(x, dict) and x.get("entry") is not None
     ]
     if pending:
-        lines = ["<b>🎯 TRADE PLAN</b>", "แผน Pending จาก execution engine:"]
+        lines = ["<b>🎯 TRADE PLAN</b>", "แผนรอราคาจาก execution engine:"]
         for order in pending[:4]:
             order_type = str(order.get("order_type") or "PENDING").upper()
             entry = _show(order.get("entry"))

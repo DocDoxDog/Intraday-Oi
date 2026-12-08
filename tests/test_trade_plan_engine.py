@@ -222,9 +222,10 @@ def test_mid_range_prepares_pending_breakout_orders_without_waiting_for_liquidit
 
 def test_pending_plan_survives_risk_gate_warning():
     state = _state(price=4190.0)
-    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
-    state["market_map"]["long_reclaim_tp1"] = 4205.0
+    state["market_map"]["long_reclaim_trade_targets"] = [4230.0]
+    state["market_map"]["long_reclaim_tp1"] = 4230.0
     state["market_map"]["long_reclaim_stop"] = 4175.0
+    state["technical"]["m5"]["atr14"] = 5.0
     state["market_map"]["short_rejection_trade_targets"] = [4195.0]
     state["market_map"]["short_rejection_stop"] = 4205.0
     state["order_flow"] = {}
@@ -242,7 +243,9 @@ def test_pending_order_types_map_to_route_intent():
     plan = build_trade_execution_plan(state)
     by_route = {x["route"]: x["order_type"] for x in plan["pending_orders"]}
     assert by_route["BUY_BREAKOUT"] == "BUY_STOP"
-    assert by_route["SELL_REJECTION"] == "SELL_LIMIT"
+    assert "SELL_REJECTION" not in by_route
+    assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert plan["alternative_setup"]["order_type"] == "SELL_LIMIT"
 
 
 def test_validate_pending_orders_rejects_incoherent_geometry_and_orders_targets():
@@ -275,3 +278,56 @@ def test_validate_pending_orders_short_side_orders_targets_nearest_first():
     assert not rejected
     assert valid[0]["targets"] == [96.0, 90.0, 80.0]
     assert valid[0]["rr"] == [1.0, 2.5, 5.0]
+
+
+def test_non_range_publishes_only_one_pending_route():
+    state = _state(price=4190.0)
+    plan = build_trade_execution_plan(state)
+    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+    assert len(plan["pending_orders"]) == 1
+    assert plan["pending_orders"][0]["role"] == "PRIMARY"
+
+
+def test_sub_one_r_pending_route_is_not_published():
+    state = _state(price=4190.0)
+    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_tp1"] = 4205.0
+    plan = build_trade_execution_plan(state)
+    assert plan["long_reclaim"]["pending_plan_ready"] is True
+    assert plan["long_reclaim"]["rr1_eligible"] is False
+    assert plan["long_reclaim"]["pending_order_ready"] is False
+    assert not any(order["route"] == "BUY_BREAKOUT" for order in plan["pending_orders"])
+    assert plan["trade_permission"] == "WAIT_RR"
+
+
+def test_mixed_route_can_choose_the_other_side_only_when_primary_fails_quality():
+    state = _state(price=4198.0)
+    state["decision"] = {"structural_bias": "MIXED"}
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
+    state["technical"]["m15"] = {"trend": "bearish", "bos": "none", "atr14": 10}
+    state["technical"]["m5"] = {"trend": "bearish", "bos": "none", "atr14": 10}
+    state["levels"] = {"resistance_current": 4200.0, "support_current": 4175.0}
+    state["market_map"] = {
+        "long_reclaim_trigger": 4200.0,
+        "long_reclaim_stop": 4175.0,
+        "long_reclaim_trade_targets": [4240.0],
+        "short_rejection_trigger": 4200.0,
+        "short_rejection_stop": 4205.0,
+        "short_rejection_trade_targets": [4199.0],
+    }
+    plan = build_trade_execution_plan(state)
+    assert plan["primary_setup"]["side"] == "LONG"
+    assert plan["pending_orders"][0]["side"] == "LONG"
+    assert len(plan["pending_orders"]) == 1
+
+
+def test_clear_structure_never_flips_direction_for_rr_alone():
+    state = _state(price=4190.0)
+    state["decision"] = {"structural_bias": "BULLISH"}
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "bullish"
+    state["market_map"]["long_reclaim_trade_targets"] = [4230.0]
+    state["market_map"]["short_rejection_trade_targets"] = [4195.0]
+    plan = build_trade_execution_plan(state)
+    assert plan["structural_bias"] == "BULLISH"
+    assert plan["primary_setup"]["side"].startswith("LONG")
+    assert all(order["side"].startswith("LONG") for order in plan["pending_orders"])
