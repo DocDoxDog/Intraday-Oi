@@ -540,6 +540,17 @@ def _human_article(
         else:
             option_bits.append(f"IV อยู่ที่ {iv:.2f}% และตอนนี้ยังไม่ใช่ตัวเร่งหลัก.")
 
+    expiry_intelligence = raw.get("expiry_intelligence") or {}
+    roll = ((expiry_intelligence.get("comparison") or {}).get("front_to_next") or {})
+    if roll.get("roll_candidate"):
+        front_code = roll.get("front_code") or "front"
+        next_code = roll.get("next_code") or "next"
+        estimated = _n(roll.get("estimated_roll_oi"))
+        estimate_text = f" ราว {estimated:,.0f} OI" if estimated is not None else ""
+        option_bits.append(
+            f"Expiry {front_code} → {next_code} มีสัญญาณย้าย OI ไปสัญญาถัดไป (possible roll){estimate_text} แต่ไม่ใช้เป็น direction เดี่ยว."
+        )
+
     squeeze = (raw.get("market_psychology") or {}).get("squeeze") or {}
     squeeze_status = str(squeeze.get("status") or "").upper()
     if squeeze_status in {"TRIGGERED", "DEVELOPING"}:
