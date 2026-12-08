@@ -243,3 +243,35 @@ def test_pending_order_types_map_to_route_intent():
     by_route = {x["route"]: x["order_type"] for x in plan["pending_orders"]}
     assert by_route["BUY_BREAKOUT"] == "BUY_STOP"
     assert by_route["SELL_REJECTION"] == "SELL_LIMIT"
+
+
+def test_validate_pending_orders_rejects_incoherent_geometry_and_orders_targets():
+    from src.trade_plan_engine import validate_pending_orders
+
+    good_long = {"role": "PRIMARY", "side": "LONG", "route": "BUY_BREAKOUT", "order_type": "BUY_STOP",
+                 "entry": 100.0, "stop": 95.0, "targets": [120.0, 110.0, 90.0, 110.0, None], "rr": [9, 9, 9]}
+    wrong_stop = {"role": "ALTERNATIVE", "side": "SHORT", "entry": 100.0, "stop": 95.0, "targets": [90.0]}
+    wrong_targets = {"role": "ALTERNATIVE", "side": "SHORT", "entry": 100.0, "stop": 105.0, "targets": [101.0, 100.0]}
+    no_side = {"side": "", "entry": 1, "stop": 0, "targets": [2]}
+    missing = {"side": "LONG", "entry": None, "stop": 1.0, "targets": [2.0]}
+
+    valid, rejected = validate_pending_orders([good_long, wrong_stop, wrong_targets, no_side, missing])
+
+    assert len(valid) == 1
+    order = valid[0]
+    assert order["targets"] == [110.0, 120.0]            # reward side only, nearest first, deduped
+    assert order["rr"] == [2.0, 4.0]                      # recomputed, not trusted from input
+    assert [r["reason"] for r in rejected] == [
+        "STOP_ON_WRONG_SIDE_OF_ENTRY", "NO_TARGET_ON_REWARD_SIDE", "UNKNOWN_SIDE", "MISSING_ENTRY_OR_STOP",
+    ]
+    assert good_long["targets"][0] == 120.0               # input is not mutated
+
+
+def test_validate_pending_orders_short_side_orders_targets_nearest_first():
+    from src.trade_plan_engine import validate_pending_orders
+
+    order = {"role": "PRIMARY", "side": "SHORT", "entry": 100.0, "stop": 104.0, "targets": [80.0, 96.0, 90.0]}
+    valid, rejected = validate_pending_orders([order])
+    assert not rejected
+    assert valid[0]["targets"] == [96.0, 90.0, 80.0]
+    assert valid[0]["rr"] == [1.0, 2.5, 5.0]
