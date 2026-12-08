@@ -434,7 +434,7 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
         ax.axhline(entry, color=accent, linewidth=1.55, linestyle=(0, (7, 4)), alpha=1.0, zorder=11)
         ax.text(
             0.02 + lane * 0.20, _label_y(entry, low, high),
-            f"{order_type} {_fmt(entry)}",
+            f"{order_type.replace("_", " ")} {_fmt(entry)}",
             transform=ax.get_yaxis_transform(),
             color=accent, fontsize=6.8, weight="bold", ha="left", va="top",
             bbox=dict(boxstyle="round,pad=0.11", facecolor=PANEL, edgecolor=accent, linewidth=0.8, alpha=0.96),
@@ -635,15 +635,53 @@ def _oi_profile_font_sizes(row_count: int) -> tuple[float, float]:
     return 4.0, 4.5
 
 
-def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
-    """Render one M15 price journey with a reference-style OI map on the right."""
+def _h1_price_window(candles: list[dict[str, Any]], current: float | None, trend: str = "neutral") -> tuple[float, float]:
+    """H1 context window: preserve the candles while never exceeding $300 total range."""
+    if not candles:
+        center = current if current is not None else 0.0
+        return center - 150.0, center + 150.0
+    highs = [_n(row.get("high")) for row in candles if _n(row.get("high")) is not None]
+    lows = [_n(row.get("low")) for row in candles if _n(row.get("low")) is not None]
+    observed_low = min(lows) if lows else (current if current is not None else 0.0)
+    observed_high = max(highs) if highs else (current if current is not None else 0.0)
+    center = current if current is not None else (observed_low + observed_high) / 2.0
+    span = observed_high - observed_low
+    if span >= 300.0:
+        return center - 150.0, center + 150.0
+    target = min(300.0, max(120.0, span))
+    if trend == "bullish":
+        low = min(observed_low, center - target / 3.0)
+        high = low + target
+    elif trend == "bearish":
+        high = max(observed_high, center + target / 3.0)
+        low = high - target
+    else:
+        low = center - target / 2.0
+        high = center + target / 2.0
+    if low > observed_low:
+        low = observed_low
+        high = low + target
+    if high < observed_high:
+        high = observed_high
+        low = high - target
+    if high - low > 300.0:
+        center = (low + high) / 2.0
+        low, high = center - 150.0, center + 150.0
+    return low, high
+
+
+def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
+    """Render one price journey with a reference-style OI map on the right."""
+    timeframe = str(timeframe or "m15").lower()
+    if timeframe not in {"m15", "h1"}:
+        raise ValueError("UNSUPPORTED_TIMEFRAME")
     _font_setup()
     options = _chart_options(parsed)
     anchor = build_cfd_price_anchor(parsed)
 
-    candles = _cfd_ohlcv(parsed, timeframe="m15", limit=60)
+    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=60)
     if len(candles) < 12:
-        raise ValueError("MARKET_STORY_M15_NO_OHLC")
+        raise ValueError("MARKET_STORY_H1_NO_OHLC" if timeframe == "h1" else "MARKET_STORY_M15_NO_OHLC")
 
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
     walls = _walls(parsed, anchor)
@@ -652,7 +690,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
 
     # Contractual range: uptrend +100/-50, downtrend -100/+50, neutral ±75.
     chart_trend = _chart_trend_direction(parsed)
-    low, high = _trend_price_window(current, chart_trend, candles)
+    low, high = (_h1_price_window(candles, current, chart_trend) if timeframe == "h1" else _trend_price_window(current, chart_trend, candles))
     profile = _profile_rows_for_chart(profile_all, low, high)
     if not profile:
         profile = sorted(
@@ -1079,7 +1117,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     fig.text(0.035, 0.963, "XAUUSD MARKET STORY", color=TEXT,
              fontsize=17 if not options["mobile"] else 14, weight="bold", va="top")
     fig.text(0.035, 0.941,
-             f"M15 • {chart_trend.upper()} RANGE • {len(candles)} BARS",
+             f"{timeframe.upper()} • {chart_trend.upper()} RANGE • {len(candles)} BARS",
              color=GREEN, fontsize=6.9, weight="bold", va="top")
 
     metrics = (
@@ -1122,7 +1160,7 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
              color=MUTED, fontsize=6.0, ha="right", va="top")
 
     fig.text(0.035, 0.035,
-             f"CFD {_fmt(current)} • RANGE {_fmt(high-low,0)}$ • M15 {len(candles)}",
+             f"CFD {_fmt(current)} • RANGE {_fmt(high-low,0)}$ • {timeframe.upper()} {len(candles)}",
              color=MUTED, fontsize=6.2, va="bottom")
     fig.text(0.965, 0.035,
              "CALL OI / ΔCALL / STRIKE / PUT OI / ΔPUT",
@@ -1135,4 +1173,24 @@ def render_market_story_chart(parsed: dict[str, Any]) -> bytes:
     plt.close(fig)
     return out.getvalue()
 
-__all__ = ["render_market_story_chart"]
+def render_market_story_charts(parsed: dict[str, Any]) -> dict[str, bytes]:
+    """Render M15 and optional H1 pages independently."""
+    out = {"m15": render_market_story_chart(parsed, "m15")}
+    try:
+        out["h1"] = render_market_story_chart(parsed, "h1")
+    except ValueError:
+        pass
+    return out
+
+
+def _trade_lane_count(plan: dict[str, Any]) -> int:
+    return min(2, len(plan.get("pending_orders") or []))
+
+
+def _trade_room(candle_count: int, lane_count: int) -> float:
+    if lane_count <= 0 or candle_count <= 0:
+        return 0.0
+    return min(0.4, max(0.0, 0.20 * lane_count))
+
+
+__all__ = ["render_market_story_chart", "render_market_story_charts"]
