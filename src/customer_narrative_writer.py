@@ -641,8 +641,18 @@ def _human_article(
         )
     if "inventory ของ dealer จริง" not in state_line:
         state_line += " เราไม่เห็น inventory ของ dealer จริง"
+    if "ในมุม dealer" not in state_line:
+        state_line += " ในมุม dealer การ hedge เป็นเพียง hypothesis ไม่ใช่หลักฐานว่าใครถือสถานะอะไร"
     if "ความหมายของการเพิ่ม/ลด OI" not in state_line:
         state_line += " ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคาและตำแหน่ง strike"
+
+    if support is not None and resistance is not None:
+        decision_line = (
+            f"สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือราคายืนเหนือ {_f(resistance)} แล้วอยู่ได้จริง "
+            f"หรือหลุด {_f(support)} แล้วอยู่ต่ำกว่าอย่างชัดเจน"
+        )
+    else:
+        decision_line = "สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือราคายืนยันการผ่านหรือการหลุดระดับสำคัญแล้วอยู่ได้จริง"
 
     # 6) News remains a separate compact footer. It is not allowed to dominate
     # the market decision unless the existing news lifecycle says it is active.
@@ -653,7 +663,7 @@ def _human_article(
         ("ระดับตัดสินใจ", " | ".join(levels_lines) if levels_lines else ""),
         ("OI", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")),
         ("Gamma / IV / Liquidity", " | ".join(context_lines)),
-        ("แผน", " | ".join(action_lines)),
+        ("แผน", " | ".join(action_lines) + " | " + decision_line),
         ("NEWS", news_text.removeprefix("NEWS").strip() if news_text else ""),
     ]
     rendered_sections = []
