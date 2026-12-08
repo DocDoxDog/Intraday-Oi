@@ -35,6 +35,8 @@ def test_telegram_wait_range_renders_all_conditional_routes():
         assert order_type in text
     assert "ยังไม่เลือก BUY/SELL เป็นทิศทางหลัก" in text
     assert "เงื่อนไข:" in text
+    assert "SL <b>3,760.24</b>" not in text
+    assert "TP1 <b>3,790.24</b>" not in text
 
 
 def test_telegram_wait_range_never_falls_back_to_single_direction():
