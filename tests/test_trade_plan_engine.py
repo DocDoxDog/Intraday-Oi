@@ -243,3 +243,25 @@ def test_pending_order_types_map_to_route_intent():
     by_route = {x["route"]: x["order_type"] for x in plan["pending_orders"]}
     assert by_route["BUY_BREAKOUT"] == "BUY_STOP"
     assert by_route["SELL_REJECTION"] == "SELL_LIMIT"
+
+
+def test_bullish_midrange_uses_wait_primary_with_pending_routes():
+    state = _state(price=4187.0)
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "bullish"
+    state["decision"] = {"structural_bias": "BULLISH"}
+    state["levels"] = {"resistance_current": 4200.0, "support_current": 4175.0}
+    state["market_map"] = {
+        "long_reclaim_trigger": 4200.0,
+        "long_reclaim_stop": 4175.0,
+        "long_reclaim_trade_targets": [4230.0, 4250.0],
+        "short_breakdown_trigger": 4175.0,
+        "short_breakdown_stop": 4200.0,
+        "short_breakdown_trade_targets": [4145.0, 4120.0],
+    }
+    state["action_zones"] = {"setups": {}}
+    state["order_flow"] = {}
+    plan = build_trade_execution_plan(state)
+    assert plan["preferred_setup"] == "WAIT_RANGE"
+    assert plan["primary_setup"]["side"] == "WAIT"
+    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+    assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
