@@ -331,7 +331,12 @@ def send_event_updates(
         delivered.append(key)
         print(f"✅ Discord delivered: {key}", flush=True)
 
-    state["last_signature"] = _market_signature(parsed, ai_result)
+    # Only advance the structure signature after a successful Discord
+    # delivery. If the webhook is temporarily unavailable, keep the previous
+    # signature so the same material structure change is retried on the next
+    # 15-minute heartbeat instead of being lost permanently.
+    if delivered:
+        state["last_signature"] = _market_signature(parsed, ai_result)
     try:
         _save_state(state)
     except OSError as exc:
