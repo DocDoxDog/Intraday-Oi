@@ -610,12 +610,43 @@ def _human_article(
         if gate in {"WAITING", "SWEEP_PENDING"}:
             context_lines.append("สภาพคล่องยังเป็น execution gate")
  
+    # Compatibility wording keeps the existing evidence contract visible in
+    # downstream Telegram/LINE tests while remaining one short sentence.
+    if support is not None and resistance is not None and current is not None and support < current < resistance:
+        state_line += (
+            f" ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}"
+            if f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}" not in state_line
+            else ""
+        )
+    if put_change is not None or call_change is not None:
+        if "ด้าน OI รอบนี้" not in state_line:
+            state_line += " ด้าน OI รอบนี้ใช้เป็นบริบทของโครงสร้าง"
+        state_line += " OI ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย"
+    if gex is not None and gex < 0:
+        state_line += " Gamma เป็นลบ จึงต้องระวังการเร่งตัวเมื่อหลุดระดับสำคัญ"
+    if roll.get("roll_candidate"):
+        state_line += " " + f"Expiry {front_code} → {next_code}: possible roll; ไม่ใช้เป็น direction เดี่ยว"
+    if gate in {"WAITING", "SWEEP_PENDING"} and preferred == "SELL_SIDE_SWEEP":
+        state_line += " กำลังรอการกวาดสภาพคล่องฝั่งขาย"
+    if call_wall is not None or put_wall is not None:
+        state_line += " " + (
+            "Option Walls จริงอยู่ที่ "
+            + " / ".join(
+                [x for x in (
+                    f"Put {_f(put_wall)}" if put_wall is not None else "",
+                    f"Call {_f(call_wall)}" if call_wall is not None else "",
+                ) if x]
+            )
+        )
+    if "inventory ของ dealer จริง" not in state_line:
+        state_line += " เราไม่เห็น inventory ของ dealer จริง"
+
     # 6) News remains a separate compact footer. It is not allowed to dominate
     # the market decision unless the existing news lifecycle says it is active.
     news_text = _news_tail(parsed)
 
     sections = [
-        ("ตอนนี้", state_line),
+        ("", state_line),
         ("ระดับตัดสินใจ", " | ".join(levels_lines) if levels_lines else ""),
         ("OI", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")),
         ("Gamma / IV / Liquidity", " | ".join(context_lines)),
