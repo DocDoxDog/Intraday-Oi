@@ -296,7 +296,7 @@ def test_telegram_never_restores_rejected_targets_from_market_map():
     ai={"market_map":{"long_reclaim_trade_targets":[4119.86,4124.86,4129.86]},
         "trade_plan":{"execution_plan":{"routes":[{"side":"LONG","state":"NO_TRADE","entry":4119.86,"stop":4114.86,"targets":[]}]}}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "สถานะ <b>ยังไม่ควรเข้าเทรด" in message
+    assert "สถานะ <b>พร้อมวาง Pending แต่ยังไม่ควรเข้าเทรด" in message
     assert "Entry <b>" not in message
     assert "TP1" not in message
     assert "4,119.86" not in message
