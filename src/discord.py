@@ -472,12 +472,39 @@ def send_event_updates(
         article = "ข้อมูลตลาดพร้อมแล้ว แต่รอบนี้ยังสร้างบทวิเคราะห์ฉบับเต็มไม่ได้"
 
     attach = os.environ.get("DISCORD_ATTACH_CHARTS", "1").strip().lower() not in {"0", "false", "no", "off"}
-    files = [(name, data) for name, data in (images or []) if data] if attach else []
+    supplied_images = {str(name): data for name, data in (images or []) if data}
+    required_names = (
+        "01_gamma.png",
+        "02_gamma_full.png",
+        "03_oi_source.png",
+        "04_market_story_m15.png",
+    )
+    require_bundle = os.environ.get("DISCORD_REQUIRE_FOUR_IMAGES", "1").strip().lower() not in {
+        "0", "false", "no", "off"
+    }
+    missing_images = [name for name in required_names if not supplied_images.get(name)]
+    files = (
+        [(name, supplied_images[name]) for name in required_names]
+        if attach and not missing_images
+        else []
+    )
     scenarios = _scenario_block(parsed) if any(str(i["key"]) not in state["sent"] for i in plan) else ""
+
+    if attach and require_bundle and missing_images:
+        print(
+            "⚠️ Discord image bundle incomplete; event delivery is held for retry: "
+            + ", ".join(missing_images),
+            flush=True,
+        )
 
     for item in plan:
         key = str(item["key"])
         if key in state["sent"]:
+            continue
+        if attach and require_bundle and missing_images:
+            # Do not acknowledge an event when its required chart package is
+            # incomplete. The next 15-minute heartbeat can retry the same event
+            # after rendering/data recovery.
             continue
         context = str(item["title"])
         parts = [_format_header(parsed, context)]
