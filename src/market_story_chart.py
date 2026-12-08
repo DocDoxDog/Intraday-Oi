@@ -434,7 +434,7 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
         ax.axhline(entry, color=accent, linewidth=1.55, linestyle=(0, (7, 4)), alpha=1.0, zorder=11)
         role = "PRIMARY" if str(order.get("role") or "").upper().startswith("PRIMARY") else "ALT" if str(order.get("role") or "").upper().startswith("ALT") else ""
         side_label = "LONG" if is_long else "SHORT"
-        label_prefix = f"{role} {side_label} • " if role else ""
+        label_prefix = f"{role} {side_label} " if role else ""
         ax.text(
             0.02 + lane * 0.20, _label_y(entry, low, high),
             f"{label_prefix}{order_type.replace('_', ' ')} {_fmt(entry)}",
