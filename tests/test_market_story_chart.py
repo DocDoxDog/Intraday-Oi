@@ -598,3 +598,59 @@ def test_trade_scenarios_draw_boxes_with_risk_and_r_multiples():
     assert any(l.startswith("SL 4,047.61 (5.0)") for l in labels)
     assert any("TP1 4,027.61" in l and "3.00R" in l for l in labels)
     assert any("TP3 4,007.61" in l and "7.0R" in l for l in labels)
+
+
+def test_market_story_chart_uses_one_integrated_oi_profile_not_a_separate_positioning_table(monkeypatch):
+    from matplotlib.figure import Figure
+
+    original_add_axes = Figure.add_axes
+    created = []
+
+    def tracked_add_axes(self, *args, **kwargs):
+        ax = original_add_axes(self, *args, **kwargs)
+        created.append(ax)
+        return ax
+
+    monkeypatch.setattr(Figure, "add_axes", tracked_add_axes)
+
+    parsed = {
+        "cfd_price": 3760.0,
+        "future_price": 3780.0,
+        "basis_diff": 20.0,
+        "vol": 22.34,
+        "dte": 0.47,
+        "technical_context": {
+            "ohlcv": {
+                "m15": [
+                    {
+                        "datetime": f"2026-12-08T{i // 4:02d}:{(i % 4) * 15:02d}:00Z",
+                        "open": 3740 + i * 0.2,
+                        "high": 3743 + i * 0.2,
+                        "low": 3738 + i * 0.2,
+                        "close": 3741 + i * 0.2,
+                    }
+                    for i in range(60)
+                ]
+            }
+        },
+        "raw_series": {
+            "market_state": {
+                "gamma": {"call_wall": 3775, "put_wall": 3745, "gamma_flip": 3760},
+                "levels": {"support_current": 3745, "resistance_current": 3775},
+            },
+            "market_psychology": {
+                "state": "OBSERVE",
+                "squeeze": {"status": "NOT_CONFIRMED"},
+            },
+            "strike_rows": [
+                {"strike": 3745, "oiCall": 120, "oiPut": 80, "oiCallChange": 10, "oiPutChange": 20},
+                {"strike": 3760, "oiCall": 240, "oiPut": 160, "oiCallChange": 30, "oiPutChange": 15},
+                {"strike": 3775, "oiCall": 420, "oiPut": 90, "oiCallChange": 55, "oiPutChange": 8},
+            ],
+        },
+    }
+
+    data = render_market_story_chart(parsed)
+
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(created) == 2
