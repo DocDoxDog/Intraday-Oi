@@ -65,3 +65,30 @@ def test_disabled_by_default_without_flag(monkeypatch):
     monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
     monkeypatch.delenv("V4_DISCORD", raising=False)
     assert discord.enabled() is False
+
+
+def test_structure_signature_does_not_advance_when_webhook_fails(monkeypatch, tmp_path):
+    state_path = tmp_path / "discord.json"
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
+    monkeypatch.setenv("V4_DISCORD", "1")
+    monkeypatch.setenv("OI_DISCORD_EVENT_STATE_PATH", str(state_path))
+
+    state = {"sent": {}, "last_signature": "OLD|SIGNATURE"}
+    discord._save_state(state)
+
+    monkeypatch.setattr(
+        discord,
+        "_post_webhook",
+        lambda content: (_ for _ in ()).throw(RuntimeError("webhook unavailable")),
+    )
+
+    now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
+    delivered = discord.send_event_updates(
+        _parsed(),
+        {"trade_plan": {"direction": "LONG"}},
+        now=None,
+    )
+
+    assert delivered == []
+    saved = discord._load_state()
+    assert saved["last_signature"] == "OLD|SIGNATURE"
