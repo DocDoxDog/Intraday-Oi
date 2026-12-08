@@ -243,7 +243,9 @@ def test_pending_order_types_map_to_route_intent():
     plan = build_trade_execution_plan(state)
     by_route = {x["route"]: x["order_type"] for x in plan["pending_orders"]}
     assert by_route["BUY_BREAKOUT"] == "BUY_STOP"
-    assert by_route["SELL_REJECTION"] == "SELL_LIMIT"
+    assert "SELL_REJECTION" not in by_route
+    assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert plan["alternative_setup"]["order_type"] == "SELL_LIMIT"
 
 
 def test_validate_pending_orders_rejects_incoherent_geometry_and_orders_targets():
