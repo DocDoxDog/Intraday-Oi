@@ -75,6 +75,7 @@ from src.cme_market import enrich_parsed_with_cme
 from src.json_safety import to_json_safe
 from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_failure
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
+from src.news_daily_brief import maybe_daily_board, mark_sent
 
 
 
@@ -597,6 +598,7 @@ def run():
     print("[5.8/9] Fetching governed macro/news announcements...")
     new_news_rows = []
     news_event_actions = []
+    daily_news_brief = None
     try:
         detected_at = datetime.fromisoformat(parsed["observed_at"].replace("Z", "+00:00"))
         governed_items = collect_news(detected_at=detected_at)
@@ -731,6 +733,17 @@ def run():
             parsed["news_context"] = []
         parsed["raw_series"]["news_context"] = parsed.get("news_context") or []
         print(f"⚠️  News collection failed (analysis continues without fresh news): {e}", file=sys.stderr)
+
+    try:
+        daily_news_brief = maybe_daily_board(
+            parsed.get("news_context") or [],
+            now=detected_at,
+        )
+        if daily_news_brief:
+            print(f"    daily news brief ready: {daily_news_brief[0]}")
+    except Exception as e:
+        daily_news_brief = None
+        print(f"⚠️  Daily news brief preparation failed: {e}", file=sys.stderr)
 
     # Build the point-in-time time-series context only after fresh news is
     # known, so event windows can be aligned to the exact same as-of clock.
@@ -1315,6 +1328,25 @@ def run():
             "    ❌ Customer delivery blocked: no authorized Telegram recipients",
             file=sys.stderr,
         )
+
+    if delivery_enabled and chat_ids and daily_news_brief:
+        brief_kind, brief_text = daily_news_brief
+        try:
+            telegram.send_news(
+                brief_text,
+                chat_ids=chat_ids,
+                audit_callback=_make_delivery_audit(
+                    f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news-daily:{brief_kind}",
+                    "telegram_news_daily",
+                    sink=pending_delivery_events,
+                ),
+            )
+            mark_sent(brief_kind, datetime.fromisoformat(
+                str(parsed.get("observed_at") or parsed.get("retrieved_at")).replace("Z", "+00:00")
+            ))
+            print(f"✅ Sent {brief_kind.upper()} NEWS BOARD to Telegram")
+        except Exception as e:
+            print(f"⚠️  Telegram {brief_kind.upper()} NEWS BOARD failed; will retry next heartbeat: {e}", file=sys.stderr)
 
     if delivery_enabled and policy.mode == "daily_plan" and chat_ids:
         try:
