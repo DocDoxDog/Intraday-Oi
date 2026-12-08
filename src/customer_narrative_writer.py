@@ -447,6 +447,17 @@ def _human_article(
             f"1SD WIDTH ±{_f(one_sigma)} | RANGE {_f(expected_ctx.get('low'))}–{_f(expected_ctx.get('high'))}"
             " โดยช่วงนี้เป็น expected move จาก IV ไม่ใช่ forecast ทิศทาง"
         )
+    futures = _n(parsed.get("future_price"))
+    basis = _n((parsed.get("price_conversion") or {}).get("used_diff")) or _n(parsed.get("basis_diff"))
+    dte = _n(parsed.get("dte"))
+    if futures is not None and basis is not None:
+        option_bits.append(
+            f"Basis {basis:+.2f} ใช้เป็นตัวแปลงพิกัด FUT ↔ CFD ไม่ใช่สัญญาณทิศทาง"
+        )
+    if dte is not None and dte <= 1:
+        option_bits.append(
+            f"DTE {_f(dte,2)} อยู่ใกล้ expiry จึงให้น้ำหนักกับ strike ใกล้ราคากับ Gamma มากขึ้น แต่ไม่ใช้ DTE เดี่ยว ๆ เลือกฝั่ง"
+        )
     if iv is not None:
         if iv_change is not None and abs(iv_change) >= 0.15:
             option_bits.append(f"IV {iv:.2f}% เปลี่ยน {iv_change:+.2f} จุด แปลว่าความคาดหวังเรื่องความแรงของราคาเริ่มเปลี่ยน")
