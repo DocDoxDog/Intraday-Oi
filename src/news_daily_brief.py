@@ -89,15 +89,18 @@ def _save(state: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def _claim(kind: str, now: datetime) -> bool:
-    day = now.astimezone(ICT).date().isoformat()
+def _key(kind: str, now: datetime) -> str:
+    return f"{now.astimezone(ICT).date().isoformat()}:{kind}"
+
+
+def already_sent(kind: str, now: datetime) -> bool:
+    return bool(_load().get(_key(kind, now)))
+
+
+def mark_sent(kind: str, now: datetime) -> None:
     state = _load()
-    key = f"{day}:{kind}"
-    if state.get(key):
-        return False
-    state[key] = now.astimezone(timezone.utc).isoformat()
+    state[_key(kind, now)] = now.astimezone(timezone.utc).isoformat()
     _save(state)
-    return True
 
 
 def _fmt_time(value: Any) -> str:
@@ -172,15 +175,19 @@ def maybe_daily_board(
     rows: list[dict[str, Any]],
     *,
     now: datetime,
-) -> str | None:
+) -> tuple[str, str] | None:
     local = now.astimezone(ICT)
+    kind = None
     if local.hour == 7 and local.minute < 30:
-        if _claim("morning", now):
-            return build_daily_news_board(rows, now=now, evening=False)
-    if local.hour == 18 and local.minute < 30:
-        if _claim("evening", now):
-            return build_daily_news_board(rows, now=now, evening=True)
-    return None
+        kind = "morning"
+    elif local.hour == 18 and local.minute < 30:
+        kind = "evening"
+    if not kind or already_sent(kind, now):
+        return None
+    return kind, build_daily_news_board(rows, now=now, evening=(kind == "evening"))
+
+
+__all__ = ["build_daily_news_board", "maybe_daily_board", "already_sent", "mark_sent"]
 
 
 __all__ = ["build_daily_news_board", "maybe_daily_board"]
