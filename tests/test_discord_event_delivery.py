@@ -90,6 +90,7 @@ def _enable(monkeypatch, state_file):
     monkeypatch.setenv("V4_DISCORD", "1")
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/api/webhooks/1/x")
     monkeypatch.setenv("OI_DISCORD_EVENT_STATE_PATH", state_file)
+    monkeypatch.setenv("DISCORD_REQUIRE_FOUR_IMAGES", "1")
     monkeypatch.setattr(discord.time, "sleep", lambda s: None)
 
 
@@ -166,7 +167,16 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
         sent.append(kw)
         return _Resp(204)
 
-    delivered, state = _run_event(monkeypatch, fake_post, images=[("m15.png", b"1"), ("h1.png", b"2"), ("none.png", None)])
+    delivered, state = _run_event(
+        monkeypatch,
+        fake_post,
+        images=[
+            ("01_gamma.png", b"1"),
+            ("02_gamma_full.png", b"2"),
+            ("03_oi_source.png", b"3"),
+            ("04_market_story_m15.png", b"4"),
+        ],
+    )
     assert delivered == ["session:ASIA:2026-12-08"]
     texts = [(k.get("json") or json.loads(k["data"]["payload_json"]))["content"] for k in sent]
     assert len(texts) >= 3
@@ -174,7 +184,7 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
     assert sum(t.count("บทวิเคราะห์") for t in texts) == 400          # nothing truncated
     assert any("TRADE SCENARIOS" in t for t in texts)
     assert [bool(k.get("files")) for k in sent] == [False] * (len(sent) - 1) + [True]
-    assert set(sent[-1]["files"]) == {"files[0]", "files[1]"}          # None image skipped
+    assert set(sent[-1]["files"]) == {"files[0]", "files[1]", "files[2]", "files[3]"}
     assert "session:ASIA:2026-12-08" in state["sent"]
 
 
@@ -184,12 +194,28 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
     def always_fail(url, **kw):
         return _Resp(500)
 
-    delivered, state = _run_event(monkeypatch, always_fail, state=tmp_state)
+    delivered, state = _run_event(
+        monkeypatch,
+        always_fail,
+        images=[
+            ("01_gamma.png", b"1"), ("02_gamma_full.png", b"2"),
+            ("03_oi_source.png", b"3"), ("04_market_story_m15.png", b"4"),
+        ],
+        state=tmp_state,
+    )
     assert delivered == []
     assert state["last_signature"] == "OLD|SIGNATURE"                   # change not forgotten
 
     ok_calls = []
-    delivered, state = _run_event(monkeypatch, lambda url, **kw: (ok_calls.append(1), _Resp(204))[1], state=tmp_state)
+    delivered, state = _run_event(
+        monkeypatch,
+        lambda url, **kw: (ok_calls.append(1), _Resp(204))[1],
+        images=[
+            ("01_gamma.png", b"1"), ("02_gamma_full.png", b"2"),
+            ("03_oi_source.png", b"3"), ("04_market_story_m15.png", b"4"),
+        ],
+        state=tmp_state,
+    )
     assert any(k.startswith("structure:") for k in delivered)
     assert state["last_signature"] != "OLD|SIGNATURE"
 
