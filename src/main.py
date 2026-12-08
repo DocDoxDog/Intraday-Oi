@@ -41,7 +41,7 @@ from src.supabase_client import (
     record_delivery_event,
 )
 from src.url_manager import UrlManager, UrlManagerError
-from src import history, telegram, line
+from src import history, telegram, line, discord
 from src.multi_expiry import build_gamma_matrix, summarize_gamma_zones, merge_expected_expirations, build_gold_weekly_series_window
 from src.gamma_chart import render_gamma_table, render_gamma_table_full
 from src.news_announcement import collect_news, format_news_announcement
@@ -1485,6 +1485,21 @@ def run():
 
             if delivered_any:
                 remember_sent_event(action, sent_news_event_keys)
+
+    # Discord intentionally uses the same 15-minute workflow and the same
+    # customer narrative as Telegram, but only emits session/news/structure
+    # events that are due on this heartbeat.
+    if delivery_enabled:
+        try:
+            discord.send_event_updates(
+                parsed,
+                ai_result,
+                event_actions=event_actions,
+            )
+        except Exception as e:
+            # Discord is an additional delivery sink; it must never block
+            # Telegram, persistence, or the next 15-minute heartbeat.
+            print(f"⚠️  Discord delivery wrapper failed: {e}", file=sys.stderr)
 
     # ------------------------------------------------------------------
     # FINAL NON-BLOCKING PERSISTENCE
