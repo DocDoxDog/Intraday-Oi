@@ -209,3 +209,60 @@ def test_pending_order_condition_is_rendered_without_name_error():
     assert "เบรกขึ้นแล้ว retest ยืนได้" in _pending_condition({
         "route": "BUY_BREAKOUT",
     })
+
+def test_article_appends_compact_news_context_at_the_bottom():
+    parsed = _sample()
+    parsed["news_context"] = [
+        {
+            "headline": "CPI rises more than expected",
+            "impact_tier": "HIGH",
+            "novelty": "NEW",
+            "gold_bias": "POTENTIALLY_NEGATIVE",
+            "why_it_matters": "มี Actual เทียบ Forecast และอาจหนุน Dollar/Real Yield",
+            "story_cluster_id": "cpi-1",
+            "freshness": "FRESH",
+        },
+        {
+            "headline": "Older story",
+            "impact_tier": "MEDIUM",
+            "novelty": "REPEAT",
+            "gold_bias": "UNKNOWN",
+            "why_it_matters": "context only",
+            "story_cluster_id": "old-1",
+            "freshness": "AGING",
+        },
+    ]
+    article = build_human_article(parsed, {}, {})
+    assert article.rstrip().endswith(
+        "Older story — ยังไม่ชัด [MEDIUM / REPEAT]. context only"
+    )
+    assert "\n\nNEWS\n" in article
+    assert "CPI rises more than expected — อาจกดดันทอง" in article
+    assert "Older story" in article
+
+
+def test_article_news_is_omitted_when_news_context_is_unavailable():
+    article = build_human_article(_sample(), {}, {})
+    assert "\n\nNEWS\n" not in article
+
+
+def test_article_does_not_duplicate_trade_plan_details():
+    parsed = _sample()
+    ai = {
+        "trade_plan": {
+            "execution_plan": {
+                "pending_orders": [
+                    {
+                        "order_type": "BUY_STOP",
+                        "entry": 3808,
+                        "stop": 3798,
+                        "targets": [3818],
+                    }
+                ]
+            }
+        }
+    }
+    article = build_human_article(parsed, {}, ai)
+    assert "BUY_STOP" not in article
+    assert "SL 3,798.00" not in article
+    assert "TP1 3,818.00" not in article

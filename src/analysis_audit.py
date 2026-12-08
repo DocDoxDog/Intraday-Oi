@@ -296,11 +296,15 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         "basis": "basis",
     }
     article_lower = article.lower() if article else ""
+    # Core market evidence belongs in the compact customer note. Optional
+    # telemetry such as skew/DEX/basis may be rendered elsewhere (header,
+    # dashboard, or execution context) and must not force a warning here.
+    optional_dimensions = {"skew", "dex", "basis"}
     for name, available in available_items.items():
         token = token_map[name]
         covered = bool(available and token in article_lower)
         coverage[name] = {"available": bool(available), "covered": covered}
-        if available and not covered:
+        if available and not covered and name not in optional_dimensions:
             warnings.append(f"NARRATIVE_MISSING_{name.upper()}")
 
     core_missing = [

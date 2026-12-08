@@ -292,6 +292,96 @@ def _pending_condition(order: dict[str, Any]) -> str:
     return route_map.get(route.upper(), "รอเงื่อนไขตาม execution plan")
 
 
+
+def _news_tail(parsed: dict[str, Any]) -> str:
+    """Render a compact, source-bound news section at the bottom of the analyst note."""
+    raw = parsed.get("raw_series") or {}
+    intelligence = raw.get("news_intelligence") or {}
+    state = raw.get("news_state") or {}
+    context_present = (
+        "news_context" in parsed
+        or "news_intelligence" in raw
+        or "news_state" in raw
+    )
+    if not context_present:
+        return ""
+
+    candidates = (
+        intelligence.get("primary_stories")
+        or state.get("announcement_candidates")
+        or parsed.get("news_context")
+        or []
+    )
+    if not isinstance(candidates, list):
+        candidates = []
+
+    selected: list[dict[str, Any]] = []
+    seen_clusters: set[str] = set()
+    for row in candidates:
+        if not isinstance(row, dict):
+            continue
+        freshness = str(row.get("freshness") or "").upper()
+        novelty = str(row.get("novelty") or "").upper()
+        age = _n(row.get("story_age_hours"))
+        if freshness == "STALE" or (age is not None and age > 72):
+            continue
+        cluster = str(row.get("story_cluster_id") or row.get("external_id") or row.get("headline") or "")
+        if cluster in seen_clusters:
+            continue
+        seen_clusters.add(cluster)
+        selected.append(row)
+        if len(selected) >= 2:
+            break
+
+    event_actions = ((raw.get("news_event") or {}).get("alert_actions") or [])
+    for row in event_actions:
+        if not isinstance(row, dict):
+            continue
+        if row.get("event_phase") and all(
+            str(row.get("headline") or "") != str(x.get("headline") or "")
+            for x in selected
+            if isinstance(x, dict)
+        ):
+            selected.insert(0, row)
+            break
+    selected = selected[:2]
+
+    if not selected:
+        return "NEWS — รอบนี้ยังไม่พบข่าว USD ใหม่ที่มีน้ำหนักต่อทอง"
+
+    lines = ["NEWS"]
+    for row in selected:
+        headline = str(row.get("headline") or "").strip()
+        if len(headline) > 150:
+            headline = headline[:147].rstrip() + "..."
+        impact = str(row.get("impact_tier") or "").upper()
+        novelty = str(row.get("novelty") or "").upper()
+        phase = str(row.get("event_phase") or "").upper()
+        bias = str(row.get("gold_bias") or "").upper()
+        bias_text = {
+            "BULLISH": "หนุนทอง",
+            "POSITIVE": "หนุนทอง",
+            "POTENTIALLY_POSITIVE": "อาจหนุนทอง",
+            "POTENTIALLY_SUPPORTIVE": "อาจหนุนทอง",
+            "BEARISH": "กดดันทอง",
+            "NEGATIVE": "กดดันทอง",
+            "POTENTIALLY_NEGATIVE": "อาจกดดันทอง",
+        }.get(bias, "ยังไม่ชัด")
+        status_parts = [x for x in (impact if impact else None, novelty if novelty else None, phase if phase else None) if x]
+        status = " / ".join(status_parts)
+        why = str(row.get("why_it_matters") or row.get("summary") or "").strip()
+        if len(why) > 180:
+            why = why[:177].rstrip() + "..."
+        line = f"{headline} — {bias_text}"
+        if status:
+            line += f" [{status}]"
+        if why:
+            line += f". {why}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+
 def _human_article(
     parsed: dict[str, Any],
     narrative: dict[str, Any],
@@ -338,7 +428,6 @@ def _human_article(
     call_nodes = _closest_change_strikes(parsed, side="CALL", current=current)
     put_nodes = _closest_change_strikes(parsed, side="PUT", current=current)
 
-    # 1) Start with the answer the reader actually needs.
     primary_thesis = str(
         thesis.get("primary")
         or thesis.get("primary_thesis")
@@ -346,6 +435,7 @@ def _human_article(
         or ""
     ).strip().rstrip(".")
     preferred_action = str(thesis.get("preferred_action") or "").strip()
+
     if support is not None and resistance is not None and current is not None:
         inside = support < current < resistance
         if inside:
@@ -368,6 +458,7 @@ def _human_article(
             )
     else:
         opening_core = f"ตอนนี้ทองอยู่แถว {_f(current)}. H4 {h4} / H1 {h1} และ M15 {m15} / M5 {m5}."
+
     opening = (
         f"ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ {primary_thesis}. {opening_core}"
         if primary_thesis
@@ -381,7 +472,6 @@ def _human_article(
     if origin_close is not None and current is not None:
         opening += f" ราคาทองเดินจาก {_f(origin_close)} มาบริเวณ {_f(current)}"
 
-    # 2) Explain OI in plain language and tell the reader what to watch.
     if put_change is not None or call_change is not None:
         put_text = f"Put {put_change:+,.0f}" if put_change is not None else "Put —"
         call_text = f"Call {call_change:+,.0f}" if call_change is not None else "Call —"
@@ -399,6 +489,7 @@ def _human_article(
         oi_text += (
             "ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับตำแหน่ง strike, ราคา, Gamma และ IV; "
             "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่เห็น inventory ของ dealer จริง; "
+            "ในมุม dealer การ hedge เป็นเพียง hypothesis ไม่ใช่หลักฐานว่าใครถือสถานะอะไร; "
             "เราไม่สรุปเจตนาจาก OI เพียงตัวเดียว."
         )
     else:
@@ -406,7 +497,6 @@ def _human_article(
 
     oi_effect_text = _oi_effect_story(parsed, current)
 
-    # Keep option walls explicit because they are execution landmarks, not generic support/resistance.
     if put_wall is not None and call_wall is not None:
         option_wall_text = (
             f"Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)} "
@@ -415,7 +505,6 @@ def _human_article(
     else:
         option_wall_text = ""
 
-    # 3) Explain Gamma/IV without jargon.
     option_bits = [option_wall_text] if option_wall_text else []
     if gex is not None:
         if gex > 0:
@@ -439,9 +528,10 @@ def _human_article(
         estimated = _n(roll.get("estimated_roll_oi"))
         estimate_text = f" ราว {estimated:,.0f} OI" if estimated is not None else ""
         option_bits.append(
-            f"Expiry {front_code} → {next_code}: OI ฝั่ง front ลดและ expiry ถัดไปเพิ่ม จึงมีลักษณะของ possible roll{estimate_text}. "
+            f"Expiry {front_code} → {next_code}: OI front ลดและ expiry ถัดไปเพิ่ม จึงมีลักษณะของ possible roll{estimate_text}. "
             "นี่เป็นหลักฐานการกระจาย OI ระหว่าง expiry ไม่ใช่หลักฐานว่าใครซื้อ/ขายและไม่ใช้เป็น direction เดี่ยว"
         )
+
     if next_up is not None or next_down is not None:
         levels_text = []
         if next_up is not None:
@@ -449,12 +539,14 @@ def _human_article(
         if next_down is not None:
             levels_text.append(f"ด้านล่าง {_f(next_down)}")
         option_bits.append("ระดับถัดไปคือ " + " / ".join(levels_text))
-    squeeze = raw.get("market_psychology", {}).get("squeeze") or {}
+
+    squeeze = (raw.get("market_psychology") or {}).get("squeeze") or {}
     squeeze_status = str(squeeze.get("status") or "").upper()
     if squeeze_status in {"TRIGGERED", "DEVELOPING"}:
         option_bits.append("Squeeze (แรงบีบราคา) เริ่มทำงาน แต่ยังไม่ควรไล่ตามถ้ายังไม่มีการยืนยันจากราคา")
     elif squeeze_status:
         option_bits.append("Squeeze (แรงบีบราคา) ยังไม่มีหลักฐานว่าจะเร่งตลาดจริง")
+
     if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
         preferred = str(liquidity.get("preferred_event") or "").upper()
         wait_event = {
@@ -466,74 +558,7 @@ def _human_article(
         else:
             option_bits.append("สภาพคล่องยังไม่ส่งสัญญาณเลือกฝั่ง")
 
-    skew = _n(vol.get("skew"))
-    dex = _n((state.get("dex") or {}).get("net_dex"))
-    if skew is not None:
-        option_bits.append(f"Skew {skew:.2f} เป็นข้อมูลเสริม ยังไม่ใช้ชี้ฝั่งคนเดียว")
-    if dex is not None:
-        option_bits.append(f"DEX {dex/1_000_000:+.2f}M เป็นข้อมูลเสริมของแรงซื้อขายออปชัน")
     option_text = " ".join(option_bits) if option_bits else "ตอนนี้ราคายังเป็นหลักฐานที่สำคัญที่สุด."
-
-    # 4) The live bot cannot watch every second, so the trade plan must be an order,
-    # not a request to wait for another message.
-    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
-    pending_orders = [
-        order for order in (execution.get("pending_orders") or [])
-        if isinstance(order, dict)
-    ]
-    if pending_orders:
-        wait_range = str(execution.get("preferred_setup") or "").upper() == "WAIT_RANGE"
-        order_lines = [
-            "TRADE PLAN — WAIT RANGE" if wait_range else "แผนเทรดตอนนี้สามารถวางคำสั่งรอได้เลย:"
-        ]
-        display_orders = pending_orders[:4] if wait_range else pending_orders[:2]
-        shown = 0
-        for order in display_orders:
-            order_type = str(order.get("order_type") or "").upper()
-            entry = _n(order.get("entry"))
-            stop = _n(order.get("stop"))
-            targets = [_n(x) for x in (order.get("targets") or [])[:4] if _n(x) is not None]
-            if entry is None or stop is None:
-                continue
-            condition = _pending_condition(order)
-            line = f"{order_type} {_f(entry)} | SL {_f(stop)}"
-            if targets:
-                line += " | " + " | ".join(f"TP{i} {_f(tp)}" for i, tp in enumerate(targets, 1))
-            line += f" | เงื่อนไข: {condition}"
-            order_lines.append(line)
-            shown += 1
-        if wait_range:
-            order_lines.append(
-                "ตอนนี้ยังไม่เลือก BUY/SELL เป็นทิศทางหลัก; ทั้ง 4 route เป็น conditional scenario "
-                "และให้ใช้ route ที่ trigger ก่อน. ระบบจะเปิดเผยเฉพาะแผนที่มีอย่างน้อย 1R."
-            )
-        else:
-            order_lines.append(
-                "เลือกชนิดคำสั่งตามตำแหน่ง: BUY LIMIT=รับขอบล่าง, SELL LIMIT=ขายขอบบน, "
-                "BUY STOP=ตามเบรกขึ้น, SELL STOP=ตามหลุดลง. ระบบจะเลือกเฉพาะแผนที่มีอย่างน้อย 1R."
-            )
-        if shown:
-            order_lines.append("เมื่อคำสั่งหนึ่งทำงาน ให้ยกเลิกอีกฝั่ง; ถ้าโครงสร้างถูกยกเลิก ให้ยกเลิกทั้งแผน.")
-        execution_text = "\n".join(order_lines)
-    else:
-        primary = execution.get("primary_setup") or {}
-        order_type = str(primary.get("order_type") or "").upper()
-        entry = _n(primary.get("trigger") or primary.get("entry_reference"))
-        stop = _n(primary.get("stop"))
-        targets = [_n(x) for x in (primary.get("targets") or [])[:4] if _n(x) is not None]
-        if order_type and entry is not None and stop is not None:
-            execution_text = (
-                f"แผนเทรด: {order_type} {_f(entry)} | SL {_f(stop)}"
-                + (" | " + " | ".join(f"TP{i} {_f(tp)}" for i, tp in enumerate(targets, 1)) if targets else "")
-                + "."
-            )
-        elif support is not None and resistance is not None:
-            execution_text = (
-                f"ตอนนี้ยังไม่มีจุดที่ควรไล่ราคา. ถ้าทะลุ {_f(resistance)} ให้ตามขึ้น; "
-                f"ถ้าหลุด {_f(support)} ให้ตามลง."
-            )
-        else:
-            execution_text = "ตอนนี้ยังไม่มีแผนที่มีจุดเข้าและจุดตัดขาดทุนชัดพอ."
 
     canonical_evidence_present = any([
         bool(levels),
@@ -552,21 +577,18 @@ def _human_article(
         if legacy_parts:
             return "\n\n".join(legacy_parts)
 
-    execution_text += " สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือราคายืนเหนือ/ใต้ระดับสำคัญแล้วอยู่ได้จริง หรือกลับเข้ากรอบอย่างชัดเจน"
-    
-    context = []
-    futures = _n(parsed.get("future_price"))
-    basis = _n((parsed.get("price_conversion") or {}).get("used_diff")) or _n(parsed.get("basis_diff"))
-    dte = _n(parsed.get("dte"))
-    if futures is not None:
-        context.append(f"FUT {_f(futures)}")
-    if basis is not None:
-        context.append(f"Basis {basis:+.2f}")
-    if dte is not None:
-        context.append(f"DTE {_f(dte,2)}")
+    if support is not None and resistance is not None:
+        decision_gate = (
+            f"สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือราคายืนเหนือ {_f(resistance)} แล้วอยู่ได้จริง "
+            f"หรือหลุด {_f(support)} แล้วอยู่ต่ำกว่าอย่างชัดเจน"
+        )
+    else:
+        decision_gate = "สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือราคายืนยันการผ่านหรือการหลุดระดับสำคัญแล้วอยู่ได้จริง"
 
-    footer = "บริบท: " + " • ".join(context) if context else ""
-    return "\n\n".join(x for x in (opening, oi_text, oi_effect_text, option_text, execution_text, footer) if x)
+    news_text = _news_tail(parsed)
+    return "\n\n".join(
+        x for x in (opening, oi_text, oi_effect_text, option_text, decision_gate, news_text) if x
+    )
 
 def build_human_article(
     parsed: dict[str, Any],
