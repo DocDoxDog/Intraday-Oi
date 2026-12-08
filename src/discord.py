@@ -228,7 +228,7 @@ def _format_header(parsed: dict[str, Any], context: str) -> str:
     current = _now_from_parsed(parsed).astimezone(ICT)
     cfd = parsed.get("cfd_price")
     fut = parsed.get("future_price")
-    basis = parsed.get("basis")
+    basis = parsed.get("basis_diff") if parsed.get("basis_diff") is not None else parsed.get("basis")
     iv = parsed.get("vol")
     dte = parsed.get("dte")
     def n(value: Any) -> str:
