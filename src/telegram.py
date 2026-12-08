@@ -424,53 +424,67 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         wait_range = True
 
     if pending_orders and str(execution.get("trade_permission") or "").upper() == "PLACE_PENDING_ORDERS":
-        lines = [
-            "<b>🎯 TRADE PLAN</b>",
-            (
-                "WAIT RANGE — ยังไม่เลือก BUY/SELL เป็นทิศทางหลัก; ใช้ pending ตามเงื่อนไข"
-                if wait_range
-                else "วางคำสั่งรอได้เลย — ไม่ต้องรอข้อความรอบถัดไป"
-            ),
-        ]
-        display_orders = pending_orders[:4] if wait_range else pending_orders[:2]
-        for idx, order in enumerate(display_orders, 1):
-            order_type = str(order.get("order_type") or "").upper()
-            entry = order.get("entry")
-            stop = order.get("stop")
-            targets = [x for x in (order.get("targets") or []) if x is not None][:4]
-            if entry is None or stop is None:
-                continue
+        # A pending route is a conditional plan, not a live fill. Keep the
+        # customer-facing contract close to the desk note: show the trigger
+        # and condition, but do not expose SL/TP until the execution/risk gate
+        # is actually satisfied.
+        primary_order = pending_orders[0]
+        order_type = str(primary_order.get("order_type") or "").upper()
+        entry = primary_order.get("entry")
+        if entry is not None:
+            side = str(primary_order.get("side") or "").upper()
+            title = "BUY" if side.startswith("LONG") else "SELL" if side.startswith("SHORT") else order_type
+            emoji = "🟢" if title == "BUY" else "🔴" if title == "SELL" else "🟡"
+            route = str(primary_order.get("route") or "").upper()
+            route_label = {
+                "BUY_BREAKOUT": "เบรกแนวต้าน → รีเทสต์แล้วยืนได้",
+                "LONG_RECLAIM": "เบรกแนวต้าน → รีเทสต์แล้วยืนได้",
+                "BUY_SUPPORT": "รับแนวรับ → มีแรงตอบสนองขึ้น",
+                "LONG_SUPPORT": "รับแนวรับ → มีแรงตอบสนองขึ้น",
+                "SELL_REJECTION": "ต้านไม่ผ่าน → กลับตัวลง",
+                "SHORT_REJECTION": "ต้านไม่ผ่าน → กลับตัวลง",
+                "SELL_BREAKDOWN": "หลุดแนวรับ → รีเทสต์ไม่ผ่าน",
+                "SHORT_BREAKDOWN": "หลุดแนวรับ → รีเทสต์ไม่ผ่าน",
+            }.get(route, "รอเงื่อนไขตาม route")
 
-            if wait_range:
-                title = order_type
-                emoji = "🟡"
+            action = str(primary_order.get("action") or "").strip()
+            action_map = {
+                "เบรกและยืนเหนือโซน → รีเทสต์ไม่หลุด → BUY": "เบรกต้าน → รีเทสต์แล้วไม่หลุด → M5 ทำโครงสร้างขึ้นต่อ",
+                "แตะโซนรับ → มีแรงตอบสนองราคา → M5 BOS ขึ้น → BUY": "แตะรับ → มีแรงตอบสนอง → M5 ทำโครงสร้างขึ้นต่อ",
+                "เด้งกลับต้าน → rejection → M5 BOS ลง → SELL": "ขึ้นทดสอบต้าน → ถูกปฏิเสธ → M5 ทำโครงสร้างลงต่อ",
+                "หลุดแนวรับ → รีเทสต์ไม่ผ่าน → M5 BOS ลง → SELL": "หลุดแนวรับ → รีเทสต์ไม่ผ่าน → M5 ทำโครงสร้างลงต่อ",
+            }
+            condition = action_map.get(action) or _pending_condition(primary_order)
+            risk_status = str(
+                primary_order.get("risk_status")
+                or primary_order.get("risk_plan_status")
+                or ""
+            ).upper()
+            execution_ready = bool(
+                primary_order.get("execution_ready")
+                and str(execution.get("trade_permission") or "").upper() == "ENTER_CONDITION_SATISFIED"
+            )
+
+            lines = [
+                "<b>🎯 TRADE PLAN</b>",
+                f"{emoji} <b>{_escape(title)} — {_escape(route_label)}</b>",
+                "สถานะ <b>พร้อมวาง Pending แต่ยังไม่ควรเข้าเทรด</b>",
+                f"คำสั่งรอ: <b>{_escape(order_type)}</b> ที่ <b>{_escape(_show(entry))}</b>",
+                f"ทางเข้า: {_escape(condition)}",
+            ]
+            if execution_ready and risk_status == "PASS":
+                stop = primary_order.get("stop")
+                targets = [x for x in (primary_order.get("targets") or []) if x is not None][:4]
+                if stop is not None:
+                    lines.append(f"SL <b>{_escape(_show(stop))}</b>")
+                for i, tp in enumerate(targets, 1):
+                    lines.append(f"TP{i} <b>{_escape(_show(tp))}</b>")
             else:
-                side = str(order.get("side") or "").upper()
-                title = "BUY" if side.startswith("LONG") else "SELL"
-                emoji = "🟢" if title == "BUY" else "🔴"
+                lines.append("ยังไม่ส่ง Entry/SL/TP จนกว่าเงื่อนไขราคากับ Risk Gate จะผ่านครบ")
+            lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
+            return "\n".join(lines)
 
-            lines.append(f"{emoji} <b>{_escape(title)} {_show(entry)}</b>")
-            lines.append(f"SL <b>{_escape(_show(stop))}</b>")
-            for i, tp in enumerate(targets, 1):
-                lines.append(f"TP{i} <b>{_escape(_show(tp))}</b>")
-            lines.append(f"เงื่อนไข: {_escape(_pending_condition(order))}")
-
-            rr = [x for x in (order.get("rr") or []) if x is not None]
-            if rr:
-                lines.append(f"R:R1 <b>{_escape(_show(rr[0]))}</b>")
-            risk_status = str(order.get("risk_status") or "").upper()
-            risk_warning = str(order.get("risk_warning") or "").strip()
-            if risk_status == "WARNING":
-                lines.append("⚠️ <b>Risk Gate ยังไม่ผ่าน</b> — เป็น Pending scenario สำหรับวางล่วงหน้า ต้องตรวจ risk ก่อนส่งจริง")
-                if risk_warning:
-                    lines.append(f"เหตุผล: {_escape(risk_warning)}")
-            if idx < len(display_orders):
-                lines.append("—")
-        lines.append(
-            "เมื่อคำสั่งหนึ่งทำงาน ให้ยกเลิก route อื่น; ถ้าโครงสร้างถูกยกเลิก ให้ยกเลิกทั้งแผน."
-        )
-        lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
-        return "\n".join(lines)
+        return "<b>🎯 TRADE PLAN</b>\nรอดู — pending route ยังไม่มี trigger ที่ใช้ได้"
 
     # WAIT_RANGE is a state, not a direction. If pending routes exist,
     # never fall through to a single BUY/SELL primary route for presentation.
