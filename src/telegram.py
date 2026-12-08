@@ -462,7 +462,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข",
             "APPROACHING": "ราคาเข้าใกล้โซน",
             "IN_ZONE": "อยู่ในโซน — รอเงื่อนไขเข้า",
-            "NO_TRADE": "ยังไม่ควรเข้าเทรด",
+            "NO_TRADE": "พร้อมวาง Pending แต่ยังไม่ควรเข้าเทรด",
         }.get(state_name, "รอเงื่อนไขเข้า")
         trigger = primary.get("trigger") or primary.get("entry_reference")
         action = str(primary.get("action") or "").strip()
