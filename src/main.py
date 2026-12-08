@@ -1495,6 +1495,11 @@ def run():
                 parsed,
                 ai_result,
                 event_actions=event_actions,
+                gamma_table_bytes=gamma_table_bytes,
+                gamma_table_full_bytes=gamma_table_full_bytes,
+                screenshot_bytes=screenshot_bytes,
+                market_story_bytes=market_story_bytes,
+                volatility_profile_bytes=volatility_profile_bytes,
             )
         except Exception as e:
             # Discord is an additional delivery sink; it must never block
