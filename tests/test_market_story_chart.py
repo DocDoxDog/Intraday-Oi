@@ -605,8 +605,6 @@ def test_market_story_chart_uses_one_integrated_oi_profile_not_a_separate_positi
 
     original_add_axes = Figure.add_axes
     created = []
-    original_text = None
-    text_values = []
 
     def tracked_add_axes(self, *args, **kwargs):
         ax = original_add_axes(self, *args, **kwargs)
@@ -654,5 +652,5 @@ def test_market_story_chart_uses_one_integrated_oi_profile_not_a_separate_positi
 
     data = render_market_story_chart(parsed)
 
-    assert data[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(created) == 2
