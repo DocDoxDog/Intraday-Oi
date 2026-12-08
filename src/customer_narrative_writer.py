@@ -449,6 +449,14 @@ def _human_article(
         or ""
     ).strip().rstrip(".")
 
+    thesis = state.get("thesis") or {}
+    primary_thesis = str(
+        thesis.get("primary_thesis")
+        or thesis.get("primary")
+        or thesis.get("market_read")
+        or ""
+    ).strip().rstrip(".")
+
     if support is not None and resistance is not None and current is not None:
         if support < current < resistance:
             opening = (
