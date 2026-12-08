@@ -46,3 +46,19 @@ def test_no_worthwhile_route_returns_no_best_setup():
     out = rank_trade_routes(routes, _state())
     assert out["best_route"] is None
     assert "ไม่มี setup" in out["selection_reason"]
+
+
+def test_aggregate_oi_does_not_flip_route_direction():
+    routes = [
+        _route("BUY_SUPPORT", "LONG_SUPPORT", "BUY_LIMIT", 3770.24, [2.0]),
+        _route("SELL_REJECTION", "SHORT", "SELL_LIMIT", 3790.24, [2.0]),
+        _route("BUY_BREAKOUT", "LONG", "BUY_STOP", 3790.24, [2.0]),
+        _route("SELL_BREAKDOWN", "SHORT", "SELL_STOP", 3770.24, [2.0]),
+    ]
+    base = rank_trade_routes(routes, _state())
+    reversed_oi_state = _state()
+    reversed_oi_state["order_flow"] = {"delta_oi_put": 678, "delta_oi_call": 404}
+    reversed_result = rank_trade_routes(routes, reversed_oi_state)
+
+    assert base["best_route"] == reversed_result["best_route"]
+    assert [x["score"] for x in base["ranking"]] == [x["score"] for x in reversed_result["ranking"]]
