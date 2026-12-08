@@ -91,3 +91,35 @@ def test_structure_signature_does_not_advance_when_webhook_fails(monkeypatch, tm
     assert delivered == []
     saved = discord._load_state()
     assert saved["last_signature"] == "OLD|SIGNATURE"
+
+
+def test_structure_signature_not_acknowledged_by_other_event_success(monkeypatch, tmp_path):
+    state_path = tmp_path / "discord.json"
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
+    monkeypatch.setenv("V4_DISCORD", "1")
+    monkeypatch.setenv("OI_DISCORD_EVENT_STATE_PATH", str(state_path))
+
+    state = {"sent": {}, "last_signature": "OLD|SIGNATURE"}
+    discord._save_state(state)
+    monkeypatch.setattr(discord, "_post_webhook", lambda content: None)
+
+    now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(
+        discord,
+        "build_event_plan",
+        lambda *args, **kwargs: [
+            {"key": "session:ASIA:2026-12-08", "title": "🌏 ASIA OPEN", "context": "ASIA"},
+            {"key": "structure:2026-12-08:NEW", "title": "🚨 MARKET STRUCTURE CHANGE", "context": "STRUCTURE_CHANGE"},
+        ],
+    )
+    # Simulate the structure webhook failing while the session succeeds.
+    calls = {"n": 0}
+    def post(content):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("structure webhook unavailable")
+    monkeypatch.setattr(discord, "_post_webhook", post)
+
+    delivered = discord.send_event_updates(_parsed(), {"trade_plan": {"direction": "LONG"}})
+    assert delivered == ["session:ASIA:2026-12-08"]
+    assert discord._load_state()["last_signature"] == "OLD|SIGNATURE"
