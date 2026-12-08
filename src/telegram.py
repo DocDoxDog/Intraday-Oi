@@ -497,18 +497,13 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             for idx, order in enumerate(pending_orders[:4], 1):
                 order_type = str(order.get("order_type") or "").upper()
                 entry = order.get("entry")
-                stop = order.get("stop")
-                targets = [x for x in (order.get("targets") or []) if x is not None][:4]
-                if entry is None or stop is None:
+                if entry is None:
                     continue
                 lines.append(f"🟡 <b>{_escape(order_type)} {_show(entry)}</b>")
-                lines.append(f"SL <b>{_escape(_show(stop))}</b>")
-                for i, tp in enumerate(targets, 1):
-                    lines.append(f"TP{i} <b>{_escape(_show(tp))}</b>")
                 lines.append(f"เงื่อนไข: {_escape(_pending_condition(order))}")
                 if idx < min(4, len(pending_orders)):
                     lines.append("—")
-            lines.append("ยังไม่เลือกฝั่งหลักจนกว่าจะมี trigger ตาม route; ใช้เฉพาะแผนที่ผ่าน 1R และ Risk Gate.")
+            lines.append("ยังไม่เลือกฝั่งหลักจนกว่าจะมี trigger ตาม route; ยังไม่ส่ง Entry/SL/TP จนกว่า execution gate และ Risk Gate จะผ่านครบ.")
             lines.append(f"ใช้ได้ถึง <b>{_escape(valid_until)}</b>")
             return "\n".join(lines)
         return "<b>🎯 TRADE PLAN</b>\nWAIT RANGE — ยังไม่มี geometry สำหรับ pending order"
