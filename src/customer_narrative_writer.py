@@ -23,6 +23,55 @@ def _f(value: Any, digits: int = 2) -> str:
     return f"{n:,.{digits}f}" if n is not None else "—"
 
 
+def _expected_range_context(parsed: dict[str, Any], current: float | None) -> dict[str, float | None]:
+    """Return the ATM-IV 1SD range mapped onto the CFD coordinate."""
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    quant = state.get("quant_metrics") or raw.get("quant_metrics") or {}
+    volatility = quant.get("volatility") if isinstance(quant, dict) else {}
+    expected = volatility.get("expected_range") if isinstance(volatility, dict) else {}
+    expected = expected if isinstance(expected, dict) else {}
+
+    width = _n(expected.get("one_sigma"))
+    futures = _n(parsed.get("future_price"))
+    basis = _n(parsed.get("basis_diff"))
+    center_cfd = futures - basis if futures is not None and basis is not None else current
+    if width is None or center_cfd is None:
+        return {"width": None, "low": None, "high": None}
+    return {
+        "width": width,
+        "low": center_cfd - width,
+        "high": center_cfd + width,
+    }
+
+
+def _level_location(level: float | None, current: float | None, width_1sd: float | None) -> tuple[str, str]:
+    if level is None or current is None:
+        return "เทียบราคาไม่ได้", "STRUCTURAL"
+    distance = abs(level - current)
+    relation = "เหนือราคา" if level > current else "ใต้ราคา" if level < current else "ตรงราคา"
+    if width_1sd is not None and width_1sd > 0:
+        if distance <= width_1sd * 0.35:
+            relevance = "NEAR"
+        elif distance <= width_1sd:
+            relevance = "WITHIN_1SD"
+        else:
+            relevance = "STRUCTURAL"
+    else:
+        relevance = "NEAR" if distance <= 15 else "STRUCTURAL"
+    return relation, relevance
+
+
+def _pending_condition(order: dict[str, Any]) -> str:
+    order_type = str(order.get("order_type") or "").upper()
+    return {
+        "BUY_LIMIT": "ย่อถึงขอบล่างแล้วเห็นแรงรับ",
+        "SELL_LIMIT": "ขึ้นทดสอบขอบบนแล้วถูกกดกลับ",
+        "BUY_STOP": "ทะลุขอบบนแล้วราคายืนเหนือได้",
+        "SELL_STOP": "หลุดขอบล่างแล้วราคายืนต่ำได้",
+    }.get(order_type, "ต้องผ่านเงื่อนไขของ route ก่อนเข้า")
+
+
 def _direction_label(value: Any) -> str:
     value = str(value or "").lower()
     return {"bullish": "ขาขึ้น", "bearish": "ขาลง", "mixed": "กลาง"}.get(value, "ยังไม่ชัด")
@@ -253,6 +302,8 @@ def _human_article(
     technical = state.get("technical") or (parsed.get("technical_context") or {}).get("timeframes") or {}
 
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    expected_ctx = _expected_range_context(parsed, current)
+    one_sigma = _n(expected_ctx.get("width"))
     thesis = state.get("thesis") or {}
     support = _n(levels.get("support_current"))
     resistance = _n(levels.get("resistance_current"))
@@ -332,31 +383,42 @@ def _human_article(
         put_text = f"Put {put_change:+,.0f}" if put_change is not None else "Put —"
         call_text = f"Call {call_change:+,.0f}" if call_change is not None else "Call —"
         oi_text = (
-            f"OI รอบนี้ Put {put_change:+,.0f} / Call {call_change:+,.0f}. "
-            "ให้มองว่าเป็นการเปลี่ยนสถานะของผู้เล่นในตลาด CME; ฝั่งสถาบันรายใหญ่ใช้สัญญาเพื่อเก็งกำไรหรือ hedge "
+            f"OI รอบนี้ {put_text} / {call_text}. "
+            "ความต่างระหว่างสองฝั่งบอกได้แค่ว่าการเปิด/ปิดสถานะรอบนี้หนักไปทางไหน "
             "แต่ OI อย่างเดียวบอกไม่ได้ว่าใครเป็นฝ่ายซื้อหรือขาย. "
         )
-        if put_change is not None and put_change > 0:
-            put_target = _f(put_nodes[0][0]) if put_nodes else _f(put_wall)
-            if put_target != "—":
-                oi_text += f"ฝั่ง Put กำลังเปลี่ยนแถว {_f(put_target)}"
-        if call_change is not None and call_change > 0:
-            call_target = _f(call_nodes[0][0]) if call_nodes else _f(call_wall)
-            if call_target != "—":
-                if not oi_text.endswith(" "):
-                    oi_text += " และ "
-                oi_text += f"ฝั่ง Call กำลังเปลี่ยนแถว {_f(call_target)}"
-        oi_text += ". เวลาแตะ strike เหล่านี้ให้ดู price reaction ก่อน. OI ต้องอ่านคู่กับราคา, Gamma และ IV; เราไม่เห็นสถานะจริงของผู้เล่นแต่ละราย จึงไม่สรุปเจตนาจาก OI เพียงตัวเดียว."
+        changed_points = []
+        if call_nodes:
+            changed_points.append(f"Call {_f(call_nodes[0][0])}")
+        if put_nodes:
+            changed_points.append(f"Put {_f(put_nodes[0][0])}")
+        if changed_points:
+            oi_text += "จุดที่ต้องดู price reaction ตอนนี้คือ " + " / ".join(changed_points) + ". "
+        oi_text += (
+            "อ่าน OI คู่กับตำแหน่ง strike, ราคา, Gamma และ IV; "
+            "เราไม่เห็นสถานะจริงของผู้เล่นแต่ละราย จึงไม่สรุปเจตนาจาก OI เพียงตัวเดียว."
+        )
     else:
         oi_text = "รอบนี้ยังไม่มี OI ที่เปลี่ยนชัดพอจะใช้เป็นตัวช่วยเลือกฝั่ง."
 
     oi_effect_text = _oi_effect_story(parsed, current)
 
     # Keep option walls explicit because they are execution landmarks, not generic support/resistance.
-    if put_wall is not None and call_wall is not None:
+    if put_wall is not None or call_wall is not None:
+        wall_parts = []
+        for label, level in (("CALL WALL", call_wall), ("PUT WALL", put_wall)):
+            if level is None:
+                continue
+            relation, relevance = _level_location(level, current, one_sigma)
+            tag = {
+                "NEAR": "ใกล้ราคา",
+                "WITHIN_1SD": "อยู่ในกรอบ 1SD",
+                "STRUCTURAL": "เชิงโครงสร้าง",
+            }.get(relevance, "เชิงโครงสร้าง")
+            wall_parts.append(f"{label} {_f(level)} — {relation}, {tag}")
         option_wall_text = (
-            f"Option Walls จริงอยู่ที่ Put {_f(put_wall)} / Call {_f(call_wall)} "
-            f"(กำแพง Put/Call ที่ตลาดต้องตอบสนอง)"
+            "Option Walls: " + " | ".join(wall_parts) +
+            ". Wall เป็นโครงสร้างจาก Options ไม่ใช่แนวรับ/แนวต้านโดยอัตโนมัติ."
         )
     else:
         option_wall_text = ""
@@ -365,12 +427,26 @@ def _human_article(
     option_bits = [option_wall_text] if option_wall_text else []
     if gex is not None:
         if gex > 0:
-            option_bits.append(f"Gamma +{gex/1_000_000:.2f}M หมายถึงตลาดมีแรงช่วยชะลอราคาเมื่อเข้าใกล้ระดับสำคัญ")
+            option_bits.append(
+                f"Net GEX +{gex/1_000_000:.2f}M → โมเดลอยู่ใน positive-gamma regime "
+                "จึงคาดว่าการเคลื่อนที่อาจถูกหน่วงใกล้ระดับสำคัญ; ใช้เป็น regime filter ไม่ใช่หลักฐานว่า dealer กำลังดันราคา"
+            )
         elif gex < 0:
-            option_bits.append(f"Gamma {gex/1_000_000:.2f}M เป็นลบ หมายถึงถ้าหลุดระดับสำคัญ ราคาอาจวิ่งแรงขึ้น")
+            option_bits.append(
+                f"Net GEX {gex/1_000_000:.2f}M → โมเดลอยู่ใน negative-gamma regime "
+                "จึงต้องเผื่อการขยายตัวของราคาเมื่อหลุดระดับสำคัญ; ยังไม่ใช่หลักฐานเรื่อง inventory ของ dealer"
+            )
     if gamma_flip is not None:
-        relation = "เหนือ" if current is not None and current >= gamma_flip else "ใต้"
-        option_bits.append(f"จุดเปลี่ยนของ Gamma อยู่ที่ {_f(gamma_flip)} และราคายังอยู่{relation}จุดนี้")
+        relation, relevance = _level_location(gamma_flip, current, one_sigma)
+        tag = "จุดอ้างอิงระยะใกล้" if relevance == "NEAR" else "กรอบ 1SD" if relevance == "WITHIN_1SD" else "จุดอ้างอิงเชิงโครงสร้าง"
+        option_bits.append(
+            f"Gamma Flip {_f(gamma_flip)} — {relation}, {tag}; ไม่ใช้เป็น trigger เดี่ยว"
+        )
+    if one_sigma is not None:
+        option_bits.append(
+            f"1SD WIDTH ±{_f(one_sigma)} | RANGE {_f(expected_ctx.get('low'))}–{_f(expected_ctx.get('high'))}"
+            " โดยช่วงนี้เป็น expected move จาก IV ไม่ใช่ forecast ทิศทาง"
+        )
     if iv is not None:
         if iv_change is not None and abs(iv_change) >= 0.15:
             option_bits.append(f"IV {iv:.2f}% เปลี่ยน {iv_change:+.2f} จุด แปลว่าความคาดหวังเรื่องความแรงของราคาเริ่มเปลี่ยน")
@@ -385,10 +461,12 @@ def _human_article(
         option_bits.append("ระดับถัดไปคือ " + " / ".join(levels_text))
     squeeze = raw.get("market_psychology", {}).get("squeeze") or {}
     squeeze_status = str(squeeze.get("status") or "").upper()
-    if squeeze_status in {"TRIGGERED", "DEVELOPING"}:
-        option_bits.append("Squeeze (แรงบีบราคา) เริ่มทำงาน แต่ยังไม่ควรไล่ตามถ้ายังไม่มีการยืนยันจากราคา")
+    if squeeze_status == "TRIGGERED":
+        option_bits.append("Squeeze อยู่ในโหมด trigger แต่ยังใช้ price confirmation เป็นตัวตัดสิน ไม่ไล่ราคาเพราะคำว่า Squeeze อย่างเดียว")
+    elif squeeze_status == "DEVELOPING":
+        option_bits.append("Range กำลังบีบแคบลงและมีโอกาสเร่งตัวเมื่อราคาเลือกทาง แต่ยังไม่ถือว่า breakout")
     elif squeeze_status:
-        option_bits.append("Squeeze (แรงบีบราคา) ยังไม่มีหลักฐานว่าจะเร่งตลาดจริง")
+        option_bits.append("ตอนนี้ยังไม่มีหลักฐานพอว่า Squeeze จะเร่งตลาดจริง")
     if str(liquidity.get("gate") or "").upper() in {"WAITING", "SWEEP_PENDING"}:
         preferred = str(liquidity.get("preferred_event") or "").upper()
         wait_event = {
@@ -409,24 +487,61 @@ def _human_article(
         order for order in (execution.get("pending_orders") or [])
         if isinstance(order, dict)
     ]
+
+    # Robust fallback: some callers expose route objects even when the compact
+    # pending_orders list was not copied into ai_result. Never manufacture
+    # prices here; only reuse source-derived route geometry.
+    if not pending_orders:
+        for key in ("long_support", "short_rejection", "long_reclaim", "short_breakdown"):
+            candidate = execution.get(key)
+            if not isinstance(candidate, dict) or not candidate.get("pending_order_ready"):
+                continue
+            if not candidate.get("worthwhile", True):
+                continue
+            pending_orders.append({
+                "route": candidate.get("route"),
+                "order_type": candidate.get("order_type"),
+                "entry": candidate.get("trigger") or candidate.get("entry_reference"),
+                "stop": candidate.get("stop"),
+                "targets": candidate.get("targets") or [],
+                "state": candidate.get("state"),
+                "risk_status": candidate.get("risk_plan_status"),
+                "worthwhile": candidate.get("worthwhile", True),
+            })
+
     if pending_orders:
-        order_lines = ["แผนเทรดตอนนี้สามารถวางคำสั่งรอได้เลย:"]
-        for order in pending_orders[:2]:
+        wait_range = str(execution.get("preferred_setup") or "").upper() == "WAIT_RANGE"
+        order_lines = [
+            "TRADE PLAN — WAIT RANGE" if wait_range else "แผนเทรดตอนนี้สามารถวางคำสั่งรอได้เลย:"
+        ]
+        display_orders = pending_orders[:4] if wait_range else pending_orders[:2]
+        shown = 0
+        for order in display_orders:
             order_type = str(order.get("order_type") or "").upper()
             entry = _n(order.get("entry"))
             stop = _n(order.get("stop"))
             targets = [_n(x) for x in (order.get("targets") or [])[:4] if _n(x) is not None]
             if entry is None or stop is None:
                 continue
+            condition = _pending_condition(order)
             line = f"{order_type} {_f(entry)} | SL {_f(stop)}"
             if targets:
                 line += " | " + " | ".join(f"TP{i} {_f(tp)}" for i, tp in enumerate(targets, 1))
+            line += f" | เงื่อนไข: {condition}"
             order_lines.append(line)
-        order_lines.append(
-            "เลือกชนิดคำสั่งตามตำแหน่ง: BUY LIMIT=รับขอบล่าง, SELL LIMIT=ขายขอบบน, "
-            "BUY STOP=ตามเบรกขึ้น, SELL STOP=ตามหลุดลง. ระบบจะเลือกเฉพาะแผนที่มีอย่างน้อย 1R."
-        )
-        order_lines.append("เมื่อคำสั่งหนึ่งทำงาน ให้ยกเลิกอีกฝั่ง; ถ้าโครงสร้างถูกยกเลิก ให้ยกเลิกทั้งแผน.")
+            shown += 1
+        if wait_range:
+            order_lines.append(
+                "ตอนนี้ยังไม่เลือก BUY/SELL เป็นทิศทางหลัก; ทั้ง 4 route เป็น conditional scenario "
+                "และให้ใช้ route ที่ trigger ก่อน. ระบบจะเปิดเผยเฉพาะแผนที่มีอย่างน้อย 1R."
+            )
+        else:
+            order_lines.append(
+                "เลือกชนิดคำสั่งตามตำแหน่ง: BUY LIMIT=รับขอบล่าง, SELL LIMIT=ขายขอบบน, "
+                "BUY STOP=ตามเบรกขึ้น, SELL STOP=ตามหลุดลง. ระบบจะเลือกเฉพาะแผนที่มีอย่างน้อย 1R."
+            )
+        if shown:
+            order_lines.append("เมื่อคำสั่งหนึ่งทำงาน ให้ยกเลิกอีกฝั่ง; ถ้าโครงสร้างถูกยกเลิก ให้ยกเลิกทั้งแผน.")
         execution_text = "\n".join(order_lines)
     else:
         primary = execution.get("primary_setup") or {}
