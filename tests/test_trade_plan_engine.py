@@ -220,26 +220,63 @@ def test_mid_range_prepares_pending_breakout_orders_without_waiting_for_liquidit
     assert all(len(x["targets"]) >= 3 for x in plan["pending_orders"])
 
 
-def test_pending_plan_survives_risk_gate_warning():
+def test_pending_plan_survives_risk_gate_warning_when_contingency_is_not_better():
     state = _state(price=4190.0)
     state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
     state["market_map"]["long_reclaim_tp1"] = 4205.0
     state["market_map"]["long_reclaim_stop"] = 4175.0
-    state["market_map"]["short_rejection_trade_targets"] = [4195.0]
+    state["market_map"]["short_rejection_trade_targets"] = [4199.0]
     state["market_map"]["short_rejection_stop"] = 4205.0
     state["order_flow"] = {}
     plan = build_trade_execution_plan(state)
-    # The source-derived scenario is still published even when risk rejects it.
+    # The source-derived scenario is still retained and published when both
+    # sides fail the minimum-risk gate; no fabricated route is created.
     assert plan["long_reclaim"]["pending_order_ready"] is True
     assert plan["long_reclaim"]["pending_plan_ready"] is True
     assert plan["long_reclaim"]["risk_plan_status"] == "WARNING"
-    assert any(order["route"] == "BUY_BREAKOUT" for order in plan["pending_orders"])
+    assert len(plan["pending_orders"]) == 1
+    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
     assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
 
 
 def test_pending_order_types_map_to_route_intent():
     state = _state(price=4190.0)
     plan = build_trade_execution_plan(state)
-    by_route = {x["route"]: x["order_type"] for x in plan["pending_orders"]}
-    assert by_route["BUY_BREAKOUT"] == "BUY_STOP"
-    assert by_route["SELL_REJECTION"] == "SELL_LIMIT"
+    assert len(plan["pending_orders"]) == 1
+    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["order_type"] == "BUY_STOP"
+
+
+def test_non_range_does_not_publish_opposite_pending_contingency():
+    state = _state(price=4190.0)
+    plan = build_trade_execution_plan(state)
+    assert plan["preferred_setup"] == "BUY_BREAKOUT"
+    assert len(plan["pending_orders"]) == 1
+    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["role"] == "PRIMARY"
+    assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
+
+
+def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
+    state = _state(price=4200.0)
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
+    state["decision"] = {"structural_bias": "MIXED"}
+    state["technical"]["m15"] = {"trend": "bearish", "bos": "none", "momentum_5": 0}
+    state["technical"]["m5"] = {"trend": "neutral", "bos": "none", "momentum_5": 0}
+    state["market_map"]["long_reclaim_trade_targets"] = [4230.0]
+    state["market_map"]["long_reclaim_stop"] = 4175.0
+    state["market_map"]["short_rejection_trade_targets"] = [4199.0]
+    state["market_map"]["short_rejection_stop"] = 4205.0
+    plan = build_trade_execution_plan(state)
+
+    assert plan["structural_bias"] == "MIXED"
+    assert plan["publication_reason"] == "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE"
+    assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
+    assert len(plan["pending_orders"]) == 1
+    order = plan["pending_orders"][0]
+    assert order["route"] == "BUY_BREAKOUT"
+    assert order["order_type"] == "BUY_STOP"
+    assert order["role"] == "PRIMARY"
+    assert order["risk_status"] == "PASS"
+    assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
