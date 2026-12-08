@@ -123,3 +123,85 @@ def test_structure_signature_not_acknowledged_by_other_event_success(monkeypatch
     delivered = discord.send_event_updates(_parsed(), {"trade_plan": {"direction": "LONG"}})
     assert delivered == ["session:ASIA:2026-12-08"]
     assert discord._load_state()["last_signature"] == "OLD|SIGNATURE"
+
+
+def test_event_delivery_includes_trade_plan_and_four_images(monkeypatch, tmp_path):
+    state_path = tmp_path / "discord.json"
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
+    monkeypatch.setenv("V4_DISCORD", "1")
+    monkeypatch.setenv("OI_DISCORD_EVENT_STATE_PATH", str(state_path))
+    discord._save_state({"sent": {}, "last_signature": None})
+
+    monkeypatch.setattr(
+        discord,
+        "build_event_plan",
+        lambda *args, **kwargs: [
+            {"key": "session:ASIA:2026-12-08", "title": "🌏 ASIA OPEN", "context": "ASIA"},
+        ],
+    )
+    captured = {}
+
+    def post(content, *, attachments=None):
+        captured["content"] = content
+        captured["attachments"] = attachments
+
+    monkeypatch.setattr(discord, "_post_webhook", post)
+
+    ai_result = {
+        "trade_plan": {
+            "direction": "LONG",
+            "execution_plan": {
+                "pending_orders": [
+                    {
+                        "order_type": "BUY_STOP",
+                        "entry": 3785.0,
+                        "stop": 3778.0,
+                        "targets": [3792.0, 3800.0],
+                    }
+                ]
+            },
+        }
+    }
+    delivered = discord.send_event_updates(
+        _parsed(),
+        ai_result,
+        gamma_table_bytes=b"gamma",
+        gamma_table_full_bytes=b"gamma-full",
+        screenshot_bytes=b"oi",
+        market_story_bytes=b"story",
+    )
+
+    assert delivered == ["session:ASIA:2026-12-08"]
+    assert "🎯 TRADE PLAN" in captured["content"]
+    assert "BUY_STOP 3785.0" in captured["content"]
+    assert [x[0] for x in captured["attachments"]] == [
+        "01_gamma.png",
+        "02_gamma_full.png",
+        "03_oi_source.png",
+        "04_market_story.png",
+    ]
+
+
+def test_post_webhook_uses_multipart_for_image_attachments(monkeypatch):
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
+    calls = {}
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+    def post(url, **kwargs):
+        calls["url"] = url
+        calls["kwargs"] = kwargs
+        return Response()
+
+    monkeypatch.setattr(discord.requests, "post", post)
+    discord._post_webhook(
+        "analysis",
+        attachments=[("01_gamma.png", b"png", "image/png")],
+    )
+
+    assert calls["url"] == "https://discord.test/webhook"
+    assert "files" in calls["kwargs"]
+    assert calls["kwargs"]["data"]["payload_json"]
+    assert "json" not in calls["kwargs"]
