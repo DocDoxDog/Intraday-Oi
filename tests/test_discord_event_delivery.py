@@ -67,141 +67,143 @@ def test_disabled_by_default_without_flag(monkeypatch):
     assert discord.enabled() is False
 
 
-def test_structure_signature_does_not_advance_when_webhook_fails(monkeypatch, tmp_path):
-    state_path = tmp_path / "discord.json"
-    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
+# ---- delivery hardening ----------------------------------------------------
+import json
+import tempfile
+
+
+class _Resp:
+    def __init__(self, status=204, payload=None, headers=None):
+        self.status_code = status
+        self._payload = payload or {}
+        self.headers = headers or {}
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+def _enable(monkeypatch, state_file):
     monkeypatch.setenv("V4_DISCORD", "1")
-    monkeypatch.setenv("OI_DISCORD_EVENT_STATE_PATH", str(state_path))
-
-    state = {"sent": {}, "last_signature": "OLD|SIGNATURE"}
-    discord._save_state(state)
-
-    monkeypatch.setattr(
-        discord,
-        "_post_webhook",
-        lambda content: (_ for _ in ()).throw(RuntimeError("webhook unavailable")),
-    )
-
-    now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
-    delivered = discord.send_event_updates(
-        _parsed(),
-        {"trade_plan": {"direction": "LONG"}},
-    )
-
-    assert delivered == []
-    saved = discord._load_state()
-    assert saved["last_signature"] == "OLD|SIGNATURE"
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/api/webhooks/1/x")
+    monkeypatch.setenv("OI_DISCORD_EVENT_STATE_PATH", state_file)
+    monkeypatch.setattr(discord.time, "sleep", lambda s: None)
 
 
-def test_structure_signature_not_acknowledged_by_other_event_success(monkeypatch, tmp_path):
-    state_path = tmp_path / "discord.json"
-    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
-    monkeypatch.setenv("V4_DISCORD", "1")
-    monkeypatch.setenv("OI_DISCORD_EVENT_STATE_PATH", str(state_path))
-
-    state = {"sent": {}, "last_signature": "OLD|SIGNATURE"}
-    discord._save_state(state)
-    monkeypatch.setattr(discord, "_post_webhook", lambda content: None)
-
-    now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
-    monkeypatch.setattr(
-        discord,
-        "build_event_plan",
-        lambda *args, **kwargs: [
-            {"key": "session:ASIA:2026-12-08", "title": "🌏 ASIA OPEN", "context": "ASIA"},
-            {"key": "structure:2026-12-08:NEW", "title": "🚨 MARKET STRUCTURE CHANGE", "context": "STRUCTURE_CHANGE"},
-        ],
-    )
-    # Simulate the structure webhook failing while the session succeeds.
-    calls = {"n": 0}
-    def post(content):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            raise RuntimeError("structure webhook unavailable")
-    monkeypatch.setattr(discord, "_post_webhook", post)
-
-    delivered = discord.send_event_updates(_parsed(), {"trade_plan": {"direction": "LONG"}})
-    assert delivered == ["session:ASIA:2026-12-08"]
-    assert discord._load_state()["last_signature"] == "OLD|SIGNATURE"
+def test_split_message_never_loses_text_and_respects_limit():
+    para = "ย่อหน้า " * 120                      # ~960 chars
+    text = "\n\n".join([para] * 6) + "\n" + "x" * 5000    # includes one unbroken token
+    chunks = discord._split_message(text, 1900)
+    assert all(0 < len(c) <= 1900 for c in chunks)
+    assert len(chunks) >= 4
+    joined = "".join(chunks).replace("\n", "").replace(" ", "")
+    assert joined == text.replace("\n", "").replace(" ", "")
+    assert discord._split_message("   ") == []
 
 
-def test_event_delivery_includes_trade_plan_and_four_images(monkeypatch, tmp_path):
-    state_path = tmp_path / "discord.json"
-    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
-    monkeypatch.setenv("V4_DISCORD", "1")
-    monkeypatch.setenv("OI_DISCORD_EVENT_STATE_PATH", str(state_path))
-    discord._save_state({"sent": {}, "last_signature": None})
+def test_post_webhook_retries_429_using_retry_after_and_then_succeeds(monkeypatch):
+    _enable(monkeypatch, "/tmp/unused-discord-state.json")
+    sleeps, calls = [], []
+    monkeypatch.setattr(discord.time, "sleep", lambda s: sleeps.append(s))
 
-    monkeypatch.setattr(
-        discord,
-        "build_event_plan",
-        lambda *args, **kwargs: [
-            {"key": "session:ASIA:2026-12-08", "title": "🌏 ASIA OPEN", "context": "ASIA"},
-        ],
-    )
-    captured = {}
+    def fake_post(url, **kw):
+        calls.append(kw)
+        return _Resp(429, {"retry_after": 2.5}) if len(calls) == 1 else _Resp(204)
 
-    def post(content, *, attachments=None):
-        captured["content"] = content
-        captured["attachments"] = attachments
-
-    monkeypatch.setattr(discord, "_post_webhook", post)
-
-    ai_result = {
-        "trade_plan": {
-            "direction": "LONG",
-            "execution_plan": {
-                "pending_orders": [
-                    {
-                        "order_type": "BUY_STOP",
-                        "entry": 3785.0,
-                        "stop": 3778.0,
-                        "targets": [3792.0, 3800.0],
-                    }
-                ]
-            },
-        }
-    }
-    delivered = discord.send_event_updates(
-        _parsed(),
-        ai_result,
-        gamma_table_bytes=b"gamma",
-        gamma_table_full_bytes=b"gamma-full",
-        screenshot_bytes=b"oi",
-        market_story_bytes=b"story",
-    )
-
-    assert delivered == ["session:ASIA:2026-12-08"]
-    assert "🎯 TRADE PLAN" in captured["content"]
-    assert "BUY_STOP 3785.0" in captured["content"]
-    assert [x[0] for x in captured["attachments"]] == [
-        "01_gamma.png",
-        "02_gamma_full.png",
-        "03_oi_source.png",
-        "04_market_story.png",
-    ]
+    monkeypatch.setattr(discord.requests, "post", fake_post)
+    discord._post_webhook("hello")
+    assert len(calls) == 2 and sleeps == [2.5]
 
 
-def test_post_webhook_uses_multipart_for_image_attachments(monkeypatch):
-    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
-    calls = {}
+def test_post_webhook_gives_up_after_max_attempts(monkeypatch):
+    _enable(monkeypatch, "/tmp/unused-discord-state.json")
+    monkeypatch.setattr(discord.requests, "post", lambda url, **kw: _Resp(503))
+    try:
+        discord._post_webhook("hello", max_attempts=2)
+    except RuntimeError as exc:
+        assert "503" in str(exc)
+    else:
+        raise AssertionError("expected failure")
 
-    class Response:
-        def raise_for_status(self):
-            return None
 
-    def post(url, **kwargs):
-        calls["url"] = url
-        calls["kwargs"] = kwargs
-        return Response()
+def test_post_webhook_sends_images_as_multipart(monkeypatch):
+    _enable(monkeypatch, "/tmp/unused-discord-state.json")
+    seen = {}
 
+    def fake_post(url, **kw):
+        seen.update(kw)
+        return _Resp(204)
+
+    monkeypatch.setattr(discord.requests, "post", fake_post)
+    discord._post_webhook("chart", [("a.png", b"PNG1"), ("b.png", b"PNG2")])
+    assert set(seen["files"]) == {"files[0]", "files[1]"}
+    assert json.loads(seen["data"]["payload_json"])["content"] == "chart"
+
+
+def _run_event(monkeypatch, post, images=None, state=None):
+    tmp = tempfile.mkdtemp()
+    path = f"{tmp}/state.json"
+    if state is not None:
+        open(path, "w", encoding="utf-8").write(json.dumps(state))
+    _enable(monkeypatch, path)
     monkeypatch.setattr(discord.requests, "post", post)
-    discord._post_webhook(
-        "analysis",
-        attachments=[("01_gamma.png", b"png", "image/png")],
-    )
+    monkeypatch.setattr(discord, "build_customer_narrative", lambda p, a: {})
+    monkeypatch.setattr(discord, "build_human_article", lambda p, n, a: "บทวิเคราะห์ " * 400)
+    monkeypatch.setattr(discord, "_scenario_block", lambda p: "**TRADE SCENARIOS**")
+    parsed = _parsed()
+    parsed["observed_at"] = "2026-12-08T00:10:00+00:00"           # Asia open is due
+    delivered = discord.send_event_updates(parsed, {}, images=images)
+    return delivered, json.loads(open(path, encoding="utf-8").read())
 
-    assert calls["url"] == "https://discord.test/webhook"
-    assert "files" in calls["kwargs"]
-    assert calls["kwargs"]["data"]["payload_json"]
-    assert "json" not in calls["kwargs"]
+
+def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatch):
+    sent = []
+
+    def fake_post(url, **kw):
+        sent.append(kw)
+        return _Resp(204)
+
+    delivered, state = _run_event(monkeypatch, fake_post, images=[("m15.png", b"1"), ("h1.png", b"2"), ("none.png", None)])
+    assert delivered == ["session:ASIA:2026-12-08"]
+    texts = [(k.get("json") or json.loads(k["data"]["payload_json"]))["content"] for k in sent]
+    assert len(texts) >= 3
+    assert all(len(t) <= 2000 for t in texts)
+    assert sum(t.count("บทวิเคราะห์") for t in texts) == 400          # nothing truncated
+    assert any("TRADE SCENARIOS" in t for t in texts)
+    assert [bool(k.get("files")) for k in sent] == [False] * (len(sent) - 1) + [True]
+    assert set(sent[-1]["files"]) == {"files[0]", "files[1]"}          # None image skipped
+    assert "session:ASIA:2026-12-08" in state["sent"]
+
+
+def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypatch):
+    tmp_state = {"sent": {}, "last_signature": "OLD|SIGNATURE"}
+
+    def always_fail(url, **kw):
+        return _Resp(500)
+
+    delivered, state = _run_event(monkeypatch, always_fail, state=tmp_state)
+    assert delivered == []
+    assert state["last_signature"] == "OLD|SIGNATURE"                   # change not forgotten
+
+    ok_calls = []
+    delivered, state = _run_event(monkeypatch, lambda url, **kw: (ok_calls.append(1), _Resp(204))[1], state=tmp_state)
+    assert any(k.startswith("structure:") for k in delivered)
+    assert state["last_signature"] != "OLD|SIGNATURE"
+
+
+def test_format_trade_scenarios_is_deterministic_and_marks_conditional():
+    plan = {"pending_orders": [
+        {"role": "PRIMARY", "side": "SHORT", "order_type": "SELL_LIMIT", "entry": 4042.61, "stop": 4047.61,
+         "targets": [4027.61, 4022.61], "rr": [3.0, 4.0], "cancel_if": "กลับเหนือขอบบน"},
+        {"role": "ALTERNATIVE", "side": "LONG", "order_type": "BUY_STOP", "entry": 4042.61, "stop": 4037.61,
+         "targets": [4057.61], "rr": [3.0], "risk_warning": "spread กว้าง"},
+    ]}
+    text = discord.format_trade_scenarios(plan)
+    assert "conditional, not orders" in text
+    assert "PRIMARY SHORT" in text and "SELL LIMIT 4,042.61" in text and "SL 4,047.61 (5.0)" in text
+    assert "TP1 4,027.61 (3.0R)" in text and "TP2 4,022.61 (4.0R)" in text
+    assert "ALT LONG" in text and "spread กว้าง" in text
+    assert discord.format_trade_scenarios({}) == ""

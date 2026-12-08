@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -260,112 +261,174 @@ def _context_note(item: dict[str, Any]) -> str:
     return "\n".join(extra)
 
 
-def _trade_plan_text(ai_result: dict[str, Any]) -> str:
-    """Render the same source-derived execution plan used by Telegram, compactly."""
-    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
-    pending = [
-        x
-        for x in (execution.get("pending_orders") or [])
-        if isinstance(x, dict) and x.get("entry") is not None
-    ]
-    lines = ["**🎯 TRADE PLAN**"]
-    if pending:
-        for order in pending[:4]:
-            order_type = str(order.get("order_type") or "PENDING").upper()
-            entry = order.get("entry")
-            stop = order.get("stop")
-            targets = [x for x in (order.get("targets") or []) if x is not None][:4]
-            line = f"{order_type} {entry}"
-            if stop is not None:
-                line += f" | SL {stop}"
-            for idx, target in enumerate(targets, 1):
-                line += f" | TP{idx} {target}"
-            lines.append(line)
-        lines.append("ใช้เมื่อ trigger และ Risk Gate ของ execution plan ผ่าน")
-        return "\n".join(lines)
+DISCORD_MESSAGE_LIMIT = 1900          # webhook hard limit is 2000 chars; keep headroom
+DISCORD_MAX_FILES = 10                # Discord allows up to 10 attachments per message
+_RETRY_CAP_SECONDS = 15.0
 
-    primary = execution.get("primary_setup") or {}
-    if isinstance(primary, dict) and (
-        primary.get("trigger") is not None
-        or primary.get("entry_reference") is not None
-        or primary.get("entry") is not None
-    ):
-        entry = primary.get("trigger") or primary.get("entry_reference") or primary.get("entry")
-        lines.append(f"รอเงื่อนไขที่ **{entry}**")
-        if primary.get("stop") is not None:
-            lines.append(f"SL **{primary.get('stop')}**")
-        for idx, target in enumerate(
-            [x for x in (primary.get("targets") or []) if x is not None][:4], 1
-        ):
-            lines.append(f"TP{idx} **{target}**")
-        lines.append("ยังไม่ส่งคำสั่งจนกว่า execution gate จะผ่าน")
-        return "\n".join(lines)
 
-    direction = str((ai_result.get("trade_plan") or {}).get("direction") or "WAIT").upper()
-    lines.append(f"สถานะ **{direction}**")
-    lines.append("ยังไม่มี source-derived Entry/SL/TP ที่ยืนยันได้")
-    return "\n".join(lines)
+def _split_message(text: str, limit: int = DISCORD_MESSAGE_LIMIT) -> list[str]:
+    """Split text into <=limit chunks on paragraph, then line, then word boundaries.
+
+    The old sender cut the article at 1900 characters and silently dropped the rest."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    chunks: list[str] = []
+    current = ""
+
+    def flush() -> None:
+        nonlocal current
+        if current.strip():
+            chunks.append(current.strip())
+        current = ""
+
+    def pieces(block: str, sep: str) -> list[str]:
+        parts = block.split(sep)
+        return [p + (sep if i < len(parts) - 1 else "") for i, p in enumerate(parts)]
+
+    for para in pieces(text, "\n\n"):
+        if len(current) + len(para) <= limit:
+            current += para
+            continue
+        flush()
+        if len(para) <= limit:
+            current = para
+            continue
+        for line in pieces(para, "\n"):
+            if len(current) + len(line) <= limit:
+                current += line
+                continue
+            flush()
+            if len(line) <= limit:
+                current = line
+                continue
+            for word in pieces(line, " "):
+                while len(word) > limit:           # one unbroken token longer than limit
+                    if current:
+                        flush()
+                    chunks.append(word[:limit])
+                    word = word[limit:]
+                if len(current) + len(word) > limit:
+                    flush()
+                current += word
+    flush()
+    return chunks
+
+
+def _retry_delay(response: Any, attempt: int) -> float:
+    delay = None
+    try:
+        delay = float(response.json().get("retry_after"))
+    except Exception:
+        pass
+    if delay is None:
+        try:
+            delay = float(response.headers.get("Retry-After"))
+        except (TypeError, ValueError, AttributeError):
+            delay = None
+    if delay is None:
+        delay = 1.5 * (attempt + 1)
+    return max(0.0, min(delay, _RETRY_CAP_SECONDS))
 
 
 def _post_webhook(
     content: str,
+    files: list[tuple[str, bytes]] | None = None,
     *,
-    attachments: list[tuple[str, bytes, str]] | None = None,
+    max_attempts: int = 3,
 ) -> None:
+    """POST one webhook message. Retries 429 (honouring retry_after) and 5xx."""
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not url:
         raise RuntimeError("DISCORD_WEBHOOK_URL is not configured")
-
     payload = {
         "username": os.environ.get("DISCORD_USERNAME", "Intraday-Oi"),
-        "content": content[:1900],
+        "content": (content or "")[:2000],
         "allowed_mentions": {"parse": []},
     }
-    files: list[tuple[str, tuple[str, bytes, str]]] = []
-    if attachments:
-        payload["attachments"] = [
-            {"id": str(index), "filename": filename}
-            for index, (filename, _, _) in enumerate(attachments)
-        ]
-        files = [
-            (f"files[{index}]", (filename, data, mime))
-            for index, (filename, data, mime) in enumerate(attachments)
-            if data
-        ]
-
     timeout = max(5, int(os.environ.get("DISCORD_TIMEOUT_SECONDS", "15")))
-    if files:
-        response = requests.post(
-            url,
-            data={"payload_json": json.dumps(payload, ensure_ascii=False)},
-            files=files,
-            timeout=timeout,
-        )
-    else:
-        response = requests.post(url, json=payload, timeout=timeout)
-    response.raise_for_status()
+    last_error: Exception | None = None
+    for attempt in range(max_attempts):
+        try:
+            if files:
+                response = requests.post(
+                    url,
+                    data={"payload_json": json.dumps(payload, ensure_ascii=False)},
+                    files={
+                        f"files[{i}]": (name, data, "image/png")
+                        for i, (name, data) in enumerate(files[:DISCORD_MAX_FILES])
+                    },
+                    timeout=timeout,
+                )
+            else:
+                response = requests.post(url, json=payload, timeout=timeout)
+        except requests.RequestException as exc:           # network blip: retry
+            last_error = exc
+            if attempt + 1 < max_attempts:
+                time.sleep(min(1.5 * (attempt + 1), _RETRY_CAP_SECONDS))
+            continue
+        status = getattr(response, "status_code", 200)
+        if status == 429 or status >= 500:
+            last_error = RuntimeError(f"discord HTTP {status}")
+            if attempt + 1 < max_attempts:
+                time.sleep(_retry_delay(response, attempt))
+            continue
+        response.raise_for_status()
+        return
+    raise last_error or RuntimeError("discord delivery failed")
 
 
-def _build_attachments(
-    *,
-    gamma_table_bytes: bytes | None = None,
-    gamma_table_full_bytes: bytes | None = None,
-    screenshot_bytes: bytes | None = None,
-    market_story_bytes: bytes | None = None,
-    volatility_profile_bytes: bytes | None = None,
-) -> list[tuple[str, bytes, str]]:
-    """Build the four-image Discord bundle directly from in-memory chart bytes."""
-    candidates = [
-        ("01_gamma.png", gamma_table_bytes),
-        ("02_gamma_full.png", gamma_table_full_bytes),
-        ("03_oi_source.png", screenshot_bytes),
-        ("04_market_story.png", market_story_bytes or volatility_profile_bytes),
-    ]
-    return [
-        (filename, data, "image/png")
-        for filename, data in candidates
-        if data
-    ]
+def _fmt_price(value: Any) -> str:
+    try:
+        return f"{float(value):,.2f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def format_trade_scenarios(plan: dict[str, Any] | None) -> str:
+    """Compact, deterministic Discord block for conditional trade scenarios.
+
+    Every number comes from the engine's plan; nothing is derived here except
+    the distance in dollars between entry and stop."""
+    orders = [o for o in ((plan or {}).get("pending_orders") or []) if isinstance(o, dict)]
+    if not orders:
+        return ""
+    lines = ["**TRADE SCENARIOS (conditional, not orders)**"]
+    for order in orders[:2]:
+        side = str(order.get("side") or "").upper().replace("_SUPPORT", "")
+        role = "ALT" if str(order.get("role") or "").upper().startswith("ALT") else "PRIMARY"
+        kind = str(order.get("order_type") or "").replace("_", " ")
+        entry, stop = order.get("entry"), order.get("stop")
+        try:
+            risk = f" ({abs(float(entry) - float(stop)):.1f})"
+        except (TypeError, ValueError):
+            risk = ""
+        lines.append(f"**{role} {side}** — {kind} {_fmt_price(entry)} | SL {_fmt_price(stop)}{risk}")
+        rr_values = order.get("rr") or []
+        tps = []
+        for idx, target in enumerate(order.get("targets") or [], start=1):
+            rr = rr_values[idx - 1] if idx - 1 < len(rr_values) else None
+            tps.append(f"TP{idx} {_fmt_price(target)}" + (f" ({float(rr):.1f}R)" if rr not in (None, "") else ""))
+        if tps:
+            lines.append("   " + " · ".join(tps))
+        warning = str(order.get("risk_warning") or "").strip()
+        if warning:
+            lines.append(f"   ⚠️ {warning}")
+        cancel = str(order.get("cancel_if") or "").strip()
+        if cancel:
+            lines.append(f"   ✖ ยกเลิกถ้า: {cancel}")
+    return "\n".join(lines)
+
+
+def _scenario_block(parsed: dict[str, Any]) -> str:
+    try:
+        from src.trade_plan_engine import build_trade_execution_plan
+
+        state = (parsed.get("raw_series") or {}).get("market_state") or {}
+        return format_trade_scenarios(build_trade_execution_plan(state))
+    except Exception as exc:
+        print(f"🟠 Discord trade-scenario block skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ""
 
 
 def send_event_updates(
@@ -373,13 +436,12 @@ def send_event_updates(
     ai_result: dict[str, Any],
     event_actions: list[dict[str, Any]] | None = None,
     *,
-    gamma_table_bytes: bytes | None = None,
-    gamma_table_full_bytes: bytes | None = None,
-    screenshot_bytes: bytes | None = None,
-    market_story_bytes: bytes | None = None,
-    volatility_profile_bytes: bytes | None = None,
+    images: list[tuple[str, bytes | None]] | None = None,
 ) -> list[str]:
-    """Send only due Discord events; return successfully delivered event keys."""
+    """Send only due Discord events; return successfully delivered event keys.
+
+    ``images`` are optional (filename, PNG bytes) charts attached to each event
+    after the text. Missing/None entries are skipped."""
     if not enabled():
         return []
 
@@ -409,6 +471,10 @@ def send_event_updates(
     if not article:
         article = "ข้อมูลตลาดพร้อมแล้ว แต่รอบนี้ยังสร้างบทวิเคราะห์ฉบับเต็มไม่ได้"
 
+    attach = os.environ.get("DISCORD_ATTACH_CHARTS", "1").strip().lower() not in {"0", "false", "no", "off"}
+    files = [(name, data) for name, data in (images or []) if data] if attach else []
+    scenarios = _scenario_block(parsed) if any(str(i["key"]) not in state["sent"] for i in plan) else ""
+
     for item in plan:
         key = str(item["key"])
         if key in state["sent"]:
@@ -419,37 +485,35 @@ def send_event_updates(
         if note:
             parts.append(note)
         parts.append(article.strip())
-        parts.append(_trade_plan_text(ai_result))
-        content = "\n\n".join(x for x in parts if x)
-        attachments = _build_attachments(
-            gamma_table_bytes=gamma_table_bytes,
-            gamma_table_full_bytes=gamma_table_full_bytes,
-            screenshot_bytes=screenshot_bytes,
-            market_story_bytes=market_story_bytes,
-            volatility_profile_bytes=volatility_profile_bytes,
-        )
-        try:
-            if attachments:
-                _post_webhook(content, attachments=attachments)
-            else:
-                _post_webhook(content)
-        except Exception as exc:
-            print(f"⚠️ Discord delivery failed for {key}: {exc}", flush=True)
-            continue
-        state["sent"][key] = now.astimezone(UTC).isoformat()
+        if scenarios:
+            parts.append(scenarios)
+        chunks = _split_message("\n\n".join(x for x in parts if x))
+        if files:
+            chunks.append("📈 Market Story — M15 / H1")
+        sent_chunks = 0
+        for position, chunk in enumerate(chunks):
+            is_last = position == len(chunks) - 1
+            try:
+                _post_webhook(chunk, files if (files and is_last) else None)
+            except Exception as exc:
+                print(f"⚠️ Discord delivery failed for {key} (part {position + 1}/{len(chunks)}): {exc}", flush=True)
+                break
+            sent_chunks += 1
+        if sent_chunks == 0:
+            continue                                  # nothing reached Discord: retry next heartbeat
+        if sent_chunks < len(chunks):
+            print(f"🟠 Discord event {key} partially delivered ({sent_chunks}/{len(chunks)})", flush=True)
+        state["sent"][key] = now.astimezone(UTC).isoformat()   # avoid re-sending part 1 next run
         delivered.append(key)
         print(f"✅ Discord delivered: {key}", flush=True)
 
-    # Only advance the structure signature after a successful Discord
-    # delivery. If the webhook is temporarily unavailable, keep the previous
-    # signature so the same material structure change is retried on the next
-    # 15-minute heartbeat instead of being lost permanently.
-    structure_keys = {
-        str(item["key"])
-        for item in plan
-        if str(item.get("context") or "") == "STRUCTURE_CHANGE"
-    }
-    if structure_keys.intersection(delivered):
+    # A structure-change event that failed to send must stay pending: if the
+    # stored signature were advanced anyway, the change would never be detected
+    # again and the alert would be lost for good.
+    structure_pending = any(
+        str(i["key"]).startswith("structure:") and str(i["key"]) not in state["sent"] for i in plan
+    )
+    if not structure_pending:
         state["last_signature"] = _market_signature(parsed, ai_result)
     try:
         _save_state(state)

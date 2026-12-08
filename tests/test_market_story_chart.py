@@ -375,7 +375,7 @@ def test_market_story_trade_overlay_supports_four_targets_and_pending_order():
     assert len(out["targets"]) == 4
     labels = [t.get_text() for t in ax.texts]
     assert any("TP4" in label for label in labels)
-    assert any("BUY_STOP" in label for label in labels)
+    assert any("BUY STOP" in label for label in labels)  # displayed as "BUY STOP 3,768.34"
     plt.close(fig)
 
 
@@ -526,3 +526,75 @@ def test_chart_labels_are_clamped_inside_price_bounds():
     assert _label_y(3600.0, 3600.0, 3900.0) > 3600.0
     assert _label_y(3900.0, 3600.0, 3900.0) < 3900.0
     assert _label_y(3750.0, 3600.0, 3900.0) == 3750.0
+
+
+def _h1_parsed(n_h1=72, n_m15=0):
+    return {
+        "cfd_price": 3760.0, "future_price": 3780.0, "basis_diff": 20.0, "vol": 22.0, "dte": 0.4,
+        "technical_context": {"ohlcv": {
+            "h1": [{"datetime": f"2026-12-0{3 + (i // 24)}T{i % 24:02d}:00:00Z",
+                    "open": 3700 + i, "high": 3708 + i, "low": 3694 + i, "close": 3704 + i}
+                   for i in range(n_h1)],
+            "m15": [{"datetime": f"2026-12-05T{(i // 4) % 24:02d}:{(i % 4) * 15:02d}:00Z",
+                     "open": 3740 + i * 0.3, "high": 3744 + i * 0.3, "low": 3737 + i * 0.3, "close": 3742 + i * 0.3}
+                    for i in range(n_m15)],
+        }},
+        "raw_series": {"strike_rows": [
+            {"strike": 3760 + 20 + k * 5, "oiCall": 10 + k, "oiPut": 5 + k} for k in range(-20, 20)
+        ]},
+    }
+
+
+def test_market_story_h1_page_renders_and_requires_h1_candles():
+    import pytest
+    from src.market_story_chart import render_market_story_chart as render
+
+    assert render(_h1_parsed(), "h1")[:8] == b"\x89PNG\r\n\x1a\n"
+    with pytest.raises(ValueError, match="MARKET_STORY_H1_NO_OHLC"):
+        render(_h1_parsed(n_h1=5, n_m15=60), "h1")
+    with pytest.raises(ValueError, match="UNSUPPORTED_TIMEFRAME"):
+        render(_h1_parsed(), "m5")
+
+
+def test_h1_window_holds_candles_and_is_capped_at_300():
+    from src.market_story_chart import _h1_price_window
+
+    candles = [{"high": 3800.0, "low": 3700.0}, {"high": 3790.0, "low": 3720.0}]
+    low, high = _h1_price_window(candles, 3760.0, "neutral")
+    assert low <= 3700.0 and high >= 3800.0 and high - low <= 300.0
+
+    wide = [{"high": 4200.0, "low": 3400.0}]
+    low, high = _h1_price_window(wide, 3760.0, "neutral")
+    assert round(high - low) == 300 and low < 3760.0 < high
+
+
+def test_render_market_story_charts_returns_m15_and_optional_h1():
+    from src.market_story_chart import render_market_story_charts
+
+    both = render_market_story_charts(_h1_parsed(n_h1=72, n_m15=60))
+    assert set(both) == {"m15", "h1"}
+    only_m15 = render_market_story_charts(_h1_parsed(n_h1=3, n_m15=60))
+    assert set(only_m15) == {"m15"}
+
+
+def test_trade_scenarios_draw_boxes_with_risk_and_r_multiples():
+    import matplotlib.pyplot as plt
+    from src.market_story_chart import _render_pending_orders, _trade_lane_count, _trade_room
+
+    plan = {"pending_orders": [
+        {"role": "PRIMARY", "side": "SHORT", "order_type": "SELL_LIMIT", "entry": 4042.61,
+         "stop": 4047.61, "targets": [4027.61, 4022.61, 4007.61], "rr": [3.0, 4.0, 7.0]},
+        {"role": "ALTERNATIVE", "side": "LONG", "order_type": "BUY_STOP", "entry": 4042.61,
+         "stop": 4037.61, "targets": [4057.61, 4067.61, 4076.70], "rr": [3.0, 5.0, 6.8]},
+    ]}
+    assert _trade_lane_count(plan) == 2
+    assert _trade_lane_count({}) == 0 and _trade_room(60, 0) == 0.0
+    fig, ax = plt.subplots()
+    out = _render_pending_orders(ax, plan, 3950.0, 4150.0, 60)
+    labels = [t.get_text() for t in ax.texts]
+    plt.close(fig)
+    assert len(out) == 2
+    assert "PRIMARY SHORT" in labels and "ALT LONG" in labels
+    assert any(l.startswith("SL 4,047.61 (5.0)") for l in labels)
+    assert any("TP1 4,027.61" in l and "3.00R" in l for l in labels)
+    assert any("TP3 4,007.61" in l and "7.0R" in l for l in labels)

@@ -1079,11 +1079,17 @@ def run():
         print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
 
     market_story_bytes = None
+    market_story_h1_bytes = None
     try:
-        market_story_bytes = render_market_story_chart(parsed)
+        market_story_bytes = render_market_story_chart(parsed, "m15")
         print("    ✅ Image #4 rendered: M15 Price Journey + OI Positioning")
     except Exception as e:
         print(f"⚠️  Image #4 render failed; no legacy chart fallback is allowed: {e}", file=sys.stderr)
+    try:
+        market_story_h1_bytes = render_market_story_chart(parsed, "h1")
+        print("    ✅ Image #5 rendered: H1 Context + OI Positioning")
+    except Exception as e:
+        print(f"ℹ️  Image #5 (H1) skipped; M15 image is unaffected: {e}", file=sys.stderr)
 
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
@@ -1381,6 +1387,7 @@ def run():
                     gamma_table_bytes=gamma_table_bytes,
                     gamma_table_full_bytes=gamma_table_full_bytes,
                     market_story_bytes=market_story_bytes,
+                    market_story_h1_bytes=market_story_h1_bytes,
                     chat_ids=eligible_chat_ids,
                     audit_callback=_make_delivery_audit(
                         parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
@@ -1495,11 +1502,10 @@ def run():
                 parsed,
                 ai_result,
                 event_actions=event_actions,
-                gamma_table_bytes=gamma_table_bytes,
-                gamma_table_full_bytes=gamma_table_full_bytes,
-                screenshot_bytes=screenshot_bytes,
-                market_story_bytes=market_story_bytes,
-                volatility_profile_bytes=volatility_profile_bytes,
+                images=[
+                    ("market_story_m15.png", market_story_bytes),
+                    ("market_story_h1.png", market_story_h1_bytes),
+                ],
             )
         except Exception as e:
             # Discord is an additional delivery sink; it must never block
