@@ -561,3 +561,63 @@ def test_telegram_renders_actionable_pending_orders():
     assert "SELL_STOP" in message
     assert "TP4" in message
     assert "ไม่ต้องรอข้อความรอบถัดไป" in message
+
+
+def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
+    from src import telegram
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(
+        telegram,
+        "_format_analysis_message",
+        lambda *args, **kwargs: (_ for _ in ()).throw(NameError("_pending_condition")),
+    )
+    monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: None)
+    sent = []
+    monkeypatch.setattr(
+        telegram,
+        "_post_with_retry",
+        lambda url, payload: sent.append(payload["text"]),
+    )
+    telegram.send(
+        {"cfd_price": 3800, "future_price": 3802, "basis_diff": 2, "vol": 20, "dte": 0.2},
+        {"market_overview": "fallback market story", "bias": "WAIT"},
+        chat_ids=["123"],
+        gamma_table_bytes=b"gamma",
+    )
+    assert any("GOLD MARKET" in text for text in sent)
+    assert any("fallback market story" in text for text in sent)
+    assert any("deterministic fallback" in text for text in sent)
+
+
+def test_telegram_sends_trade_plan_when_trade_renderer_crashes(monkeypatch):
+    from src import telegram
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: None)
+    monkeypatch.setattr(telegram, "_format_analysis_message", lambda *args, **kwargs: "analysis")
+    monkeypatch.setattr(
+        telegram,
+        "_format_trade_plan_message",
+        lambda *args, **kwargs: (_ for _ in ()).throw(NameError("_pending_condition")),
+    )
+    sent = []
+    monkeypatch.setattr(
+        telegram,
+        "_post_with_retry",
+        lambda url, payload: sent.append(payload["text"]),
+    )
+    telegram.send(
+        {},
+        {"trade_plan": {"execution_plan": {
+            "pending_orders": [{
+                "order_type": "BUY_STOP",
+                "entry": 3805,
+                "stop": 3795,
+                "targets": [3815],
+            }]
+        }}},
+        chat_ids=["123"],
+    )
+    assert "analysis" in sent
+    assert any("BUY_STOP 3,805.00" in text for text in sent)
