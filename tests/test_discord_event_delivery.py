@@ -86,7 +86,6 @@ def test_structure_signature_does_not_advance_when_webhook_fails(monkeypatch, tm
     delivered = discord.send_event_updates(
         _parsed(),
         {"trade_plan": {"direction": "LONG"}},
-        now=None,
     )
 
     assert delivered == []
