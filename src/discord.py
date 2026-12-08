@@ -335,7 +335,12 @@ def send_event_updates(
     # delivery. If the webhook is temporarily unavailable, keep the previous
     # signature so the same material structure change is retried on the next
     # 15-minute heartbeat instead of being lost permanently.
-    if delivered:
+    structure_keys = {
+        str(item["key"])
+        for item in plan
+        if str(item.get("context") or "") == "STRUCTURE_CHANGE"
+    }
+    if structure_keys.intersection(delivered):
         state["last_signature"] = _market_signature(parsed, ai_result)
     try:
         _save_state(state)
