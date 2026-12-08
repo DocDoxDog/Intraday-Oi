@@ -329,7 +329,10 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             and stop is not None
             and targets
         )
-        pending_order_ready = pending_plan_ready
+        # A pending plan is only customer-facing when the nearest target gives
+        # at least 1R. The raw geometry is still retained internally so the
+        # research/audit layer can explain why a route was rejected.
+        pending_order_ready = bool(pending_plan_ready and rr1_ok)
         return {
             "side": side,
             "route": key,
@@ -648,6 +651,22 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         primary = _pick_active([short_rejection, short_breakdown, long_reclaim, long_support])
         alternative = _pick_active([long_reclaim, long_support, short_rejection, short_breakdown])
 
+    # Mixed/transition is the only regime where R:R may decide between the
+    # already-prepared primary and contingency route. Clear structure never
+    # flips direction just because the opposite route has better R:R.
+    def _route_is_quality_eligible(route: dict[str, Any] | None) -> bool:
+        if not isinstance(route, dict):
+            return False
+        if not bool(route.get("pending_plan_ready")):
+            return False
+        rr = list(route.get("rr") or [])
+        first = _n(rr[0]) if rr else None
+        return bool(first is not None and first >= 1.0 and route.get("trigger") is not None and route.get("stop") is not None)
+
+    if structural_bias == "MIXED" and str(primary.get("route") or "").upper() != "WAIT_RANGE":
+        if not _route_is_quality_eligible(primary) and _route_is_quality_eligible(alternative):
+            primary, alternative = alternative, primary
+
     if str(primary.get("route") or "").upper() == "WAIT_RANGE":
         overall = "WAIT"
 
@@ -689,14 +708,16 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             atr=atr, spread=spread, slippage=None,
         )
         order_type = "BUY_STOP" if is_long else "SELL_STOP"
+        valid_targets = sorted(valid_targets, key=lambda x: abs(x - trigger))
         rr = [_risk_reward(side, trigger, stop, target) for target in valid_targets]
+        rr1_ok = bool(rr) and rr[0] is not None and rr[0] >= 1.0
         route.update({
             "side": side,
             "route": "BUY_BREAKOUT" if is_long else "SELL_BREAKDOWN",
             "entry_mode": "PENDING_ORDER",
             "entry_reference_role": "BOUNDARY_TRIGGER",
             "order_type": order_type,
-            "pending_order_ready": True,
+            "pending_order_ready": bool(rr1_ok),
             "execution_ready": False,
             "title": "BUY — เบรกกรอบ" if is_long else "SELL — หลุดกรอบ",
             "strategy": "BOUNDARY_BREAKOUT",
@@ -710,6 +731,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "risk_blocked": risk.get("status") != "PASS",
             "pending_plan_ready": True,
             "risk_plan_status": "PASS" if risk.get("status") == "PASS" else "WARNING",
+            "rr1_eligible": rr1_ok,
             "risk_plan_warning": None if risk.get("status") == "PASS" else str(
                 risk.get("reason") or risk.get("message") or "Risk Gate warning"
             ),
@@ -900,6 +922,15 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
 
     pending_orders, coherence_rejections = validate_pending_orders(pending_orders)
 
+    # Outside a genuine range, the customer gets ONE current pending route.
+    # The alternative remains available inside the execution payload as a
+    # contingency, but it is not presented as a second live order.
+    if str(primary.get("route") or "").upper() != "WAIT_RANGE":
+        pending_orders = [
+            order for order in pending_orders
+            if str(order.get("role") or "").upper() == "PRIMARY"
+        ][:1]
+
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
     if pending_orders:
@@ -908,6 +939,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         permission = "WAIT_NO_ZONE"
     elif executable_primary:
         permission = "ENTER_CONDITION_SATISFIED"
+    elif primary.get("pending_plan_ready") and not primary.get("rr1_eligible", False):
+        permission = "WAIT_RR"
     elif primary.get("risk_blocked"):
         permission = "WAIT_RISK"
     elif primary.get("trigger") is None:
@@ -916,7 +949,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         permission = "WAIT_CONFIRMATION"
 
     return {
-        "version": "trade-plan-v4-two-scenario",
+        "version": "trade-plan-v5-single-quality-route",
         "state": overall,
         "htf_context": htf,
         "structural_bias": structural_bias,
@@ -942,12 +975,13 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "rules": [
             "A structural zone is not an entry price.",
             "Entry becomes actionable only after route confirmation and risk gate pass.",
-            "Primary follows the shared direction gate (structural bias unless a tactical breach changes execution side); alternative is the contingency route.",
+            "Customer-facing pending orders are single-route outside WAIT_RANGE; the alternative remains contingency-only.",
+            "Mixed/transition may switch primary to the already-qualified side when the original route fails the 1R quality test; clear bullish/bearish structure never flips for R:R alone.",
             "TP1-TP5 must come from source-derived structural nodes; missing levels stay UNKNOWN.",
             "No structural target means NO_TRADE rather than a fabricated price ladder.",
             "Risk failure blocks execution and renders WAIT/NO_TRADE.",
             "Counter-trend confirmation never promotes the global directional state.",
             "Valid source-derived pending orders may be prepared before the next scrape; live execution remains downstream.",
-            "Pending-plan readiness requires only source-derived Entry/SL/TP geometry; a Risk Gate warning must be shown instead of deleting the scenario.",
+            "Pending-plan readiness requires source-derived Entry/SL/TP geometry and a nearest target of at least 1R; other Risk Gate failures remain visible as warnings.",
         ],
     }
