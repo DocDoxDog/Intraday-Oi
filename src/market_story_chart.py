@@ -960,29 +960,6 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         except Exception:
             rendered_trades = []
 
-    # OI bars: every strike row stays visible; width supplies hierarchy.
-    row_count = len(profile)
-    table_size, strike_size = _oi_profile_font_sizes(row_count)
-    strikes = [float(row["strike"]) for row in profile]
-    min_step = min([b - a for a, b in zip(strikes, strikes[1:]) if b > a] or [5.0])
-    row_h = min(max(min_step * 0.31, 0.38),
-                 (high - low) / max(row_count, 1) * 0.66)
-
-    max_put = max([float(row.get("put") or 0.0) for row in profile] or [1.0])
-    max_call = max([float(row.get("call") or 0.0) for row in profile] or [1.0])
-    max_put = max(max_put, 1.0)
-    max_call = max(max_call, 1.0)
-
-    delta_values = sorted([
-        max(abs(_n(row.get("call_change")) or 0.0),
-            abs(_n(row.get("put_change")) or 0.0))
-        for row in profile
-    ])
-    hot_threshold = (
-        delta_values[max(0, min(len(delta_values) - 1, int(len(delta_values) * 0.85)))]
-        if delta_values else float("inf")
-    )
-
     # Integrated OI profile: bars + compact C/P/Δ labels share the same
     # price geometry as the candles. This is the visual contract used by
     # the supplied reference images; no separate OI positioning table exists.
