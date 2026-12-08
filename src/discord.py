@@ -15,6 +15,9 @@ from typing import Any
 import requests
 from zoneinfo import ZoneInfo
 
+from src.customer_narrative import build_customer_narrative
+from src.customer_narrative_writer import build_human_article
+
 UTC = timezone.utc
 ICT = ZoneInfo("Asia/Bangkok")
 TOKYO = ZoneInfo("Asia/Tokyo")
@@ -276,7 +279,6 @@ def _post_webhook(content: str) -> None:
 def send_event_updates(
     parsed: dict[str, Any],
     ai_result: dict[str, Any],
-    article: str,
     event_actions: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Send only due Discord events; return successfully delivered event keys."""
@@ -294,6 +296,20 @@ def send_event_updates(
         state=state,
     )
     delivered: list[str] = []
+
+    try:
+        narrative = build_customer_narrative(parsed, ai_result)
+        article = build_human_article(parsed, narrative, ai_result).strip()
+    except Exception as exc:
+        article = str(
+            ai_result.get("market_overview")
+            or ai_result.get("liquidity_story")
+            or ai_result.get("what")
+            or ""
+        ).strip()
+        print(f"🟠 Discord narrative renderer degraded: {type(exc).__name__}: {exc}", flush=True)
+    if not article:
+        article = "ข้อมูลตลาดพร้อมแล้ว แต่รอบนี้ยังสร้างบทวิเคราะห์ฉบับเต็มไม่ได้"
 
     for item in plan:
         key = str(item["key"])
