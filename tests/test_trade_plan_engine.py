@@ -299,7 +299,7 @@ def test_sub_one_r_pending_route_is_not_published():
 
 
 def test_mixed_route_can_choose_the_other_side_only_when_primary_fails_quality():
-    state = _state(price=4190.0)
+    state = _state(price=4198.0)
     state["decision"] = {"structural_bias": "MIXED"}
     state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
     state["technical"]["m15"] = {"trend": "bearish", "bos": "none", "atr14": 10}
@@ -323,7 +323,7 @@ def test_clear_structure_never_flips_direction_for_rr_alone():
     state = _state(price=4190.0)
     state["decision"] = {"structural_bias": "BULLISH"}
     state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "bullish"
-    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_trade_targets"] = [4230.0]
     state["market_map"]["short_rejection_trade_targets"] = [4195.0]
     plan = build_trade_execution_plan(state)
     assert plan["structural_bias"] == "BULLISH"
