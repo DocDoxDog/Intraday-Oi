@@ -235,10 +235,13 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
         expected_range = {
             "one_sigma": one_sigma,
             "two_sigma": one_sigma * 2.0,
+            "three_sigma": one_sigma * 3.0,
             "one_sigma_low": futures - one_sigma,
             "one_sigma_high": futures + one_sigma,
             "two_sigma_low": futures - 2.0 * one_sigma,
             "two_sigma_high": futures + 2.0 * one_sigma,
+            "three_sigma_low": futures - 3.0 * one_sigma,
+            "three_sigma_high": futures + 3.0 * one_sigma,
             "method": "ATM_IV_BLACK76_MAGNITUDE_APPROX",
             "direction": "UNKNOWN",
         }
