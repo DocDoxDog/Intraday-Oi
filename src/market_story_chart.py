@@ -421,9 +421,10 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
 
     if low <= stop <= high:
         ax.axhline(stop, color=RED, linewidth=1.15, linestyle=(0, (3, 3)), alpha=0.95, zorder=10)
+        risk_distance = abs(entry - stop)
         ax.text(
             0.02 + lane * 0.20, stop,
-            f"SL {_fmt(stop)}",
+            f"SL {_fmt(stop)} ({risk_distance:.1f})",
             transform=ax.get_yaxis_transform(),
             color=RED, fontsize=6.2, weight="bold", ha="left", va="bottom",
             bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL, edgecolor=RED, linewidth=0.6, alpha=0.94),
