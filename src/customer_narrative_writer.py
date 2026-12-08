@@ -396,7 +396,7 @@ def _human_article(
         if changed_points:
             oi_text += "จุดที่ต้องดู price reaction ตอนนี้คือ " + " / ".join(changed_points) + ". "
         oi_text += (
-            "อ่าน OI คู่กับตำแหน่ง strike, ราคา, Gamma และ IV; "
+            "ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับตำแหน่ง strike, ราคา, Gamma และ IV; "
             "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขายจาก OI อย่างเดียว และเราไม่เห็น inventory ของ dealer จริง; "
             "เราไม่สรุปเจตนาจาก OI เพียงตัวเดียว."
         )
