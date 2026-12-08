@@ -293,13 +293,14 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
         return trigger, stop, targets
 
     trigger, stop, targets = _plan_numbers()
-    pending_orders = [
-        x for x in (execution.get("pending_orders") or [])
-        if isinstance(x, dict) and x.get("entry") is not None and x.get("stop") is not None
-    ]
+    pending_orders = _collect_pending_orders(execution)
+    wait_range = str(execution.get("preferred_setup") or "").upper() == "WAIT_RANGE"
+    if str(primary_setup.get("route") or "").upper() == "WAIT_RANGE":
+        wait_range = True
+
     if pending_orders:
         parts = []
-        for order in pending_orders[:2]:
+        for order in (pending_orders[:2] if not wait_range else pending_orders[:4]):
             order_type = str(order.get("order_type") or "").upper()
             entry = n(order.get("entry"))
             sl = n(order.get("stop"))
@@ -309,8 +310,15 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
             text = f"{order_type} {s(entry)} | SL {s(sl)}"
             if tps:
                 text += " | " + " | ".join(f"TP{i} {s(tp)}" for i, tp in enumerate(tps, 1))
+            if wait_range:
+                text += f" | เงื่อนไข: {_pending_condition(order)}"
             parts.append(text)
-        plan = "แผน: " + " • ".join(parts) if parts else "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
+        if wait_range:
+            plan = "แผน: WAIT RANGE — " + " • ".join(parts) if parts else "แผน: WAIT RANGE"
+        else:
+            plan = "แผน: " + " • ".join(parts) if parts else "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
+    elif wait_range:
+        plan = "แผน: WAIT RANGE — รอให้ขอบกรอบถูกทดสอบ"
     elif primary_setup and primary_side in {"LONG", "SHORT"}:
         action = "BUY" if primary_side == "LONG" else "SELL"
         if permission == "ENTER_CONDITION_SATISFIED" and primary_execution_ready and trigger is not None and stop is not None and targets:
