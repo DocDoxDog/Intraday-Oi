@@ -776,6 +776,7 @@ def send(
     gamma_table_full_bytes: bytes | None = None,
     volatility_profile_bytes: bytes | None = None,
     market_story_bytes: bytes | None = None,
+    market_story_h1_bytes: bytes | None = None,
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
     recipient_success_callback: Callable[[str], None] | None = None,
 ) -> None:
@@ -798,6 +799,8 @@ def send(
                 (screenshot_bytes, screenshot_url, "QUIKSTRIKE OI — Source Screenshot"),
                 (market_story_bytes or volatility_profile_bytes, None, "GOLD MARKET STORY — Price Journey & Positioning"),
             ]
+            if market_story_h1_bytes:  # optional extra page: never counted as a missing source
+                photo_jobs.append((market_story_h1_bytes, None, "GOLD MARKET STORY H1 — Context & Positioning"))
             photo_failures = []
             photo_requested = any(image_bytes or image_url for image_bytes, image_url, _ in photo_jobs)
             for image_bytes, image_url, caption in photo_jobs:
