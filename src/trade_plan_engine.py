@@ -879,9 +879,12 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         and (resistance_for_rank - current) > distance_limit
     )
     if ranked_routes and (squeeze_setup is None or squeeze_status != "TRIGGERED"):
-        if htf == "mixed" and midrange:
-            # Compare all four routes for diagnostics, but do not promote one
-            # to PRIMARY while price is still in the middle of the range.
+        if midrange:
+            # Price location is an execution gate. Even with a bullish/bearish
+            # structural bias, a mid-range market has no current fill edge.
+            # Keep the directional bias for ranking diagnostics, but make the
+            # live primary state WAIT_RANGE and keep source-derived pending
+            # scenarios available on both sides.
             primary = _range_wait_setup()
             alternative = _range_wait_setup()
             overall = "WAIT"
