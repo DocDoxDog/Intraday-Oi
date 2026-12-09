@@ -656,3 +656,22 @@ def test_market_story_chart_uses_one_integrated_oi_profile_not_a_separate_positi
 
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(created) == 2
+
+
+def test_market_story_chart_prefers_canonical_execution_plan(monkeypatch):
+    import src.market_story_chart as chart
+
+    parsed = _h1_parsed(n_h1=72, n_m15=60)
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "pending_orders": [{
+            "role": "PRIMARY", "side": "LONG", "order_type": "BUY_STOP",
+            "entry": 3765.0, "stop": 3760.0, "targets": [3770.0], "rr": [1.0],
+        }]
+    }
+    monkeypatch.setattr(
+        chart,
+        "build_trade_execution_plan",
+        lambda state: (_ for _ in ()).throw(AssertionError("chart recomputed execution plan")),
+    )
+    out = chart.render_market_story_chart(parsed, "m15")
+    assert out[:8] == b"\x89PNG\r\n\x1a\n"
