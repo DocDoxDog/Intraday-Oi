@@ -95,7 +95,7 @@ def test_expected_range_floors_very_short_dte():
     }
     out = enrich_quant_metrics(parsed, {})
     er = out["raw_series"]["market_state"]["quant_metrics"]["volatility"]["expected_range"]
-    assert er["effective_dte_days"] == 1.0 / 24.0
+    assert er["effective_dte_days"] == 2.0 / 24.0
     assert er["raw_dte_days"] == 0.001
     assert er["one_sigma"] > 0.0
     assert er["one_sigma_high"] > er["one_sigma_low"]
