@@ -48,7 +48,7 @@ def test_commentary_uses_institutional_three_section_language():
     assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "<b>กลยุทธ์</b>" in article
-    assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
+    assert "OI รอบนี้ Put +762 · Call +452" in article
     assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "กลยุทธ์" in article
