@@ -823,7 +823,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
 
     ax.tick_params(
         axis="y", right=True, labelright=True, left=False, labelleft=False,
-        colors="#c4cec7", labelsize=8.0, length=3, pad=5
+        colors="#e8eee9", labelsize=8.8, length=3, pad=5
     )
     try:
         from matplotlib.ticker import MultipleLocator, FormatStrFormatter
@@ -872,12 +872,12 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
                 continue
             ax.axhline(
                 level, color=color,
-                linewidth=0.55 if label != "MEAN" else 0.78,
-                alpha=alpha, linestyle=(0, (3, 5)), zorder=1,
+                linewidth=0.68 if label != "MEAN" else 0.95,
+                alpha=min(0.86, alpha + 0.08), linestyle=(0, (3, 5)), zorder=1,
             )
             ax.text(
                 x_label, _label_y(level, low, high), f"{label} {_fmt(level)}",
-                transform=tf, color=color, fontsize=5.5, weight="bold",
+                transform=tf, color=color, fontsize=6.1, weight="bold",
                 ha="right", va="bottom",
                 bbox=dict(boxstyle="round,pad=0.07", facecolor=DARK,
                           edgecolor=color, linewidth=0.35, alpha=0.88),
@@ -918,16 +918,16 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
                 drawn.add(key)
                 is_primary = primary is not None and abs(level - primary) <= 0.5
                 ax.axhline(level, color=color,
-                           linewidth=1.25 if is_primary else 0.72,
-                           alpha=0.95 if is_primary else 0.52,
+                           linewidth=1.60 if is_primary else 0.90,
+                           alpha=0.98 if is_primary else 0.64,
                            linestyle="-" if is_primary else (0, (3, 4)),
                            zorder=3)
                 x_label = 0.96 if label.startswith("CALL") else 0.76
                 ax.text(
                     x_label, level, f"{label} {_fmt(level)}",
                     transform=tf, color=color,
-                    fontsize=6.0 if is_primary else 5.2,
-                    weight="bold" if is_primary else "normal",
+                    fontsize=6.8 if is_primary else 5.8,
+                    weight="bold" if is_primary else "bold",
                     ha="right", va="bottom", clip_on=True,
                     bbox=dict(boxstyle="round,pad=0.08", facecolor=DARK,
                               edgecolor=color, linewidth=0.45, alpha=0.90),
@@ -1138,11 +1138,11 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
 
     # Header: keep the user's required market data visible without stealing
     # chart space from the evidence map.
-    fig.text(0.035, 0.963, "XAUUSD MARKET STORY", color=TEXT,
-             fontsize=17 if not options["mobile"] else 14, weight="bold", va="top")
+    fig.text(0.035, 0.963, "XAUUSD MARKET STORY", color="#ffffff",
+             fontsize=18 if not options["mobile"] else 15, weight="bold", va="top")
     fig.text(0.035, 0.941,
              f"{timeframe.upper()} • {chart_trend.upper()} RANGE • {len(candles)} BARS",
-             color=GREEN, fontsize=6.9, weight="bold", va="top")
+             color=GREEN, fontsize=7.3, weight="bold", va="top")
 
     metrics = (
         ("CFD", _fmt(current), GREEN),
