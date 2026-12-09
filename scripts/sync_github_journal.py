@@ -10,12 +10,18 @@ from src.supabase_client import get_client
 
 
 def main() -> int:
-    client = get_client()
+    try:
+        client = get_client()
+    except Exception as exc:
+        client = None
+        print(f"⚠️ Supabase client unavailable for OHLCV archive: {type(exc).__name__}: {exc}")
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=62)
     for symbol in ("XAUUSD", "GC"):
         for timeframe in ("m5", "m15", "h1", "h4"):
             try:
+                if client is None:
+                    continue
                 rows = load_market_ohlcv(
                     client,
                     symbol=symbol,
