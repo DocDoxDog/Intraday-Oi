@@ -16,15 +16,21 @@ from typing import Any
 import requests
 from zoneinfo import ZoneInfo
 
-from src.customer_narrative import build_customer_narrative  # compatibility surface for tests/patching
-from src.customer_narrative_writer import build_human_article as _legacy_build_human_article  # compatibility surface for tests/patching
 from src.customer_briefing import render_market_commentary
 
-def _shared_customer_article(parsed: dict[str, Any], narrative: dict[str, Any] | None, ai_result: dict[str, Any]) -> str:
-    """Compatibility adapter: production article remains the shared briefing renderer."""
-    return render_market_commentary(parsed, ai_result)
 
-build_human_article = _shared_customer_article
+def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, Any]:
+    """Compatibility surface: Discord now sources customer copy from customer_briefing."""
+    return {"commentary": render_market_commentary(parsed, ai_result)}
+
+
+def build_human_article(
+    parsed: dict[str, Any],
+    narrative: dict[str, Any] | None,
+    ai_result: dict[str, Any],
+) -> str:
+    """Shared customer-language adapter used by Discord and Telegram."""
+    return render_market_commentary(parsed, ai_result)
 
 UTC = timezone.utc
 ICT = ZoneInfo("Asia/Bangkok")
