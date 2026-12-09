@@ -132,7 +132,11 @@ def test_line_send_builds_one_shared_decision_object(monkeypatch):
 
     calls = []
     monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "test-token")
-    monkeypatch.setattr(line, "build_decision_object", lambda parsed, ai: calls.append((parsed, ai)) or object())
+
+    class FakeDecision:
+        key_levels = ()
+
+    monkeypatch.setattr(line, "build_decision_object", lambda parsed, ai: calls.append((parsed, ai)) or FakeDecision())
     monkeypatch.setattr(line, "render_market_analysis_card", lambda decision: "ANALYSIS")
     monkeypatch.setattr(line, "render_trade_plan_card", lambda decision: "TRADE")
     monkeypatch.setattr(line, "_image_message", lambda url: {"type": "image", "url": url})
