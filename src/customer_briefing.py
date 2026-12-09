@@ -171,7 +171,11 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     flow_ctx = raw_series.get("market_flow") or {}
     multi_domain = raw_series.get("multi_domain") or {}
     micro = multi_domain.get("microstructure") or {}
+    auction = raw_series.get("auction") or state.get("auction") or {}
     thesis = ai_result.get("thesis") or ai_result.get("market_thesis") or {}
+    bull_case = str(ai_result.get("bull_case") or "").strip()
+    bear_case = str(ai_result.get("bear_case") or "").strip()
+    risks = ai_result.get("risks") or []
     if isinstance(thesis, str):
         thesis_text = thesis
     elif isinstance(thesis, dict):
@@ -243,10 +247,13 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     }.get(sweep_event)
 
     journey = psychology.get("price_journey") or {}
+    auction_read = str(auction.get("read") or auction.get("market_read") or "").strip() if isinstance(auction, dict) else ""
     journey_m15 = (journey.get("timeframes") or {}).get("m15") or {}
     structure_events = psychology.get("structure_events") or []
     latest_structure = structure_events[-1] if structure_events else {}
     smc_liquidity = micro.get("liquidity") or multi_domain.get("liquidity") or {}
+    if not isinstance(smc_liquidity, dict):
+        smc_liquidity = {}
     bsl = _n(smc_liquidity.get("bsl") or smc_liquidity.get("buy_side_liquidity"))
     ssl = _n(smc_liquidity.get("ssl") or smc_liquidity.get("sell_side_liquidity"))
     wyckoff = str(
@@ -290,6 +297,8 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         liquidity_bits.append(sweep_label)
     if liquidity_bits:
         structure_read += " จุดที่ต้องจับตา: " + " · ".join(liquidity_bits) + "."
+    if auction_read:
+        structure_read += f" Auction: {auction_read}"
 
     if net_gex is None:
         gamma_read = "ยังไม่มีค่า Net Gamma ที่พอใช้จำแนกภาวะ Gamma."
@@ -368,6 +377,14 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         pain_trade = f"จุดที่ต้องการเห็นคือ {_f(trigger)}; การไล่ราคาก่อน confirmation เพิ่มความเสี่ยงโดน false break."
     if strongest_label:
         psychology_read += f" หลักฐานจาก flow: {strongest_label.lower()}."
+    if bull_case and "BULL" in route_bias:
+        psychology_read += f" Bull case: {bull_case}"
+    elif bear_case and "BEAR" in route_bias:
+        psychology_read += f" Bear case: {bear_case}"
+    if isinstance(risks, list) and risks:
+        risk_text = " · ".join(str(x).strip() for x in risks[:2] if str(x).strip())
+        if risk_text:
+            psychology_read += f" จุดเสี่ยง: {risk_text}"
     if strongest_read:
         psychology_read += f" {strongest_read}"
     if game_read:
