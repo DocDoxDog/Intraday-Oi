@@ -71,12 +71,12 @@ def test_h1_chart_failure_does_not_affect_m15_call_path(monkeypatch):
         calls.append(("fallback", timeframe))
         return b"h1-fallback"
 
-    monkeypatch.setattr(main, "render_market_story_chart", canonical)
+    monkeypatch.setattr(main, "render_tv_chart", canonical)
     monkeypatch.setattr(main, "render_volatility_profile", fallback)
 
     m15, m15_renderer = main._render_market_story_with_fallback({}, "m15", ai_result={"x": 1})
     h1, h1_renderer = main._render_market_story_with_fallback({}, "h1", ai_result={"x": 1})
 
-    assert (m15, m15_renderer) == (b"m15", "canonical")
+    assert (m15, m15_renderer) == (b"m15", "tv_chart")
     assert (h1, h1_renderer) == (b"h1-fallback", "volatility_profile_fallback")
     assert calls == [("tv", "m15", True), ("tv", "h1", True), ("fallback", "h1")]
