@@ -232,11 +232,11 @@ def test_telegram_hides_trade_levels_until_execution_gate_passes():
         }
     }
     message = telegram._format_trade_plan_message(parsed, ai)
-    assert "🔴 <b>SELL</b>" in message
+    assert "สถานะ: พร้อมวาง Pending แต่ยังไม่ควรเข้าเทรด" in message
     assert "Entry <b>" not in message
     assert "SL <b>" not in message
     assert "TP1" not in message
-    assert "ยังไม่เข้าออเดอร์" not in message
+    assert "SELL LIMIT" not in message and "SELL STOP" not in message
 
 
 def test_telegram_article_removes_raw_telemetry_and_keeps_distinct_analysis():
