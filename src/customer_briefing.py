@@ -495,6 +495,21 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
             lines.append("• จัดการออเดอร์: TP1 ถูกแตะแล้ว — SL เลื่อนมาที่ Breakeven เพื่อถือลุ้น TP ต่อ")
         else:
             lines.append("• จัดการออเดอร์: ถือแผนเดิมต่อ ตราบใดที่ Active SL และโครงสร้างยังไม่ถูกทำลาย")
+        stats = (
+            execution.get("performance")
+            or active.get("performance")
+            or active.get("stats")
+            or ((parsed.get("raw_series") or {}).get("active_trade_state") or {}).get("performance")
+        )
+        if isinstance(stats, dict) and stats.get("total"):
+            wr = _n(stats.get("win_rate"))
+            net_r = _n(stats.get("net_r")) or 0.0
+            expectancy = _n(stats.get("expectancy_r"))
+            line = f"📊 สถิติระบบ: Win Rate {wr:.1f}%" if wr is not None else "📊 สถิติระบบ: Win Rate n/a"
+            line += f" · Net {net_r:+.1f}R ({int(stats.get('total') or 0)} เทรด)"
+            if expectancy is not None:
+                line += f" · Expectancy {expectancy:+.2f}R"
+            lines.append(line)
         return "\n".join(lines)
 
     pending = [x for x in (execution.get("pending_orders") or []) if isinstance(x, dict)]
