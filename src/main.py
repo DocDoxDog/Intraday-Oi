@@ -1240,6 +1240,15 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
+    # Canonical delivery contract: after normalization/audit, freeze the exact
+    # execution plan consumed by every customer renderer and chart.
+    canonical_execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+    if not canonical_execution and "execution_for_context" in locals():
+        canonical_execution = execution_for_context
+    parsed.setdefault("raw_series", {})["canonical_execution_plan"] = canonical_execution
+    if canonical_execution:
+        ai_result.setdefault("trade_plan", {})["execution_plan"] = canonical_execution
+
     try:
         runtime_quality = audit_runtime_payload(parsed)
     except Exception as e:

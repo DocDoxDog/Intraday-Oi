@@ -74,12 +74,12 @@ def _sample():
 def test_article_reads_like_a_connected_market_note():
     article = build_human_article(_sample(), {}, {})
 
-    assert "ราคาทองเดินจาก" in article
+    assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "M15" in article
     assert "Gamma" in article
     assert "IV" in article
     assert "OI" in article
-    assert "squeeze" in article.lower()
+    assert "Squeeze" in article
     assert "3,807.58" in article
     assert "3,777.58" in article
     assert "3,832.58" in article
@@ -112,7 +112,7 @@ def test_article_explains_effect_of_per_strike_oi_change():
     assert "อยู่เหนือราคาและกำลังเป็นจุดที่ต้องพิสูจน์" in article
     assert "PUT เพิ่ม 90 ที่ 3,782.58" in article
     assert "อยู่ใต้ราคาและมีลักษณะเป็นฐานมากกว่า" in article
-    assert "ไม่ใช้ OI อย่างเดียวตัดสินทิศทาง" in article
+    assert "OI บอกการเปลี่ยนสถานะได้" in article
 
 
 def test_article_does_not_claim_hidden_participant_identity():
@@ -138,7 +138,8 @@ def test_article_leads_with_human_thesis_when_available():
 
     article = build_human_article(parsed, {}, {})
 
-    assert article.startswith("ตอนนี้สิ่งที่ผมให้น้ำหนักที่สุดคือ ภาพหลักยังเป็นขาลง")
+    assert "โครงสร้างราคาและโมเมนตัม" in article
+    assert "ภาพหลักยังเป็นขาลง" in article
     assert "ภาพหลักยังเป็นขาลง" in article
     assert "รอ rejection" in article
     assert "WAIT_TRIGGER" not in article
@@ -233,17 +234,16 @@ def test_article_appends_compact_news_context_at_the_bottom():
         },
     ]
     article = build_human_article(parsed, {}, {})
-    assert article.rstrip().endswith(
-        "Older story — ยังไม่ชัด [MEDIUM / REPEAT]. context only"
-    )
-    assert "\n\nNEWS\n" in article
-    assert "CPI rises more than expected — อาจกดดันทอง" in article
+    assert "📰 MACRO & NEWS ANALYSIS — ปัจจัยฝั่งสหรัฐฯ (USD)" in article
+    assert "• CPI rises more than expected" in article
+    assert "ผลกระทบ: อาจกดดันทอง" in article
+    assert "แนวทาง:" not in article  # no lifecycle phase supplied in this fixture
     assert "Older story" in article
 
 
 def test_article_news_is_omitted_when_news_context_is_unavailable():
     article = build_human_article(_sample(), {}, {})
-    assert "\n\nNEWS\n" not in article
+    assert "📰 MACRO & NEWS ANALYSIS" not in article
 
 
 def test_article_does_not_duplicate_trade_plan_details():

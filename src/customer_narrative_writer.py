@@ -347,9 +347,9 @@ def _news_tail(parsed: dict[str, Any]) -> str:
     selected = selected[:2]
 
     if not selected:
-        return "NEWS — รอบนี้ยังไม่พบข่าว USD ใหม่ที่มีน้ำหนักต่อทอง"
+        return "📰 MACRO & NEWS ANALYSIS — ปัจจัยฝั่งสหรัฐฯ (USD)\n• รอบนี้ยังไม่พบข่าว USD ใหม่ที่มีน้ำหนักต่อทอง"
 
-    lines = ["NEWS"]
+    lines = ["📰 MACRO & NEWS ANALYSIS — ปัจจัยฝั่งสหรัฐฯ (USD)"]
     for row in selected:
         headline = str(row.get("headline") or "").strip()
         if len(headline) > 150:
@@ -372,11 +372,19 @@ def _news_tail(parsed: dict[str, Any]) -> str:
         why = str(row.get("why_it_matters") or row.get("summary") or "").strip()
         if len(why) > 180:
             why = why[:177].rstrip() + "..."
-        line = f"{headline} — {bias_text}"
+        line = f"• {headline}"
         if status:
             line += f" [{status}]"
+        line += f"\n  ผลกระทบ: {bias_text}"
         if why:
-            line += f". {why}"
+            line += f" — {why}"
+        phase_text = {
+            "PRE": "รอแถลงสด/ตัวเลขจริง",
+            "RELEASE": "ใช้ตัวเลขจริงเป็นตัวเร่ง ไม่เข้าเทรดจากการคาดการณ์",
+            "POST": "รอให้ตลาดย่อยข้อมูลแล้วดูการปิดแท่ง M15",
+        }.get(phase)
+        if phase_text:
+            line += f"\n  แนวทาง: {phase_text}"
         lines.append(line)
     return "\n".join(lines)
 
@@ -659,12 +667,11 @@ def _human_article(
     news_text = _news_tail(parsed)
 
     sections = [
-        ("", state_line),
-        ("ระดับตัดสินใจ", " | ".join(levels_lines) if levels_lines else ""),
-        ("OI", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")),
+        ("โครงสร้างราคาและโมเมนตัม", state_line + (f" ระดับสำคัญ: {' | '.join(levels_lines)}." if levels_lines else "")),
+        ("มุมมองออปชันและสถานะคงค้าง (OI)", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")),
         ("Gamma / IV / Liquidity", " | ".join(context_lines)),
-        ("แผน", " | ".join(action_lines) + " | " + decision_line),
-        ("NEWS", news_text.removeprefix("NEWS").strip() if news_text else ""),
+        ("กลยุทธ์", " | ".join(action_lines) + " | " + decision_line),
+        ("", news_text),
     ]
     rendered_sections = []
     for title, text in sections:
