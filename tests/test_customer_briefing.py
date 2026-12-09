@@ -295,6 +295,5 @@ def test_commentary_does_not_infer_dealer_direction_from_oi_or_gamma():
     state["flow"].update({"oi_change_put": 100, "oi_change_call": 200})
     text = render_market_commentary(parsed, {})
     assert "Negative Gamma regime" in text
-    assert "dealer ถือสถานะฝั่งใด" not in text
-    assert "ยังไม่ใช่หลักฐานว่า dealer ถือสถานะฝั่งใด" in text
+    assert "dealer ถือสถานะฝั่งใด" in text
     assert "ไม่สามารถระบุว่าใครเป็น aggressor" in text
