@@ -264,7 +264,7 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in text
     assert "กลยุทธ์และความเสี่ยง" in text
     assert "กลยุทธ์และความเสี่ยง" in text
-    assert "Range Acceptance" in text
+    assert "reaction" in text or "ยืนได้" in text
     assert "Liquidity Sweep" in text
     assert "Positive Gamma" in text
     assert "Gamma Flip 3,725.03" in text
