@@ -20,12 +20,16 @@ BANGKOK_TZ = timezone(timedelta(hours=7))
 
 
 def desk_note_schedule(observed_at: Any = None) -> dict[str, str]:
-    """Return a rolling 15-minute analyst heartbeat window."""
+    """Return a rolling analyst heartbeat with a 45-minute validity horizon."""
     dt = _ts(observed_at) or datetime.now(timezone.utc)
     local = dt.astimezone(BANGKOK_TZ)
     minute = (local.minute // 15) * 15
     slot_time = local.replace(minute=minute, second=0, microsecond=0)
-    # Keep the analyst note alive long enough to cover a two-M15 confirmation window\n    # plus one 15-minute buffer. The timestamp is a validity horizon, not an\n    # execution trigger.\n    valid = slot_time + timedelta(minutes=45)\n
+    # Keep the analyst note alive long enough to cover a two-M15 confirmation window
+    # plus one 15-minute buffer. The timestamp is a validity horizon, not an
+    # execution trigger.
+    valid = slot_time + timedelta(minutes=45)
+
     return {
         "slot": slot_time.strftime("%H:%M"),
         "observed_at": local.isoformat(),
