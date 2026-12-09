@@ -236,7 +236,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         structure_read = (
             f"ราคาทองคำยังอยู่ในกรอบ {_f(range_low)} – {_f(range_high)} ที่ {_f(cfd)} "
             f"โดย H4 {trends['h4']} / H1 {trends['h1']} และ M15 {trends['m15']} / M5 {trends['m5']} "
-            "ตอนนี้ยังอยู่ในพื้นที่สะสม จึงให้น้ำหนักกับการทดสอบขอบกรอบมากกว่าการเลือกฝั่งจากราคากลาง"
+            "ตอนนี้ยังอยู่ในพื้นที่สะสม จึงให้น้ำหนักกับการทดสอบขอบกรอบมากกว่าการเลือกฝั่งจากราคากลาง; กลางกรอบยังไม่มี edge มากพอ จึงไม่ไล่ราคาในกลางกรอบ"
         )
     else:
         sweep_tail = f" ตอนนี้มี{ sweep_label }เป็นจุดที่ต้องติดตาม." if sweep_label and str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED" else ""
