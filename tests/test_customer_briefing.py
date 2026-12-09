@@ -154,3 +154,26 @@ def test_telegram_formatters_use_same_three_card_language_layer():
     assert "GOLD MARKET COMMENTARY" in commentary
     assert "🎯 TRADE PLAN — XAUUSD" in plan
     assert "ใช้ได้ถึง: 09 Dec 2026 14:15" in plan
+
+
+def test_breakout_stop_cap_is_half_box_on_narrow_range():
+    state = {
+        "price": {"cfd": 100.0},
+        "levels": {"support_current": 97.0, "resistance_current": 103.0},
+        "decision": {"structural_bias": "MIXED"},
+        "technical": {"m5": {"trend": "neutral", "atr14": 5.0}},
+        "market_map": {
+            "long_reclaim_trigger": 103.0,
+            "long_reclaim_stop": 97.0,
+            "long_reclaim_trade_targets": [109.0],
+            "short_breakdown_trigger": 97.0,
+            "short_breakdown_stop": 103.0,
+            "short_breakdown_trade_targets": [91.0],
+        },
+        "action_zones": {"setups": {}},
+        "order_flow": {},
+    }
+    plan = build_trade_execution_plan(state)
+    buy = next(x for x in plan["pending_orders"] if x["order_type"] == "BUY_STOP")
+    assert buy["stop"] >= 100.0
+    assert 103.0 - buy["stop"] <= 3.0
