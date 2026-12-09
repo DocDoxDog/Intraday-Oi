@@ -3,10 +3,10 @@ from datetime import datetime, timezone
 from src.customer_narrative import build_customer_narrative
 from src.market_state import desk_note_schedule
 
-def test_desk_note_is_rolling_15_minute_window():
+def test_desk_note_matches_45_minute_confirmation_window():
     schedule = desk_note_schedule("2026-12-04T10:17:00+00:00")
     assert schedule["slot"] == "17:15"
-    assert schedule["valid_until_label"].endswith("17:30")
+    assert schedule["valid_until_label"].endswith("18:00")
 
 def test_customer_story_is_four_paragraph_causal_article():
     parsed = {
