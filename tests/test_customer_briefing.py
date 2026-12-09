@@ -380,9 +380,9 @@ def test_card1_renders_fe_metrics_naturally():
 def test_card1_has_exact_three_sections_and_no_chart_jargon():
     parsed = _parsed()
     text = render_market_commentary(parsed, {})
-    assert text.count("โครงสร้างราคาและโมเมนตัม") == 1
-    assert text.count("มุมมองออปชันและสถานะคงค้าง (OI)") == 1
-    assert text.count("กลยุทธ์") == 1
+    assert text.count("<b>โครงสร้างราคาและโมเมนตัม</b>") == 1
+    assert text.count("<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>") == 1
+    assert text.count("<b>กลยุทธ์</b>") == 1
     for banned in ("SMC", "Wyckoff", "CRT", "Elliott", "MSNR", "CISD", "BSL", "SSL", "FVG"):
         assert banned.lower() not in text.lower()
     assert "{" not in text
