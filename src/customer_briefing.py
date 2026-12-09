@@ -198,7 +198,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         structure_read = (
             f"ราคาทองคำยังอยู่ภายในกรอบ {_f(range_low)} – {_f(range_high)} ที่บริเวณ {_f(cfd)} "
             f"โดย H4 {trends['h4']} / H1 {trends['h1']} และระยะสั้น M15 {trends['m15']} / M5 {trends['m5']} "
-            "ยังให้ภาพที่ต้องรอการทดสอบขอบกรอบก่อนเลือกฝั่ง; บริเวณกลางกรอบยังไม่มี edge มากพอสำหรับการไล่ราคา."
+            "ยังให้ภาพที่ต้องรอการทดสอบขอบกรอบก่อนเลือกฝั่ง; บริเวณกลางกรอบยังไม่มี edge มากพอสำหรับการไล่ราคา และไม่ไล่ราคาในกลางกรอบ."
         )
     else:
         structure_read = (
