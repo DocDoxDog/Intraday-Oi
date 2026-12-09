@@ -99,6 +99,8 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     gamma = state.get("gamma") or state.get("gex") or {}
     volatility = state.get("volatility") or {}
     flow = state.get("flow") or state.get("order_flow") or {}
+    decision = state.get("decision") or {}
+    liquidity = state.get("liquidity") or {}
     execution = _execution(parsed, ai_result)
 
     cfd = _n(parsed.get("cfd_price"))
@@ -110,6 +112,8 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     gamma_flip = _n(gamma.get("gamma_flip"))
     call_wall = _n(gamma.get("call_wall"))
     put_wall = _n(gamma.get("put_wall"))
+    oi_put = _n(flow.get("oi_change_put"))
+    oi_call = _n(flow.get("oi_change_call"))
 
     range_data = state.get("range") or state.get("price_range") or {}
     range_low = _n(
@@ -117,116 +121,223 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         if state.get("range_low") is not None
         else range_data.get("low")
         if isinstance(range_data, dict) and range_data.get("low") is not None
-        else (levels.get("support_current") if isinstance(levels, dict) else None)
+        else levels.get("support_current")
     )
     range_high = _n(
         state.get("range_high")
         if state.get("range_high") is not None
         else range_data.get("high")
         if isinstance(range_data, dict) and range_data.get("high") is not None
-        else (levels.get("resistance_current") if isinstance(levels, dict) else None)
+        else levels.get("resistance_current")
     )
 
     trends = {
         tf: _trend(((technical.get(tf) or {}).get("trend")))
         for tf in ("h4", "h1", "m15", "m5")
     }
-    status = _direction_label(execution, state)
 
-    if cfd is not None and range_low is not None and range_high is not None:
-        if range_low < cfd < range_high:
-            structure_action = "จึงควรรอให้ราคายืนยันที่ขอบกรอบก่อนเลือกฝั่ง และไม่ไล่ราคาในกลางกรอบ"
-        elif cfd >= range_high:
-            structure_action = "จึงให้ดูการยืนเหนือกรอบและการรีเทสต์ก่อนเพิ่มความเสี่ยง"
-        else:
-            structure_action = "จึงให้ดูการยืนใต้กรอบและการรีเทสต์ก่อนเพิ่มความเสี่ยง"
-        location = (
-            f"ราคาทองคำเคลื่อนไหวในกรอบ {_f(range_low)} – {_f(range_high)} "
-            f"(ปัจจุบันอยู่บริเวณ {_f(cfd)})"
-        )
+    route_bias = str(
+        execution.get("route_bias")
+        or decision.get("structural_bias")
+        or execution.get("bias")
+        or decision.get("tactical_direction")
+        or ""
+    ).upper()
+    if "BULL" in route_bias:
+        bias_label = "Bullish Bias"
+    elif "BEAR" in route_bias:
+        bias_label = "Bearish Bias"
     else:
-        structure_action = "จึงควรรอระดับตัดสินที่มีข้อมูลรองรับก่อนเลือกฝั่ง"
-        location = f"ราคาทองคำอยู่บริเวณ {_f(cfd)}"
+        bias_label = "Balanced Bias"
 
-    header = (
-        f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>\n"
-        f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)}"
-        + (f" (Basis {_f(basis)})" if basis is not None else "")
-        + f" | IV {_f(iv)}% | DTE {_f(dte)}"
-    )
+    status_label = _direction_label(execution, state)
+    execution_state = str(execution.get("state") or "WAIT").upper()
+    if execution_state not in {"CONFIRMED", "TRIGGERED", "ENTERED"}:
+        status_label = f"{status_label} · {bias_label}"
 
-    structure = (
-        "<b>โครงสร้างราคาและโมเมนตัม</b>\n"
-        f"{location} | H4 {trends['h4']} / H1 {trends['h1']} "
-        f"ขณะที่ M15 {trends['m15']} / M5 {trends['m5']} {structure_action}."
-    )
+    # Active-range location is an inference from deterministic levels only.
+    upper_test = False
+    lower_test = False
+    inside_range = False
+    if cfd is not None and range_low is not None and range_high is not None and range_high > range_low:
+        span = range_high - range_low
+        edge_buffer = max(2.0, span * 0.05)
+        upper_test = cfd >= range_high - edge_buffer
+        lower_test = cfd <= range_low + edge_buffer
+        inside_range = range_low < cfd < range_high and not upper_test and not lower_test
 
-    oi_lines = [
-        "<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>",
-        (
-            f"Net Gamma <b>{net_gex / 1_000_000:+.2f}M</b>"
-            if net_gex is not None
-            else "Net Gamma <b>-</b>"
-        )
-        + f" · IV <b>{_f(iv)}%</b> · DTE <b>{_f(dte)}</b> · Gamma Flip <code>{_f(gamma_flip)}</code>",
-    ]
-    oi_change = []
-    oi_put = _n(flow.get("oi_change_put"))
-    oi_call = _n(flow.get("oi_change_call"))
-    if oi_put is not None:
-        oi_change.append(f"Put {oi_put:+,.0f}")
-    if oi_call is not None:
-        oi_change.append(f"Call {oi_call:+,.0f}")
-    walls = []
-    if put_wall is not None:
-        walls.append(f"Put <code>{_f(put_wall)}</code>")
-    if call_wall is not None:
-        walls.append(f"Call <code>{_f(call_wall)}</code>")
-    if oi_change or walls:
-        oi_line = "การเปลี่ยนแปลง OI รอบนี้: " + (" · ".join(oi_change) if oi_change else "-")
-        if walls:
-            oi_line += " | Option Wall: " + " · ".join(walls)
-        oi_lines.append(oi_line)
-    oi_lines.append(
-        "<i>หมายเหตุ: ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม "
-        "ไม่สามารถระบุฝั่งซื้อหรือขายสุทธิ ใช้ประกอบการดูพฤติกรรมราคาเท่านั้น</i>"
-    )
-
-    liquidity = state.get("liquidity") or {}
     preferred_event = str(liquidity.get("preferred_event") or "").upper()
     liquidity_gate = str(liquidity.get("gate") or "").upper()
-    liquidity_label = {
-        "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
-        "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
+    sweep_label = {
+        "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+        "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
     }.get(preferred_event)
-    liquidity_sentence = ""
-    if liquidity_label and liquidity_gate in {"WAITING", "SWEEP_PENDING"}:
-        liquidity_sentence = f" ตอนนี้กำลังรอ{liquidity_label}ก่อนยืนยันทางเข้า."
-    elif liquidity_label and liquidity_gate == "SWEEP_DETECTED":
-        liquidity_sentence = f" เกิด{liquidity_label}แล้ว ให้ดูการตอบสนองของราคาต่อระดับสำคัญ."
 
-    gamma_note = ""
-    if net_gex is not None:
-        gamma_note = (
-            " Gamma เป็นลบ จึงควรระวังแรงเร่งเมื่อราคาหลุดระดับสำคัญ."
-            if net_gex < 0
-            else " Gamma เป็นบวก จึงควรระวังแรงชะลอใกล้ระดับสำคัญ."
-            if net_gex > 0
-            else ""
+    if upper_test:
+        if liquidity_gate == "SWEEP_DETECTED" and sweep_label:
+            structure_read = (
+                f"ราคาทองคำขึ้นมาทดสอบขอบบนของกรอบ {_f(range_low)} – {_f(range_high)} "
+                f"ที่บริเวณ {_f(cfd)} และมีสัญญาณ{ sweep_label }แล้ว; จุดสำคัญคือดูว่าจะมีแรงยอมรับเหนือขอบกรอบ "
+                "หรือราคาจะ reclaim กลับเข้า Value Area เดิม ซึ่งจะทำให้การเบรกมีความเสี่ยงเป็น fakeout."
+            )
+        else:
+            structure_read = (
+                f"ราคาทองคำฟื้นตัวขึ้นมาทดสอบขอบบนของกรอบ {_f(range_low)} – {_f(range_high)} "
+                f"ที่บริเวณ {_f(cfd)} โดย H1 {trends['h1']} / M5 {trends['m5']} "
+                f"ขณะที่ H4 {trends['h4']} จึงเป็นจุดตัดสินระหว่าง Range Acceptance เหนือกรอบ "
+                "กับ Liquidity Sweep แล้วตบกลับเข้า Value Area เดิม; ยังไม่ควรไล่ราคาที่ขอบจนกว่า M15 จะปิดยืนยันและรักษาระดับได้."
+            )
+    elif lower_test:
+        structure_read = (
+            f"ราคาทองคำกำลังทดสอบขอบล่างของกรอบ {_f(range_low)} – {_f(range_high)} ที่บริเวณ {_f(cfd)} "
+            f"โดย H1 {trends['h1']} / M5 {trends['m5']} ขณะที่ H4 {trends['h4']} "
+            "จุดตัดสินคือการยอมรับใต้กรอบเพื่อขยายฐานลง หรือเกิด liquidity sweep แล้ว reclaim กลับเข้า Value Area; "
+            "จึงควรรอแท่ง M15 ยืนยันก่อนเพิ่มความเสี่ยง."
+        )
+    elif inside_range:
+        structure_read = (
+            f"ราคาทองคำยังอยู่ภายในกรอบ {_f(range_low)} – {_f(range_high)} ที่บริเวณ {_f(cfd)} "
+            f"โดย H4 {trends['h4']} / H1 {trends['h1']} และระยะสั้น M15 {trends['m15']} / M5 {trends['m5']} "
+            "ยังให้ภาพที่ต้องรอการทดสอบขอบกรอบก่อนเลือกฝั่ง; บริเวณกลางกรอบยังไม่มี edge มากพอสำหรับการไล่ราคา."
+        )
+    else:
+        structure_read = (
+            f"ราคาทองคำอยู่บริเวณ {_f(cfd)} โดย H4 {trends['h4']} / H1 {trends['h1']} "
+            f"และ M15 {trends['m15']} / M5 {trends['m5']}; ให้ใช้ระดับที่ถูกยืนยันใน market state "
+            "เป็น decision zone และรอ price acceptance หรือ rejection ก่อนเลือกทาง."
         )
 
-    strategy = (
-        "<b>กลยุทธ์:</b> "
-        + (
-            "รอการยืนยันที่ขอบกรอบก่อนเลือกฝั่ง ไม่ไล่ราคากลางกรอบ."
-            if cfd is not None and range_low is not None and range_high is not None and range_low < cfd < range_high
-            else "รอการยืนยันหลังราคาทดสอบระดับตัดสิน และคุมความเสี่ยงตาม execution plan."
+    if net_gex is None:
+        gamma_regime = "ยังไม่มีค่า Net Gamma ที่เพียงพอสำหรับระบุ regime ของ hedge behavior."
+    elif net_gex > 0:
+        gamma_regime = (
+            f"Net Gamma อยู่ที่ {_f(net_gex / 1_000_000, 2)}M เป็น Positive Gamma regime "
+            "ซึ่งในเชิง model สอดคล้องกับแรง hedge ที่ช่วยลดการไล่ราคาและเอื้อต่อ mean-reversion/pinning "
+            "ระหว่าง Put Wall และ Call Wall; นี่เป็น regime hypothesis ไม่ใช่หลักฐานว่า inventory ของ dealer จริงเป็น Long Gamma."
         )
-        + gamma_note
-        + liquidity_sentence
+    else:
+        gamma_regime = (
+            f"Net Gamma อยู่ที่ {_f(net_gex / 1_000_000, 2)}M เป็น Negative Gamma regime "
+            "ซึ่งในเชิง model มีโอกาสเพิ่ม feedback ตามการเคลื่อนไหวของราคาและทำให้ volatility ขยายตัวเมื่อหลุดระดับสำคัญ; "
+            "ยังไม่ใช่หลักฐานว่า dealer ถือ inventory ฝั่งใด."
+        )
+
+    flip_relation = ""
+    if gamma_flip is not None and cfd is not None:
+        flip_relation = (
+            f" ราคาอยู่เหนือ Gamma Flip {_f(gamma_flip)}"
+            if cfd > gamma_flip
+            else f" ราคาอยู่ใต้ Gamma Flip {_f(gamma_flip)}"
+            if cfd < gamma_flip
+            else f" ราคาอยู่ตรง Gamma Flip {_f(gamma_flip)}"
+        )
+
+    wall_context = ""
+    if put_wall is not None and call_wall is not None:
+        if put_wall <= cfd <= call_wall:
+            wall_context = (
+                f" Put Wall {_f(put_wall)} ทำหน้าที่เป็นฐานและ Call Wall {_f(call_wall)} เป็นเพดานของพื้นที่ปะทะปัจจุบัน."
+            )
+        else:
+            wall_context = f" Option Walls หลักคือ Put {_f(put_wall)} และ Call {_f(call_wall)}."
+
+    basis_context = (
+        f" Basis {_f(basis)} เป็นบริบทของการ mapping CFD/FUT ไม่ใช่สัญญาณทิศทาง"
+        if basis is not None
+        else ""
+    )
+    vol_context = (
+        f" IV {_f(iv)}% กับ DTE {_f(dte)} วันบอกระดับ volatility และความไวต่อ expiry"
+        if iv is not None and dte is not None
+        else f" IV {_f(iv)}% เป็นบริบท volatility"
+        if iv is not None
+        else ""
     )
 
-    return "\n\n".join([header, structure, "\n".join(oi_lines), strategy])
+    oi_context = ""
+    if oi_put is not None or oi_call is not None:
+        pieces = []
+        if oi_put is not None:
+            pieces.append(f"Put {oi_put:+,.0f}")
+        if oi_call is not None:
+            pieces.append(f"Call {oi_call:+,.0f}")
+        oi_context = (
+            f" รอบนี้ OI เปลี่ยน { ' · '.join(pieces) } ซึ่งบอกว่ามีการเปลี่ยนแปลงสถานะทั้งสองฝั่ง "
+            "แต่ไม่สามารถระบุว่าใครเป็น aggressor หรือ buyer/seller สุทธิได้ จึงใช้เป็น evidence ร่วมกับราคาและตำแหน่ง strike เท่านั้น."
+        )
+
+    options_read = (
+        f"{gamma_regime}{flip_relation}.{wall_context}"
+        f" {basis_context}.{vol_context}.{oi_context}"
+    ).replace("..", ".").strip()
+
+    primary = execution.get("primary_setup") or {}
+    if not primary:
+        pending_orders = execution.get("pending_orders") or []
+        if pending_orders:
+            primary = pending_orders[0]
+
+    trigger = _n(primary.get("trigger") if primary.get("trigger") is not None else primary.get("entry"))
+    risk_status = str(
+        primary.get("risk_status")
+        or primary.get("risk_gate")
+        or execution.get("risk_status")
+        or ""
+    ).upper()
+    risk_warning = str(
+        primary.get("risk_warning")
+        or execution.get("risk_warning")
+        or ""
+    ).strip()
+
+    if upper_test:
+        confirmation = (
+            f"รอ M15 ปิดเหนือ {_f(range_high)} และยืนรักษาระดับได้; "
+            "ถ้าเบรกแล้ว reclaim กลับเข้า range ให้ตีความเป็น failed break และลดความเสี่ยงทันที."
+        )
+    elif lower_test:
+        confirmation = (
+            f"รอ M15 ปิดใต้ {_f(range_low)} และยืนต่ำกว่าระดับนั้นได้; "
+            "ถ้าเกิด sweep แล้ว reclaim กลับเข้า range ให้ยกเลิกการไล่ตาม breakout."
+        )
+    elif trigger is not None:
+        confirmation = f"ยึด trigger {_f(trigger)} จาก canonical execution plan และรอ price reaction ที่ระดับนั้นก่อนเข้า."
+    else:
+        confirmation = "ยังไม่มี trigger ที่พร้อมยืนยัน; รอ price reaction ที่ decision zone ก่อนเพิ่มความเสี่ยง."
+
+    if risk_warning:
+        risk_clause = f" Risk Gate ระบุว่า {risk_warning}"
+    elif risk_status in {"RR_BELOW_MIN", "BLOCKED", "FAIL"}:
+        risk_clause = " Risk Gate ยังไม่ผ่าน จึงควรรอจังหวะย่อ/retest หรือปรับขนาดสถานะแทนการไล่ราคา."
+    else:
+        risk_clause = " Execution ยังต้องให้เงื่อนไขของแผนผ่านก่อนเพิ่มความเสี่ยง."
+
+    execution_read = f"{confirmation}{risk_clause}"
+
+    return "\n\n".join(
+        [
+            f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>\n"
+            f"สถานะ: {status_label}\n"
+            f"ราคา: CFD {_f(cfd)} · FUT {_f(fut)}"
+            + (f" · Basis {_f(basis)}" if basis is not None else "")
+            + (f" · IV {_f(iv)}%" if iv is not None else "")
+            + (f" · DTE {_f(dte)}d" if dte is not None else ""),
+            "<b>โครงสร้างตลาดและพฤติกรรมสภาพคล่อง (Market Structure & Liquidity)</b>\n"
+            + structure_read
+            + (
+                f" จุดสภาพคล่องที่ใช้อ่าน execution ตอนนี้คือ{sweep_label.lower()}."
+                if sweep_label and liquidity_gate == "SWEEP_DETECTED"
+                else " Liquidity sweep ยังไม่ถือเป็นหลักฐานของ direction จนกว่าจะเห็น price reaction ที่สอดคล้อง."
+            ),
+            "<b>กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)</b>\n"
+            + options_read,
+            "<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง (Execution Playbook)</b>\n"
+            + execution_read
+            + (
+                " เป้าหมายคือให้ execution สอดคล้องกับ thesis ไม่ใช่ให้ข่าวหรือ OI เป็นตัวสร้าง direction แยกจากโครงสร้างราคา."
+            ),
+        ]
+    )
 
 def _valid_until(parsed: dict[str, Any]) -> str:
     try:
