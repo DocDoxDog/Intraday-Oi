@@ -229,10 +229,17 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
                 "LONG_RECLAIM": "รอราคาทะลุแนวต้านและรีเทสต์ยืนได้",
                 "LONG_SUPPORT": "รอราคาแตะแนวรับแล้วมีแรงตอบสนอง",
             }.get(route, "")
+            primary_side = "BUY" if str(primary.get("side") or "").upper().startswith("LONG") else "SELL"
+            primary_stop = _n(primary.get("stop"))
+            primary_targets = [x for x in (primary.get("targets") or []) if _n(x) is not None]
+            line = f"แผนหลัก: Pending {primary_side} {_f(primary_trigger)}"
+            if primary_stop is not None:
+                line += f" | SL {_f(primary_stop)}"
+            if primary_targets:
+                line += f" | TP {_f(primary_targets[0])}"
+            lines.append(line)
             if action_text:
                 lines.append(action_text + " ก่อนพิจารณาเปิดสถานะ.")
-            else:
-                lines.append(f"แผนหลักรอระดับ {_f(primary_trigger)} ก่อนยืนยันทางเข้า.")
         else:
             action = str(execution.get("preferred_action") or ai_result.get("preferred_action") or "").strip()
             lines.append(
