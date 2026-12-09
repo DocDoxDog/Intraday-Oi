@@ -32,7 +32,12 @@ def test_discord_required_bundle_includes_h1_chart(monkeypatch):
         ("04_market_story_m15.png", b"4"),
         ("05_chart_h1.png", b"5"),
     ]
-    discord.send_event_updates(_parsed(), {}, images=images, now=None)
+    discord.send_event_updates(
+        _parsed(),
+        {},
+        event_actions=[{"event_phase": "PRE_T15", "event_key": "test-event", "headline": "Test event"}],
+        images=images,
+    )
     attached_names = [
         files[0][0]
         for _content, files in captured
