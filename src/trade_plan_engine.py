@@ -444,6 +444,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "risk_per_unit": risk_per_unit,
             "minimum_rr1": 1.0,
             "rr1_eligible": rr1_ok,
+            "skipped_targets": skipped_targets,
+            "intervening_levels": intervening_levels,
             "risk": risk,
             "risk_blocked": risk_blocked,
             "pending_plan_ready": pending_plan_ready,
