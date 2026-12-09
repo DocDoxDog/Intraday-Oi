@@ -19,3 +19,15 @@ def test_recipient_cache_expires(tmp_path):
     path.write_text(json.dumps(data), encoding="utf-8")
 
     assert load_cached_chat_ids(path=path, max_age_hours=24) == []
+
+
+
+def test_recipient_cache_can_forget_permanently_rejected_chat(tmp_path):
+    from src.recipient_memory import forget_cached_chat_id
+
+    path = tmp_path / "recipients.json"
+    save_authorized_chat_ids(["123", "456"], path=path)
+
+    assert forget_cached_chat_id("123", path=path) is True
+    assert load_cached_chat_ids(path=path) == ["456"]
+    assert forget_cached_chat_id("123", path=path) is False
