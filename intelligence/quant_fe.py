@@ -337,3 +337,98 @@ def build_fe_metrics(
             "A Vanna/Charm regime is contextual evidence and should never override observed price acceptance/rejection.",
         ],
     }
+
+
+def build_conviction_score(
+    parsed: dict[str, Any],
+    *,
+    execution: dict[str, Any] | None = None,
+    fe_metrics: dict[str, Any] | None = None,
+    state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Score evidence alignment for customer-facing execution.
+
+    This is a confidence score, not a probability of profit. It rewards
+    agreement among MTF trend, FE regime strength, basis dislocation, and
+    proximity to actionable walls/range edges.
+    """
+    execution = execution or {}
+    fe_metrics = fe_metrics or (parsed.get("raw_series") or {}).get("fe_metrics") or {}
+    state = state or (parsed.get("raw_series") or {}).get("market_state") or {}
+    direction = str(
+        execution.get("route_bias")
+        or execution.get("bias")
+        or execution.get("side")
+        or (state.get("decision") or {}).get("structural_bias")
+        or ""
+    ).upper()
+    side = "BUY" if any(x in direction for x in ("BUY", "LONG", "BULL")) else "SELL" if any(x in direction for x in ("SELL", "SHORT", "BEAR")) else "NONE"
+
+    technical = state.get("technical") or (parsed.get("technical_context") or {}).get("timeframes") or {}
+    wanted = "UP" if side == "BUY" else "DOWN" if side == "SELL" else ""
+    trends = []
+    for tf in ("h4", "h1", "m15", "m5"):
+        raw = str((technical.get(tf) or {}).get("trend") or "").upper()
+        if raw:
+            trends.append(raw)
+    aligned = sum(
+        1 for trend in trends
+        if (wanted == "UP" and any(x in trend for x in ("UP", "BULL", "BUY")))
+        or (wanted == "DOWN" and any(x in trend for x in ("DOWN", "BEAR", "SELL")))
+    )
+    mtf = 25.0 * (aligned / len(trends)) if trends and side != "NONE" else 0.0
+
+    greeks = fe_metrics.get("greeks") or {}
+    regimes = fe_metrics.get("regimes") or {}
+    surface = fe_metrics.get("volatility_surface") or {}
+    gamma = _num(((state.get("gamma") or {}).get("net_gex")) or (parsed.get("raw_series") or {}).get("net_gex"))
+    gamma_strength = min(abs(gamma or 0.0) / 50_000_000.0, 1.0)
+    vanna_strength = 1.0 if regimes.get("vanna") in {"VANNA_TAILWIND", "VANNA_HEADWIND"} else 0.35
+    charm_strength = 1.0 if regimes.get("charm") == "CHARM_PINNING" else 0.35
+    flow_score = 30.0 * (0.35 * gamma_strength + 0.35 * vanna_strength + 0.30 * charm_strength)
+
+    basis_z = _num((fe_metrics.get("basis") or {}).get("basis_zscore"))
+    basis_score = 20.0 * min(abs(basis_z or 0.0) / 2.0, 1.0)
+
+    current = _num(parsed.get("cfd_price"))
+    levels = state.get("levels") or {}
+    rng = state.get("range") or state.get("price_range") or {}
+    candidates = [
+        _num(levels.get("support_current")),
+        _num(levels.get("resistance_current")),
+        _num(levels.get("call_wall")),
+        _num(levels.get("put_wall")),
+        _num(rng.get("low")) if isinstance(rng, dict) else None,
+        _num(rng.get("high")) if isinstance(rng, dict) else None,
+    ]
+    distances = [abs(current - x) for x in candidates if current is not None and x is not None]
+    proximity = 25.0 * max(0.0, 1.0 - min(distances) / 25.0) if distances else 0.0
+
+    score = max(0.0, min(100.0, mtf + flow_score + basis_score + proximity))
+    if score >= 80:
+        grade = "A+"
+    elif score >= 65:
+        grade = "A"
+    elif score >= 50:
+        grade = "B"
+    else:
+        grade = "NO-TRADE"
+
+    return {
+        "version": "conviction-v1",
+        "score": round(score, 1),
+        "grade": grade,
+        "side": side,
+        "components": {
+            "mtf_alignment": round(mtf, 1),
+            "gamma_vanna_charm": round(flow_score, 1),
+            "basis_zscore": round(basis_score, 1),
+            "wall_range_proximity": round(proximity, 1),
+        },
+        "basis_z": basis_z,
+        "vanna": regimes.get("vanna"),
+        "charm": regimes.get("charm"),
+        "term_regime": surface.get("term_regime"),
+        "skew_regime": surface.get("skew_regime"),
+        "model_note": "Confidence score from observed evidence; not a probability of profit.",
+    }
