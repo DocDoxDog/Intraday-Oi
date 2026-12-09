@@ -239,9 +239,10 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             "ตอนนี้ยังอยู่ในพื้นที่สะสม จึงให้น้ำหนักกับการทดสอบขอบกรอบมากกว่าการเลือกฝั่งจากราคากลาง"
         )
     else:
+        sweep_tail = f" ตอนนี้มี{ sweep_label }เป็นจุดที่ต้องติดตาม." if sweep_label and str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED" else ""
         structure_read = (
             f"ราคาทองคำอยู่ที่ {_f(cfd)} โดย H4 {trends['h4']} / H1 {trends['h1']} "
-            f"และ M15 {trends['m15']} / M5 {trends['m5']} ให้รอการยอมรับหรือการปฏิเสธที่ระดับสำคัญก่อนเพิ่มความเสี่ยง"
+            f"และ M15 {trends['m15']} / M5 {trends['m5']} ให้รอการยอมรับหรือการปฏิเสธที่ระดับสำคัญก่อนเพิ่มความเสี่ยง.{sweep_tail}"
         )
 
     if net_gex is None:
@@ -456,8 +457,10 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         entry = _n(order.get("entry"))
         stop = _n(order.get("stop"))
         risk = abs(entry - stop) if entry is not None and stop is not None else None
-        header.append(f"{emoji} <b>{order_type or f'{title} STOP'} : <code>{_display(entry)}</code></b>")
-        header.append(f"• <b>SL</b> : <code>{_display(stop)}</code>" + (f" ({risk:.1f} จุด)" if risk is not None else ""))
+        entry_display = _display(order.get("entry"))
+        stop_display = _display(order.get("stop"))
+        header.append(f"{emoji} <b>{order_type or f'{title} STOP'} : <code>{entry_display}</code></b>")
+        header.append(f"• <b>SL</b> : <code>{stop_display}</code>" + (f" ({risk:.1f} จุด)" if risk is not None else ""))
         targets = list(order.get("targets") or [])[:4]
         rr = list(order.get("rr") or [])
         for i, target in enumerate(targets, 1):
