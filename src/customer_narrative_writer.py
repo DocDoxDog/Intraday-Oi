@@ -549,10 +549,13 @@ def _human_article(
     ref_levels: list[str] = []
     if gamma_flip is not None:
         ref_levels.append(f"Gamma Flip {_f(gamma_flip)}")
-    if call_wall is not None:
-        ref_levels.append(f"Call Wall {_f(call_wall)}")
+    wall_parts = []
     if put_wall is not None:
-        ref_levels.append(f"Put Wall {_f(put_wall)}")
+        wall_parts.append(f"Put {_f(put_wall)}")
+    if call_wall is not None:
+        wall_parts.append(f"Call {_f(call_wall)}")
+    if wall_parts:
+        ref_levels.append("Option Walls จริงอยู่ที่ " + " / ".join(wall_parts))
 
     oi_changes = []
     if put_change is not None:
