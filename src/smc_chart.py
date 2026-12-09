@@ -185,40 +185,6 @@ def _fvg_zones(rows: list[dict[str, Any]]) -> list[tuple[int, float, float, str]
     return zones[-5:]
 
 
-def _orb(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    if not rows:
-        return None
-    latest = _time(rows[-1]["datetime"])
-    if latest is None:
-        return None
-
-    sessions = [
-        ("NY", 19 * 60 + 30, 20 * 60 + 30),
-        ("LONDON", 14 * 60, 15 * 60),
-    ]
-    for name, start_min, end_min in sessions:
-        session_rows = [
-            r for r in rows
-            if (dt := _time(r["datetime"])) is not None
-            and dt.date() == latest.date()
-            and start_min <= dt.hour * 60 + dt.minute < end_min
-        ]
-        if session_rows:
-            start_index = next(
-                i for i, r in enumerate(rows)
-                if (dt := _time(r["datetime"])) is not None
-                and dt.date() == latest.date()
-                and start_min <= dt.hour * 60 + dt.minute < end_min
-            )
-            return {
-                "name": name,
-                "low": min(r["low"] for r in session_rows),
-                "high": max(r["high"] for r in session_rows),
-                "start_index": start_index,
-            }
-    return None
-
-
 def _msnr_levels(rows: list[dict[str, Any]], current: float | None) -> list[float]:
     highs, lows = _pivots(rows, radius=2)
     candidates = [price for _, price in highs[-8:] + lows[-8:]]
@@ -244,63 +210,6 @@ def _cisd_level(
     if direction == "UP":
         return prior["open"], "BULL"
     return prior["open"], "BEAR"
-
-
-def _wyckoff_state(rows: list[dict[str, Any]], current: float | None) -> str:
-    if len(rows) < 30:
-        return "INSUFFICIENT DATA"
-    recent = rows[-20:]
-    earlier = rows[-60:-20] if len(rows) >= 60 else rows[:-20]
-    recent_span = max(r["high"] for r in recent) - min(r["low"] for r in recent)
-    earlier_span = max(r["high"] for r in earlier) - min(r["low"] for r in earlier) if earlier else recent_span
-    if current is None:
-        current = recent[-1]["close"]
-    recent_high = max(r["high"] for r in recent)
-    recent_low = min(r["low"] for r in recent)
-
-    if recent_span < earlier_span * 0.65:
-        if current <= recent_low + recent_span * 0.35:
-            return "ACCUMULATION"
-        if current >= recent_high - recent_span * 0.35:
-            return "DISTRIBUTION"
-        return "RE-ACCUMULATION"
-    if current > recent_high * 0.9995:
-        return "MARKUP / BREAKOUT"
-    if current < recent_low * 1.0005:
-        return "MARKDOWN / BREAKDOWN"
-    return "RANGE / TEST"
-
-
-def _wave_points(rows: list[dict[str, Any]]) -> list[tuple[int, float]]:
-    highs, lows = _pivots(rows, radius=3)
-    merged = sorted(highs[-5:] + lows[-5:], key=lambda x: x[0])
-    if len(merged) < 5:
-        return merged[-3:]
-    return merged[-5:]
-
-
-def _crt_range(parsed: dict[str, Any]) -> dict[str, Any] | None:
-    """Detect the latest H1/H4 candle that swept a prior range and reclaimed it."""
-    candidates: list[dict[str, Any]] = []
-    for tf in ("h4", "h1"):
-        source = _rows(parsed, tf, 20)
-        if len(source) < 3:
-            continue
-        for idx in range(1, len(source)):
-            prev, row = source[idx - 1], source[idx]
-            swept_high = row["high"] > prev["high"] and row["close"] < prev["high"]
-            swept_low = row["low"] < prev["low"] and row["close"] > prev["low"]
-            if swept_high or swept_low:
-                candidates.append({
-                    "timeframe": tf.upper(),
-                    "high": row["high"],
-                    "low": row["low"],
-                    "eq": (row["high"] + row["low"]) / 2.0,
-                    "direction": "HIGH_SWEEP" if swept_high else "LOW_SWEEP",
-                    "index": idx,
-                    "datetime": row["datetime"],
-                })
-    return candidates[-1] if candidates else None
 
 
 def _price_window(rows: list[dict[str, Any]], current: float | None) -> tuple[float, float]:
