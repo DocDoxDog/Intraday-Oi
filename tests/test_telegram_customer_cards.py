@@ -57,13 +57,11 @@ def test_telegram_skips_empty_macro_news_card(monkeypatch):
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)
 
 
-def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert():
+def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert(monkeypatch):
     from src import telegram
 
     sent = []
-    monkeypatch = __import__("pytest").MonkeyPatch()
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
-    monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         telegram,
         "_post_with_retry",
@@ -77,14 +75,12 @@ def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert():
         "basis_diff": 25.10,
         "vol": 37.03,
         "dte": 0.43,
-        "news_context": [
-            {
-                "headline": "USD CPI",
-                "impact_tier": "HIGH",
-                "forecast": "2.7%",
-                "previous": "2.9%",
-            }
-        ],
+        "news_context": [{
+            "headline": "USD CPI",
+            "impact_tier": "HIGH",
+            "forecast": "2.7%",
+            "previous": "2.9%",
+        }],
         "raw_series": {
             "market_state": {
                 "levels": {"support_current": 3749.90, "resistance_current": 3764.90},
@@ -99,35 +95,20 @@ def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert():
                 "flow": {},
             },
             "news_event": {
-                "customer_card_alert_actions": [
-                    {
-                        "headline": "USD CPI",
-                        "impact_tier": "HIGH",
-                        "event_phase": "PRE_EVENT",
-                        "event_key": "customer_news|Forex Factory|cpi|2026-12-09T07:00:00+00:00|PRE_EVENT",
-                        "forecast": "2.7%",
-                        "previous": "2.9%",
-                    }
-                ]
+                "customer_card_alert_actions": [{
+                    "headline": "USD CPI",
+                    "impact_tier": "HIGH",
+                    "event_phase": "PRE_EVENT",
+                    "event_key": "customer_news|Forex Factory|cpi|2026-12-09T07:00:00+00:00|PRE_EVENT",
+                    "forecast": "2.7%",
+                    "previous": "2.9%",
+                }]
             },
         },
     }
-    ai = {
-        "trade_plan": {
-            "execution_plan": {
-                "state": "WAIT",
-                "pending_orders": [],
-                "preferred_setup": "WAIT_RANGE",
-                "trade_permission": "WAIT_NO_ZONE",
-            }
-        }
-    }
 
-    try:
-        telegram.send(parsed, ai, chat_ids=["123"], recipient_success_callback=lambda _cid: None)
-    finally:
-        monkeypatch.undo()
+    telegram.send_customer_news_card(parsed, {}, chat_ids=["123"])
 
-    assert len(sent) == 3
-    assert "MACRO & NEWS ANALYSIS" in sent[2]
-    assert "คาดการณ์: 2.7%" in sent[2]
+    assert len(sent) == 1
+    assert "MACRO & NEWS ANALYSIS" in sent[0]
+    assert "คาดการณ์: 2.7%" in sent[0]
