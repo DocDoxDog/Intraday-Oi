@@ -24,7 +24,9 @@ def test_quant_archive_writes_structured_records(tmp_path, monkeypatch):
     }
     archive_fe_snapshot(parsed, fe)
     archive_trade_plan(parsed, {"plan_id": "p1", "entry": 3801.0, "stop": 3790.0, "targets": [3810.0]}, conviction={"score": 80, "grade": "A+"})
-    archive_news_rows([{"news_id": "n1", "headline": "US CPI", "actual": "3.1"}], observed_at=parsed["observed_at"])
+    news = {"news_id": "n1", "headline": "US CPI", "actual": "3.1"}
+    archive_news_rows([news], observed_at=parsed["observed_at"])
+    archive_news_rows([news], observed_at=parsed["observed_at"])
 
     fe_files = list(Path("data/options_snapshots").glob("*.gz"))
     assert len(fe_files) == 1
@@ -32,4 +34,6 @@ def test_quant_archive_writes_structured_records(tmp_path, monkeypatch):
         assert json.loads(handle.readline())["basis_z"] == 2.1
     assert Path("data/plans/all_plans.jsonl").exists()
     assert Path("data/plans/latest_plan.json").exists()
-    assert Path("data/news/news_history.jsonl").exists()
+    news_path = Path("data/news/news_history.jsonl")
+    assert news_path.exists()
+    assert len(news_path.read_text(encoding="utf-8").splitlines()) == 1
