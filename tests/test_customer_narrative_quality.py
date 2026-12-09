@@ -205,10 +205,10 @@ def test_telegram_analysis_uses_plan_not_action_change_labels():
         },
     }
     message = telegram._format_analysis_message(parsed, {})
-    assert "ราคาทองคำเคลื่อนไหวในกรอบ 3,850.00 – 3,900.00" in message
+    assert "ราคาทองคำยังอยู่ภายในกรอบ 3,850.00 – 3,900.00" in message
     assert "Gamma" in message
-    assert "กลยุทธ์:" in message
-    assert "ไม่ไล่ราคากลางกรอบ" in message
+    assert "กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง" in message
+    assert "ไม่ไล่ราคาในกลางกรอบ" in message
     assert "ACTION:" not in message
     assert "CHANGE:" not in message
     assert "ใช้ได้ถึง:" not in message
@@ -262,7 +262,7 @@ def test_telegram_article_removes_raw_telemetry_and_keeps_distinct_analysis():
     assert "TODAY:" not in message
     assert "ภาพหลักยังเป็นขาลง" not in message
     assert "Gamma เป็นลบ" not in message
-    assert "ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม" in message
+    assert "ข้อมูล OI ที่เผยแพร่ใช้บอกการเปลี่ยนแปลงสถานะรวม" in message
 
 
 def test_customer_evidence_reads_canonical_flow_schema():

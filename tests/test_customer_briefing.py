@@ -45,13 +45,13 @@ def test_commentary_uses_institutional_three_section_language():
         {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
     )
     assert "GOLD MARKET COMMENTARY" in article
-    assert "โครงสร้างราคาและโมเมนตัม" in article
-    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
-    assert "กลยุทธ์:" in article
-    assert "ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม" in article
-    assert "\n\n<b>โครงสร้างราคาและโมเมนตัม</b>" in article
-    assert "\n\n<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>" in article
-    assert "Net Gamma <b>+98.53M</b>" in article
+    assert "โครงสร้างตลาดและพฤติกรรมสภาพคล่อง" in article
+    assert "กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)" in article
+    assert "<b>กลยุทธ์:</b>" in article
+    assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
+    assert "\n\n<b>โครงสร้างตลาดและพฤติกรรมสภาพคล่อง (Market Structure & Liquidity)</b>" in article
+    assert "\n\n<b>กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)</b>" in article
+    assert "Positive Gamma regime" in article
     assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
     assert "inventory ของ dealer" not in article
     assert "แผนหลัก: Pending" not in article
@@ -207,3 +207,93 @@ def test_macro_news_renders_forecast_previous_and_speech_without_fake_numbers():
     assert "คาดการณ์: 2.7%" in text
     assert "ก่อนหน้า: 2.9%" in text
     assert "ประเภท: ถ้อยแถลง/รายงาน ไม่มีตัวเลขคาดการณ์ล่วงหน้า" in text
+
+
+def test_commentary_contains_institutional_microstructure_causality_without_legacy_monologue():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state.update(
+        {
+            "range": {"low": 3761.12, "high": 3781.12},
+            "decision": {"structural_bias": "BULLISH"},
+            "liquidity": {"gate": "WAITING", "preferred_event": "SELL_SIDE_SWEEP"},
+        }
+    )
+    state["gamma"].update(
+        {
+            "net_gex": 109830000,
+            "gamma_flip": 3725.03,
+            "put_wall": 3761.12,
+            "call_wall": 3801.12,
+        }
+    )
+    state["flow"].update({"oi_change_put": 492, "oi_change_call": 304})
+    parsed["cfd_price"] = 3780.72
+    parsed["future_price"] = 3804.60
+    parsed["basis_diff"] = 23.88
+    parsed["vol"] = 30.56
+    parsed["dte"] = 0.37
+    parsed["raw_series"]["market_state"]["technical"] = {
+        "h4": {"trend": "neutral"},
+        "h1": {"trend": "bullish"},
+        "m15": {"trend": "bullish"},
+        "m5": {"trend": "bullish"},
+    }
+
+    ai = {
+        "trade_plan": {
+            "execution_plan": {
+                "state": "WAIT",
+                "route_bias": "BULLISH",
+                "trade_permission": "WAIT_CONFIRMATION",
+                "primary_setup": {
+                    "side": "LONG",
+                    "state": "ARMED",
+                    "execution_ready": False,
+                    "trigger": 3781.12,
+                    "risk_status": "RR_BELOW_MIN",
+                    "risk_warning": "TP1 reward/risk below minimum; wait for a pullback or retest before committing full risk.",
+                },
+            }
+        }
+    }
+    text = render_market_commentary(parsed, ai)
+
+    assert "\n\n<b>โครงสร้างตลาดและพฤติกรรมสภาพคล่อง (Market Structure & Liquidity)</b>" in text
+    assert "\n\n<b>กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)</b>" in text
+    assert "\n\n<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง (Execution Playbook)</b>" in text
+    assert "Range Acceptance" in text
+    assert "Liquidity Sweep" in text
+    assert "Positive Gamma regime" in text
+    assert "Gamma Flip 3,725.03" in text
+    assert "Put Wall 3,761.12" in text
+    assert "Call Wall 3,801.12" in text
+    assert "Put +492" in text
+    assert "Call +304" in text
+    assert "M15 ปิดเหนือ 3,781.12" in text
+    assert "RR_BELOW_MIN" not in text
+    assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in text
+    assert "inventory ของ dealer" not in text
+    assert "1H:" not in text
+    assert "TODAY:" not in text
+
+
+def test_commentary_does_not_infer_dealer_direction_from_oi_or_gamma():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state.update({
+        "range": {"low": 3749.90, "high": 3764.90},
+        "decision": {"structural_bias": "BEARISH"},
+        "liquidity": {},
+    })
+    state["gamma"].update({
+        "net_gex": -50000000,
+        "gamma_flip": 3760.00,
+        "put_wall": 3749.90,
+        "call_wall": 3764.90,
+    })
+    state["flow"].update({"oi_change_put": 100, "oi_change_call": 200})
+    text = render_market_commentary(parsed, {})
+    assert "Negative Gamma regime" in text
+    assert "dealer ถือสถานะฝั่งใด" in text
+    assert "ไม่สามารถระบุว่าใครเป็น aggressor" in text
