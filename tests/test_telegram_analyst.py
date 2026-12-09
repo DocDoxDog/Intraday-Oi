@@ -556,7 +556,7 @@ def test_telegram_renders_actionable_pending_orders():
     }
     message = telegram._format_trade_plan_message({}, ai)
     assert "BUY STOP" in message
-    assert "SELL_STOP" in message
+    assert "SELL STOP" in message
     assert "TP4" in message
     assert "ไม่ต้องรอข้อความรอบถัดไป" in message
 
