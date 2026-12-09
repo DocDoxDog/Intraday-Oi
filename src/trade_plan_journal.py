@@ -305,11 +305,14 @@ def _build_path_summary(
 
     status = str(plan.get("status") or "PENDING").upper()
     active = status != "PENDING"
-    active_stop = stop
-    hit_tps: list[int] = []
-    tp_hit_times: dict[str, str] = {}
-    entry_touched = False
-    entry_hit_at: str | None = plan.get("entry_hit_at")
+    snapshot = plan.get("outcome_snapshot") or {}
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    active_stop = _num(snapshot.get("active_stop")) or stop
+    hit_tps: list[int] = [int(x) for x in snapshot.get("hit_tps") or [] if str(x).isdigit()]
+    tp_hit_times: dict[str, str] = dict(snapshot.get("tp_hit_times") or {})
+    entry_touched = bool(plan.get("entry_hit_at") or snapshot.get("entry_hit_at"))
+    entry_hit_at: str | None = plan.get("entry_hit_at") or snapshot.get("entry_hit_at")
     max_favorable_r = 0.0
     max_adverse_r = 0.0
     closed_status: str | None = None
