@@ -450,12 +450,13 @@ def format_trade_scenarios(plan: dict[str, Any] | None) -> str:
     return "\n".join(lines)
 
 
-def _scenario_block(parsed: dict[str, Any]) -> str:
+def _scenario_block(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+    """Render scenarios from the same canonical execution plan used by Telegram."""
     try:
-        from src.trade_plan_engine import build_trade_execution_plan
-
-        state = (parsed.get("raw_series") or {}).get("market_state") or {}
-        return format_trade_scenarios(build_trade_execution_plan(state))
+        execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+        if not execution:
+            return ""
+        return format_trade_scenarios(execution)
     except Exception as exc:
         print(f"🟠 Discord trade-scenario block skipped: {type(exc).__name__}: {exc}", flush=True)
         return ""
@@ -522,7 +523,7 @@ def send_event_updates(
         if attach and not missing_images
         else []
     )
-    scenarios = _scenario_block(parsed) if any(str(i["key"]) not in state["sent"] for i in plan) else ""
+    scenarios = _scenario_block(parsed, ai_result) if any(str(i["key"]) not in state["sent"] for i in plan) else ""
 
     if attach and require_bundle and missing_images:
         print(

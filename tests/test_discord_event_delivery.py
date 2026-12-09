@@ -168,7 +168,7 @@ def _run_event(monkeypatch, post, images=None, state=None):
     monkeypatch.setattr(discord.requests, "post", post)
     monkeypatch.setattr(discord, "build_customer_narrative", lambda p, a: {})
     monkeypatch.setattr(discord, "build_human_article", lambda p, n, a: "บทวิเคราะห์ " * 400)
-    monkeypatch.setattr(discord, "_scenario_block", lambda p: "**TRADE SCENARIOS**")
+    monkeypatch.setattr(discord, "_scenario_block", lambda p, a: "**TRADE SCENARIOS**")
     parsed = _parsed()
     parsed["observed_at"] = "2026-12-08T00:10:00+00:00"           # Asia open is due
     delivered = discord.send_event_updates(parsed, {}, images=images)

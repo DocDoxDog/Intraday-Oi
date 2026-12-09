@@ -6,4 +6,5 @@ venv/
 *.png
 *.html
 quikstrike_data.json
+.runtime/
 output/
