@@ -474,6 +474,24 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         shift = (low + min_gap) - placed[0][1]
         placed = [(name, y + shift, source_level, color, size, va) for name, y, source_level, color, size, va in placed]
 
+    # Final LIVE guard. The first resolver already reserves LIVE, but the
+    # boundary normalization above can move labels back toward the live line.
+    # Re-check after normalization and enforce a >=2.5% viewport gap.
+    live_gap = max((high - low) * 0.025, 0.75)
+    if current is not None and low <= current <= high and placed:
+        adjusted = []
+        for name, y, source_level, color, size, va in placed:
+            if abs(y - current) < live_gap:
+                direction = 1.0 if y >= current else -1.0
+                candidates = (
+                    min(max(current + direction * live_gap, low + live_gap), high - live_gap),
+                    min(max(current - direction * live_gap, low + live_gap), high - live_gap),
+                )
+                candidate = max(candidates, key=lambda value: abs(value - current))
+                y = candidate
+            adjusted.append((name, y, source_level, color, size, va))
+        placed = adjusted
+
     # Draw the lines at their real levels, but place labels at the collision-free
     # y positions. This keeps the evidence accurate while improving readability.
     if cisd is not None:
