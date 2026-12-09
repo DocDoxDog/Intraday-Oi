@@ -5,6 +5,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from src.trade_plan_engine import evaluate_active_trade_state
+
 
 def _num(v: Any) -> float | None:
     if v in (None, "") or isinstance(v, bool):
@@ -49,6 +51,7 @@ def _route_rows(ai: dict[str, Any]) -> list[dict[str, Any]]:
                 "entry": entry,
                 "stop": stop,
                 "targets": targets,
+                "order_type": r.get("order_type"),
                 "confidence": r.get("confidence"),
                 "risk": r.get("risk") or {},
                 "evidence_refs": r.get("evidence_refs") or [],
@@ -94,22 +97,290 @@ def build_plan_journal_rows(
         },
     }
     return [
-        {**base, "plan_id": str(uuid.uuid4()), **r, "status": "OPEN"}
+        {
+            **base,
+            "plan_id": str(uuid.uuid4()),
+            **r,
+            "status": "PENDING",
+            "evidence_snapshot": {
+                **base["evidence_snapshot"],
+                "active_order": {
+                    "order_type": r.get("order_type"),
+                    "original_stop": r.get("stop"),
+                },
+            },
+            "outcome_snapshot": {
+                "active_order_state": "PENDING",
+                "origin_as_of": base.get("as_of"),
+                "order_type": r.get("order_type"),
+                "original_stop": r.get("stop"),
+                "active_stop": r.get("stop"),
+                "side": r.get("side"),
+                "targets": r.get("targets"),
+                "hit_tps": [],
+            },
+        }
         for r in _route_rows(ai)
     ]
 
 
-def persist_trade_plan_journal(
+ACTIVE_STATUSES = ("OPEN", "PENDING", "RUNNING", "TP1_SECURED", "TRAILING")
+
+
+def _instrument(parsed: dict[str, Any]) -> str:
+    return (
+        ((parsed.get("technical_context") or {}).get("symbol"))
+        or parsed.get("symbol")
+        or "XAU/USD"
+    )
+
+
+def load_active_trade_plan(client: Any, instrument: str) -> dict[str, Any] | None:
+    result = (
+        client.table("trade_plan_journal")
+        .select(
+            "plan_id,instrument,as_of,route,side,state_at_creation,entry,stop,targets,"
+            "status,entry_hit_at,sl_hit_at,tp1_hit_at,tp2_hit_at,tp3_hit_at,"
+            "outcome_snapshot,r_multiple,exit_price"
+        )
+        .eq("instrument", instrument)
+        .in_("status", list(ACTIVE_STATUSES))
+        .order("as_of", desc=True)
+        .limit(1)
+        .execute()
+    )
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+def _now(parsed: dict[str, Any]) -> datetime:
+    raw = parsed.get("observed_at") or parsed.get("retrieved_at")
+    try:
+        value = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return datetime.now(timezone.utc)
+
+
+def _pending_payload(order: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "route": order.get("route"),
+        "side": order.get("side"),
+        "state": "PENDING",
+        "entry": _num(order.get("entry")),
+        "stop": _num(order.get("stop")),
+        "targets": [
+            _num(x) for x in (order.get("targets") or [])
+            if _num(x) is not None
+        ][:4],
+        "order_type": order.get("order_type"),
+        "risk": {
+            "rr": list(order.get("rr") or [])[:4],
+            "status": order.get("risk_status"),
+            "warning": order.get("risk_warning"),
+        },
+    }
+
+
+def _insert_pending_plan(
     client: Any,
     parsed: dict[str, Any],
-    ai: dict[str, Any],
+    execution_plan: dict[str, Any],
+    *,
     snapshot_id: int | None = None,
-) -> int:
-    rows = build_plan_journal_rows(parsed, ai, snapshot_id)
-    if not rows:
-        return 0
-    result = client.table("trade_plan_journal").insert(rows).execute()
-    return len(result.data or rows)
+) -> dict[str, Any] | None:
+    pending_orders = [
+        x for x in (execution_plan.get("pending_orders") or [])
+        if isinstance(x, dict)
+    ]
+    if not pending_orders:
+        return None
+    order = pending_orders[0]
+    entry = _num(order.get("entry"))
+    stop = _num(order.get("stop"))
+    targets = [x for x in (_num(v) for v in (order.get("targets") or [])) if x is not None]
+    if entry is None or stop is None or not targets:
+        return None
+
+    state = (parsed.get("raw_series") or {}).get("market_state") or {}
+    decision = state.get("decision") or {}
+    instrument = _instrument(parsed)
+    as_of = parsed.get("observed_at") or parsed.get("retrieved_at")
+    plan_id = str(uuid.uuid4())
+    outcome_snapshot = {
+        "active_order_state": "PENDING",
+        "origin_as_of": as_of,
+        "order_type": order.get("order_type"),
+        "original_stop": stop,
+        "active_stop": stop,
+        "side": order.get("side"),
+        "targets": targets[:4],
+        "hit_tps": [],
+        "updated_at": _now(parsed).isoformat(),
+    }
+    row = {
+        "plan_id": plan_id,
+        "snapshot_id": snapshot_id,
+        "run_id": str(uuid.uuid4()),
+        "instrument": instrument,
+        "as_of": as_of,
+        "cfd_price": parsed.get("cfd_price"),
+        "futures_price": parsed.get("future_price"),
+        "market_bias": decision.get("structural_bias"),
+        "market_regime": decision.get("decision_state") or state.get("regime"),
+        "analysis_status": None,
+        "route": order.get("route"),
+        "side": order.get("side"),
+        "state_at_creation": "PENDING",
+        "entry": entry,
+        "stop": stop,
+        "targets": targets[:4],
+        "confidence": order.get("confidence"),
+        "risk_snapshot": order.get("risk") or {},
+        "evidence_refs": order.get("evidence_refs") or [],
+        "evidence_snapshot": {
+            "market_state": state,
+            "active_order": _pending_payload(order),
+        },
+        "status": "PENDING",
+        "outcome_snapshot": outcome_snapshot,
+    }
+    client.table("trade_plan_journal").insert([row]).execute()
+    return {
+        **row,
+        "outcome_snapshot": outcome_snapshot,
+    }
+
+
+def _update_plan(client: Any, plan_id: str, state: dict[str, Any]) -> None:
+    payload = {
+        "status": state.get("status", "PENDING"),
+        "entry_hit_at": state.get("entry_hit_at"),
+        "sl_hit_at": state.get("sl_hit_at"),
+        "tp1_hit_at": (state.get("tp_hit_times") or {}).get("1"),
+        "tp2_hit_at": (state.get("tp_hit_times") or {}).get("2"),
+        "tp3_hit_at": (state.get("tp_hit_times") or {}).get("3"),
+        "mfe": _num(state.get("max_favorable_r")),
+        "mae": _num(state.get("max_adverse_r")),
+        "exit_price": _num(state.get("exit_price")),
+        "r_multiple": _num(state.get("r_multiple")),
+        "outcome_state": state.get("lifecycle_state"),
+        "outcome_snapshot": state,
+        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    client.table("trade_plan_journal").update(payload).eq("plan_id", plan_id).execute()
+
+
+def sync_active_trade_plan(
+    client: Any,
+    parsed: dict[str, Any],
+    execution_plan: dict[str, Any],
+    *,
+    snapshot_id: int | None = None,
+) -> dict[str, Any] | None:
+    """Persist/advance one canonical live plan and return its renderer state.
+
+    The function is fail-closed for state mutation but fail-open for delivery:
+    callers should catch DB failures and continue with the normal pending plan.
+    """
+    instrument = _instrument(parsed)
+    current = _num(parsed.get("cfd_price"))
+    now = _now(parsed)
+    active = load_active_trade_plan(client, instrument)
+
+    if active:
+        status = str(active.get("status") or "PENDING").upper()
+        if status in {"OPEN", "PENDING"}:
+            pending = [
+                x for x in (execution_plan.get("pending_orders") or [])
+                if isinstance(x, dict)
+            ]
+            current_order = pending[0] if pending else None
+            active_side = str(active.get("side") or "").upper()
+            active_type = str((active.get("outcome_snapshot") or {}).get("order_type") or "").upper()
+            current_side = str((current_order or {}).get("side") or "").upper()
+            current_type = str((current_order or {}).get("order_type") or "").upper()
+
+            # A pending plan may be refreshed only while unfilled. A route/side
+            # flip is a new thesis, so close the old pending plan and allow a new one.
+            if (
+                status == "PENDING"
+                and current_order
+                and active_side == current_side
+                and active_type == current_type
+            ):
+                updated = dict(active)
+                updated["entry"] = _num(current_order.get("entry"))
+                updated["stop"] = _num(current_order.get("stop"))
+                updated["targets"] = [x for x in (_num(v) for v in (current_order.get("targets") or [])) if x is not None][:4]
+                updated["route"] = current_order.get("route")
+                snap = dict(active.get("outcome_snapshot") or {})
+                snap.update({
+                    "active_order_state": "PENDING",
+                    "order_type": current_type,
+                    "original_stop": updated["stop"],
+                    "active_stop": updated["stop"],
+                    "targets": updated["targets"],
+                    "hit_tps": [],
+                    "updated_at": now.isoformat(),
+                })
+                updated["outcome_snapshot"] = snap
+                active = updated
+                client.table("trade_plan_journal").update({
+                    "route": updated["route"],
+                    "side": updated["side"],
+                    "entry": updated["entry"],
+                    "stop": updated["stop"],
+                    "targets": updated["targets"],
+                    "outcome_snapshot": snap,
+                }).eq("plan_id", active["plan_id"]).execute()
+            elif status in {"OPEN", "PENDING"} and current_order and (
+                active_side != current_side or active_type != current_type
+            ):
+                invalid = {
+                    "status": "INVALIDATED",
+                    "lifecycle_state": "INVALIDATED",
+                    "updated_at": now.isoformat(),
+                    "early_exit_reason": "new execution thesis replaced the pending plan",
+                    "exit_price": current,
+                }
+                _update_plan(client, str(active["plan_id"]), invalid)
+                active = None
+            if active is not None:
+                active_state = evaluate_active_trade_state(
+                    active,
+                    current_price=current,
+                    raw_series=parsed.get("raw_series") or {},
+                    now=now,
+                )
+                active_state["origin_as_of"] = active.get("as_of")
+                _update_plan(client, str(active["plan_id"]), active_state)
+                return active_state
+
+        active_state = evaluate_active_trade_state(
+            active,
+            current_price=current,
+            raw_series=parsed.get("raw_series") or {},
+            now=now,
+        )
+        active_state["origin_as_of"] = active.get("as_of")
+        _update_plan(client, str(active["plan_id"]), active_state)
+        if active_state.get("status") in ACTIVE_STATUSES:
+            return active_state
+        return None
+
+    return (
+        evaluate_active_trade_state(
+            inserted,
+            current_price=current,
+            raw_series=parsed.get("raw_series") or {},
+            now=now,
+        )
+        if (inserted := _insert_pending_plan(client, parsed, execution_plan, snapshot_id=snapshot_id))
+        else None
+    )
 
 
 def mark_plan_outcome(client: Any, plan_id: str, outcome: dict[str, Any]) -> None:
@@ -136,4 +407,10 @@ def mark_plan_outcome(client: Any, plan_id: str, outcome: dict[str, Any]) -> Non
     client.table("trade_plan_journal").update(payload).eq("plan_id", plan_id).execute()
 
 
-__all__ = ["build_plan_journal_rows", "persist_trade_plan_journal", "mark_plan_outcome"]
+__all__ = [
+    "build_plan_journal_rows",
+    "persist_trade_plan_journal",
+    "mark_plan_outcome",
+    "load_active_trade_plan",
+    "sync_active_trade_plan",
+]
