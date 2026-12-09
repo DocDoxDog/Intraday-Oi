@@ -195,9 +195,19 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     if pending:
         order = pending[0] if isinstance(pending[0], dict) else {}
         entry = _n(order.get("entry"))
+        stop = _n(order.get("stop"))
+        targets = [x for x in (order.get("targets") or []) if _n(x) is not None]
         order_type = str(order.get("order_type") or "").replace("_", " ")
+        side = "BUY" if str(order.get("side") or "").upper().startswith("LONG") else "SELL"
         if entry is not None:
-            lines.append(f"แผนหลักรอ {order_type} ที่ {_f(entry)} และให้ใช้ Risk Gate เป็นเงื่อนไขก่อนส่งคำสั่งจริง.")
+            line = f"แผนหลัก: Pending {side} {_f(entry)}"
+            if stop is not None:
+                line += f" | SL {_f(stop)}"
+            if targets:
+                line += f" | TP {_f(targets[0])}"
+            lines.append(line)
+        if str(order.get("risk_status") or "").upper() == "WARNING":
+            lines.append("Risk Gate ยังไม่ผ่าน จึงใช้เป็นแผนรอและยังไม่ควรส่งคำสั่งจริง.")
     else:
         primary = execution.get("primary_setup") or {}
         primary_trigger = _n(primary.get("trigger") or primary.get("entry_reference") or primary.get("entry"))
