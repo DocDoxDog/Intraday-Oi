@@ -82,20 +82,26 @@ def _trim_full_rows(
     columns: list[dict[str, Any]],
     context: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Keep the useful local gamma map while preserving strong distant GEX."""
+    """Keep the local gamma map readable while preserving the strongest distant GEX."""
     current = _num(context.get("cfd_price"))
     if current is None:
         return rows
-    kept = []
+    local: list[dict[str, Any]] = []
+    distant: list[tuple[float, dict[str, Any]]] = []
     for row in rows:
         displayed = _display_strike(row.get("strike"), context)
         if displayed is None:
             continue
         distance = abs(displayed - current)
         total_gex = _row_total_gex(row, columns)
-        if distance <= 125.0 or abs(total_gex) >= 1_000_000.0:
-            kept.append(row)
-    return kept
+        if distance <= 125.0:
+            local.append(row)
+        elif abs(total_gex) >= 1_000_000.0:
+            distant.append((abs(total_gex), row))
+    # A long tail of 1M+ rows can still make mobile FULL DATA unreadable.
+    # Preserve the strongest distant concentrations while keeping the local map intact.
+    distant.sort(key=lambda pair: pair[0], reverse=True)
+    return local + [row for _, row in distant[:24]]
 
 
 def _draw_current_price_marker(
@@ -129,7 +135,7 @@ def _draw_current_price_marker(
                 [y, y],
                 transform=ax.transAxes,
                 color="#facc15",
-                linewidth=1.6,
+                linewidth=2.0,
                 solid_capstyle="butt",
                 zorder=50,
             )
@@ -139,7 +145,7 @@ def _draw_current_price_marker(
                 f"CURRENT {current:,.2f}",
                 transform=ax.transAxes,
                 color="#facc15",
-                fontsize=7.5,
+                fontsize=7.8,
                 weight="bold",
                 ha="left",
                 va="bottom",
@@ -256,6 +262,16 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
     table.set_fontsize(8.5 if full else 9.5)
     table.scale(1, 1.10 if full else 1.12)
 
+    total_row_index = len(rows) + 1
+    for col_index in range(ncols + 1):
+        total_cell = table.get_celld().get((total_row_index, col_index))
+        if total_cell is not None:
+            total_cell.set_height(0.062 if full else 0.082)
+            total_cell.get_text().set_fontsize(8.7 if full else 10.0)
+            total_cell.get_text().set_weight("bold")
+            total_cell.set_facecolor("#f4f7f6")
+            total_cell.set_edgecolor("#1f2937")
+
     for (row_index, _col_index), cell in table.get_celld().items():
         cell.set_edgecolor("#333333")
         if row_index == 0:
@@ -321,7 +337,7 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
         fontsize=9.5 if not full else 9,
         weight="bold",
     )
-    fig.text(0.5, 0.015, subtitle, ha="center", fontsize=8)
+    fig.text(0.5, 0.008, subtitle, ha="center", fontsize=8)
 
     fig.tight_layout(
         rect=(0.015, 0.025, 0.985, 0.955 if full else 0.96)
