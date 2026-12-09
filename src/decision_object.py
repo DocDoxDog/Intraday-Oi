@@ -809,7 +809,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n\n"
         f"สถานะ: {_customer_action_label(decision.action)}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"แผนหลัก — {"ซื้อ" if direction == "BUY" else "ขาย" if direction == "SELL" else "รอ"}\n\n"
+        f"แผนหลัก — {direction_label}\n\n"
         "เงื่อนไขเปิดสถานะ:\n"
         + "\n".join(condition_lines)
         + "\n\nเมื่อครบเงื่อนไขจึงเปิดสถานะ\n"
