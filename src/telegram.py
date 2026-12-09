@@ -427,7 +427,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             if event_label:
                 lines.append(f"• เงื่อนไขเข้า: {_escape(event_label)} แล้วดู price reaction")
             else:
-                lines.append("• เงื่อนไขเข้า: รอเงื่อนไขตาม execution plan")
+                lines.append("• เงื่อนไขเข้า: รอเงื่อนไขเข้าตาม execution plan")
         # Without a canonical pending order or a passed execution gate, keep
         # Entry/SL/TP hidden. This avoids turning a conditional setup into a
         # customer-facing fill instruction.
@@ -472,7 +472,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         )
     else:
         lines.append("ยังไม่มี Entry/SL/TP ที่ยืนยันได้จาก execution plan")
-        lines.append("รอ M15 ยืนยันเงื่อนไขเข้า before เลือกฝั่ง")
+        lines.append("รอ M15 ยืนยันเงื่อนไขเข้าก่อนเลือกฝั่ง")
 
     lines.append(f"ใช้ได้ถึง: <b>{_escape(valid_until)}</b>")
     return "\n".join(lines)
