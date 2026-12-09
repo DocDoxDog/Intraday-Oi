@@ -4,9 +4,9 @@ from src.market_story_chart import render_market_story_chart
 def test_trend_price_window_is_asymmetric():
     from src.market_story_chart import _trend_price_window
 
-    assert _trend_price_window(3760.0, "bullish") == (3710.0, 3860.0)
-    assert _trend_price_window(3760.0, "bearish") == (3660.0, 3810.0)
-    assert _trend_price_window(3760.0, "neutral") == (3685.0, 3835.0)
+    assert _trend_price_window(3760.0, "bullish") == (3698.0, 3853.0)
+    assert _trend_price_window(3760.0, "bearish") == (3667.0, 3822.0)
+    assert _trend_price_window(3760.0, "neutral") == (3682.5, 3837.5)
 
 
 def test_chart_trend_prefers_aligned_htf_then_m15():

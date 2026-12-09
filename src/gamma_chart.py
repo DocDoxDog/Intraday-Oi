@@ -292,6 +292,9 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
             cell.get_text().set_fontsize(10.5 if full else 15)
             cell.set_facecolor("#263238")
 
+    # Force the table layout before reading cell geometry; without this draw
+    # pass Matplotlib can expose stale y-coordinates and place CURRENT on TOTAL.
+    fig.canvas.draw()
     _draw_current_price_marker(ax, table, rows, context)
 
     title = (

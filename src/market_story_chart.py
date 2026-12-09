@@ -622,23 +622,20 @@ def _trend_price_window(
     trend: str,
     candles: list[dict[str, Any]] | None = None,
 ) -> tuple[float, float]:
-    """Use the requested asymmetric live-price window.
-
-    Uptrend:  $100 above / $50 below.
-    Downtrend: $100 below / $50 above.
-    Neutral/unknown: $75 each side.
-    """
+    """Asymmetric live-centered viewport with a hard M15 >=155 floor."""
     center = _n(current)
     if center is None:
         closes = [_n(row.get("close")) for row in (candles or []) if _n(row.get("close")) is not None]
         center = closes[-1] if closes else 0.0
-
     direction = str(trend or "").lower()
+    minimum = 155.0
     if direction == "bullish":
-        return center - 50.0, center + 100.0
-    if direction == "bearish":
-        return center - 100.0, center + 50.0
-    return center - 75.0, center + 75.0
+        down, up = 0.40, 0.60
+    elif direction == "bearish":
+        down, up = 0.60, 0.40
+    else:
+        down = up = 0.50
+    return center - minimum * down, center + minimum * up
 
 
 def _fixed_price_window(candles: list[dict[str, Any]], current: float | None, total_range: float = 200.0) -> tuple[float, float]:
@@ -686,7 +683,7 @@ def _oi_profile_font_sizes(row_count: int) -> tuple[float, float]:
 
 
 def _h1_price_window(candles: list[dict[str, Any]], current: float | None, trend: str = "neutral") -> tuple[float, float]:
-    """H1 context window: preserve the candles while never exceeding $300 total range."""
+    """H1 context window with a hard >=210 price span."""
     if not candles:
         center = current if current is not None else 0.0
         return center - 150.0, center + 150.0
@@ -698,7 +695,7 @@ def _h1_price_window(candles: list[dict[str, Any]], current: float | None, trend
     span = observed_high - observed_low
     if span >= 300.0:
         return center - 150.0, center + 150.0
-    target = min(300.0, max(120.0, span))
+    target = min(300.0, max(210.0, span))
     if trend == "bullish":
         low = min(observed_low, center - target / 3.0)
         high = low + target
@@ -734,6 +731,11 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         raise ValueError("MARKET_STORY_H1_NO_OHLC" if timeframe == "h1" else "MARKET_STORY_M15_NO_OHLC")
 
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    # Keep the latest displayed candle and LIVE price identical.
+    if candles and current is not None:
+        candles[-1]["close"] = current
+        candles[-1]["high"] = max(float(candles[-1]["high"]), current)
+        candles[-1]["low"] = min(float(candles[-1]["low"]), current)
     walls = _walls(parsed, anchor)
     profile_all = _profile(parsed, anchor)
     oi_sd = _chart_oi_sd(parsed, _oi_weighted_sd_levels(profile_all))

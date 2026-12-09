@@ -288,6 +288,11 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         raise ValueError(f"SMC_{timeframe.upper()}_NOT_ENOUGH_CANDLES:{len(rows)}")
 
     current = _n(parsed.get("cfd_price")) or rows[-1]["close"]
+    # Single source of truth: the latest candle closes at the same live CFD
+    # used by the LIVE marker; retain the observed high/low envelope.
+    rows[-1]["close"] = current
+    rows[-1]["high"] = max(float(rows[-1]["high"]), current)
+    rows[-1]["low"] = min(float(rows[-1]["low"]), current)
     highs, lows = _pivots(rows, radius=2)
     events = _structure_events(rows, highs, lows)
     fvg = _fvg_zones(rows)
@@ -308,6 +313,10 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
 
     ax.set_xlim(-2, len(rows) + 8)
     ax.set_ylim(low, high)
+    ax.tick_params(axis="y", left=True, labelleft=True, colors="#94a3b8", labelsize=8.0, length=3, pad=4)
+    from matplotlib.ticker import MultipleLocator, FuncFormatter
+    ax.yaxis.set_major_locator(MultipleLocator(10.0))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
     ax.grid(axis="y", color=GRID, linewidth=0.45, alpha=0.42)
     ax.grid(axis="x", color=GRID, linewidth=0.3, alpha=0.10)
     ax.set_axisbelow(True)

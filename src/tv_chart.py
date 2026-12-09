@@ -135,6 +135,16 @@ def _extract_candles(
     return out[-limit:]
 
 
+def _sync_live_candle(candles: list[dict[str, Any]], live_cfd: float | None) -> list[dict[str, Any]]:
+    if not candles or live_cfd is None:
+        return candles
+    last = candles[-1]
+    last["close"] = live_cfd
+    last["high"] = max(float(last["high"]), live_cfd)
+    last["low"] = min(float(last["low"]), live_cfd)
+    return candles
+
+
 def _extract_oi_profile(parsed: dict[str, Any], basis: float) -> list[dict[str, Any]]:
     raw = parsed.get("raw_series") or {}
     rows = raw.get("strike_rows") or raw.get("oi_profile") or []
@@ -362,19 +372,43 @@ def _price_window(
     current: float | None,
     sd: float | None,
     setups: list[dict[str, Any]],
+    *,
+    timeframe: str = "m15",
+    direction: str = "SIDEWAYS",
+    down_1sd: float | None = None,
+    up_1sd: float | None = None,
 ) -> tuple[float, float]:
     low = min(row["low"] for row in candles)
     high = max(row["high"] for row in candles)
     if current is not None:
         low, high = min(low, current), max(high, current)
-    if sd is not None:
-        low, high = min(low, (current or low) - sd), max(high, (current or high) + sd)
+    for level in (down_1sd, up_1sd):
+        if level is not None:
+            low, high = min(low, level), max(high, level)
     for setup in setups:
         for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
             low, high = min(low, level), max(high, level)
-    span = high - low
-    low -= span * 0.10
-    high += span * 0.08
+
+    minimum = 155.0 if timeframe == "m15" else 210.0
+    if current is not None:
+        span = max(high - low, minimum)
+        direction = str(direction or "SIDEWAYS").upper()
+        if direction == "BULLISH":
+            up_share, down_share = 0.60, 0.40
+        elif direction == "BEARISH":
+            up_share, down_share = 0.40, 0.60
+        else:
+            up_share = down_share = 0.50
+        low = min(low, current - span * down_share)
+        high = max(high, current + span * up_share)
+        # Re-check after asymmetric expansion so the viewport is always >= min.
+        if high - low < minimum:
+            deficit = minimum - (high - low)
+            low -= deficit * down_share
+            high += deficit * up_share
+    else:
+        span = max(high - low, minimum)
+        low, high = current or (low - span * 0.10), high
     return low, high
 
 
@@ -464,8 +498,8 @@ def _oi_1sd_bounds(parsed: dict[str, Any], current: float | None, sd: float | No
     h1 = str(((technical.get("timeframes") or {}).get("h1") or {}).get("trend") or "").upper()
     h4 = str(((technical.get("timeframes") or {}).get("h4") or {}).get("trend") or "").upper()
     bias = bias if bias in {"BULLISH", "BEARISH"} else (h1 if h1 in {"BULLISH", "BEARISH"} else h4)
-    if bias == "BULLISH": return current - 0.80 * sd, current + 1.20 * sd
-    if bias == "BEARISH": return current - 1.20 * sd, current + 0.80 * sd
+    if bias == "BULLISH": return current - (2.0 * sd * 0.35), current + (2.0 * sd * 0.65)
+    if bias == "BEARISH": return current - (2.0 * sd * 0.65), current + (2.0 * sd * 0.35)
     return current - sd, current + sd
 
 
@@ -988,6 +1022,7 @@ def render_tv_chart(
         raise ValueError(f"TV_CHART_{timeframe.upper()}_NOT_ENOUGH_CANDLES:{len(candles)}")
 
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or candles[-1]["close"]
+    _sync_live_candle(candles, current)
     futures = _n(parsed.get("future_price"))
     basis = _n((parsed.get("price_conversion") or {}).get("used_diff"))
     if basis is None:
@@ -1000,7 +1035,18 @@ def render_tv_chart(
     sd = implied_sd(current, iv, dte)
     down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
     setups = extract_setups(parsed, ai_result=ai_result, min_rr=None)
-    low, high = _price_window(candles, current, sd, setups)
+    oi_direction = str(
+        ((parsed.get("raw_series") or {}).get("market_story_chart") or {})
+        .get("oi_sd_lock", {}).get("direction")
+        or "SIDEWAYS"
+    ).upper()
+    low, high = _price_window(
+        candles, current, sd, setups,
+        timeframe=timeframe,
+        direction=oi_direction,
+        down_1sd=down_1sd,
+        up_1sd=up_1sd,
+    )
 
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}

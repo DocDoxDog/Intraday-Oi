@@ -279,6 +279,41 @@ def run():
     parsed["observed_at"] = parsed["retrieved_at"]
     parsed.setdefault("raw_series", {})["run_policy"] = policy.as_dict()
     expiry_snapshots = parsed.get("expiration_snapshots") or []
+    # 0DTE rollover: once the selected front contract is <= 0.15 DTE,
+    # promote the next available expiry for the primary OI/GEX analysis.
+    # Keep the full term structure intact for the gamma table.
+    try:
+        front_dte = float(parsed.get("dte")) if parsed.get("dte") is not None else None
+    except (TypeError, ValueError):
+        front_dte = None
+    if front_dte is not None and front_dte <= 0.15 and len(expiry_snapshots) > 1:
+        candidates = [
+            item for item in expiry_snapshots
+            if isinstance(item, dict)
+            and item.get("expiration_code") != parsed.get("expiration_code")
+            and item.get("dte") is not None
+        ]
+        candidates.sort(key=lambda item: float(item.get("dte")))
+        if candidates:
+            rollover = candidates[0]
+            previous_code = str(parsed.get("expiration_code") or "")
+            previous_dte = front_dte
+            for key in ("contract", "expiration_code", "dte", "dte_low_confidence", "vol", "future_price", "future_chg"):
+                if rollover.get(key) is not None:
+                    parsed[key] = rollover.get(key)
+            parsed["raw_series"] = dict(rollover.get("raw_series") or parsed.get("raw_series") or {})
+            parsed["raw_series"]["expiration_rollover"] = {
+                "active": True,
+                "from": previous_code,
+                "to": str(rollover.get("expiration_code") or ""),
+                "from_dte": previous_dte,
+                "threshold_dte": 0.15,
+                "reason": "front expiry <= 0.15 DTE",
+            }
+            print(
+                f"    0DTE rollover: primary={rollover.get('expiration_code')} "
+                f"dte={rollover.get('dte')}"
+            )
     if expiry_snapshots:
         try:
             try:

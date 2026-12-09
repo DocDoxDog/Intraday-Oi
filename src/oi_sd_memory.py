@@ -73,10 +73,9 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     variance = sum(((price - mean) ** 2) * weight for price, weight in weighted) / weight_sum
     std = variance ** 0.5
 
-    # Directional OI range: keep the OI-weighted mean as the center, but
-    # widen the expected side that agrees with the active trend and tighten
-    # the opposite side. This is a display/risk-context model, not a claim
-    # about dealer positioning.
+    # Directional expected range is anchored to the live CFD price. The OI
+    # dispersion supplies the base 1SD magnitude; trend controls only the
+    # asymmetric split. This is display/risk context, not dealer inventory.
     state = raw.get("market_state") or {}
     decision = state.get("decision") or state.get("decision_framework") or {}
     structural = str(
@@ -89,26 +88,33 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     h4_trend = str(((technical.get("timeframes") or {}).get("h4") or {}).get("trend") or "").upper()
     if structural not in {"BULLISH", "BEARISH"}:
         structural = h1_trend if h1_trend in {"BULLISH", "BEARISH"} else h4_trend
-    if structural == "BULLISH":
-        upper_span, lower_span = 1.20 * std, 0.80 * std
-        direction = "BULLISH"
-    elif structural == "BEARISH":
-        upper_span, lower_span = 0.80 * std, 1.20 * std
-        direction = "BEARISH"
-    else:
-        upper_span = lower_span = std
-        direction = "NEUTRAL"
+    live = _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("future_price"))
+    if live is None:
+        return None
 
-    expected_lower = mean - lower_span
-    expected_upper = mean + upper_span
+    # total_1sd_span = 2 * base_iv_1sd. Use OI dispersion as the observed
+    # base magnitude, then split it 65/35, 35/65 or 50/50 around LIVE.
+    total_1sd_span = 2.0 * std
+    if structural == "BULLISH":
+        w_up, w_down, direction = 0.65, 0.35, "BULLISH"
+    elif structural == "BEARISH":
+        w_up, w_down, direction = 0.35, 0.65, "BEARISH"
+    else:
+        w_up = w_down = 0.50
+        direction = "SIDEWAYS"
+
+    up_span = total_1sd_span * w_up
+    down_span = total_1sd_span * w_down
+    expected_lower = live - down_span
+    expected_upper = live + up_span
     return {
-        "-3SD": round(mean - 3.0 * lower_span, 5),
-        "-2SD": round(mean - 2.0 * lower_span, 5),
+        "-3SD": round(live - 3.0 * down_span, 5),
+        "-2SD": round(live - 2.0 * down_span, 5),
         "-1SD": round(expected_lower, 5),
-        "mean": round(mean, 5),
+        "mean": round(live, 5),
         "+1SD": round(expected_upper, 5),
-        "+2SD": round(mean + 2.0 * upper_span, 5),
-        "+3SD": round(mean + 3.0 * upper_span, 5),
+        "+2SD": round(live + 2.0 * up_span, 5),
+        "+3SD": round(live + 3.0 * up_span, 5),
         "expected_range_lower": round(expected_lower, 5),
         "expected_range_upper": round(expected_upper, 5),
         "direction": direction,
@@ -154,6 +160,7 @@ class OISDLockStore:
             levels = previous.get("levels")
             if (
                 locked_at
+                and str(previous.get("version") or "") == "oi-sd-lock-v3-live-asymmetric"
                 and isinstance(levels, dict)
                 and observed_at - locked_at <= timedelta(hours=max_age_hours)
             ):
@@ -164,7 +171,7 @@ class OISDLockStore:
             return previous
 
         lock = {
-            "version": "oi-sd-lock-v2-directional",
+            "version": "oi-sd-lock-v3-live-asymmetric",
             "status": "LOCKED",
             "source": "oi_weighted_current_snapshot",
             "data_quality": "OBSERVED_PAIRED_OI",
