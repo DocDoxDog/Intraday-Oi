@@ -87,7 +87,6 @@ def archive_trade_plan(
 
 def archive_fe_snapshot(parsed: dict[str, Any], fe_metrics: dict[str, Any]) -> None:
     observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
-    raw = parsed.get("raw_series") or {}
     gamma = ((parsed.get("market_state") or {}).get("gamma") or {})
     row = {
         "observed_at_utc": observed.isoformat(),
