@@ -337,15 +337,62 @@ def parse(raw):
             parsed_item = parse(item)
             parsed_item.pop("screenshot", None)
             snapshots.append(parsed_item)
+
         primary_raw = {k: v for k, v in raw.items() if k != "expiration_snapshots"}
-        primary = parse(primary_raw)
-        primary["expiration_snapshots"] = snapshots
-        primary["multi_expiration"] = {
+        if primary_raw.get("chart_data"):
+            front = parse(primary_raw)
+        else:
+            # Some multi-expiry payloads provide the primary chart only inside
+            # expiration_snapshots. Use the first normalized snapshot as front.
+            front = snapshots[0] if snapshots else parse(primary_raw)
+
+        # Keep the front contract for the multi-expiry view, but once the
+        # front reaches the final 0DTE window, make the next non-expired
+        # contract the primary analytical dataset. This moves the OI/GEX
+        # anchor itself, not just a label, while preserving all expiries.
+        front_dte = _number(front.get("dte"))
+        selected = front
+        rollover = False
+        if isinstance(front_dte, (int, float)) and front_dte <= 0.15:
+            candidates = [
+                item for item in snapshots
+                if isinstance(item.get("dte"), (int, float))
+                and float(item["dte"]) > float(front_dte)
+            ]
+            candidates.sort(key=lambda item: (float(item["dte"]), str(item.get("expiration_code") or "")))
+            if candidates:
+                selected = candidates[0]
+                rollover = True
+
+        if selected is not front:
+            # Retain the original front metadata for auditability, but promote
+            # the next expiry's parsed fields to the top-level working dataset.
+            promoted = dict(selected)
+            promoted["expiration_snapshots"] = snapshots
+            promoted["multi_expiration"] = {
+                "enabled": True,
+                "count": len(snapshots),
+                "codes": [item.get("expiration_code") for item in snapshots],
+            }
+            promoted["front_expiration_code"] = front.get("expiration_code")
+            promoted["front_expiration_dte"] = front.get("dte")
+            promoted["primary_expiration_code"] = selected.get("expiration_code")
+            promoted["primary_expiration_dte"] = selected.get("dte")
+            promoted["expiration_rollover"] = True
+            return promoted
+
+        front["expiration_snapshots"] = snapshots
+        front["multi_expiration"] = {
             "enabled": True,
             "count": len(snapshots),
             "codes": [item.get("expiration_code") for item in snapshots],
         }
-        return primary
+        front["front_expiration_code"] = front.get("expiration_code")
+        front["front_expiration_dte"] = front.get("dte")
+        front["primary_expiration_code"] = front.get("expiration_code")
+        front["primary_expiration_dte"] = front.get("dte")
+        front["expiration_rollover"] = rollover
+        return front
     if (raw.get("chart_data") or {}).get("strike_rows"): return _parse_image_map(raw)
     return _parse_legacy(raw)
 

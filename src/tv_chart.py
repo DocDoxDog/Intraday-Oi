@@ -1245,12 +1245,19 @@ def render_tv_chart(
     )
 
     # Footer with the same coordinate context used by the text cards.
+    down_span = (current - down_1sd) if current is not None and down_1sd is not None else None
+    up_span = (up_1sd - current) if current is not None and up_1sd is not None else None
+    sd_footer = (
+        f"1SD -{_fmt(down_span, 1)} / +{_fmt(up_span, 1)}"
+        if down_span is not None and up_span is not None
+        else f"IV SD ±{_fmt(sd)}"
+    )
     fig.text(
         0.015,
         0.032,
         (
             f"{TF_LABEL[timeframe]} PRICE JOURNEY  ·  {count} bars  ·  "
-            f"OI 1SD {_fmt(down_1sd, 1)} / {_fmt(up_1sd, 1)}  ·  CFD {_fmt(current)}"
+            f"OI 1SD {_fmt(down_1sd, 1)} / {_fmt(up_1sd, 1)}  ·  {sd_footer}  ·  CFD {_fmt(current)}"
             if down_1sd is not None and up_1sd is not None
             else f"{TF_LABEL[timeframe]} PRICE JOURNEY  ·  {count} bars  ·  "
                  f"IV SD ±{_fmt(sd)}  ·  CFD {_fmt(current)}"

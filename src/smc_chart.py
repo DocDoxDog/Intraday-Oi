@@ -313,6 +313,7 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
 
     ax.set_xlim(-2, len(rows) + 8)
     ax.set_ylim(low, high)
+    ax.yaxis.tick_left()
     ax.tick_params(axis="y", left=True, labelleft=True, colors="#94a3b8", labelsize=8.0, length=3, pad=4)
     from matplotlib.ticker import MultipleLocator, FuncFormatter
     ax.yaxis.set_major_locator(MultipleLocator(10.0))
@@ -352,12 +353,12 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         ax.text(
             2, y1, f"ORB {orb['name']} HIGH {_fmt(y1)}",
             color=orb_color, fontsize=6.5, fontweight="bold",
-            ha="left", va="bottom", clip_on=True,
+            ha="left", va="bottom", clip_on=False,
         )
         ax.text(
             2, y0, f"ORB {orb['name']} LOW {_fmt(y0)}",
             color=orb_color, fontsize=6.5, fontweight="bold",
-            ha="left", va="top", clip_on=True,
+            ha="left", va="top", clip_on=False,
         )
 
     for idx, low_fvg, high_fvg, side in fvg:

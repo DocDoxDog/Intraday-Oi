@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+# Master-design regression coverage: chart anchoring, SD regime, viewport and lifecycle.
 from src.oi_sd_memory import _compute_levels
 from src.tv_chart import _price_window, _sync_live_candle
 
@@ -66,3 +67,101 @@ def test_m15_viewport_is_at_least_155_and_bullish_is_top_heavy():
     )
     assert high - low >= 155.0
     assert high - 3780.0 > 3780.0 - low
+
+
+
+def test_bullish_oi_1sd_uses_implied_iv_as_base_and_65_35():
+    parsed = _parsed("BULLISH")
+    parsed["vol"] = 29.69
+    parsed["dte"] = 0.19
+    levels = _compute_levels(parsed)
+    assert levels is not None
+    base = 3780.0 * 0.2969 * ((0.19 / 365.0) ** 0.5)
+    assert round(3780.0 - levels["-1SD"], 4) == round(2 * base * 0.35, 4)
+    assert round(levels["+1SD"] - 3780.0, 4) == round(2 * base * 0.65, 4)
+
+
+def test_active_trade_secures_tp1_at_breakeven():
+    from src.trade_plan_engine import evaluate_active_trade_state
+
+    plan = {
+        "plan_id": "plan-1",
+        "as_of": "2026-12-09T14:00:00+00:00",
+        "status": "PENDING",
+        "route": "BUY_BREAKOUT",
+        "side": "LONG",
+        "entry": 3786.12,
+        "stop": 3773.62,
+        "targets": [3791.12, 3796.12, 3801.12, 3806.12],
+        "outcome_snapshot": {
+            "order_type": "BUY_STOP",
+            "original_stop": 3773.62,
+            "active_stop": 3773.62,
+            "side": "LONG",
+            "targets": [3791.12, 3796.12, 3801.12, 3806.12],
+            "hit_tps": [],
+        },
+    }
+    state = evaluate_active_trade_state(plan, current_price=3792.0, raw_series={})
+    assert state["status"] == "TP1_SECURED"
+    assert state["active_stop"] == 3786.12
+    assert state["hit_tps"] == [1]
+    assert round(state["unrealized_r"], 2) == 0.47
+
+
+def test_active_trade_closes_at_breakeven_after_tp1():
+    from src.trade_plan_engine import evaluate_active_trade_state
+
+    plan = {
+        "plan_id": "plan-1",
+        "as_of": "2026-12-09T14:00:00+00:00",
+        "status": "TP1_SECURED",
+        "route": "BUY_BREAKOUT",
+        "side": "LONG",
+        "entry": 3786.12,
+        "stop": 3773.62,
+        "targets": [3791.12, 3796.12, 3801.12, 3806.12],
+        "outcome_snapshot": {
+            "order_type": "BUY_STOP",
+            "original_stop": 3773.62,
+            "active_stop": 3786.12,
+            "side": "LONG",
+            "targets": [3791.12, 3796.12, 3801.12, 3806.12],
+            "hit_tps": [1],
+        },
+    }
+    state = evaluate_active_trade_state(plan, current_price=3785.5, raw_series={})
+    assert state["status"] == "BREAKEVEN"
+    assert state["r_multiple"] == 0.0
+
+
+def test_parser_promotes_next_expiry_at_0dte():
+    from src.parser import parse
+
+    def snap(code, dte, future):
+        return {
+            "page_heading": f"GC ({dte:.2f} DTE) vs {future:.2f}",
+            "expiration_selection": {"selected": code, "dte_hint": dte},
+            "chart_data": {
+                "charts": [{
+                    "title": f"GC ({dte:.2f} DTE)",
+                    "series": [
+                        {"name": "Put", "data": [{"x": 3780, "y": 100}]},
+                        {"name": "Call", "data": [{"x": 3780, "y": 100}]},
+                    ],
+                    "plotLines": [{"label": f"Future: {future}", "value": future}],
+                }]
+            },
+        }
+
+    parsed = parse({
+        "expiration_snapshots": [
+            snap("G1Z6", 0.10, 3780.0),
+            snap("G2Z6", 1.20, 3781.0),
+        ]
+    })
+    assert parsed["expiration_rollover"] is True
+    assert parsed["front_expiration_code"] == "G1Z6"
+    assert parsed["primary_expiration_code"] == "G2Z6"
+    assert parsed["expiration_code"] == "G2Z6"
+    assert parsed["dte"] == 1.20
