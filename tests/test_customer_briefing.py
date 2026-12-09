@@ -45,13 +45,13 @@ def test_commentary_uses_institutional_three_section_language():
         {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
     )
     assert "GOLD MARKET COMMENTARY" in article
-    assert "โครงสร้างราคาและจิตวิทยา" in article
+    assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "<b>กลยุทธ์:</b>" in article
     assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
-    assert "โครงสร้างราคาและจิตวิทยา" in article
+    assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
-    assert "กลยุทธ์และความเสี่ยง" in article
+    assert "กลยุทธ์" in article
     assert "Positive Gamma" in article
     assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
     assert "inventory ของ dealer" not in article
@@ -260,10 +260,10 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     }
     text = render_market_commentary(parsed, ai)
 
-    assert "โครงสร้างราคาและจิตวิทยา" in text
+    assert "โครงสร้างราคาและโมเมนตัม" in text
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in text
-    assert "กลยุทธ์และความเสี่ยง" in text
-    assert "กลยุทธ์และความเสี่ยง" in text
+    assert "กลยุทธ์" in text
+    assert "กลยุทธ์" in text
     assert "reaction" in text or "ยืนได้" in text
     assert "Liquidity Sweep" in text
     assert "Positive Gamma" in text
@@ -375,3 +375,44 @@ def test_card1_renders_fe_metrics_naturally():
     assert "Basis Z +2.40 ผิดปกติ" in text
     assert "Vanna" in text
     assert "Charm" in text
+
+
+def test_card1_has_exact_three_sections_and_no_chart_jargon():
+    parsed = _parsed()
+    text = render_market_commentary(parsed, {})
+    assert text.count("โครงสร้างราคาและโมเมนตัม") == 1
+    assert text.count("มุมมองออปชันและสถานะคงค้าง (OI)") == 1
+    assert text.count("กลยุทธ์") == 1
+    for banned in ("SMC", "Wyckoff", "CRT", "Elliott", "MSNR", "CISD", "BSL", "SSL", "FVG"):
+        assert banned.lower() not in text.lower()
+    assert "{" not in text
+    assert "}" not in text
+
+
+def test_card1_uses_nearby_delta_oi_when_source_strikes_exist():
+    parsed = _parsed()
+    parsed["future_price"] = 3779.50
+    parsed["cfd_price"] = 3754.40
+    parsed["raw_series"]["strike_rows"] = [
+        {"strike": 3779.50, "oiPut": 1000, "oiCall": 1200, "oiPutChange": 15, "oiCallChange": 42},
+        {"strike": 3794.50, "oiPut": 900, "oiCall": 1100, "oiPutChange": -10, "oiCallChange": 31},
+        {"strike": 3749.50, "oiPut": 1500, "oiCall": 800, "oiPutChange": 27, "oiCallChange": -8},
+    ]
+    text = render_market_commentary(parsed, {})
+    assert "ΔOI" in text
+    assert "เหนือราคา" in text or "ใต้ราคา" in text
+
+
+def test_card1_falls_back_to_source_walls_when_canonical_wall_missing():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state["gamma"]["call_wall"] = None
+    state["gamma"]["put_wall"] = None
+    parsed["raw_series"]["strike_rows"] = [
+        {"strike": 3789.50, "oiCall": 2200, "oiPut": 500},
+        {"strike": 3759.50, "oiCall": 400, "oiPut": 2600},
+    ]
+    text = render_market_commentary(parsed, {})
+    assert "Call Wall 3,764.90" not in text
+    assert "Call Wall" in text
+    assert "Put Wall" in text
