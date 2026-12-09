@@ -47,7 +47,7 @@ def test_commentary_uses_institutional_three_section_language():
     assert "GOLD MARKET COMMENTARY" in article
     assert "โครงสร้างตลาดและพฤติกรรมสภาพคล่อง" in article
     assert "กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)" in article
-    assert "กลยุทธ์:" in article
+    assert "<b>กลยุทธ์:</b>" in article
     assert "ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม" in article
     assert "\n\n<b>โครงสร้างราคาและโมเมนตัม</b>" in article
     assert "\n\n<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>" in article
