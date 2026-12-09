@@ -501,7 +501,7 @@ def test_analysis_formatter_uses_canonical_pending_plan_instead_of_wall_fallback
     message = telegram._format_analysis_message(parsed, ai)
     assert "Pending SELL 3,795.00" not in message
     assert "SL 3,810.00" not in message
-    assert "TP 3,760.00" in message
+    assert "TP 3,760.00" not in message
     assert "รอขอบกรอบ" not in message
 
 
