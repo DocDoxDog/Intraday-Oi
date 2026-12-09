@@ -1,3 +1,4 @@
+from intelligence.quant_fe import build_conviction
 """Canonical customer-facing briefing language.
 
 Deterministic presentation only: this module reads the canonical market state and
@@ -258,6 +259,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     )
     status_label = _direction_label(execution, state)
     execution_state = str(execution.get("state") or "WAIT").upper()
+    conviction = build_conviction(parsed, fe_metrics=fe_metrics)
     if execution_state not in {"CONFIRMED", "TRIGGERED", "ENTERED"}:
         status_label = f"{status_label} · {bias_label}"
 
@@ -451,22 +453,32 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         psychology_read += f" {pain_trade}"
 
     risk_status = str(primary.get("risk_status") or primary.get("risk_gate") or execution.get("risk_status") or "").upper()
-    if upper_test and range_high is not None:
-        confirmation = f"รอ M15 ปิดเหนือ {_f(range_high)} แล้ว retest ยืนได้"
-        invalidation = f"ยกเลิกฝั่งซื้อถ้ากลับต่ำกว่า {_f(range_high)} และ reclaim ไม่สำเร็จ"
+    if conviction.get("grade") == "NO-TRADE":
+        confirmation = "IF ราคาหลุดกรอบและยืนได้ THEN ค่อยเปิดแผนใหม่"
+        invalidation = "Kill-Switch: ถ้ายังอยู่กลางกรอบ ให้คงสถานะ NO-TRADE"
+    elif conviction.get("grade") == "B":
+        confirmation = "IF ราคาย่อลงถึงขอบโซน THEN รอ BUY/SELL LIMIT ตามฝั่งได้เปรียบ"
+        invalidation = "Kill-Switch: ถ้าหลุดจุดตัดสิน ให้ยกเลิก LIMIT ทันที"
+    elif upper_test and range_high is not None:
+        confirmation = f"IF M15 ปิดเหนือ {_f(range_high)} THEN รอ retest และเข้าตามฝั่งซื้อ"
+        invalidation = f"Kill-Switch: กลับต่ำกว่า {_f(range_high)} และ reclaim ไม่สำเร็จ"
     elif lower_test and range_low is not None:
-        confirmation = f"รอ M15 ปิดต่ำกว่า {_f(range_low)} แล้ว retest ไม่ผ่าน"
-        invalidation = f"ยกเลิกฝั่งขายถ้ากลับเหนือ {_f(range_low)}"
+        confirmation = f"IF M15 ปิดต่ำกว่า {_f(range_low)} THEN รอ retest ไม่ผ่านแล้วเข้าฝั่งขาย"
+        invalidation = f"Kill-Switch: กลับเหนือ {_f(range_low)}"
     elif trigger is not None:
-        confirmation = f"รอราคาแตะ {_f(trigger)} แล้ว M15/M5 ยืนยัน reaction"
-        invalidation = "ยกเลิกเมื่อโครงสร้างที่ใช้เป็นจุดเข้าไม่อยู่แล้ว"
+        confirmation = f"IF ราคาแตะ {_f(trigger)} THEN รอ M15/M5 ยืนยัน reaction"
+        invalidation = "Kill-Switch: โครงสร้างจุดเข้าไม่อยู่แล้วให้ยกเลิกทันที"
     else:
-        confirmation = "ยังไม่มีจุดเข้าที่พร้อมยืนยัน; รอ price reaction ที่ระดับสำคัญ"
-        invalidation = "ยกเลิกเมื่อกรอบหรือระดับตัดสินถูกทำลาย"
+        confirmation = "IF ราคาถึงระดับตัดสิน THEN ทำตามแผน; นอกนั้นรอ"
+        invalidation = "Kill-Switch: กรอบหรือระดับตัดสินถูกทำลาย"
     if risk_status in {"RR_BELOW_MIN", "BLOCKED", "FAIL"}:
         risk_clause = "แผนยังรอเพราะ R:R หรือ Risk Gate ยังไม่ผ่าน."
     else:
         risk_clause = "ไม่ไล่ราคาในกลางกรอบ; เพิ่มความเสี่ยงหลัง confirmation เท่านั้น."
+    if conviction.get("grade") == "B":
+        risk_clause += " CONVICTION B → รับเฉพาะ BUY/SELL LIMIT ที่ขอบโซน ห้ามไล่ราคา."
+    elif conviction.get("grade") == "NO-TRADE":
+        risk_clause = "NO-TRADE → งดเปิดสถานะกลางกรอบ; รอหลุดกรอบแล้วค่อยประเมินใหม่."
     if isinstance(flow_ctx, dict) and flow_ctx.get("status") == "VALID":
         flow_read = str(flow_ctx.get("market_read") or "").strip()
         if flow_read:
@@ -478,6 +490,9 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     result = "\n\n".join(
         [
             f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>\n"
+            f"<b>คำตัดสินระบบ: "
+            f"{'ฝั่งซื้อ' if conviction.get('direction') == 'LONG' else 'ฝั่งขาย' if conviction.get('direction') == 'SHORT' else 'งดเทรดกลางกรอบ'} "
+            f"(CONVICTION: {conviction.get('grade')} · {conviction.get('score'):.0f}/100)</b>\n"
             f"สถานะ: {status_label}\n"
             f"ราคา: CFD {_f(cfd)} · FUT {_f(fut)}"
             + (f" · Basis {_f(basis)}" if basis is not None else "")
