@@ -269,20 +269,31 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         return result
 
     def target_list(prefix: str, legacy_prefix: str | None = None) -> list[float | None]:
-        # Canonical market_map stores route targets as a source-derived list
-        # (e.g. long_reclaim_trade_targets). Older payloads may expose tp1..tp5.
-        values = [_n(market_map.get(f"{prefix}_tp{i}")) for i in range(1, 6)]
-        if not any(v is not None for v in values):
-            candidates = [
-                market_map.get(f"{prefix}_trade_targets"),
-                market_map.get(f"{prefix}_targets"),
-                market_map.get(legacy_prefix) if legacy_prefix else None,
-            ]
-            for candidate in candidates:
-                if isinstance(candidate, list):
-                    values = [_n(x) for x in candidate[:5]]
-                    if any(v is not None for v in values):
-                        break
+        # Merge every source-derived representation. Legacy scalar TP fields and
+        # canonical target arrays can coexist during migrations; taking only the
+        # first source silently hides valid structural targets such as TP2/TP3.
+        values: list[float | None] = []
+        seen: set[float] = set()
+
+        def add(value: Any) -> None:
+            number = _n(value)
+            if number is None or number in seen:
+                return
+            seen.add(number)
+            values.append(number)
+
+        for index in range(1, 6):
+            add(market_map.get(f"{prefix}_tp{index}"))
+
+        candidates = (
+            market_map.get(f"{prefix}_trade_targets"),
+            market_map.get(f"{prefix}_targets"),
+            market_map.get(legacy_prefix) if legacy_prefix else None,
+        )
+        for candidate in candidates:
+            if isinstance(candidate, list):
+                for value in candidate[:5]:
+                    add(value)
         return values
 
     def _pending_order_type(route: str, side: str) -> str:
@@ -327,7 +338,79 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             if target not in valid_targets:
                 valid_targets.append(target)
         targets = sorted(valid_targets, reverse=not is_long)
+
+        # Use the same structural midpoint stop for directional breakout routes
+        # whether they were built from a live route or a boundary fallback.
+        if str(key).upper() in {"BUY_BREAKOUT", "LONG_RECLAIM", "SELL_BREAKDOWN", "SHORT_BREAKDOWN"}:
+            range_low = _n(levels.get("support_current"))
+            range_high = _n(levels.get("resistance_current"))
+            if (
+                trigger is not None
+                and str(conf.get("state") or "").upper() != "CONFIRMED"
+                and range_low is not None
+                and range_high is not None
+                and range_high > range_low
+            ):
+                box_width = range_high - range_low
+                midpoint = (range_low + range_high) / 2.0
+                noise_floor = min(box_width * 0.50, max(box_width * 0.35, (atr or 0.0) * 0.50))
+                effective_stop = trigger - noise_floor if is_long else trigger + noise_floor
+                stop = (
+                    max(range_low, min(midpoint, effective_stop))
+                    if is_long
+                    else min(range_high, max(midpoint, effective_stop))
+                )
+                stop = round(stop, 5)
+
         rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+        skipped_targets: list[float] = []
+        intervening_levels: list[dict[str, Any]] = []
+
+        # Breakout TP1 must clear at least 1R. A nearby strike is still useful
+        # evidence, but it should not become the first execution target when it
+        # cannot pay for the structural risk of the breakout.
+        if str(key).upper() in {"BUY_BREAKOUT", "LONG_RECLAIM", "SELL_BREAKDOWN", "SHORT_BREAKDOWN"}:
+            qualified = [
+                target for target, reward_risk in zip(targets, rr)
+                if reward_risk is not None and reward_risk >= 1.0
+            ]
+            skipped_targets = [target for target in targets if target not in qualified]
+            if qualified:
+                targets = qualified
+                rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+            else:
+                # No source-derived target clears 1R. Keep the evidence as a
+                # Risk Gate warning rather than silently deleting the scenario.
+                targets = sorted(valid_targets, reverse=not is_long)
+                rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+
+            gamma = state.get("gamma") or {}
+            barrier_candidates = [
+                ("Call Wall", _n(gamma.get("call_wall"))),
+                ("Put Wall", _n(gamma.get("put_wall"))),
+                ("Gamma Wall", _n(levels.get("gamma_wall_up_next") if is_long else levels.get("gamma_wall_down_next"))),
+                ("+Gamma", _n(gamma.get("positive_zone"))),
+                ("-Gamma", _n(gamma.get("negative_zone"))),
+            ]
+            first_target = targets[0] if targets else None
+            for skipped in skipped_targets:
+                if first_target is None:
+                    continue
+                between = trigger < skipped < first_target if is_long else first_target < skipped < trigger
+                if not between:
+                    continue
+                matched_role = None
+                for role, price in barrier_candidates:
+                    if price is not None and abs(price - skipped) <= 0.10:
+                        matched_role = role
+                        break
+                if matched_role:
+                    intervening_levels.append({
+                        "price": skipped,
+                        "role": matched_role,
+                        "note": "ระดับระหว่างทางที่อาจทำให้ราคาชะลอ; TP1 ยังอยู่ที่เป้าหมาย >= 1R",
+                    })
+
         risk_per_unit = abs(trigger - stop) if trigger is not None and stop is not None else None
         rr1_ok = bool(rr) and rr[0] is not None and rr[0] >= 1.0
         effective_state = str(conf.get("state") or "WAIT")
@@ -380,6 +463,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "risk_per_unit": risk_per_unit,
             "minimum_rr1": 1.0,
             "rr1_eligible": rr1_ok,
+            "skipped_targets": skipped_targets,
+            "intervening_levels": intervening_levels,
             "risk": risk,
             "risk_blocked": risk_blocked,
             "pending_plan_ready": pending_plan_ready,
@@ -712,6 +797,29 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         if not valid_targets:
             return None
 
+        # Breakout invalidation is tied to the active range midpoint rather
+        # than the opposite range edge. This keeps the stop tied to the
+        # structure that actually fails after a breakout. ATR is used only as
+        # a noise floor and is capped at half the box.
+        effective_stop = stop
+        range_low = _n(levels.get("support_current"))
+        range_high = _n(levels.get("resistance_current"))
+        if (
+            range_low is not None
+            and range_high is not None
+            and range_high > range_low
+            and str(route.get("route") or "").upper() in {"BUY_BREAKOUT", "SELL_BREAKDOWN"}
+        ):
+            box_width = range_high - range_low
+            midpoint = (range_low + range_high) / 2.0
+            noise_floor = min(box_width * 0.50, max(box_width * 0.35, (atr or 0.0) * 0.50))
+            effective_stop = trigger - noise_floor if is_long else trigger + noise_floor
+            if is_long:
+                effective_stop = max(range_low, min(midpoint, effective_stop))
+            else:
+                effective_stop = min(range_high, max(midpoint, effective_stop))
+        stop = round(effective_stop, 5) if effective_stop is not None else stop
+
         risk = evaluate_setup_risk(
             side, trigger, stop, valid_targets,
             atr=atr, spread=spread, slippage=None,
@@ -885,10 +993,12 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "stop": route.get("stop"),
             "targets": list(route.get("targets") or [])[:4],
             "rr": list(route.get("rr") or [])[:4],
+            "intervening_levels": list(route.get("intervening_levels") or [])[:3],
             "state": route.get("state"),
             "cancel_if": route.get("cancel_if"),
             "risk_status": route.get("risk_plan_status"),
             "risk_warning": route.get("risk_plan_warning"),
+            "preferred_liquidity_event": route.get("preferred_liquidity_event"),
         }
 
     def _pending_quality(route: dict[str, Any]) -> tuple[int, float]:

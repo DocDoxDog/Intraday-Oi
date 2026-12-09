@@ -25,7 +25,7 @@ def desk_note_schedule(observed_at: Any = None) -> dict[str, str]:
     local = dt.astimezone(BANGKOK_TZ)
     minute = (local.minute // 15) * 15
     slot_time = local.replace(minute=minute, second=0, microsecond=0)
-    valid = slot_time + timedelta(minutes=15)
+    valid = slot_time + timedelta(minutes=45)
 
     return {
         "slot": slot_time.strftime("%H:%M"),

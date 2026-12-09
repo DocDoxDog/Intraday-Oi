@@ -48,3 +48,24 @@ def test_retry_delay_uses_exponential_backoff():
     assert retry_delay(Response(500), 1) == 1.0
     assert retry_delay(Response(500), 2) == 2.0
     assert retry_delay(Response(500), 5) == 12.0
+
+
+def test_multipart_429_honors_retry_after_and_then_succeeds():
+    from src.telegram_delivery import post_multipart_with_retry
+
+    responses = [Response(429, {"parameters": {"retry_after": 2}}), Response(200)]
+    sleeps = []
+
+    def post(*args, **kwargs):
+        responses[0].headers = {}
+        return responses.pop(0)
+
+    history = post_multipart_with_retry(
+        "https://example.test",
+        data={"chat_id": "1"},
+        files={"photo": ("chart.png", b"png", "image/png")},
+        post=post,
+        sleep=sleeps.append,
+    )
+    assert sleeps == [2]
+    assert [x.status_code for x in history] == [429, 200]

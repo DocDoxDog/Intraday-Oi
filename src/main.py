@@ -66,8 +66,8 @@ from src.agentic_research import build_agentic_research
 from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
 from src.market_psychology import build_market_psychology
-from src.market_story_chart import render_market_story_chart
 from src.volatility_profile_chart import render_volatility_profile
+from src.tv_chart import render_tv_chart
 from src.squeeze_engine import build_squeeze_playbook
 from src.oi_sd_memory import build_oi_sd_lock
 from src.utility_layer import build_utility_layer
@@ -82,19 +82,19 @@ from src.news_daily_brief import maybe_daily_board, mark_sent
 def _render_market_story_with_fallback(
     parsed: dict,
     timeframe: str,
+    ai_result: dict | None = None,
 ) -> tuple[bytes | None, str | None]:
-    """Render the canonical chart, then a deterministic visual fallback.
+    """Render the standalone TV-style chart from the canonical execution plan.
 
-    M15 is isolated from H1: one renderer failure never suppresses an image
-    that can still be delivered. The fallback is presentation-only and does
-    not alter trade logic or source values.
+    M15/H1 are isolated: one renderer failure never suppresses the other.
+    The fallback is presentation-only and never recalculates trade logic.
     """
     tf = str(timeframe or "m15").lower()
     try:
-        return render_market_story_chart(parsed, tf), "canonical"
+        return render_tv_chart(parsed, tf, ai_result=ai_result), "tv_chart"
     except Exception as primary_error:
         print(
-            f"⚠️ {tf.upper()} canonical chart failed: "
+            f"⚠️ {tf.upper()} TV chart failed: "
             f"{type(primary_error).__name__}: {primary_error}; trying fallback",
             file=sys.stderr,
         )
@@ -1109,33 +1109,6 @@ def run():
         }
         print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
 
-    # Customer image #4: one M15 reference chart + right-side OI profile.
-    # Lock OI 3SD upstream so the evidence window does not jump every scrape.
-    try:
-        sd_lock = build_oi_sd_lock(parsed)
-        if sd_lock:
-            parsed.setdefault("raw_series", {}).setdefault("market_story_chart", {})["oi_sd_lock"] = sd_lock
-            print(
-                "    OI SD lock: {} contract={} locked_at={}".format(
-                    sd_lock.get("status", "UNKNOWN"),
-                    sd_lock.get("contract", "UNKNOWN"),
-                    sd_lock.get("locked_at", "UNKNOWN"),
-                )
-            )
-    except Exception as e:
-        print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
-
-    market_story_bytes, m15_renderer = _render_market_story_with_fallback(parsed, "m15")
-    market_story_h1_bytes, h1_renderer = _render_market_story_with_fallback(parsed, "h1")
-    if market_story_bytes:
-        print(f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]")
-    else:
-        print("    ⚠️ Image #4 unavailable after canonical + fallback renderers", file=sys.stderr)
-    if market_story_h1_bytes:
-        print(f"    ✅ Image #5 rendered: H1 Context + OI Positioning [{h1_renderer}]")
-    else:
-        print("    ℹ️ Image #5 unavailable; M15 image is unaffected", file=sys.stderr)
-
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
         ai_result = analyze(parsed, history=hist_context)
@@ -1248,6 +1221,45 @@ def run():
     parsed.setdefault("raw_series", {})["canonical_execution_plan"] = canonical_execution
     if canonical_execution:
         ai_result.setdefault("trade_plan", {})["execution_plan"] = canonical_execution
+
+    # Customer charts are rendered only after normalization/audit so they read
+    # exactly the same execution plan that Telegram and Discord will publish.
+    # Lock OI SD before chart rendering for stable evidence across heartbeats.
+    try:
+        sd_lock = build_oi_sd_lock(parsed)
+        if sd_lock:
+            parsed.setdefault("raw_series", {}).setdefault("market_story_chart", {})["oi_sd_lock"] = sd_lock
+            print(
+                "    OI SD lock: {} contract={} locked_at={}".format(
+                    sd_lock.get("status", "UNKNOWN"),
+                    sd_lock.get("contract", "UNKNOWN"),
+                    sd_lock.get("locked_at", "UNKNOWN"),
+                )
+            )
+    except Exception as e:
+        print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
+
+    market_story_bytes, m15_renderer = _render_market_story_with_fallback(
+        parsed, "m15", ai_result=ai_result
+    )
+    market_story_h1_bytes, h1_renderer = _render_market_story_with_fallback(
+        parsed, "h1", ai_result=ai_result
+    )
+    if market_story_bytes:
+        print(
+            f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]"
+        )
+    else:
+        print(
+            "    ⚠️ Image #4 unavailable after TV chart + fallback renderers",
+            file=sys.stderr,
+        )
+    if market_story_h1_bytes:
+        print(
+            f"    ✅ Image #5 rendered: H1 Context + OI Positioning [{h1_renderer}]"
+        )
+    else:
+        print("    ℹ️ Image #5 unavailable; M15 image is unaffected", file=sys.stderr)
 
     try:
         runtime_quality = audit_runtime_payload(parsed)
