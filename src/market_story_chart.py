@@ -30,20 +30,20 @@ from src.cfd_anchor import build_cfd_price_anchor, futures_to_cfd
 from src.trade_plan_engine import build_trade_execution_plan
 
 DARK = "#07100c"
-PANEL = "#0b1511"
-PROFILE = "#0f1915"
-GRID = "#1d2a24"
-BORDER = "#334238"
-TEXT = "#f1f5f2"
-MUTED = "#9aa79f"
-GREEN = "#65e35c"
-RED = "#ff5d5d"
-BLUE = "#4c9cff"
-GOLD = "#f4bd3b"
-PURPLE = "#b56cff"
-PINK = "#ff5da2"
-CYAN = "#45c7e8"
-ORANGE = "#ff8a3d"
+PANEL = "#0c1712"
+PROFILE = "#101c16"
+GRID = "#25352d"
+BORDER = "#415247"
+TEXT = "#f8faf9"
+MUTED = "#b0bbb4"
+GREEN = "#69f15f"
+RED = "#ff6666"
+BLUE = "#5aa8ff"
+GOLD = "#ffd166"
+PURPLE = "#bd8cff"
+PINK = "#ff6eae"
+CYAN = "#62dcf5"
+ORANGE = "#ff9a52"
 
 
 def _n(v: Any) -> float | None:
@@ -83,7 +83,7 @@ def _row_label(ax: Any, fig: Any, x_right: float, y: float,
                parts: list[tuple[str, str]], *, size: float = 7.8) -> None:
     """Draw 'C 244 +84 P 0' with per-part colours, right-aligned at x_right."""
     renderer = fig.canvas.get_renderer()
-    stroke = [pe.withStroke(linewidth=2.2, foreground=DARK, alpha=0.85)]
+    stroke = [pe.withStroke(linewidth=2.8, foreground=DARK, alpha=0.95)]
     trans = ax.get_yaxis_transform()
     ax_w = ax.bbox.width
     x = x_right
@@ -141,7 +141,7 @@ def _event_index(candles: list[dict[str, Any]], event_time: Any) -> int | None:
 
 
 def _draw_candles(ax: Any, candles: list[dict[str, Any]]) -> None:
-    width = 0.60
+    width = 0.72
     for i, row in enumerate(candles):
         o = _n(row.get("open"))
         h = _n(row.get("high"))
@@ -160,7 +160,7 @@ def _draw_candles(ax: Any, candles: list[dict[str, Any]]) -> None:
                 body_h,
                 facecolor=color,
                 edgecolor=color,
-                linewidth=0.25,
+                linewidth=0.55,
                 zorder=6,
             )
         )
@@ -426,7 +426,7 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
             0.02 + lane * 0.20, stop,
             f"SL {_fmt(stop)} ({risk_distance:.1f})",
             transform=ax.get_yaxis_transform(),
-            color=RED, fontsize=6.2, weight="bold", ha="left", va="bottom",
+            color=RED, fontsize=6.8, weight="bold", ha="left", va="bottom",
             bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL, edgecolor=RED, linewidth=0.6, alpha=0.94),
             zorder=18,
         )
@@ -812,8 +812,8 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     ax.set_xlim(-1, len(candles) - 0.1)
     ax.set_ylim(low, high)
     ax.set_axisbelow(True)
-    ax.grid(axis="y", color=GRID, linewidth=0.50, alpha=0.58)
-    ax.grid(axis="x", color=GRID, linewidth=0.34, alpha=0.18)
+    ax.grid(axis="y", color=GRID, linewidth=0.48, alpha=0.48)
+    ax.grid(axis="x", color=GRID, linewidth=0.32, alpha=0.12)
     for spine in ax.spines.values():
         spine.set_color(BORDER)
         spine.set_linewidth(0.7)
@@ -886,7 +886,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
 
     _draw_gamma_blocks(ax, gamma_state, low, high)
     if gamma_flip is not None and low <= gamma_flip <= high:
-        ax.axhline(gamma_flip, color=ORANGE, linewidth=1.20, alpha=0.96, zorder=2)
+        ax.axhline(gamma_flip, color=ORANGE, linewidth=1.55, alpha=0.98, zorder=2)
         ax.text(
             0.74, _label_y(gamma_flip, low, high), f"GAMMA FLIP  {_fmt(gamma_flip)}",
             transform=tf, color=ORANGE, fontsize=6.2, weight="bold",
@@ -897,7 +897,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         )
 
     if wall_cluster and cluster is not None and low <= cluster <= high:
-        ax.axhline(cluster, color=GOLD, linewidth=1.45, alpha=0.95, zorder=3)
+        ax.axhline(cluster, color=GOLD, linewidth=1.75, alpha=0.98, zorder=5)
         ax.text(0.48, _label_y(cluster, low, high), f"WALL CLUSTER  {_fmt(cluster)}",
                 transform=tf, color=GOLD, fontsize=6.8, weight="bold",
                 ha="center", va="bottom", clip_on=True, zorder=18,
@@ -940,11 +940,11 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         ("RES", resistance, BLUE, 0.71),
     ):
         if level is not None and low <= level <= high:
-            ax.axhline(level, color=color, linewidth=0.58,
-                       linestyle=(0, (2, 4)), alpha=0.52, zorder=1)
+            ax.axhline(level, color=color, linewidth=0.95,
+                       linestyle=(0, (3, 4)), alpha=0.72, zorder=1)
             ax.text(
                 x_label, _label_y(level, low, high), f"{label} {_fmt(level)}",
-                transform=tf, color=color, fontsize=5.2, ha="right", va="bottom",
+                transform=tf, color=color, fontsize=6.4, weight="bold", ha="right", va="bottom",
                 bbox=dict(boxstyle="round,pad=0.06", facecolor=DARK,
                           edgecolor=color, linewidth=0.30, alpha=0.76),
                 zorder=17,
@@ -953,7 +953,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     for level in _profile_level_candidates(profile_all, current, "call", limit=4):
         if call_wall is None or abs(level - call_wall) > 0.5:
             if low <= level <= high:
-                ax.axhline(level, color=BLUE, linewidth=0.30, alpha=0.13, zorder=1)
+                ax.axhline(level, color=BLUE, linewidth=0.42, alpha=0.20, zorder=1)
     for level in _profile_level_candidates(profile_all, current, "put", limit=4):
         if put_wall is None or abs(level - put_wall) > 0.5:
             if low <= level <= high:
@@ -985,11 +985,11 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         level = _n(event.get("level"))
         if idx is None or level is None or not (low <= level <= high):
             continue
-        ax.scatter(idx, level, s=22, marker="D", color=CYAN,
-                   edgecolors=DARK, linewidths=0.35, zorder=13)
+        ax.scatter(idx, level, s=30, marker="D", color=CYAN,
+                   edgecolors=DARK, linewidths=0.55, zorder=13)
         ax.annotate(label.replace("_", " "), (idx, level),
                     xytext=(0, -9), textcoords="offset points",
-                    color=CYAN, fontsize=5.2, weight="bold",
+                    color=CYAN, fontsize=5.9, weight="bold",
                     ha="center", va="top", zorder=13)
 
     rendered_trades: list[dict[str, Any]] = []
@@ -1048,13 +1048,13 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     bx.spines["bottom"].set_visible(False)
     bx.tick_params(axis="y", left=False, labelleft=False, right=False, labelright=False)
     bx.tick_params(axis="x", bottom=False, top=True, labeltop=True,
-                   colors=MUTED, labelsize=5.8, length=0, pad=4)
+                   colors="#d7e0da", labelsize=6.4, length=0, pad=4)
     bx.set_xticks([0.02, 0.50, 0.98])
     bx.set_xticklabels(["PUT OI", "STRIKE", "CALL OI"])
-    bx.axvline(0.50, color=BORDER, linewidth=0.55, alpha=0.85)
+    bx.axvline(0.50, color=BORDER, linewidth=0.85, alpha=0.95)
 
     if current is not None and low <= current <= high:
-        bx.axhline(current, color=GREEN, linewidth=1.05, alpha=0.90, zorder=6)
+        bx.axhline(current, color=GREEN, linewidth=1.65, alpha=1.0, zorder=8)
 
     for row in profile:
         y = float(row["strike"])
@@ -1084,13 +1084,13 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
             bx.add_patch(Rectangle(
                 (0.50 - put_width, y-row_h*0.44),
                 put_width, row_h*0.88,
-                facecolor=GOLD, edgecolor="none", alpha=0.92, zorder=3,
+                facecolor="#ffd166", edgecolor="none", alpha=0.96, zorder=3,
             ))
         if options["show_oi"] and call_width > 0:
             bx.add_patch(Rectangle(
                 (0.50, y-row_h*0.44),
                 call_width, row_h*0.88,
-                facecolor=BLUE, edgecolor="none", alpha=0.92, zorder=3,
+                facecolor="#5aa8ff", edgecolor="none", alpha=0.96, zorder=3,
             ))
 
         # Compact evidence label is anchored to the right edge of the
@@ -1124,7 +1124,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
             )
 
     if current is not None and low <= current <= high:
-        bx.axhline(current, color=GREEN, linewidth=1.0, alpha=0.90, zorder=6)
+        bx.axhline(current, color=GREEN, linewidth=1.65, alpha=1.0, zorder=8)
 
     # Time labels for the full 60-candle journey.
     tick_idx = [
@@ -1159,7 +1159,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     x = 0.225
     for label, value, color in metrics:
         fig.text(x, 0.963, label, color=MUTED, fontsize=5.6, weight="bold", va="top")
-        fig.text(x, 0.941, value, color=color, fontsize=9.6, weight="bold", va="top")
+        fig.text(x, 0.941, value, color=color, fontsize=10.2, weight="bold", va="top")
         x += 0.085
 
     state_label = str(psychology.get("state") or "OBSERVE").replace("_", " ")
@@ -1186,10 +1186,10 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
 
     fig.text(0.035, 0.035,
              f"CFD {_fmt(current)} • RANGE {_fmt(high-low,0)}$ • {timeframe.upper()} {len(candles)}",
-             color=MUTED, fontsize=6.2, va="bottom")
+             color="#b8c4bc", fontsize=6.8, va="bottom")
     fig.text(0.965, 0.035,
              "OI PROFILE • CALL / ΔCALL / PUT / ΔPUT • CFD-ALIGNED",
-             color=MUTED, fontsize=6.0, ha="right", va="bottom")
+             color="#b8c4bc", fontsize=6.5, ha="right", va="bottom")
 
     out = BytesIO()
     fig.savefig(out, format="png",
