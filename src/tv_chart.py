@@ -23,8 +23,8 @@ BG = "#131722"
 GRID = "#1e222d"
 TEXT = "#d1d4dc"
 MUTED = "#787b86"
-UP = "#26a69a"
-DOWN = "#ef5350"
+UP = "#10b981"
+DOWN = "#ef4444"
 CALL = "#3b82f6"
 PUT = "#f59e0b"
 LIVE = "#a3e635"
@@ -35,10 +35,10 @@ RED_Z = "#ef4444"
 SD_COLORS = {1: "#38bdf8", 2: "#a78bfa", 3: "#f472b6"}
 ICT = timezone(timedelta(hours=7))
 
-BARS = {"m15": 72, "h1": 72}
+BARS = {"m15": 115, "h1": 115}
 TF_LABEL = {"m15": "M15", "h1": "H1"}
 MIN_BARS = 30
-FUTURE_SLOTS = 28
+FUTURE_SLOTS = 26
 LEFT_MARGIN = 17
 CHART_DPI = 260
 
@@ -145,7 +145,11 @@ def _extract_oi_profile(parsed: dict[str, Any], basis: float) -> list[dict[str, 
 
 
 def _normalise_setup(
-    setup: dict[str, Any] | None, role: str, min_rr: float = 1.0
+    setup: dict[str, Any] | None,
+    role: str,
+    min_rr: float | None = 1.0,
+    *,
+    confirmed_hint: bool | None = None,
 ) -> dict[str, Any] | None:
     if not isinstance(setup, dict):
         return None
@@ -195,8 +199,23 @@ def _normalise_setup(
         else abs(target - entry) / risk
         for index, target in enumerate(targets)
     ]
-    if not rr or rr[0] < min_rr:
+    if not rr:
         return None
+    if min_rr is not None and rr[0] < min_rr:
+        return None
+
+    risk_status = str(setup.get("risk_status") or setup.get("risk_gate") or "").upper()
+    state = str(setup.get("state") or "").upper()
+    execution_ready = bool(setup.get("execution_ready"))
+    confirmed = (
+        confirmed_hint
+        if confirmed_hint is not None
+        else (
+            execution_ready
+            or state in {"CONFIRMED", "TRIGGERED", "ENTERED"}
+            or risk_status in {"PASS", "PASSED"}
+        )
+    )
 
     order_type = str(
         setup.get("order_type") or ("BUY_STOP" if is_long else "SELL_STOP")
@@ -209,6 +228,9 @@ def _normalise_setup(
         "stop": stop,
         "targets": targets,
         "rr": rr,
+        "risk_status": risk_status,
+        "execution_ready": execution_ready,
+        "confirmed": confirmed,
     }
 
 
