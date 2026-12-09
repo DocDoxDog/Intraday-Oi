@@ -78,6 +78,8 @@ from src.json_safety import to_json_safe
 from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_failure
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 from src.news_daily_brief import maybe_daily_board, mark_sent
+from intelligence.quant_fe import build_fe_metrics
+from src.github_trade_ledger import sync_trade_ledger
 
 
 def _render_market_story_with_fallback(
@@ -1142,6 +1144,29 @@ def run():
 
     # V3.2 agentic research harness: deterministic information agents, evidence packet,
 
+    # Quantitative Financial Engineering layer: second-order Greeks,
+    # volatility surface, basis Z-score and DTE-sensitive regimes. These are
+    # contextual model features, never a replacement for observed price action.
+    try:
+        fe_metrics = build_fe_metrics(parsed)
+        parsed.setdefault("raw_series", {})["fe_metrics"] = fe_metrics
+        market_state["fe_metrics"] = fe_metrics
+        print(
+            "    FE metrics: status={} vanna={} charm={} term={} skew={} basis_z={}".format(
+                fe_metrics.get("status"),
+                (fe_metrics.get("regimes") or {}).get("vanna"),
+                (fe_metrics.get("regimes") or {}).get("charm"),
+                (fe_metrics.get("volatility_surface") or {}).get("term_regime"),
+                (fe_metrics.get("volatility_surface") or {}).get("skew_regime"),
+                (fe_metrics.get("basis") or {}).get("basis_zscore"),
+            )
+        )
+    except Exception as e:
+        fe_metrics = {"version": "quant-fe-v1", "status": "ERROR", "error": type(e).__name__}
+        parsed.setdefault("raw_series", {})["fe_metrics"] = fe_metrics
+        market_state["fe_metrics"] = fe_metrics
+        print(f"⚠️  Quant FE layer failed (analysis continues): {e}", file=sys.stderr)
+
     # Canonical Utility Layer V1: one point-in-time packet shared by
     # Telegram, four images, research and downstream decision context.
     try:
@@ -1318,6 +1343,17 @@ def run():
     except Exception as e:
         active_trade_state = None
         print(f"⚠️  Active trade state sync unavailable; live path continues: {e}", file=sys.stderr)
+
+    # Mirror the lifecycle state into a human/machine-readable Git ledger.
+    # The workflow commits these files with [skip ci] after the live run.
+    try:
+        sync_trade_ledger(
+            active_trade_state,
+            parsed,
+            statistics=(active_trade_state or {}).get("stats") if isinstance(active_trade_state, dict) else None,
+        )
+    except Exception as e:
+        print(f"⚠️  Git trade ledger sync unavailable: {e}", file=sys.stderr)
 
     if active_trade_state:
         parsed.setdefault("raw_series", {})["active_trade_state"] = active_trade_state
