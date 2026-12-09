@@ -395,12 +395,25 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     min_gap = max((high - low) * 0.032, 1.0)
     ordered = sorted(right_label_specs, key=lambda item: item[1])
     placed: list[tuple[str, float, float, str, float, str]] = []
+    occupied = [current] if current is not None and low <= current <= high else []
+
     for item in ordered:
         name, level, source_level, color, size, va = item
         y = min(max(level, low + min_gap), high - min_gap)
-        if placed and y - placed[-1][1] < min_gap:
-            y = placed[-1][1] + min_gap
+        for _ in range(12):
+            conflicts = [other for other in occupied if other is not None and abs(y - other) < min_gap]
+            if not conflicts:
+                break
+            conflict = min(conflicts, key=lambda other: abs(y - other))
+            direction = 1.0 if y >= conflict else -1.0
+            candidate = min(max(y + direction * min_gap, low + min_gap), high - min_gap)
+            if abs(candidate - y) < 1e-9:
+                candidate = min(max(y - direction * min_gap, low + min_gap), high - min_gap)
+            if abs(candidate - y) < 1e-9:
+                break
+            y = candidate
         placed.append((name, y, source_level, color, size, va))
+        occupied.append(y)
 
     if placed and placed[-1][1] > high - min_gap:
         shift = placed[-1][1] - (high - min_gap)
