@@ -378,7 +378,6 @@ def build_conviction_score(
     )
     mtf = 25.0 * (aligned / len(trends)) if trends and side != "NONE" else 0.0
 
-    greeks = fe_metrics.get("greeks") or {}
     regimes = fe_metrics.get("regimes") or {}
     surface = fe_metrics.get("volatility_surface") or {}
     gamma = _num(((state.get("gamma") or {}).get("net_gex")) or (parsed.get("raw_series") or {}).get("net_gex"))
