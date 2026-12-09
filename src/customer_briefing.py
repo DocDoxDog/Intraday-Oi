@@ -311,15 +311,20 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         flip_read = f" Gamma Flip {_f(gamma_flip)} อยู่{relation}ราคา."
 
     if call_wall is not None and put_wall is not None:
+        wall_source_note = "อ้างอิงจากข้อมูล OI" if "fallback" in {call_wall_source, put_wall_source} else ""
         wall_read = (
-            f" Call/Put Wall ซ้อนกันที่ {_f(call_wall)}."
+            f" Call/Put Wall ซ้อนกันที่ {_f(call_wall)} เป็นโซนแม่เหล็ก"
+            + (f" ({wall_source_note})" if wall_source_note else "")
+            + "."
             if abs(call_wall - put_wall) <= 0.25
-            else f" Put Wall {_f(put_wall)} ใต้ราคา · Call Wall {_f(call_wall)} เหนือราคา."
+            else f" Put Wall {_f(put_wall)} ใต้ราคา · Call Wall {_f(call_wall)} เหนือราคา"
+            + (f" · {wall_source_note}" if wall_source_note else "")
+            + "."
         )
     elif put_wall is not None:
-        wall_read = f" Put Wall {_f(put_wall)} เป็นแนวรับอ้างอิง."
+        wall_read = f" Put Wall {_f(put_wall)} เป็นแนวรับอ้างอิง" + (" (อ้างอิงจากข้อมูล OI)." if put_wall_source == "fallback" else ".")
     elif call_wall is not None:
-        wall_read = f" Call Wall {_f(call_wall)} เป็นแนวต้านอ้างอิง."
+        wall_read = f" Call Wall {_f(call_wall)} เป็นแนวต้านอ้างอิง" + (" (อ้างอิงจากข้อมูล OI)." if call_wall_source == "fallback" else ".")
     else:
         wall_read = ""
 
