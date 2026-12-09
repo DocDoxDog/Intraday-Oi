@@ -238,10 +238,13 @@ def apply_active_trade_state(
     """Overlay a persisted active trade so every customer renderer sees one plan."""
     if not isinstance(active_trade_state, dict):
         return execution_plan
+    payload = dict(execution_plan or {})
+    performance = active_trade_state.get("performance")
+    if isinstance(performance, dict):
+        payload["performance"] = performance
     status = str(active_trade_state.get("status") or "").upper()
     if status not in ACTIVE_TRADE_STATES:
-        return execution_plan
-    payload = dict(execution_plan or {})
+        return payload
     order = {
         "role": "PRIMARY",
         "active": True,
