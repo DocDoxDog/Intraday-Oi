@@ -179,14 +179,28 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     execution = _execution(parsed, ai_result)
     pending = [x for x in (execution.get("pending_orders") or []) if isinstance(x, dict)]
     state = str(execution.get("state") or "WAIT").upper()
+    state_label = {
+        "WAIT": "รอยืนยันกรอบ",
+        "ARMED": "รอเงื่อนไขเข้า",
+        "TRIGGERED": "แตะระดับแล้ว — รอยืนยัน",
+        "CONFIRMED": "พร้อมตามเงื่อนไข",
+        "NO_TRADE": "พร้อมวาง Pending แต่ยังไม่ควรเข้าเทรด",
+        "COUNTERTREND_ROUTE_CONFIRMED": "สวนโครงสร้างหลัก — รอเพิ่มหลักฐาน",
+    }.get(state, "รอยืนยัน")
     risk_warning = ""
     for order in pending:
-        if order.get("risk_warning"):
-            risk_warning = str(order.get("risk_warning"))
+        if str(order.get("risk_status") or "").upper() == "WARNING":
+            reason = str(order.get("risk_warning") or "").upper()
+            rr = list(order.get("rr") or [])
+            rr1 = _n(rr[0]) if rr else None
+            if "RR_BELOW_MIN" in reason and rr1 is not None:
+                risk_warning = f"R:R1 ต่ำกว่าเกณฑ์ ({rr1:.2f})"
+            else:
+                risk_warning = str(order.get("risk_warning") or "Risk Gate ยังไม่ผ่าน")
             break
     header = [
         "<b>🎯 TRADE PLAN — XAUUSD</b>",
-        f"สถานะ: {state} · ⚠️ Risk Gate: {risk_warning}" if risk_warning else f"สถานะ: {state}",
+        f"สถานะ: {state_label} ({state}) · ⚠️ Risk Gate: {risk_warning}" if risk_warning else f"สถานะ: {state_label} ({state})",
         f"ใช้ได้ถึง: {_valid_until(parsed)}",
     ]
     if not pending:
