@@ -1508,6 +1508,7 @@ def run():
     # Card 3 is an independent, trigger-gated customer delivery. It must not
     # be blocked by the analyst recipient cooldown.
     if delivery_enabled and chat_ids and customer_news_alert_actions:
+        customer_news_card_recipients: set[str] = set()
         try:
             telegram.send_customer_news_card(
                 parsed,
@@ -1518,11 +1519,14 @@ def run():
                     "telegram_news_card",
                     sink=pending_delivery_events,
                 ),
+                recipient_success_callback=lambda cid: customer_news_card_recipients.add(cid),
             )
-            for action in customer_news_alert_actions:
-                remember_sent_event(action, sent_news_event_keys, when=detected_at)
+            if customer_news_card_recipients:
+                for action in customer_news_alert_actions:
+                    remember_sent_event(action, sent_news_event_keys, when=detected_at)
             print(
-                f"✅ Sent MACRO & NEWS ANALYSIS card ({len(customer_news_alert_actions)} trigger(s))"
+                f"✅ Sent MACRO & NEWS ANALYSIS card ({len(customer_news_alert_actions)} trigger(s)); "
+                f"recipients={len(customer_news_card_recipients)}"
             )
         except Exception as e:
             print(f"⚠️  Telegram MACRO & NEWS card failed: {e}", file=sys.stderr)
