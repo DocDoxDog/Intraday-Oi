@@ -67,8 +67,8 @@ def test_one_decision_object_drives_both_cards_without_contradiction():
     trade = render_trade_plan_card(decision)
 
     assert decision.action == "WAIT"
-    assert "คำสั่งระบบ: WAIT" in analysis
-    assert "สถานะ: WAIT" in trade
+    assert "คำสั่งตอนนี้: รอ" in analysis
+    assert "สถานะ: รอ" in trade
     assert "/100" not in analysis
     assert "SL:" not in analysis
     assert "TP1:" not in analysis
@@ -113,8 +113,8 @@ def test_stale_data_fails_closed_and_suppresses_execution():
     trade = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
-    assert "NO TRADE" in analysis
-    assert "NO TRADE" in trade
+    assert "งดเปิดสถานะใหม่" in analysis
+    assert "งดเปิดสถานะใหม่" in trade
     assert "Entry:" not in trade
     assert "SL:" not in trade
     assert "TP1:" not in trade
@@ -125,7 +125,7 @@ def test_invalid_data_fails_closed():
     decision = build_decision_object(parsed, {})
 
     assert decision.action == "NO TRADE"
-    assert render_trade_plan_card(decision).count("NO TRADE") >= 1
+    assert "สถานะ: งดเปิดสถานะใหม่" in render_trade_plan_card(decision)
 
 
 def test_combined_wall_is_preserved_as_one_structural_zone():
@@ -288,6 +288,6 @@ def test_active_trade_is_preserved_when_new_entry_is_blocked():
     text = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
-    assert "สถานะ: ACTIVE BUY" in text
+    assert "สถานะ: ถือ BUY อยู่" in text
     assert "Entry: 3,788.00" in text
     assert "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้" not in text
