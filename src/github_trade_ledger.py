@@ -161,6 +161,7 @@ def sync_trade_ledger(
 ) -> dict[str, Any]:
     history = _read_history()
     state = active_state or {}
+    closed_trade = state.get("closed_trade") if isinstance(state.get("closed_trade"), dict) else None
     status = str(state.get("status") or "NONE").upper()
     now = parsed.get("observed_at") or parsed.get("retrieved_at") or datetime.now(timezone.utc).isoformat()
 
@@ -209,35 +210,48 @@ def sync_trade_ledger(
             "current_price": parsed.get("cfd_price"),
         }
 
+    candidate_closed = []
+    if closed_trade:
+        candidate_closed.append(closed_trade)
     if status in {"WIN", "LOSS", "BE", "BREAKEVEN", "TP1", "TP2", "TP3", "TP4", "SL", "EXPIRED", "CLOSED", "INVALIDATED"} and state.get("plan_id"):
-        plan_id = str(state.get("plan_id"))
-        if not any(str(row.get("plan_id")) == plan_id for row in history):
-            outcome = "WIN" if status.startswith("TP") or status == "WIN" else "LOSS" if status in {"SL", "LOSS"} else "BE" if status in {"BE", "BREAKEVEN"} else "EXPIRED"
-            fe = (parsed.get("raw_series") or {}).get("fe_metrics") or {}
-            regimes = fe.get("regimes") or {}
-            history.append({
-                "plan_id": plan_id,
-                "created_at": state.get("origin_as_of"),
-                "triggered_at": state.get("entry_hit_at"),
-                "closed_at": now,
-                "order_type": state.get("order_type"),
-                "side": state.get("side"),
-                "entry": state.get("entry"),
-                "exit_price": state.get("exit_price") or state.get("active_stop"),
-                "outcome": outcome,
-                "realized_r": state.get("r_multiple"),
-                "mfe_r": state.get("max_favorable_r"),
-                "mae_r": state.get("max_adverse_r"),
-                "duration_mins": _duration_minutes(state.get("origin_as_of"), now),
-                "gamma_regime": "POSITIVE" if (
-                    (_num((parsed.get("raw_series") or {}).get("market_state", {}).get("gamma", {}).get("net_gex")) or 0.0) > 0
-                ) else "NEGATIVE",
-                "vanna_regime": regimes.get("vanna"),
-                "charm_regime": regimes.get("charm"),
-            })
-            HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with HISTORY_PATH.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(_json_safe(history[-1]), ensure_ascii=False) + "\n")
+        candidate_closed.append(state)
+
+    for closed_state in candidate_closed:
+        plan_id = str(closed_state.get("plan_id") or "")
+        if not plan_id or any(str(row.get("plan_id")) == plan_id for row in history):
+            continue
+        closed_status = str(closed_state.get("status") or "").upper()
+        outcome = (
+            "WIN" if closed_status.startswith("TP") or closed_status == "WIN"
+            else "LOSS" if closed_status in {"SL", "LOSS"}
+            else "BE" if closed_status in {"BE", "BREAKEVEN"}
+            else "EXPIRED"
+        )
+        fe = (parsed.get("raw_series") or {}).get("fe_metrics") or {}
+        regimes = fe.get("regimes") or {}
+        history.append({
+            "plan_id": plan_id,
+            "created_at": closed_state.get("origin_as_of"),
+            "triggered_at": closed_state.get("entry_hit_at"),
+            "closed_at": closed_state.get("updated_at") or now,
+            "order_type": closed_state.get("order_type"),
+            "side": closed_state.get("side"),
+            "entry": closed_state.get("entry"),
+            "exit_price": closed_state.get("exit_price") or closed_state.get("active_stop"),
+            "outcome": outcome,
+            "realized_r": closed_state.get("r_multiple"),
+            "mfe_r": closed_state.get("max_favorable_r"),
+            "mae_r": closed_state.get("max_adverse_r"),
+            "duration_mins": _duration_minutes(closed_state.get("origin_as_of"), closed_state.get("updated_at") or now),
+            "gamma_regime": "POSITIVE" if (
+                (_num((parsed.get("raw_series") or {}).get("market_state", {}).get("gamma", {}).get("net_gex")) or 0.0) > 0
+            ) else "NEGATIVE",
+            "vanna_regime": regimes.get("vanna"),
+            "charm_regime": regimes.get("charm"),
+        })
+        HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with HISTORY_PATH.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(_json_safe(history[-1]), ensure_ascii=False) + "\n")
 
     _write_json(ACTIVE_PATH, active_payload)
     _write_report(history)
