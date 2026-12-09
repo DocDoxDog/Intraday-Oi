@@ -868,7 +868,8 @@ def _draw_net_gex_spline(px: Any, rows: list[dict[str, Any]], max_oi: float) -> 
     curve = _cubic_spline_points(points, samples_per_segment=10)
     px.plot([x for _, x in curve], [y for y, _ in curve], color="#5eead4",
             linewidth=1.15, alpha=0.78, antialiased=True, zorder=8)
-\ndef _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) -> None:
+
+def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) -> None:
     gamma = state.get("gamma") or {}
     positive = list(gamma.get("positive_concentrations") or [])
     negative = list(gamma.get("negative_concentrations") or [])
