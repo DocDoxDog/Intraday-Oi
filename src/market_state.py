@@ -1816,6 +1816,7 @@ def normalize_analyst_output(
     ai["final_trade_idea"] = customer_story
     ai["trade_plan"]["execution_state"] = execution_plan["state"]
     ai["trade_plan"]["execution_plan"] = execution_plan
+    parsed.setdefault("raw_series", {})["canonical_execution_plan"] = execution_plan
     ai["market_state"] = state
     # Stable top-level accessors keep dashboard/Telegram consumers simple.
     ai["regime_engine"] = state.get("regime") or {}
