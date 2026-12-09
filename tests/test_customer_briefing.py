@@ -45,8 +45,8 @@ def test_commentary_uses_institutional_three_section_language():
         {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
     )
     assert "GOLD MARKET COMMENTARY" in article
-    assert "โครงสร้างราคาและสภาพคล่อง" in article
-    assert "มุมมองออปชันและภาวะ Gamma" in article
+    assert "โครงสร้างราคาและจิตวิทยา" in article
+    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "<b>กลยุทธ์:</b>" in article
     assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
     assert "\n\n<b>โครงสร้างราคาและสภาพคล่อง</b>" in article
@@ -355,3 +355,21 @@ def test_commentary_never_leaks_raw_dicts_or_rollover_debug_logs():
     assert "Wyckoff" not in text
     assert "สัญญาหลักถูกสลับไป" not in text
     assert "regime-v2" not in text
+
+
+def test_card1_renders_fe_metrics_naturally():
+    parsed = _parsed()
+    parsed["raw_series"]["fe_metrics"] = {
+        "volatility_surface": {
+            "term_regime": "BACKWARDATION",
+            "skew_regime": "CALL_SKEW_DEMAND",
+        },
+        "basis": {"basis_zscore": 2.4},
+        "regimes": {"vanna": "VANNA_TAILWIND", "charm": "CHARM_PINNING"},
+    }
+    text = render_market_commentary(parsed, {})
+    assert "IV ระยะสั้นตึงกว่าสัญญาถัดไป" in text
+    assert "25Δ Call skew เด่น" in text
+    assert "Basis Z +2.40 ผิดปกติ" in text
+    assert "Vanna" in text
+    assert "Charm" in text
