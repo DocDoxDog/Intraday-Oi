@@ -101,7 +101,18 @@ def _trim_full_rows(
     # A long tail of 1M+ rows can still make mobile FULL DATA unreadable.
     # Preserve the strongest distant concentrations while keeping the local map intact.
     distant.sort(key=lambda pair: pair[0], reverse=True)
-    return local + [row for _, row in distant[:24]]
+    retained = local + [row for _, row in distant[:24]]
+    # FULL DATA keeps the strongest distant GEX rows, but the final rendered
+    # table must always remain a true descending price ladder.
+    return sorted(
+        retained,
+        key=lambda row: (
+            _display_strike(row.get("strike"), context)
+            if _display_strike(row.get("strike"), context) is not None
+            else float("-inf")
+        ),
+        reverse=True,
+    )
 
 
 def _draw_current_price_marker(
