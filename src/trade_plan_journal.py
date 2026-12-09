@@ -477,7 +477,9 @@ def sync_active_trade_plan(
         _update_plan(client, str(active["plan_id"]), active_state)
         if active_state.get("status") in ACTIVE_STATUSES:
             return with_performance(active_state)
-        return None
+        # Closed outcomes still carry the refreshed ledger into this heartbeat;
+        # main.py can render the new setup together with the updated statistics.
+        return with_performance(active_state)
 
     if (inserted := _insert_pending_plan(client, parsed, execution_plan, snapshot_id=snapshot_id)):
         return with_performance(
