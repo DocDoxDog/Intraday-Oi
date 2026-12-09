@@ -119,7 +119,7 @@ def _range_breakout_stop(
 
     The stop sits inside the range. By default it uses the box midpoint; when
     ATR is available, the distance is capped at 1.50 ATR. A floor of roughly
-      one-third of the box prevents an unrealistically tight stop in noisy ranges.
+    one-third of the box prevents an unrealistically tight stop in noisy ranges.
     """
     if None in (trigger, support, resistance):
         return None
@@ -133,7 +133,9 @@ def _range_breakout_stop(
     else:
         distance = half_box
     distance = min(half_box, max(min_distance, distance))
-    return round(float(trigger) - distance, 5) if str(side).upper().startswith("LONG") else round(float(trigger) + distance, 5)
+    if str(side).upper().startswith("LONG"):
+        return round(float(trigger) - distance, 5)
+    return round(float(trigger) + distance, 5)
 
 
 def validate_pending_orders(
