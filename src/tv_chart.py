@@ -16,7 +16,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
-from matplotlib.ticker import FuncFormatter, MaxNLocator, MultipleLocator
+from matplotlib.ticker import FuncFormatter, MultipleLocator
 
 BG = "#10141c"
 GRID = "#293241"
@@ -37,7 +37,6 @@ ICT = timezone(timedelta(hours=7))
 BARS = {"m15": 115, "h1": 115}
 TF_LABEL = {"m15": "M15", "h1": "H1"}
 MIN_BARS = 30
-LEFT_MARGIN = 17
 CHART_DPI = 260
 
 
