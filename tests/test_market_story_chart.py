@@ -313,7 +313,7 @@ def test_market_story_chart_prefers_locked_oi_sd_snapshot():
     assert out["lock_source"] == "test"
 
 
-def test_market_story_chart_can_render_pending_setup(monkeypatch):
+def test_market_story_chart_does_not_render_blocked_primary_setup():
     import matplotlib.pyplot as plt
     from src.market_story_chart import _render_trade_setup
 
@@ -330,6 +330,27 @@ def test_market_story_chart_can_render_pending_setup(monkeypatch):
     }
     out = _render_trade_setup(ax, plan, 3700.0, 3900.0, 64)
     plt.close(fig)
+    assert out is None
+
+
+def test_market_story_chart_renders_executable_primary_setup():
+    import matplotlib.pyplot as plt
+    from src.market_story_chart import _render_trade_setup
+
+    fig, ax = plt.subplots()
+    plan = {
+        "primary_setup": {
+            "side": "SHORT",
+            "state": "CONFIRMED",
+            "execution_ready": True,
+            "trigger": 3780.0,
+            "stop": 3790.0,
+            "targets": [3760.0, 3740.0],
+        }
+    }
+    out = _render_trade_setup(ax, plan, 3700.0, 3900.0, 64)
+    plt.close(fig)
+    assert out is not None
     assert out["pending"] is True
     assert out["side"] == "SHORT"
     assert out["trigger"] == 3780.0
@@ -515,10 +536,10 @@ def test_trade_plan_prepares_boundary_pending_orders_when_inside_range():
     buy = next(x for x in plan["pending_orders"] if x["order_type"] == "BUY_STOP")
     sell = next(x for x in plan["pending_orders"] if x["order_type"] == "SELL_STOP")
     assert buy["entry"] == 3777.59
-    assert buy["stop"] == 3767.59
+    assert buy["stop"] == 3772.59
     assert buy["targets"][:2] == [3782.59, 3802.59]
     assert sell["entry"] == 3767.59
-    assert sell["stop"] == 3777.59
+    assert sell["stop"] == 3772.59
     assert sell["targets"][:2] == [3762.59, 3702.59]
 
 
