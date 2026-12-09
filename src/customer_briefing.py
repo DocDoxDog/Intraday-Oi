@@ -153,6 +153,9 @@ def _customer_copy_filter(text: str) -> str:
         (r"\baggressor\b", "ผู้ที่เป็นฝ่ายเร่งซื้อขาย"),
         (r"\bevidence\b", "ข้อมูลประกอบ"),
         (r"\bthesis\b", "มุมมองหลัก"),
+        (r"\bSMC\b", "โครงสร้างราคา"),
+        (r"\bCRT\b", "กรอบแท่งเทียน"),
+        (r"\bWyckoff\b", "พฤติกรรมราคา"),
     )
     out = str(text or "")
     for pattern, replacement in replacements:
@@ -413,13 +416,11 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     primary = execution.get("primary_setup") or {}
     trigger = _n(primary.get("trigger") if primary.get("trigger") is not None else primary.get("entry"))
     if upper_test and range_high is not None:
-        pain_trade = f"ถ้า M15 ปิดยืนเหนือ {_f(range_high)} ได้จริง ฝั่งที่ short สวนขอบบนจะเริ่มเจอ Short-Covering Pain Trade และราคาอาจเร่งหา Call Wall."
+        pain_trade = f"ถ้า M15 ปิดยืนเหนือ {_f(range_high)} ได้จริง คนที่ขายสวนขอบบนอาจต้องรีบซื้อคืนและเร่งราคาไปหา Call Wall."
     elif lower_test and range_low is not None:
-        pain_trade = f"ถ้า M15 ปิดต่ำกว่า {_f(range_low)} ได้จริง ฝั่งที่รับสวนขอบล่างจะเจอ Downside Pain Trade และราคาอาจไหลหา Put Wall."
+        pain_trade = f"ถ้า M15 ปิดต่ำกว่า {_f(range_low)} ได้จริง คนที่รับสวนขอบล่างอาจต้องลดสถานะและเร่งแรงขายไปหา Put Wall."
     elif trigger is not None:
         pain_trade = f"จุดที่ต้องการเห็นคือ {_f(trigger)}; การไล่ราคาก่อน confirmation เพิ่มความเสี่ยงโดน false break."
-    if strongest_label:
-        psychology_read += f" หลักฐานจาก flow: {strongest_label.lower()}."
     if bull_case and "BULL" in route_bias:
         psychology_read += f" Bull case: {bull_case}"
     elif bear_case and "BEAR" in route_bias:
@@ -438,14 +439,14 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     if trap not in {"", "UNKNOWN"}:
         trap_text = trap.replace("_", " ").lower()
         trap_prose = {
-            "failed breakdown": "เกิด Failed Breakdown: ฝั่งที่ขายตามการหลุดลงมีโอกาสติดอยู่เหนือจุดหลุด หากราคากลับมายืนได้จะเกิดแรงปิด Short และเร่งกลับขึ้น",
-            "failed breakout": "เกิด Failed Breakout: ฝั่งที่ไล่ซื้อเหนือกรอบมีโอกาสติดอยู่เมื่อราคากลับลงใต้จุดเบรก จึงต้องระวัง Stop Hunt ก่อนเลือกทิศทาง",
-            "bull trap": "มีความเสี่ยง Bull Trap: การไล่ซื้ออาจเกิดก่อนที่ราคาจะยอมรับเหนือกรอบจริง",
-            "bear trap": "มีความเสี่ยง Bear Trap: การไล่ขายอาจเกิดก่อนที่ราคาจะยอมรับใต้กรอบจริง",
+            "failed breakdown": "ราคาหลุดลงแล้วกลับมายืนเหนือจุดเดิม ฝั่งขายที่ไล่ตามมีโอกาสติดอยู่และต้องรีบซื้อคืนเมื่อราคากลับขึ้น",
+            "failed breakout": "ราคาทะลุขึ้นแล้วกลับลงใต้จุดเดิม ฝั่งซื้อที่ไล่ตามมีโอกาสติดอยู่และต้องรีบลดสถานะ",
+            "bull trap": "มีความเสี่ยงกับดักฝั่งซื้อ เพราะราคายังไม่ยอมรับเหนือระดับสำคัญจริง",
+            "bear trap": "มีความเสี่ยงกับดักฝั่งขาย เพราะราคายังไม่ยอมรับใต้ระดับสำคัญจริง",
         }.get(trap_text, f"สถานะกับดักที่พบคือ {trap_text}; ต้องรอ reaction ของราคาก่อนเพิ่มความเสี่ยง")
         psychology_read += " " + trap_prose + "."
     if call_wall is not None and put_wall is not None and abs(call_wall - put_wall) <= 0.25:
-        psychology_read += f" Call Wall และ Put Wall อยู่ใกล้กันที่ {_f(call_wall)} จึงเป็น Combined Magnet/Pin ที่อาจหน่วงราคาไว้จนกว่าจะมี acceptance ออกจากระดับนี้."
+        psychology_read += f" Call Wall และ Put Wall อยู่ใกล้กันที่ {_f(call_wall)} จึงเป็นจุดที่ราคามีโอกาสชะลอหรือถูกดึงกลับก่อนเลือกทาง."
     if pain_trade:
         psychology_read += f" {pain_trade}"
 
