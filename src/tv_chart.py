@@ -511,14 +511,17 @@ def _draw_setup(
         dy=4 if not is_long else -4,
         alpha=0.95,
     )
+    risk_points = abs(entry - stop)
+    risk_span = max(high - low, 1.0)
+    thin_risk = risk_points / risk_span < 0.025
     _tag(
         ax,
         cx,
         stop,
-        f"SL {_fmt(stop)}  ({abs(entry - stop):.1f})",
+        f"SL {_fmt(stop)}  ({risk_points:.1f})",
         DOWN,
-        va="top" if not is_long else "bottom",
-        dy=-4 if not is_long else 4,
+        va=("bottom" if is_long else "top") if thin_risk else ("top" if not is_long else "bottom"),
+        dy=(8 if is_long else -8) if thin_risk else (-4 if not is_long else 4),
         alpha=0.95,
     )
     _tag(
@@ -699,7 +702,7 @@ def _draw_oi_profile(
             ha="right",
             va="center",
             zorder=12,
-            annotation_clip=False,
+            annotation_clip=True,
             bbox=dict(
                 boxstyle="round,pad=0.14",
                 facecolor=BG,
