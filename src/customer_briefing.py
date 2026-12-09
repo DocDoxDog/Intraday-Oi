@@ -524,12 +524,20 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     ]
 
     rows = []
+    seen_news: set[tuple[str, str]] = set()
     for item in source_rows:
         impact = str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "").upper()
         if impact not in {"HIGH", "MEDIUM", "CRITICAL"}:
             continue
         if not action_rows and not _news_fresh(item):
             continue
+        currency = str(item.get("currency") or item.get("ccy") or item.get("country") or "").strip().upper()
+        headline = str(item.get("headline") or item.get("title") or "").strip()
+        normalized_headline = re.sub(r"[^a-z0-9ก-๙]+", " ", headline.lower()).strip()
+        news_key = (currency, normalized_headline)
+        if not normalized_headline or news_key in seen_news:
+            continue
+        seen_news.add(news_key)
         rows.append(item)
         if len(rows) >= 5:
             break
