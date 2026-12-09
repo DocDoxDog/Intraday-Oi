@@ -117,7 +117,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
 
     lines = [
         f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>",
-        f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)} (Basis {basis:+.2f})" if basis is not None else f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)}",
+        f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)} (Basis {basis:+.2f}) | IV {_f(iv)}% | DTE {_f(dte)}" if basis is not None else f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)} | IV {_f(iv)}% | DTE {_f(dte)}",
         "",
         "<b>โครงสร้างราคาและโมเมนตัม</b>",
     ]
