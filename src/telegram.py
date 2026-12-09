@@ -13,7 +13,7 @@ import requests
 
 from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
 from src.market_state import desk_note_schedule
-from src.telegram_delivery import post_json_with_retry
+from src.telegram_delivery import post_json_with_retry, post_multipart_with_retry
 from src.recipient_memory import forget_cached_chat_id
 
 
@@ -369,17 +369,13 @@ def _send_photo_with_fallback(token: str, chat_id: str, photo_url: str, caption:
     url = TELEGRAM_PHOTO_API.format(token=token)
     if image_bytes:
         upload_bytes, filename, content_type = _prepare_telegram_photo(image_bytes)
-        upload = requests.post(
+        post_multipart_with_retry(
             url,
             data={"chat_id": chat_id, "caption": caption},
             files={"photo": (filename, upload_bytes, content_type)},
             timeout=30,
         )
-        if upload.status_code < 400:
-            return
-        raise RuntimeError(
-            f"Telegram direct photo upload failed HTTP {upload.status_code}: {(upload.text or '')[:500]}"
-        )
+        return
     response = requests.post(
         url,
         json={"chat_id": chat_id, "photo": photo_url, "caption": caption},
@@ -393,16 +389,12 @@ def _send_photo_with_fallback(token: str, chat_id: str, photo_url: str, caption:
         image = requests.get(photo_url, timeout=20)
         image.raise_for_status()
         upload_bytes, filename, content_type = _prepare_telegram_photo(image.content)
-        upload = requests.post(
+        post_multipart_with_retry(
             url,
             data={"chat_id": chat_id, "caption": caption},
             files={"photo": (filename, upload_bytes, content_type)},
             timeout=30,
         )
-        if upload.status_code >= 400:
-            raise RuntimeError(
-                f"Telegram photo upload failed HTTP {upload.status_code}: {(upload.text or '')[:500]}"
-            )
     except Exception as exc:
         raise RuntimeError(
             f"Telegram photo URL rejected HTTP 400; multipart fallback failed: {exc}"
