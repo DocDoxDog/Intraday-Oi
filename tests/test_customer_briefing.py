@@ -48,7 +48,7 @@ def test_commentary_uses_institutional_three_section_language():
     assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "กลยุทธ์:" in article
-    assert "ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม" in article
+    assert "ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม" in article
     assert "\n\n<b>โครงสร้างราคาและโมเมนตัม</b>" in article
     assert "\n\n<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>" in article
     assert "Net Gamma <b>+98.53M</b>" in article
