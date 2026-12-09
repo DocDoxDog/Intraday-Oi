@@ -456,3 +456,19 @@ def test_range_breakout_uses_in_box_stop_and_skips_sub_one_r_tp1():
     assert buy["rr"][0] >= 1.0
     assert buy["stop"] > 3749.9
 
+def test_risk_failed_route_cannot_fallback_into_a_new_executable_target_map():
+    state = _state(price=4190.0)
+    state["levels"]["resistance_far"] = 4250.0
+    state["market_map"]["long_reclaim_tp1"] = 4205.0
+    state["market_map"]["long_reclaim_tp2"] = None
+    state["market_map"]["long_reclaim_tp3"] = None
+    state["market_map"]["long_reclaim_stop"] = 4175.0
+
+    plan = build_trade_execution_plan(state)
+
+    assert plan["long_reclaim"]["pending_plan_ready"] is True
+    assert plan["long_reclaim"]["pending_order_ready"] is False
+    assert plan["long_reclaim"]["risk_plan_status"] == "WARNING"
+    assert plan["pending_orders"] == []
+    assert plan["trade_permission"] == "WAIT_RISK"
+
