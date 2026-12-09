@@ -350,6 +350,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 stop = round(stop, 5)
 
         rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+        skipped_targets: list[float] = []
+        intervening_levels: list[dict[str, Any]] = []
 
         # Breakout TP1 must clear at least 1R. A nearby strike is still useful
         # evidence, but it should not become the first execution target when it
@@ -359,8 +361,36 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 target for target, reward_risk in zip(targets, rr)
                 if reward_risk is not None and reward_risk >= 1.0
             ]
+            skipped_targets = [target for target in targets if target not in qualified]
             targets = qualified
             rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+
+            gamma = state.get("gamma") or {}
+            barrier_candidates = [
+                ("Call Wall", _n(gamma.get("call_wall"))),
+                ("Put Wall", _n(gamma.get("put_wall"))),
+                ("Gamma Wall", _n(levels.get("gamma_wall_up_next") if is_long else levels.get("gamma_wall_down_next"))),
+                ("+Gamma", _n(gamma.get("positive_zone"))),
+                ("-Gamma", _n(gamma.get("negative_zone"))),
+            ]
+            first_target = targets[0] if targets else None
+            for skipped in skipped_targets:
+                if first_target is None:
+                    continue
+                between = trigger < skipped < first_target if is_long else first_target < skipped < trigger
+                if not between:
+                    continue
+                matched_role = None
+                for role, price in barrier_candidates:
+                    if price is not None and abs(price - skipped) <= 0.10:
+                        matched_role = role
+                        break
+                if matched_role:
+                    intervening_levels.append({
+                        "price": skipped,
+                        "role": matched_role,
+                        "note": "ระดับระหว่างทางที่อาจทำให้ราคาชะลอ; TP1 ยังอยู่ที่เป้าหมาย >= 1R",
+                    })
 
         risk_per_unit = abs(trigger - stop) if trigger is not None and stop is not None else None
         rr1_ok = bool(rr) and rr[0] is not None and rr[0] >= 1.0
