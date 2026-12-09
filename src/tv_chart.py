@@ -1122,9 +1122,12 @@ def render_tv_chart(
             ax.axhspan(visible_low, visible_high, color="#38bdf8", alpha=0.06, zorder=0)
             ax.axhline(range_low, color="#38bdf8", linewidth=0.78, linestyle=(0, (4, 4)), alpha=0.68, zorder=2)
             ax.axhline(range_high, color="#38bdf8", linewidth=0.78, linestyle=(0, (4, 4)), alpha=0.68, zorder=2)
+            # Keep the range badge out of the left structural-label gutter.
+            # SUP/RES pills live at x≈0.015; the range badge starts farther right
+            # so identical levels remain readable on narrow mobile renders.
             ax.annotate(
                 f"ACTIVE RANGE {_fmt(range_low)} – {_fmt(range_high)}",
-                (0.015, range_high),
+                (0.20, range_high),
                 xytext=(0, 3),
                 textcoords="offset points",
                 transform=ax.get_yaxis_transform(),
@@ -1288,7 +1291,7 @@ def render_tv_chart(
     fig.savefig(
         out,
         format="png",
-        dpi=CHART_DPI,
+        dpi=220,
         facecolor=BG,
         bbox_inches="tight",
         pad_inches=0.035,
