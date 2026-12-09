@@ -582,84 +582,6 @@ def render_volatility_profile(
     if current_cfd is not None:
         ax.axhline(current_cfd,color=GREEN,linewidth=0.95,alpha=0.92,zorder=6)
 
-    # ── Psychology event markers ────────────────────────────────────────────
-    # Observable wall reactions are shown on the price journey; interpretation
-    # remains in the text layer so the chart does not become a paragraph.
-    psych_events = [
-        x for x in (psychology.get("wall_events") or [])
-        if isinstance(x, dict)
-    ]
-    time_keys = {
-        str(row.get("datetime") or "")[:16]: idx
-        for idx, row in enumerate(candles)
-    }
-    for event in psych_events[-10:]:
-        event_time = str(event.get("time") or "")[:16]
-        idx = time_keys.get(event_time)
-        if idx is None:
-            for i, row in enumerate(candles):
-                stamp = str(row.get("datetime") or "")
-                if stamp[:13] == event_time[:13]:
-                    idx = i
-                    break
-        level = _n(event.get("level"))
-        if idx is None or level is None or not (low <= level <= high):
-            continue
-
-        reaction = str(event.get("reaction") or "").upper()
-        if reaction in {"ACCEPT_UP", "CROSS_UP"}:
-            marker, color = "▲", GREEN
-        elif reaction in {"ACCEPT_DOWN", "CROSS_DOWN"}:
-            marker, color = "▼", GREEN
-        else:
-            marker, color = "×", RED
-
-        ax.scatter(
-            idx,
-            level,
-            s=34,
-            marker=marker,
-            color=color,
-            edgecolors=DARK,
-            linewidths=0.45,
-            zorder=13,
-        )
-        ax.annotate(
-            reaction.replace("_", " "),
-            (idx, level),
-            xytext=(0, 9 if marker != "×" else -12),
-            textcoords="offset points",
-            color="#d5dfd9",
-            fontsize=5.4,
-            ha="center",
-            va="bottom" if marker != "×" else "top",
-            bbox=dict(
-                boxstyle="round,pad=0.12",
-                facecolor=DARK,
-                edgecolor="none",
-                alpha=0.70,
-            ),
-            zorder=13,
-        )
-
-    squeeze = psychology.get("squeeze") or {}
-    squeeze_label = str(squeeze.get("status") or "UNKNOWN").replace("_", " ")
-    state_label = str(psychology.get("state") or "OBSERVE").replace("_", " ")
-    fig.text(
-        0.965,
-        0.930,
-        f"STATE  {state_label}  •  SQUEEZE  {squeeze_label}",
-        color="#77857d",
-        fontsize=6.3,
-        ha="right",
-        va="top",
-    )
-    ax.text(
-        0.955,current_cfd,f"{_fmt(current_cfd)}",transform=blended_transform_factory(ax.transAxes,ax.transData),
-        color=DARK,fontsize=7.5,weight="bold",ha="right",va="center",
-        bbox=dict(boxstyle="round,pad=0.15",facecolor=GREEN,edgecolor=GREEN),zorder=12,
-    )
-
     xticks=[0,len(candles)//4,len(candles)//2,3*len(candles)//4,len(candles)-1]
     xlabels=[]
     for idx in xticks:
@@ -745,18 +667,51 @@ def render_volatility_profile(
                 ax.text(put_bar_right+0.004,y,pchg_txt,transform=profile_transform,color=pchg_color,
                         fontsize=5.6,weight="bold",ha="left",va="center",zorder=7)
 
-        shown = list(strikes)
-        # Keep TradingView's single right-side price scale as the only y labels.
-        ax.set_yticks(shown)
-        label_size = 6.9 if len(shown) <= 45 else 5.9
-        ax.set_yticklabels([f"{v:,.2f}" for v in shown],color="#a8b3ad",fontsize=label_size,weight="bold")
-        ax.yaxis.tick_right()
+        # Exact strike values live in the center STRIKE column.
+        # The outer price axis uses a sparse 10-point grid so it remains readable
+        # on mobile while still giving an absolute price reference.
+        ax.yaxis.set_major_locator(MultipleLocator(10.0))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
+        ax.tick_params(
+            axis="y",
+            right=True,
+            left=False,
+            labelright=True,
+            labelleft=False,
+            colors="#a8b3ad",
+            labelsize=7.0,
+            length=3,
+            pad=5,
+        )
 
     # Current price marker and wall lines continue through the OI profile.
     if current_cfd is not None:
-        ax.text(price_axis_x,current_cfd,f" {_fmt(current_cfd)} ",transform=profile_transform,
-                color=DARK,fontsize=7.4,weight="bold",ha="right",va="center",
-                bbox=dict(boxstyle="round,pad=0.13",facecolor=GREEN,edgecolor=GREEN),zorder=15)
+        band_half = max((oi_std_cfd or 5.0) * 0.035, 1.25)
+        ax.axhspan(
+            current_cfd - band_half,
+            current_cfd + band_half,
+            color=GREEN,
+            alpha=0.055,
+            zorder=1,
+        )
+        ax.text(
+            price_axis_x,
+            current_cfd,
+            f" {_fmt(current_cfd)} ",
+            transform=profile_transform,
+            color=DARK,
+            fontsize=7.4,
+            weight="bold",
+            ha="right",
+            va="center",
+            bbox=dict(
+                boxstyle="round,pad=0.13",
+                facecolor=GREEN,
+                edgecolor=GREEN,
+                linewidth=0.65,
+            ),
+            zorder=15,
+        )
 
     for level,color in ((walls.get("call"),BLUE),(walls.get("put"),GOLD),(walls.get("gamma"),PURPLE)):
         if level is not None:
