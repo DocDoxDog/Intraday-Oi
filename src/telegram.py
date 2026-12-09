@@ -402,6 +402,9 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
                     for i, tp in enumerate(targets, 1)
                 )
             )
+        rr_values = [x for x in (primary.get("rr") or []) if x is not None]
+        if rr_values:
+            lines.append(f"R:R1 <b>{_escape(_show(rr_values[0]))}</b>")
         lines.append(
             f"⚠️ Risk Gate: <b>{_escape(risk_warning or 'ยังไม่ผ่าน execution gate')}</b>"
             if risk_warning or str(execution.get("trade_permission") or "").upper() != "ENTER_CONDITION_SATISFIED"
