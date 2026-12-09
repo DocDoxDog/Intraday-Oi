@@ -46,11 +46,11 @@ def test_commentary_uses_institutional_three_section_language():
     )
     assert "GOLD MARKET COMMENTARY" in article
     assert "โครงสร้างตลาดและพฤติกรรมสภาพคล่อง" in article
-    assert "กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)" in article
+    assert "มุมมองออปชันและภาวะ Gamma" in article
     assert "<b>กลยุทธ์:</b>" in article
     assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
-    assert "\n\n<b>โครงสร้างตลาดและพฤติกรรมสภาพคล่อง (Market Structure & Liquidity)</b>" in article
-    assert "\n\n<b>กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)</b>" in article
+    assert "\n\n<b>โครงสร้างราคาและสภาพคล่อง</b>" in article
+    assert "\n\n<b>มุมมองออปชันและภาวะ Gamma</b>" in article
     assert "Positive Gamma" in article
     assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
     assert "inventory ของ dealer" not in article
@@ -259,9 +259,9 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     }
     text = render_market_commentary(parsed, ai)
 
-    assert "\n\n<b>โครงสร้างตลาดและพฤติกรรมสภาพคล่อง (Market Structure & Liquidity)</b>" in text
-    assert "\n\n<b>กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)</b>" in text
-    assert "\n\n<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง (Execution Playbook)</b>" in text
+    assert "\n\n<b>โครงสร้างราคาและสภาพคล่อง</b>" in text
+    assert "\n\n<b>มุมมองออปชันและภาวะ Gamma</b>" in text
+    assert "\n\n<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง</b>" in text
     assert "Range Acceptance" in text
     assert "Liquidity Sweep" in text
     assert "Positive Gamma" in text
