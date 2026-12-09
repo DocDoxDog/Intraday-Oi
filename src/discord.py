@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from src.customer_narrative import build_customer_narrative
 from src.customer_narrative_writer import build_human_article
+from src.customer_briefing import render_market_commentary
 
 UTC = timezone.utc
 ICT = ZoneInfo("Asia/Bangkok")
@@ -489,8 +490,9 @@ def send_event_updates(
     delivered: list[str] = []
 
     try:
-        narrative = build_customer_narrative(parsed, ai_result)
-        article = build_human_article(parsed, narrative, ai_result).strip()
+        # Telegram and Discord must read the same customer-language layer.
+        # Event headers differ by channel, but the market commentary does not.
+        article = render_market_commentary(parsed, ai_result).strip()
     except Exception as exc:
         article = str(
             ai_result.get("market_overview")
