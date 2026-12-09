@@ -729,7 +729,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     options = _chart_options(parsed)
     anchor = build_cfd_price_anchor(parsed)
 
-    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=60)
+    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=115)
     if len(candles) < 12:
         raise ValueError("MARKET_STORY_H1_NO_OHLC" if timeframe == "h1" else "MARKET_STORY_M15_NO_OHLC")
 
