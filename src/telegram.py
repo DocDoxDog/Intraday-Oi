@@ -387,28 +387,35 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             routes[0] if routes else {},
         )
 
-    side = str(primary.get("side") or "").upper()
+    primary_setup = primary
+    side = str(primary_setup.get("side") or "").upper()
     title = "BUY" if side.startswith("LONG") else "SELL" if side.startswith("SHORT") else ""
-    primary_execution_ready = bool(primary.get("execution_ready"))
+    primary_execution_ready = bool(primary_setup.get("execution_ready"))
     permission = str(execution.get("trade_permission") or "").upper()
     execution_ready = primary_execution_ready and permission == "ENTER_CONDITION_SATISFIED"
-    trigger = primary.get("trigger") or primary.get("entry_reference") or primary.get("entry")
-    stop = primary.get("stop")
-    targets = [x for x in (primary.get("targets") or []) if x is not None][:4]
+    trigger = primary_setup.get("trigger") or primary_setup.get("entry_reference") or primary_setup.get("entry")
+    stop = primary_setup.get("stop")
+    targets = [x for x in (primary_setup.get("targets") or []) if x is not None][:4]
+    primary_state = str(primary_setup.get("state") or "").upper()
     risk_warning = str(
-        primary.get("risk_warning")
-        or primary.get("risk_plan_warning")
+        primary_setup.get("risk_warning")
+        or primary_setup.get("risk_plan_warning")
         or ""
     ).strip()
 
-    if title and trigger is not None:
+    # A bare NO_TRADE route with no targets is not a publishable setup.
+    # Never reconstruct Entry/SL/TP from legacy market-map values here.
+    if primary_state == "NO_TRADE" and not targets:
+        lines.append("ยังไม่มี Entry/SL/TP ที่ยืนยันได้จาก execution plan")
+        lines.append("รอ M15 ยืนยันเงื่อนไขเข้า before เลือกฝั่ง")
+    elif title and trigger is not None:
         lines.append(
-            f"{'🟢' if title == 'BUY' else '🔴'} <b>{title} : {_escape(_show(trigger))}</b>"
+            f"{'🟢' if title == 'BUY' else '🔴'} <b>{title}</b> : {_escape(_show(trigger))}"
         )
         if not execution_ready:
             event_raw = str(
-                primary.get("preferred_liquidity_event")
-                or primary.get("event_required")
+                primary_setup.get("preferred_liquidity_event")
+                or primary_setup.get("event_required")
                 or ""
             ).upper()
             event_label = {
@@ -418,52 +425,54 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
                 "SELL_SIDE_LIQUIDITY": "ทดสอบสภาพคล่องฝั่งขาย",
             }.get(event_raw)
             if event_label:
-                lines.append(f"• เงื่อนไข: {_escape(event_label)} แล้วดู price reaction")
+                lines.append(f"• เงื่อนไขเข้า: {_escape(event_label)} แล้วดู price reaction")
             else:
-                lines.append("• เงื่อนไข: รอพฤติกรรมราคาตาม execution plan")
-        if stop is not None:
-            trigger_num = n(trigger)
-            stop_num = n(stop)
-            risk_points = (
-                abs(trigger_num - stop_num)
-                if trigger_num is not None and stop_num is not None
-                else None
-            )
-            sl_text = _show(stop)
-            if risk_points is not None:
-                sl_text += f" ({risk_points:.1f} จุด)"
-            lines.append(f"• SL : <b>{_escape(sl_text)}</b>")
-        if targets:
-            lines.append(
-                "• TP : "
-                + " · ".join(
-                    f"TP{i} {_escape(_show(tp))}"
-                    for i, tp in enumerate(targets, 1)
+                lines.append("• เงื่อนไขเข้า: รอเงื่อนไขตาม execution plan")
+        # Without a canonical pending order or a passed execution gate, keep
+        # Entry/SL/TP hidden. This avoids turning a conditional setup into a
+        # customer-facing fill instruction.
+        if execution_ready:
+            if stop is not None:
+                trigger_num = n(trigger)
+                stop_num = n(stop)
+                risk_points = (
+                    abs(trigger_num - stop_num)
+                    if trigger_num is not None and stop_num is not None
+                    else None
                 )
-            )
-        rr_values = [x for x in (primary.get("rr") or []) if x is not None]
-        rr1 = n(rr_values[0]) if rr_values else None
-        if rr1 is None:
-            entry_num = n(trigger)
-            stop_num = n(stop)
-            tp_num = n(targets[0]) if targets else None
-            if entry_num is not None and stop_num is not None and tp_num is not None:
-                risk = entry_num - stop_num if title == "BUY" else stop_num - entry_num
-                reward = tp_num - entry_num if title == "BUY" else entry_num - tp_num
-                if risk > 0 and reward > 0:
-                    rr1 = reward / risk
-        if rr1 is not None:
-            lines.append(f"R:R1 <b>{rr1:.2f}</b>")
+                sl_text = _show(stop)
+                if risk_points is not None:
+                    sl_text += f" ({risk_points:.1f} จุด)"
+                lines.append(f"• SL : <b>{_escape(sl_text)}</b>")
+            if targets:
+                lines.append(
+                    "• TP : "
+                    + " · ".join(
+                        f"TP{i} {_escape(_show(tp))}"
+                        for i, tp in enumerate(targets, 1)
+                    )
+                )
+            rr_values = [x for x in (primary_setup.get("rr") or []) if x is not None]
+            rr1 = n(rr_values[0]) if rr_values else None
+            if rr1 is None:
+                entry_num = n(trigger)
+                stop_num = n(stop)
+                tp_num = n(targets[0]) if targets else None
+                if entry_num is not None and stop_num is not None and tp_num is not None:
+                    risk = entry_num - stop_num if title == "BUY" else stop_num - entry_num
+                    reward = tp_num - entry_num if title == "BUY" else entry_num - tp_num
+                    if risk > 0 and reward > 0:
+                        rr1 = reward / risk
+            if rr1 is not None:
+                lines.append(f"R:R1 <b>{rr1:.2f}</b>")
         lines.append(
             f"⚠️ Risk Gate: <b>{_escape(risk_warning or 'ยังไม่ผ่าน execution gate')}</b>"
             if risk_warning or str(execution.get("trade_permission") or "").upper() != "ENTER_CONDITION_SATISFIED"
             else "Risk Gate: <b>ผ่าน</b>"
         )
-        if not execution_ready:
-            lines.append("ยังไม่เข้าออเดอร์ — รอ execution gate ผ่านครบก่อน")
     else:
         lines.append("ยังไม่มี Entry/SL/TP ที่ยืนยันได้จาก execution plan")
-        lines.append("รอ M15 ยืนยันเงื่อนไขก่อนเลือกฝั่ง")
+        lines.append("รอ M15 ยืนยันเงื่อนไขเข้า before เลือกฝั่ง")
 
     lines.append(f"ใช้ได้ถึง: <b>{_escape(valid_until)}</b>")
     return "\n".join(lines)
