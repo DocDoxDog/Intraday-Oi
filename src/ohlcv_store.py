@@ -5,7 +5,7 @@ import csv
 import gzip
 import io
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -37,15 +37,13 @@ def _ts(value: Any) -> datetime | None:
 
 
 def is_market_closed_bar(ts_utc: datetime) -> bool:
-    local = ts_utc.astimezone(timezone.utc).replace(tzinfo=timezone.utc)
-    # Convert to ICT without external dependencies.
-    minutes = (local.hour + ICT_OFFSET_HOURS) % 24 * 60 + local.minute
+    local = ts_utc.astimezone(timezone(timedelta(hours=ICT_OFFSET_HOURS)))
+    minutes = local.hour * 60 + local.minute
     weekday = (local.weekday())  # Mon=0..Sun=6
     weekend = (
-        weekday == 5
+        (weekday == 5 and minutes >= 4 * 60)
         or weekday == 6
         or (weekday == 0 and minutes < 5 * 60)
-        or (weekday == 4 and minutes >= 5 * 60)
     )
     daily_break = 4 * 60 <= minutes < 5 * 60
     return weekend or daily_break
