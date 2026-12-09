@@ -156,6 +156,8 @@ def _format_analysis_message(
     decision: DecisionObject | None = None,
 ) -> str:
     """Render Card 1 from one canonical DecisionObject when supplied."""
+    if decision is None:
+        decision = ai_result.get("_decision_object_internal")
     if decision is not None:
         return render_market_analysis_card(decision)
     try:
@@ -172,6 +174,8 @@ def _format_trade_plan_message(
     decision: DecisionObject | None = None,
 ) -> str:
     """Render Card 2 from the same canonical DecisionObject as Card 1."""
+    if decision is None:
+        decision = ai_result.get("_decision_object_internal")
     if decision is not None:
         return render_trade_plan_card(decision)
     try:
@@ -537,8 +541,9 @@ def send(
         raise RuntimeError("ไม่มี authorized chat_ids ให้ส่ง")
 
     decision = build_decision_object(parsed, ai_result)
+    ai_result["_decision_object_internal"] = decision
     try:
-        analysis_message = _format_analysis_message(parsed, ai_result, decision=decision)
+        analysis_message = _format_analysis_message(parsed, ai_result)
     except Exception as exc:
         print(
             f"⚠️ Telegram analysis card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
@@ -546,7 +551,7 @@ def send(
         )
         analysis_message = _fallback_analysis_message(parsed, ai_result)
     try:
-        trade_plan_message = _format_trade_plan_message(parsed, ai_result, decision=decision)
+        trade_plan_message = _format_trade_plan_message(parsed, ai_result)
     except Exception as exc:
         print(
             f"⚠️ Telegram trade-plan card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
@@ -558,6 +563,8 @@ def send(
     card3_due = bool(event_state.get("customer_card_alert_actions"))
     news_message = render_macro_news(parsed, ai_result) if card3_due else ""
 
+    # Keep the canonical object available only while renderers are called.
+    # It is removed before returning so it cannot leak into persistence payloads.
     errors: list[str] = []
     for cid in chat_ids:
         sent_messages = 0
@@ -659,5 +666,6 @@ def send(
             errors.append(f"{cid}: {exc}")
             print(f"⚠️ Telegram analyst bundle failed for {cid}: {exc}", flush=True)
 
+    ai_result.pop("_decision_object_internal", None)
     if errors:
         raise RuntimeError("Telegram delivery failed for one or more recipients: " + " | ".join(errors))
