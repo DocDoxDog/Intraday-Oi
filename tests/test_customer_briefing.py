@@ -45,12 +45,13 @@ def test_commentary_uses_institutional_three_section_language():
         {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
     )
     assert "GOLD MARKET COMMENTARY" in article
-    assert "โครงสร้างราคาและสภาพคล่อง" in article
-    assert "มุมมองออปชันและภาวะ Gamma" in article
+    assert "โครงสร้างราคาและจิตวิทยา" in article
+    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "<b>กลยุทธ์:</b>" in article
     assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
-    assert "\n\n<b>โครงสร้างราคาและสภาพคล่อง</b>" in article
-    assert "\n\n<b>มุมมองออปชันและภาวะ Gamma</b>" in article
+    assert "โครงสร้างราคาและจิตวิทยา" in article
+    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
+    assert "กลยุทธ์และความเสี่ยง" in article
     assert "Positive Gamma" in article
     assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
     assert "inventory ของ dealer" not in article
@@ -259,10 +260,11 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     }
     text = render_market_commentary(parsed, ai)
 
-    assert "\n\n<b>โครงสร้างราคาและสภาพคล่อง</b>" in text
-    assert "\n\n<b>มุมมองออปชันและภาวะ Gamma</b>" in text
-    assert "\n\n<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง</b>" in text
-    assert "Range Acceptance" in text
+    assert "โครงสร้างราคาและจิตวิทยา" in text
+    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in text
+    assert "กลยุทธ์และความเสี่ยง" in text
+    assert "กลยุทธ์และความเสี่ยง" in text
+    assert "reaction" in text or "ยืนได้" in text
     assert "Liquidity Sweep" in text
     assert "Positive Gamma" in text
     assert "Gamma Flip 3,725.03" in text
@@ -329,3 +331,47 @@ def test_macro_news_dedupes_same_currency_and_headline():
     text = render_macro_news(parsed, {})
     assert text.count("ADP Weekly Employment Change") == 1
     assert text.count("ก่อนหน้า:") == 1
+
+
+def test_commentary_never_leaks_raw_dicts_or_rollover_debug_logs():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state.update({
+        "thesis": {"version": "regime-v2", "regime": "TRANSITION", "bias": "MIXED"},
+        "psychology": {
+            "players": {
+                "strongest": {
+                    "hypothesis": {"version": "flow-v1", "read": {"state": "TRAPPED_BUYERS"}}
+                }
+            }
+        },
+    })
+    parsed["expiration_rollover"] = True
+    parsed["primary_expiration_code"] = "G2RZ6"
+    text = render_market_commentary(
+        parsed,
+        {"thesis": {"summary": {"bad": "dict"}}, "risks": [{"raw": "dict"}]},
+    )
+    assert "{" not in text
+    assert "}" not in text
+    assert "Wyckoff" not in text
+    assert "สัญญาหลักถูกสลับไป" not in text
+    assert "regime-v2" not in text
+
+
+def test_card1_renders_fe_metrics_naturally():
+    parsed = _parsed()
+    parsed["raw_series"]["fe_metrics"] = {
+        "volatility_surface": {
+            "term_regime": "BACKWARDATION",
+            "skew_regime": "CALL_SKEW_DEMAND",
+        },
+        "basis": {"basis_zscore": 2.4},
+        "regimes": {"vanna": "VANNA_TAILWIND", "charm": "CHARM_PINNING"},
+    }
+    text = render_market_commentary(parsed, {})
+    assert "IV ระยะสั้นตึงกว่าสัญญาถัดไป" in text
+    assert "25Δ Call skew เด่น" in text
+    assert "Basis Z +2.40 ผิดปกติ" in text
+    assert "Vanna" in text
+    assert "Charm" in text

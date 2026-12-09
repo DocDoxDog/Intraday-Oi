@@ -120,56 +120,25 @@ def _draw_current_price_marker(
     table: Any,
     rows: list[dict[str, Any]],
     context: dict[str, Any],
-) -> None:
-    """Draw a gold divider between the two strike rows around current CFD."""
+) -> float | None:
+    """Highlight the live strike row without covering its strike text."""
     current = _num(context.get("cfd_price"))
-    if current is None or len(rows) < 2:
-        return
-    displayed = [
-        _display_strike(row.get("strike"), context)
-        for row in rows
-    ]
-    pairs = [
-        (idx, value)
-        for idx, value in enumerate(displayed)
-        if value is not None
-    ]
-    if len(pairs) < 2:
-        return
-    for (idx_a, a), (idx_b, b) in zip(pairs, pairs[1:]):
-        if a >= current >= b or b >= current >= a:
-            lower_idx = idx_b if b <= a else idx_a
-            cell = table[(lower_idx + 1, 0)]  # +1 for the header row
-            y = cell.get_y() + cell.get_height()
-            ax.plot(
-                [0.01, 0.99],
-                [y, y],
-                transform=ax.transAxes,
-                color="#facc15",
-                linewidth=2.0,
-                solid_capstyle="butt",
-                zorder=50,
-            )
-            ax.text(
-                0.995,
-                y + 0.004,
-                f"◀ LIVE {current:,.2f}",
-                transform=ax.transAxes,
-                color="#facc15",
-                fontsize=7.6,
-                weight="bold",
-                ha="right",
-                va="bottom",
-                clip_on=False,
-                zorder=51,
-                bbox=dict(
-                    boxstyle="round,pad=0.10",
-                    facecolor="#fff7cc",
-                    edgecolor="#facc15",
-                    linewidth=0.55,
-                ),
-            )
-            return
+    if current is None or not rows:
+        return None
+    displayed = [_display_strike(row.get("strike"), context) for row in rows]
+    candidates = [(idx, value) for idx, value in enumerate(displayed) if value is not None]
+    if not candidates:
+        return None
+    nearest_idx, _ = min(candidates, key=lambda item: abs(item[1] - current))
+    table_row = nearest_idx + 1
+    cell_map = table.get_celld()
+    max_col = max((key[1] for key in cell_map.keys()), default=0)
+    for col_idx in range(max_col + 1):
+        cell = cell_map.get((table_row, col_idx))
+        if cell is not None:
+            cell.set_edgecolor("#facc15")
+            cell.set_linewidth(1.6)
+    return current
 
 
 def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
@@ -302,7 +271,7 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
     # Force the table layout before reading cell geometry; without this draw
     # pass Matplotlib can expose stale y-coordinates and place CURRENT on TOTAL.
     fig.canvas.draw()
-    _draw_current_price_marker(ax, table, rows, context)
+    live_current = _draw_current_price_marker(ax, table, rows, context)
 
     title = (
         "GOLD GAMMA TABLE — FULL DATA"
@@ -324,11 +293,13 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
             f"{len(rows)} source strikes around current Futures"
             + (f" • ~{source_span:.0f} source span" if source_span is not None else "")
             + " • PRICE converted to CFD • DTE in header • USD M per 1% move"
+            + (f" • LIVE CFD {live_current:,.2f}" if live_current is not None else "")
         )
     else:
         subtitle = (
             f"All available observed strikes and series ({len(all_columns)}) "
             "• USD M per 1% move • blank = no source observation"
+            + (f" • LIVE CFD {live_current:,.2f}" if live_current is not None else "")
         )
 
     fig.suptitle(

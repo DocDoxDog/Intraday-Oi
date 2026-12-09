@@ -238,8 +238,8 @@ def test_pending_order_types_map_to_route_intent():
     plan = build_trade_execution_plan(state)
     assert len(plan["pending_orders"]) == 1
     order = plan["pending_orders"][0]
-    assert order["route"] == "BUY_BREAKOUT"
-    assert order["order_type"] == "BUY_STOP"
+    assert order["route"] == "BUY_SUPPORT_LIMIT"
+    assert order["order_type"] == "BUY_LIMIT"
 
 
 def test_validate_pending_orders_rejects_incoherent_geometry_and_orders_targets():
@@ -278,9 +278,9 @@ def test_non_range_does_not_publish_opposite_pending_contingency():
     state = _state(price=4190.0)
     plan = build_trade_execution_plan(state)
 
-    assert plan["preferred_setup"] == "BUY_BREAKOUT"
+    assert plan["preferred_setup"] == "BUY_SUPPORT_LIMIT"
     assert len(plan["pending_orders"]) == 1
-    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["route"] == "BUY_SUPPORT_LIMIT"
     assert plan["pending_orders"][0]["role"] == "PRIMARY"
     assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
     assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
@@ -331,6 +331,7 @@ def test_clear_structure_never_flips_direction_for_risk_only():
     assert plan["structural_bias"] == "BULLISH"
     assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
     assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["order_type"] == "BUY_STOP"
     assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
 
 
@@ -372,7 +373,7 @@ def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency(
     assert plan["long_reclaim"]["pending_plan_ready"] is True
     assert plan["long_reclaim"]["risk_plan_status"] == "PASS"
     assert len(plan["pending_orders"]) == 1
-    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["route"] == "BUY_SUPPORT_LIMIT"
     assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
 
 

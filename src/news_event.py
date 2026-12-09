@@ -384,9 +384,17 @@ def format_news_event_alert(action: dict[str, Any], parsed: dict[str, Any]) -> s
     elif phase == "BREAKING":
         parts.append(_numeric_surprise(action))
         parts.append(
-            f"ข่าวนี้เพิ่งเข้าระบบ; Gold channel = {gold_bias}. "
+            f"ข่าวนี้เพิ่งเข้าระบบจาก {source}; Gold channel = {gold_bias}. "
             f"ตอนนี้ CFD {_show(snap['cfd'])} | Net GEX {_show(snap['net_gex'] / 1_000_000, 2) if snap['net_gex'] is not None else '—'}M"
         )
+        active = ((parsed.get("raw_series") or {}).get("active_trade_state") or {})
+        active_status = str(active.get("status") or "").upper()
+        if active_status in {"RUNNING", "TP1_SECURED", "TRAILING"}:
+            parts.append(
+                f"⚠️ มีออเดอร์ RUNNING: {str(active.get('order_type') or 'PENDING').replace('_', ' ')} "
+                f"Entry {_show(active.get('entry'))} · ราคาปัจจุบัน {_show(snap['cfd'])} · "
+                f"ห้ามสร้างแผนใหม่ทับออเดอร์เดิม"
+            )
         parts.append(
             "อย่าเปลี่ยน bias จาก headline อย่างเดียว — ให้ดู reaction ของราคา, IV และ liquidity node พร้อมกัน"
         )

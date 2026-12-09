@@ -474,6 +474,24 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         shift = (low + min_gap) - placed[0][1]
         placed = [(name, y + shift, source_level, color, size, va) for name, y, source_level, color, size, va in placed]
 
+    # Final LIVE guard. The first resolver already reserves LIVE, but the
+    # boundary normalization above can move labels back toward the live line.
+    # Re-check after normalization and enforce a >=2.5% viewport gap.
+    live_gap = max((high - low) * 0.025, 0.75)
+    if current is not None and low <= current <= high and placed:
+        adjusted = []
+        for name, y, source_level, color, size, va in placed:
+            if abs(y - current) < live_gap:
+                direction = 1.0 if y >= current else -1.0
+                candidates = (
+                    min(max(current + direction * live_gap, low + live_gap), high - live_gap),
+                    min(max(current - direction * live_gap, low + live_gap), high - live_gap),
+                )
+                candidate = max(candidates, key=lambda value: abs(value - current))
+                y = candidate
+            adjusted.append((name, y, source_level, color, size, va))
+        placed = adjusted
+
     # Draw the lines at their real levels, but place labels at the collision-free
     # y positions. This keeps the evidence accurate while improving readability.
     if cisd is not None:
@@ -546,13 +564,13 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         price.text(0.02, current, f" {_fmt(current)} ", transform=price.get_yaxis_transform(), color="#0b0e11", fontsize=9.2, fontweight="bold", ha="left", va="center", bbox=dict(boxstyle="square,pad=0.28", facecolor="#d7ff3f", edgecolor="#d7ff3f", linewidth=0.75), clip_on=False)
 
     state_text = (
-        f"SMC · ORB {orb['name'] if orb else 'WAIT'} · CISD {cisd_bias} · "
-        f"WYCKOFF HEURISTIC: {wyckoff}"
+        f"SMC · ORB {orb['name'] if orb else 'WAIT'} · CRT {crt['timeframe'] if crt else 'WAIT'} · "
+        f"CISD {cisd_bias} · ELLIOTT WAVE {len(wave)} PIVOTS"
     )
     fig.text(0.045, 0.965, "GOLD PRICE ACTION STRUCTURE", color=TEXT, fontsize=16, fontweight="bold", va="top")
     fig.text(0.045, 0.938, state_text, color=CYAN, fontsize=7.2, fontweight="bold", va="top")
     fig.text(0.985, 0.965, f"{timeframe.upper()} · {len(rows)} BARS", color=MUTED, fontsize=7.5, fontweight="bold", ha="right", va="top")
-    fig.text(0.045, 0.035, "BOS / CHoCH · FVG · BSL / SSL · CISD · MSNR · WYCKOFF / WAVE", color=MUTED, fontsize=6.6, va="bottom")
+    fig.text(0.045, 0.035, "BOS / CHoCH · FVG · CRT · BSL / SSL · CISD · MSNR · ELLIOTT WAVE", color=MUTED, fontsize=6.6, va="bottom")
     fig.text(0.985, 0.035, f"CFD {_fmt(current)} · ORB {orb['name'] if orb else '—'}", color=MUTED, fontsize=6.6, ha="right", va="bottom")
 
     ticks = [round(i * (len(rows)-1) / 6) for i in range(7)] if len(rows) > 1 else [0]

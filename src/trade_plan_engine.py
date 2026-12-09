@@ -98,6 +98,7 @@ def evaluate_active_trade_state(
     raw_series: dict[str, Any] | None = None,
     now: datetime | None = None,
     entry_touched: bool = False,
+    path_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Advance a persisted plan through PENDING/RUNNING/secured/trailing states.
 
@@ -166,19 +167,59 @@ def evaluate_active_trade_state(
         result["early_exit_reason"] = "invalid risk geometry"
         return result
 
+    path_summary = path_summary if isinstance(path_summary, dict) else {}
     if status == "PENDING":
-        if not entry_touched and not _pending_triggered(order_type, side, current_price, entry):
+        path_entry_touched = bool(path_summary.get("entry_touched"))
+        if not entry_touched and not path_entry_touched and not _pending_triggered(order_type, side, current_price, entry):
             return result
         result["status"] = "RUNNING"
         result["lifecycle_state"] = "RUNNING"
-        entry_hit_at = entry_hit_at or now_dt.isoformat()
+        entry_hit_at = entry_hit_at or path_summary.get("entry_hit_at") or now_dt.isoformat()
         result["entry_hit_at"] = entry_hit_at
+
+    if path_summary:
+        path_hit_tps = [int(x) for x in path_summary.get("hit_tps") or [] if str(x).isdigit()]
+        if path_hit_tps:
+            hit_tps = sorted(set(hit_tps + path_hit_tps))
+            result["hit_tps"] = hit_tps
+        path_times = path_summary.get("tp_hit_times")
+        if isinstance(path_times, dict):
+            hit_times.update({str(k): v for k, v in path_times.items()})
+            result["tp_hit_times"] = hit_times
+        path_active_stop = _n(path_summary.get("active_stop"))
+        if path_active_stop is not None:
+            active_stop = path_active_stop
+            result["active_stop"] = active_stop
+            result["active_stop_reason"] = path_summary.get("active_stop_reason") or result.get("active_stop_reason")
+        for metric in ("max_favorable_r", "max_adverse_r"):
+            value = _n(path_summary.get(metric))
+            if value is not None:
+                result[metric] = value
+        if _n(path_summary.get("mfe_points")) is not None:
+            result["mfe_points"] = _n(path_summary.get("mfe_points"))
+        if _n(path_summary.get("mae_points")) is not None:
+            result["mae_points"] = _n(path_summary.get("mae_points"))
+        closed_status = str(path_summary.get("closed_status") or "").upper()
+        if closed_status:
+            result["status"] = closed_status
+            result["lifecycle_state"] = closed_status
+            result["exit_price"] = _n(path_summary.get("exit_price"))
+            result["r_multiple"] = _n(path_summary.get("r_multiple"))
+            if closed_status == "SL":
+                result["sl_hit_at"] = path_summary.get("closed_at") or now_dt.isoformat()
+            return result
 
     long_side = side == "LONG"
     pnl_points = (current_price - entry) if long_side else (entry - current_price)
     pnl_r = pnl_points / risk
     result["unrealized_points"] = round(pnl_points, 4)
     result["unrealized_r"] = round(pnl_r, 4)
+    if "max_favorable_r" not in result:
+        result["max_favorable_r"] = max(pnl_r, 0.0)
+    if "max_adverse_r" not in result:
+        result["max_adverse_r"] = min(pnl_r, 0.0)
+    result["mfe_points"] = round((result.get("max_favorable_r") or 0.0) * risk, 4)
+    result["mae_points"] = round((result.get("max_adverse_r") or 0.0) * risk, 4)
 
     # Stop is evaluated before new TP hits on the same snapshot.
     if (long_side and current_price <= float(active_stop)) or ((not long_side) and current_price >= float(active_stop)):
@@ -1054,7 +1095,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 *_named_levels(source, {"put_wall", "combined_wall", "fvg_bull", "cisd_bull", "crt_low"}),
             ]
             supports = sorted({x for x in candidates if x is not None and x < current}, reverse=True)
-            support = next((x for x in supports if 3.5 <= current - x <= 14.0), None)
+            support = next((x for x in supports if 3.5 <= current - x <= 15.0), None)
             if support is None:
                 return None
             entry = support + min(1.0, max(0.5, (current - support) * 0.15))
@@ -1082,7 +1123,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 *_named_levels(source, {"call_wall", "combined_wall", "fvg_bear", "cisd_bear", "crt_high"}),
             ]
             resistances = sorted({x for x in candidates if x is not None and x > current})
-            resistance = next((x for x in resistances if 3.5 <= x - current <= 14.0), None)
+            resistance = next((x for x in resistances if 3.5 <= x - current <= 15.0), None)
             if resistance is None:
                 return None
             entry = resistance - min(1.0, max(0.5, (resistance - current) * 0.15))
@@ -1413,16 +1454,19 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     publication_primary = primary
     publication_reason = "PRIMARY_ROUTE"
 
-    # Prefer a pullback LIMIT when the structural regime offers a clean
-    # 3.5–14pt retracement zone. Breakout STOP remains the fallback when price
-    # is already pressing the boundary (<=7pt) or no valid pullback geometry exists.
+    # Choose the better execution geometry. LIMIT is preferred on a clean
+    # pullback zone; STOP remains valid only when the breakout is very close
+    # (<=6.5 pts) and has the better expected R.
     if pullback_limit is not None:
         primary_distance = abs((_n(primary.get("trigger")) or current) - current) if current is not None else 999.0
         primary_type = str(primary.get("order_type") or "").upper()
-        if primary_type not in {"BUY_STOP", "SELL_STOP"} or primary_distance > 7.0:
+        primary_rr = _n((primary.get("rr") or [None])[0]) or -1.0
+        pullback_rr = _n((pullback_limit.get("rr") or [None])[0]) or -1.0
+        stop_is_tight = primary_type in {"BUY_STOP", "SELL_STOP"} and primary_distance <= 6.5
+        if (not stop_is_tight) or pullback_rr >= primary_rr:
             publication_primary = pullback_limit
             primary = pullback_limit
-            publication_reason = "PULLBACK_LIMIT_STRUCTURAL_LOCATION"
+            publication_reason = "PULLBACK_LIMIT_HIGHER_RR" if pullback_rr >= primary_rr else "PULLBACK_LIMIT_STRUCTURAL_LOCATION"
 
     if str(primary.get("route") or "").upper() != "WAIT_RANGE":
         if (
@@ -1539,5 +1583,6 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "Counter-trend confirmation never promotes the global directional state.",
             "Valid source-derived pending orders may be prepared before the next scrape; live execution remains downstream.",
             "Pending-plan readiness requires only source-derived Entry/SL/TP geometry; a Risk Gate warning must be shown instead of deleting the scenario.",
+            "Breakout STOP orders are publishable only when Entry is <= 6.5 points from current price; otherwise use a qualifying pullback LIMIT or WAIT."
         ],
     }
