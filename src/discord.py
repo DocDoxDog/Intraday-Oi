@@ -550,32 +550,40 @@ def send_event_updates(
             parts.append(scenarios)
         chunks = _split_message("\n\n".join(x for x in parts if x))
         sent_chunks = 0
+        delivery_complete = True
+
         for position, chunk in enumerate(chunks):
             try:
                 # Text is sent without attachments. Keeping charts out of the
                 # text message prevents Discord's multi-image mosaic layout.
                 _post_webhook(chunk)
             except Exception as exc:
+                delivery_complete = False
                 print(f"⚠️ Discord delivery failed for {key} (part {position + 1}/{len(chunks)}): {exc}", flush=True)
                 break
             sent_chunks += 1
 
-        if sent_chunks == len(chunks) and image_files:
+        if delivery_complete and image_files:
             for image_index, (image_name, image_data) in enumerate(image_files, start=1):
                 try:
                     label = f"📈 {image_index}/{len(image_files)} — {image_name.rsplit('.', 1)[0]}"
                     _post_webhook(label, [(image_name, image_data)])
                     sent_chunks += 1
                 except Exception as exc:
+                    delivery_complete = False
                     print(
                         f"⚠️ Discord image delivery failed for {key} ({image_name}): {exc}",
                         flush=True,
                     )
                     break
-        if sent_chunks == 0:
-            continue                                  # nothing reached Discord: retry next heartbeat
-        if sent_chunks < len(chunks):
-            print(f"🟠 Discord event {key} partially delivered ({sent_chunks}/{len(chunks)})", flush=True)
+
+        if not delivery_complete:
+            print(
+                f"🟠 Discord event {key} partially delivered ({sent_chunks} messages); "
+                "state remains pending for retry",
+                flush=True,
+            )
+            continue
         state["sent"][key] = now.astimezone(UTC).isoformat()   # avoid re-sending part 1 next run
         delivered.append(key)
         print(f"✅ Discord delivered: {key}", flush=True)
