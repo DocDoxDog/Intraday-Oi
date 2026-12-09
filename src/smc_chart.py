@@ -545,19 +545,6 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
                       linewidth=0.35, alpha=0.88),
         )
 
-    for number, (idx, level) in enumerate(wave, start=1):
-        ax.annotate(
-            str(number),
-            (idx, level),
-            xytext=(0, 12 if number % 2 else -12),
-            textcoords="offset points",
-            color=TEXT,
-            fontsize=7.8,
-            fontweight="bold",
-            ha="center",
-            va="bottom" if number % 2 else "top",
-            bbox=dict(boxstyle="circle,pad=0.16", facecolor=BG, edgecolor=CYAN, linewidth=0.8, alpha=0.92),
-        )
 
     if current is not None and low <= current <= high:
         ax.axhline(current, color="#d7ff3f", linewidth=1.8, alpha=1.0, zorder=20)
