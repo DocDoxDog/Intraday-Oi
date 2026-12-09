@@ -96,7 +96,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     state = _state(parsed)
     levels = state.get("levels") or {}
     technical = state.get("technical") or (parsed.get("technical_context") or {}).get("timeframes") or {}
-    gamma = state.get("gamma") or {}
+    gamma = state.get("gamma") or state.get("gex") or {}
     volatility = state.get("volatility") or {}
     flow = state.get("flow") or state.get("order_flow") or {}
     execution = _execution(parsed, ai_result)
