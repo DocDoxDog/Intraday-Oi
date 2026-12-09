@@ -144,35 +144,23 @@ def _safe_customer_text(value: Any) -> str:
 
 
 def _customer_copy_filter(text: str) -> str:
-    """Last-mile hard guard against internal state/debug text leaking to customers."""
-    replacements = (
-        (r"\bcanonical execution plan\b", "แผนการเข้าทำ"),
-        (r"\bcanonical\b", "แผนหลัก"),
-        (r"\bregime hypothesis\b", "ภาวะตลาด"),
-        (r"\bmapping CFD/FUT\b", "การเทียบราคา CFD กับ Futures"),
-        (r"\baggressor\b", "ผู้ที่เป็นฝ่ายเร่งซื้อขาย"),
-        (r"\bevidence\b", "ข้อมูลประกอบ"),
-        (r"\bthesis\b", "มุมมองหลัก"),
-        (r"\bSMC\b", "โครงสร้างราคา"),
-        (r"\bCRT\b", "กรอบแท่งเทียน"),
-        (r"\bWyckoff\b", "พฤติกรรมราคา"),
-    )
+    """Last-mile hard guard for the customer-facing Card 1 contract."""
     out = str(text or "")
-    for pattern, replacement in replacements:
-        out = re.sub(pattern, replacement, out, flags=re.IGNORECASE)
-    # Never expose Python/container representations or internal rollover/debug logs.
+    # Never expose Python/container representations or internal debug text.
     out = re.sub(r"\{[^{}]*\}", "", out)
-    out = re.sub(r"(?im)^.*(?:Wyckoff:|ยังไม่มีหลักฐานพอระบุ phase|ตอนนี้ยังไม่มีหลักฐานพอชี้ว่าฝั่งใดกำลังติดกับดัก|สัญญาหลักถูกสลับไป|ระบบสลับน้ำหนักไปสัญญาถัดไป).*?$", "", out)
-    out = re.sub(r"\bWyckoff\b[^.。]*[.。]?", "", out, flags=re.IGNORECASE)
+    out = re.sub(
+        r"(?im)^.*(?:Wyckoff:|ยังไม่มีหลักฐานพอระบุ phase|ตอนนี้ยังไม่มีหลักฐานพอชี้ว่าฝั่งใดกำลังติดกับดัก|สัญญาหลักถูกสลับไป|ระบบสลับน้ำหนักไปสัญญาถัดไป).*?$",
+        "",
+        out,
+    )
     out = re.sub(r"\b[A-Za-z_]+_v\d+\b", "", out)
     out = re.sub(r"\bflow_state\b|\bregime_state\b|\braw_series\b", "", out, flags=re.IGNORECASE)
-    out = re.sub(r"\bไม่ไล่ราคาในกลางกรอบ\.\s*ไม่ไล่ราคาในกลางกรอบ\.", "ไม่ไล่ราคาในกลางกรอบ.", out)
+    out = re.sub(r"\b(?:SMC|Wyckoff|CRT|Elliott|MSNR|CISD|BSL|SSL|FVG)\b", "", out, flags=re.IGNORECASE)
     out = re.sub(r"\s*สถานะตลาด:\s*[^.。]+[.。]", "", out)
-    out = re.sub(r"\s*ส่วนต่าง\s+Futures-CFD\s+[+\-\d,\.]+\s*(?:ใช้เทียบระดับราคาสองตลาด)?[.。]?", "", out)
+    out = re.sub(r"\s*ส่วนต่าง\s+Futures-CFD\s+[+\-\d,.]+\s*(?:ใช้เทียบระดับราคาสองตลาด)?[.。]?", "", out)
     out = re.sub(r"\s+", " ", out)
     # Braces are a hard regression invariant for Card 1.
-    out = out.replace("{", "").replace("}", "").strip()
-    return out
+    return out.replace("{", "").replace("}", "").strip()
 
 
 def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
