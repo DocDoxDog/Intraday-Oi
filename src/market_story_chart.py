@@ -750,10 +750,15 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
 
     trade_plan: dict[str, Any] = {}
     if options["show_trade"]:
-        try:
-            trade_plan = build_trade_execution_plan(state)
-        except Exception:
-            trade_plan = {}
+        # Presentation must consume the same execution plan delivered to
+        # Telegram/Discord. Direct chart callers retain the deterministic
+        # builder only as a backward-compatible test fallback.
+        trade_plan = raw.get("canonical_execution_plan") or {}
+        if not trade_plan:
+            try:
+                trade_plan = build_trade_execution_plan(state)
+            except Exception:
+                trade_plan = {}
 
     fig = plt.figure(
         figsize=(18, 10.5) if not options["mobile"] else (14, 9.5),
