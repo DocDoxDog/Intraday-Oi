@@ -95,8 +95,10 @@ def test_tv_chart_does_not_import_legacy_chart_modules():
     import src.tv_chart as tv_chart
 
     source = inspect.getsource(tv_chart)
-    assert "market_story_chart" not in source
-    assert "volatility_profile_chart" not in source
+    assert "from src.market_story_chart import" not in source
+    assert "import src.market_story_chart" not in source
+    assert "from src.volatility_profile_chart import" not in source
+    assert "import src.volatility_profile_chart" not in source
 
 
 def test_tv_chart_renders_high_resolution_two_axis_png():
@@ -179,3 +181,25 @@ def test_tv_chart_renders_risk_blocked_setup_in_future_lane():
     ai["trade_plan"]["execution_plan"]["state"] = "WAIT"
     data = render_tv_chart(parsed, "m15", ai_result=ai)
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_tv_chart_uses_directional_oi_1sd_bounds():
+    import src.tv_chart as tv_chart
+
+    parsed = _parsed()
+    parsed["raw_series"]["market_story_chart"] = {
+        "oi_sd_lock": {
+            "expected_range_lower": 3728.0,
+            "expected_range_upper": 3785.0,
+            "levels": {"-1SD": 3728.0, "+1SD": 3785.0},
+        }
+    }
+    lower, upper = tv_chart._oi_1sd_bounds(parsed, 3754.4, 27.0)
+    assert (lower, upper) == (3728.0, 3785.0)
+
+
+def test_tv_chart_active_range_bounds_are_source_bound():
+    import src.tv_chart as tv_chart
+
+    state = {"range": {"low": 3749.9, "high": 3764.9}}
+    assert tv_chart._active_range_bounds(state) == (3749.9, 3764.9)
