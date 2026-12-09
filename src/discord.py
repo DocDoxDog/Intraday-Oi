@@ -16,7 +16,6 @@ from typing import Any
 import requests
 from zoneinfo import ZoneInfo
 
-from src.customer_narrative import build_customer_narrative
 from src.customer_narrative_writer import build_human_article
 from src.customer_briefing import render_market_commentary
 
