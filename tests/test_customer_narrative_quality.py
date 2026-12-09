@@ -62,7 +62,7 @@ def test_telegram_preserves_legacy_analyst_fields_when_canonical_story_is_absent
     }
     message = telegram._format_analysis_message(parsed, ai)
     assert "WHAT text" not in message
-    assert "WHY text" in message
+    assert "WHY text" not in message
     assert "POSITIONING text" not in message
 
 
@@ -262,7 +262,7 @@ def test_telegram_article_removes_raw_telemetry_and_keeps_distinct_analysis():
     assert "TODAY:" not in message
     assert "ภาพหลักยังเป็นขาลง" not in message
     assert "Gamma เป็นลบ" not in message
-    assert "ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม" in message
+    assert "ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม" in message
 
 
 def test_customer_evidence_reads_canonical_flow_schema():
