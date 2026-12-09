@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from intelligence.news.event_clock import phase_for_event, select_event_actions
+from intelligence.news.event_clock import phase_for_event, select_event_actions, select_customer_news_card_actions
 
 
 UTC = timezone.utc
@@ -106,3 +106,61 @@ def test_release_actual_does_not_get_misclassified_as_preparation():
     event = datetime(2026, 12, 4, 20, 30, tzinfo=UTC)
     row = item(event, actual="2.8%", forecast="2.6%")
     assert phase_for_event(row, now=event + timedelta(minutes=2)) == "RELEASE"
+
+
+def test_customer_news_card_uses_new_pre_event_and_released_stages():
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+    new_far_event = item(
+        now + timedelta(minutes=60),
+        external_id="new-far",
+        impact_tier="MEDIUM",
+        severity="MEDIUM",
+        novelty="NEW",
+    )
+    pre_event = item(
+        now + timedelta(minutes=20),
+        external_id="pre",
+        impact_tier="MEDIUM",
+        severity="MEDIUM",
+        novelty="UPDATE",
+    )
+    released = item(
+        now + timedelta(minutes=20),
+        external_id="released",
+        impact_tier="MEDIUM",
+        severity="MEDIUM",
+        actual="2.7%",
+        forecast="2.6%",
+    )
+    actions = select_customer_news_card_actions(
+        [new_far_event, pre_event, released],
+        now=now,
+        limit=5,
+    )
+    stages = {x["event_key"]: x["event_phase"] for x in actions}
+    assert any(x["event_phase"] == "NEW" and x["external_id"] == "new-far" for x in actions)
+    assert any(x["event_phase"] == "PRE_EVENT" and x["external_id"] == "pre" for x in actions)
+    assert any(x["event_phase"] == "RELEASED" and x["external_id"] == "released" for x in actions)
+
+
+def test_customer_news_card_stage_is_suppressed_but_released_stage_can_fire():
+    from src.news_event_memory import filter_unsent_actions, remember_sent_event
+
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+    pre_row = item(
+        now + timedelta(minutes=20),
+        external_id="same-event",
+        impact_tier="MEDIUM",
+        severity="MEDIUM",
+        novelty="UPDATE",
+    )
+    first = select_customer_news_card_actions([pre_row], now=now)
+    sent = {}
+    remember_sent_event(first[0], sent, when=now)
+    assert filter_unsent_actions(first, sent) == []
+
+    released_row = dict(pre_row)
+    released_row["actual"] = "2.7%"
+    released = select_customer_news_card_actions([released_row], now=now)
+    assert released[0]["event_phase"] == "RELEASED"
+    assert filter_unsent_actions(released, sent) == released

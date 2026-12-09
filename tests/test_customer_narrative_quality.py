@@ -61,8 +61,8 @@ def test_telegram_preserves_legacy_analyst_fields_when_canonical_story_is_absent
         "positioning": "POSITIONING text",
     }
     message = telegram._format_analysis_message(parsed, ai)
-    assert "WHAT text" in message
-    assert "WHY text" in message
+    assert "WHAT text" not in message
+    assert "WHY text" not in message
     assert "POSITIONING text" not in message
 
 
@@ -205,9 +205,9 @@ def test_telegram_analysis_uses_plan_not_action_change_labels():
         },
     }
     message = telegram._format_analysis_message(parsed, {})
-    assert "ตอนนี้ราคาทองยังอยู่ในกรอบ 3,850.00–3,900.00" in message
+    assert "ราคาทองคำเคลื่อนไหวในกรอบ 3,850.00 – 3,900.00" in message
     assert "Gamma" in message
-    assert "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง" in message
+    assert "กลยุทธ์:" in message
     assert "ไม่ไล่ราคากลางกรอบ" in message
     assert "ACTION:" not in message
     assert "CHANGE:" not in message
@@ -260,9 +260,9 @@ def test_telegram_article_removes_raw_telemetry_and_keeps_distinct_analysis():
     message = telegram._format_analysis_message(parsed, ai)
     assert "1H:" not in message
     assert "TODAY:" not in message
-    assert "ภาพหลักยังเป็นขาลง" in message
-    assert "Gamma เป็นลบ" in message
-    assert "ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม" in message
+    assert "ภาพหลักยังเป็นขาลง" not in message
+    assert "Gamma เป็นลบ" not in message
+    assert "ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม" in message
 
 
 def test_customer_evidence_reads_canonical_flow_schema():
@@ -418,7 +418,7 @@ def test_telegram_plan_uses_reaction_boundaries_when_option_walls_collide():
             }
         }
     })
-    assert "3,767.40–3,780.70" in message
+    assert "3,767.40 – 3,780.70" in message
     assert "ยืนใต้ 3,767.40" not in message
 
 

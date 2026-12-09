@@ -67,6 +67,15 @@ def _calendar_value(value: object) -> str | None:
     return text
 
 
+
+def _calendar_alias(event: dict[str, Any], *keys: str) -> tuple[str | None, str | None]:
+    for key in keys:
+        value = _calendar_value(event.get(key))
+        if value is not None:
+            return value, key
+    return None, None
+
+
 def _event_time_from_html_row(row: dict[str, str], *, year: int) -> datetime | None:
     date_text = _clean_calendar_text(row.get("date"))
     time_text = _clean_calendar_text(row.get("time"))
@@ -250,9 +259,16 @@ def _enrich_calendar_from_html(
                 calendar[f"{field}_source"] = "forexfactory_html"
                 if field == "actual":
                     actual_enriched += 1
-            elif _calendar_value(event.get(field)) is not None:
-                calendar.setdefault(field, _calendar_value(event.get(field)))
-                calendar.setdefault(f"{field}_source", "forexfactory_json")
+            else:
+                aliases = {
+                    "actual": ("actual",),
+                    "forecast": ("forecast", "consensus", "estimate"),
+                    "previous": ("previous", "prev"),
+                }[field]
+                value, source_key = _calendar_alias(event, *aliases)
+                if value is not None:
+                    calendar.setdefault(field, value)
+                    calendar.setdefault(f"{field}_source", f"forexfactory_json:{source_key}")
 
         event["calendar"]["match"] = "EXACT_OR_UNIQUE"
         if row.get("event_id"):
@@ -334,9 +350,9 @@ def fetch_forex_factory_calendar(
             continue
 
         impact = str(e.get("impact") or "Low").strip()
-        actual = _calendar_value(e.get("actual"))
-        forecast = _calendar_value(e.get("forecast"))
-        previous = _calendar_value(e.get("previous"))
+        actual, actual_key = _calendar_alias(e, "actual")
+        forecast, forecast_key = _calendar_alias(e, "forecast", "consensus", "estimate")
+        previous, previous_key = _calendar_alias(e, "previous", "prev")
         raw_events.append(e)
         if country != "USD":
             continue
@@ -356,11 +372,11 @@ def fetch_forex_factory_calendar(
                 "country": country,
                 "impact": impact,
                 "actual": actual,
-                "actual_source": "forexfactory_json" if actual else None,
+                "actual_source": f"forexfactory_json:{actual_key}" if actual else None,
                 "forecast": forecast,
-                "forecast_source": "forexfactory_json" if forecast else None,
+                "forecast_source": f"forexfactory_json:{forecast_key}" if forecast else None,
                 "previous": previous,
-                "previous_source": "forexfactory_json" if previous else None,
+                "previous_source": f"forexfactory_json:{previous_key}" if previous else None,
                 "retrieved_at": calendar_retrieved_at,
                 "source_url": url,
                 "html_source_url": html_url,

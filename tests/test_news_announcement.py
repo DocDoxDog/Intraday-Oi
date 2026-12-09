@@ -357,3 +357,49 @@ def test_forex_factory_retry_policy_retries_transient_503(monkeypatch):
     with pytest.raises(requests.HTTPError):
         providers._get("https://example.com")
     assert calls["count"] == 3
+
+
+def test_forex_factory_provider_maps_consensus_and_prev_aliases(monkeypatch):
+    from intelligence.news import providers
+
+    class Response:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return [{
+                "title": "ADP Employment",
+                "country": "USD",
+                "date": "2026-10-08T05:00:00+00:00",
+                "impact": "High",
+                "actual": "",
+                "consensus": "95K",
+                "prev": "90K",
+            }]
+
+    monkeypatch.setattr(providers, "_get", lambda *args, **kwargs: Response())
+    rows = providers.fetch_forex_factory_calendar(enrich_html=False)
+    assert rows[0]["calendar"]["forecast"] == "95K"
+    assert rows[0]["calendar"]["previous"] == "90K"
+
+
+def test_normalization_maps_estimate_and_prev_aliases():
+    from datetime import datetime, timezone
+    from intelligence.news.normalization import normalize_news
+
+    detected = datetime(2026, 10, 8, 4, 0, tzinfo=timezone.utc)
+    item = normalize_news(
+        {
+            "headline": "USD — ADP Employment",
+            "source": "Free Feed",
+            "url": "https://example.com/adp",
+            "published_at": detected,
+            "event_time": detected,
+            "category": "MACRO",
+            "severity": "HIGH",
+            "calendar": {"estimate": "95K", "prev": "90K"},
+        },
+        detected_at=detected,
+    )
+    row = item.as_legacy_dict()
+    assert row["forecast"] == "95K"
+    assert row["previous"] == "90K"

@@ -55,3 +55,60 @@ def test_telegram_skips_empty_macro_news_card(monkeypatch):
     assert "GOLD MARKET COMMENTARY" in sent[0]
     assert "TRADE PLAN" in sent[1]
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)
+
+
+def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert(monkeypatch):
+    from src import telegram
+
+    sent = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(
+        telegram,
+        "_post_with_retry",
+        lambda url, payload, timeout=20: sent.append(payload["text"]),
+    )
+
+    parsed = {
+        "observed_at": "2026-12-09T06:30:00+00:00",
+        "cfd_price": 3754.40,
+        "future_price": 3779.50,
+        "basis_diff": 25.10,
+        "vol": 37.03,
+        "dte": 0.43,
+        "news_context": [{
+            "headline": "USD CPI",
+            "impact_tier": "HIGH",
+            "forecast": "2.7%",
+            "previous": "2.9%",
+        }],
+        "raw_series": {
+            "market_state": {
+                "levels": {"support_current": 3749.90, "resistance_current": 3764.90},
+                "technical": {
+                    "h4": {"trend": "neutral"},
+                    "h1": {"trend": "bullish"},
+                    "m15": {"trend": "bearish"},
+                    "m5": {"trend": "neutral"},
+                },
+                "gamma": {},
+                "volatility": {},
+                "flow": {},
+            },
+            "news_event": {
+                "customer_card_alert_actions": [{
+                    "headline": "USD CPI",
+                    "impact_tier": "HIGH",
+                    "event_phase": "PRE_EVENT",
+                    "event_key": "customer_news|Forex Factory|cpi|2026-12-09T07:00:00+00:00|PRE_EVENT",
+                    "forecast": "2.7%",
+                    "previous": "2.9%",
+                }]
+            },
+        },
+    }
+
+    telegram.send_customer_news_card(parsed, {}, chat_ids=["123"])
+
+    assert len(sent) == 1
+    assert "MACRO & NEWS ANALYSIS" in sent[0]
+    assert "คาดการณ์: 2.7%" in sent[0]

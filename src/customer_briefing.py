@@ -110,149 +110,123 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     gamma_flip = _n(gamma.get("gamma_flip"))
     call_wall = _n(gamma.get("call_wall"))
     put_wall = _n(gamma.get("put_wall"))
-    support = _n(levels.get("support_current"))
-    resistance = _n(levels.get("resistance_current"))
 
-    trends = {tf: _trend(((technical.get(tf) or {}).get("trend"))) for tf in ("h4", "h1", "m15", "m5")}
-    status = _direction_label(execution, state)
-
-    lines = [
-        f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>",
-        f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)} (Basis {basis:+.2f}) | IV {_f(iv)}% | DTE {_f(dte)}" if basis is not None else f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)} | IV {_f(iv)}% | DTE {_f(dte)}",
-        "",
-        "<b>โครงสร้างราคาและโมเมนตัม</b>",
-    ]
-    legacy_parts = [
-        _clean_legacy(ai_result.get("market_overview") or ai_result.get("what") or ""),
-        _clean_legacy(ai_result.get("why") or ""),
-    ]
-    legacy_overview = " ".join(part for part in legacy_parts if part).strip()
-    if legacy_overview:
-        lines.append(legacy_overview)
-
-    if support is not None and resistance is not None and cfd is not None:
-        if support < cfd < resistance:
-            location = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} และยังอยู่กลางกรอบที่ {_f(cfd)}"
-        elif cfd >= resistance:
-            location = f"ราคาอยู่เหนือขอบบน {_f(resistance)} ที่ {_f(cfd)}"
-        else:
-            location = f"ราคาอยู่ต่ำกว่าขอบล่าง {_f(support)} ที่ {_f(cfd)}"
-    else:
-        location = f"ราคาปัจจุบันอยู่แถว {_f(cfd)}"
-
-    lines.append(
-        f"{location} | H4 {trends['h4']} / H1 {trends['h1']} / M15 {trends['m15']} / M5 {trends['m5']}. "
-        "การเปิดสถานะบริเวณกลางกรอบจึงเสียเปรียบเชิงโครงสร้าง และควรรอให้ราคายืนยันที่ระดับตัดสินก่อน."
+    range_data = state.get("range") or state.get("price_range") or {}
+    range_low = _n(
+        state.get("range_low")
+        if state.get("range_low") is not None
+        else range_data.get("low")
+        if isinstance(range_data, dict) and range_data.get("low") is not None
+        else (levels.get("support_current") if isinstance(levels, dict) else None)
+    )
+    range_high = _n(
+        state.get("range_high")
+        if state.get("range_high") is not None
+        else range_data.get("high")
+        if isinstance(range_data, dict) and range_data.get("high") is not None
+        else (levels.get("resistance_current") if isinstance(levels, dict) else None)
     )
 
-    lines.extend(["", "<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>"])
+    trends = {
+        tf: _trend(((technical.get(tf) or {}).get("trend")))
+        for tf in ("h4", "h1", "m15", "m5")
+    }
+    status = _direction_label(execution, state)
+
+    if cfd is not None and range_low is not None and range_high is not None:
+        if range_low < cfd < range_high:
+            structure_action = "จึงควรรอให้ราคายืนยันที่ขอบกรอบก่อนเลือกฝั่ง และไม่ไล่ราคาในกลางกรอบ"
+        elif cfd >= range_high:
+            structure_action = "จึงให้ดูการยืนเหนือกรอบและการรีเทสต์ก่อนเพิ่มความเสี่ยง"
+        else:
+            structure_action = "จึงให้ดูการยืนใต้กรอบและการรีเทสต์ก่อนเพิ่มความเสี่ยง"
+        location = (
+            f"ราคาทองคำเคลื่อนไหวในกรอบ {_f(range_low)} – {_f(range_high)} "
+            f"(ปัจจุบันอยู่บริเวณ {_f(cfd)})"
+        )
+    else:
+        structure_action = "จึงควรรอระดับตัดสินที่มีข้อมูลรองรับก่อนเลือกฝั่ง"
+        location = f"ราคาทองคำอยู่บริเวณ {_f(cfd)}"
+
+    header = (
+        f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>\n"
+        f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)}"
+        + (f" (Basis {_f(basis)})" if basis is not None else "")
+        + f" | IV {_f(iv)}% | DTE {_f(dte)}"
+    )
+
+    structure = (
+        "<b>โครงสร้างราคาและโมเมนตัม</b>\n"
+        f"{location} | H4 {trends['h4']} / H1 {trends['h1']} "
+        f"ขณะที่ M15 {trends['m15']} / M5 {trends['m5']} {structure_action}."
+    )
+
+    oi_lines = [
+        "<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>",
+        (
+            f"Net Gamma <b>{net_gex / 1_000_000:+.2f}M</b>"
+            if net_gex is not None
+            else "Net Gamma <b>-</b>"
+        )
+        + f" · IV <b>{_f(iv)}%</b> · DTE <b>{_f(dte)}</b> · Gamma Flip <code>{_f(gamma_flip)}</code>",
+    ]
+    oi_change = []
     oi_put = _n(flow.get("oi_change_put"))
     oi_call = _n(flow.get("oi_change_call"))
-    oi_text = []
     if oi_put is not None:
-        oi_text.append(f"Put {oi_put:+,.0f}")
+        oi_change.append(f"Put {oi_put:+,.0f}")
     if oi_call is not None:
-        oi_text.append(f"Call {oi_call:+,.0f}")
-    if oi_text:
-        lines.append("การเปลี่ยนแปลง OI รอบนี้: " + " · ".join(oi_text) + ".")
-    metrics = []
-    if net_gex is not None:
-        metrics.append(f"Net Gamma {_f(net_gex, 2)}")
-    if iv is not None:
-        metrics.append(f"IV {_f(iv, 2)}%")
-    if dte is not None:
-        metrics.append(f"DTE {_f(dte, 2)}")
-    if gamma_flip is not None:
-        metrics.append(f"Gamma Flip {_f(gamma_flip)}")
-    if metrics:
-        lines.append(" | ".join(metrics) + ".")
+        oi_change.append(f"Call {oi_call:+,.0f}")
     walls = []
     if put_wall is not None:
-        walls.append(f"Put Wall {_f(put_wall)}")
+        walls.append(f"Put <code>{_f(put_wall)}</code>")
     if call_wall is not None:
-        walls.append(f"Call Wall {_f(call_wall)}")
-    if walls:
-        lines.append("ระดับที่ต้องดู: " + " · ".join(walls) + ".")
-    lines.append("ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม ไม่สามารถระบุฝั่งซื้อหรือขายสุทธิ จึงใช้ประกอบการดูพฤติกรรมราคาเท่านั้น.")
-    if net_gex is not None:
-        if net_gex < 0:
-            lines.append("Gamma เป็นลบ จึงควรระวังแรงเร่งเมื่อราคาหลุดระดับสำคัญ.")
-        elif net_gex > 0:
-            lines.append("Gamma เป็นบวก จึงควรระวังแรงชะลอใกล้ระดับสำคัญ.")
+        walls.append(f"Call <code>{_f(call_wall)}</code>")
+    if oi_change or walls:
+        oi_line = "การเปลี่ยนแปลง OI รอบนี้: " + (" · ".join(oi_change) if oi_change else "-")
+        if walls:
+            oi_line += " | Option Wall: " + " · ".join(walls)
+        oi_lines.append(oi_line)
+    oi_lines.append(
+        "<i>หมายเหตุ: ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม "
+        "ไม่สามารถระบุฝั่งซื้อหรือขายสุทธิ ใช้ประกอบการดูพฤติกรรมราคาเท่านั้น</i>"
+    )
 
     liquidity = state.get("liquidity") or {}
     preferred_event = str(liquidity.get("preferred_event") or "").upper()
     liquidity_gate = str(liquidity.get("gate") or "").upper()
-    wait_event = {
+    liquidity_label = {
         "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
         "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
     }.get(preferred_event)
-    if wait_event and liquidity_gate in {"WAITING", "SWEEP_PENDING"}:
-        lines.append(f"ตอนนี้กำลังรอ{wait_event}ก่อนยืนยันทางเข้า.")
-    elif wait_event and liquidity_gate == "SWEEP_DETECTED":
-        lines.append(f"เกิด{wait_event}แล้ว ให้ดูการตอบสนองของราคาต่อระดับสำคัญก่อน.")
+    liquidity_sentence = ""
+    if liquidity_label and liquidity_gate in {"WAITING", "SWEEP_PENDING"}:
+        liquidity_sentence = f" ตอนนี้กำลังรอ{liquidity_label}ก่อนยืนยันทางเข้า."
+    elif liquidity_label and liquidity_gate == "SWEEP_DETECTED":
+        liquidity_sentence = f" เกิด{liquidity_label}แล้ว ให้ดูการตอบสนองของราคาต่อระดับสำคัญ."
 
-    lines.extend(["", "<b>กลยุทธ์:</b>"])
-    action = str(execution.get("preferred_action") or "").strip()
-    if action:
-        lines.append(action.rstrip(".") + ".")
-    pending = execution.get("pending_orders") or []
-    if pending:
-        order = pending[0] if isinstance(pending[0], dict) else {}
-        entry = _n(order.get("entry"))
-        stop = _n(order.get("stop"))
-        targets = [x for x in (order.get("targets") or []) if _n(x) is not None]
-        order_type = str(order.get("order_type") or "").replace("_", " ")
-        side = "BUY" if str(order.get("side") or "").upper().startswith("LONG") else "SELL"
-        if entry is not None:
-            line = f"แผนหลัก: Pending {side} {_f(entry)}"
-            if stop is not None:
-                line += f" | SL {_f(stop)}"
-            if targets:
-                line += f" | TP {_f(targets[0])}"
-            lines.append(line)
-        event = str(order.get("preferred_liquidity_event") or "").upper()
-        event_label = {
-            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
-            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
-        }.get(event)
-        if event_label:
-            lines.append(f"ก่อนเข้าให้เห็น{event_label}ตามเงื่อนไขของแผน.")
-        if str(order.get("risk_status") or "").upper() == "WARNING":
-            lines.append("Risk Gate ยังไม่ผ่าน จึงใช้เป็นแผนรอและยังไม่ควรส่งคำสั่งจริง.")
-    else:
-        primary = execution.get("primary_setup") or {}
-        primary_trigger = _n(primary.get("trigger") or primary.get("entry_reference") or primary.get("entry"))
-        primary_state = str(primary.get("state") or "").upper()
-        if primary_trigger is not None and primary_state not in {"WAIT", "NO_TRADE", "DATA_INSUFFICIENT"}:
-            route = str(primary.get("route") or "").upper()
-            action_text = {
-                "SELL_REJECTION": "รอราคาทดสอบแนวต้านแล้วไม่ผ่าน",
-                "SELL_BREAKDOWN": "รอราคาหลุดแนวรับและยืนยันการลงต่อ",
-                "BUY_BREAKOUT": "รอราคาทะลุแนวต้านและยืนได้",
-                "LONG_RECLAIM": "รอราคาทะลุแนวต้านและรีเทสต์ยืนได้",
-                "LONG_SUPPORT": "รอราคาแตะแนวรับแล้วมีแรงตอบสนอง",
-            }.get(route, "")
-            primary_side = "BUY" if str(primary.get("side") or "").upper().startswith("LONG") else "SELL"
-            primary_stop = _n(primary.get("stop"))
-            primary_targets = [x for x in (primary.get("targets") or []) if _n(x) is not None]
-            line = f"แผนหลัก: Pending {primary_side} {_f(primary_trigger)}"
-            if primary_stop is not None:
-                line += f" | SL {_f(primary_stop)}"
-            if primary_targets:
-                line += f" | TP {_f(primary_targets[0])}"
-            lines.append(line)
-            if action_text:
-                lines.append(action_text + " ก่อนพิจารณาเปิดสถานะ.")
-        else:
-            action = str(execution.get("preferred_action") or ai_result.get("preferred_action") or "").strip()
-            lines.append(
-                action.rstrip(".") + "."
-                if action
-                else "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง; ไม่ไล่ราคากลางกรอบ."
-            )
-    return "\n".join(lines)
+    gamma_note = ""
+    if net_gex is not None:
+        gamma_note = (
+            " Gamma เป็นลบ จึงควรระวังแรงเร่งเมื่อราคาหลุดระดับสำคัญ."
+            if net_gex < 0
+            else " Gamma เป็นบวก จึงควรระวังแรงชะลอใกล้ระดับสำคัญ."
+            if net_gex > 0
+            else ""
+        )
 
+    strategy = (
+        "<b>กลยุทธ์:</b> "
+        + (
+            "รอการยืนยันที่ขอบกรอบก่อนเลือกฝั่ง ไม่ไล่ราคากลางกรอบ."
+            if cfd is not None and range_low is not None and range_high is not None and range_low < cfd < range_high
+            else "รอการยืนยันหลังราคาทดสอบระดับตัดสิน และคุมความเสี่ยงตาม execution plan."
+        )
+        + gamma_note
+        + liquidity_sentence
+    )
+
+    return "\n\n".join([header, structure, "\n".join(oi_lines), strategy])
 
 def _valid_until(parsed: dict[str, Any]) -> str:
     try:
@@ -399,35 +373,88 @@ def _news_fresh(item: dict[str, Any]) -> bool:
 
 
 def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+    event_state = ((parsed.get("raw_series") or {}).get("news_event") or {})
+    action_rows = [
+        item for item in (event_state.get("customer_card_alert_actions") or [])
+        if isinstance(item, dict)
+    ]
+    source_rows = action_rows or [
+        item for item in (parsed.get("news_context") or [])
+        if isinstance(item, dict)
+    ]
+
     rows = []
-    for item in parsed.get("news_context") or []:
-        if not isinstance(item, dict):
+    for item in source_rows:
+        impact = str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "").upper()
+        if impact not in {"HIGH", "MEDIUM", "CRITICAL"}:
             continue
-        impact = str(item.get("impact_tier") or item.get("impact") or "").upper()
-        if impact not in {"HIGH", "MEDIUM", "CRITICAL"} or not _news_fresh(item):
+        if not action_rows and not _news_fresh(item):
             continue
         rows.append(item)
         if len(rows) >= 5:
             break
     if not rows:
         return ""
+
     lines = ["<b>📰 MACRO & NEWS ANALYSIS — ปัจจัยฝั่งสหรัฐฯ (USD)</b>"]
     for item in rows:
         headline = str(item.get("headline") or item.get("title") or "US event").strip()
-        impact = str(item.get("impact_tier") or item.get("impact") or "MEDIUM").upper()
+        impact = str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "MEDIUM").upper()
         phase = str(item.get("event_phase") or item.get("phase") or "ติดตามราคา").strip()
+        actual = item.get("actual")
+        forecast = item.get("forecast")
+        previous = item.get("previous")
         bias = str(item.get("gold_bias") or item.get("direction") or "").upper()
-        if "BULL" in bias:
-            effect = "หาก USD และ Treasury yields อ่อนลง จะเป็นแรงหนุนต่อทองคำ; ต้องดูการยืนของราคาหลังข่าว."
-        elif "BEAR" in bias:
-            effect = "หาก USD และ Treasury yields แข็งขึ้น จะกดดันทองคำ; ต้องดูว่าราคายอมรับการเคลื่อนไหวใต้ระดับสำคัญหรือไม่."
+        headline_l = headline.lower()
+
+        if actual not in (None, ""):
+            numbers = f"ตัวเลขจริง: {actual}"
+            if forecast not in (None, ""):
+                numbers += f" (คาดการณ์: {forecast}"
+                if previous not in (None, ""):
+                    numbers += f" | ก่อนหน้า: {previous}"
+                numbers += ")"
+            elif previous not in (None, ""):
+                numbers += f" | ก่อนหน้า: {previous}"
+        elif forecast not in (None, ""):
+            numbers = f"คาดการณ์: {forecast}"
+            if previous not in (None, ""):
+                numbers += f" | ก่อนหน้า: {previous}"
+            numbers += " (รอประกาศจริง)"
+        elif previous not in (None, ""):
+            numbers = f"ก่อนหน้า: {previous} (รอประกาศจริง)"
         else:
-            effect = "ผลต่อทองคำขึ้นกับ USD และ Treasury yields หลังตัวเลขจริง จึงยังไม่ควรตีความทิศทางจากข่าวเพียงอย่างเดียว."
-        guidance = "หลีกเลี่ยงการเปิดสถานะช่วงแถลงสด และใช้ตัวเลขจริงยืนยันการทะลุกรอบก่อน." if phase.upper() in {"PRE", "PRE_T15", "RELEASE"} else "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
-        lines.append(f"• {headline} [{impact} | {phase}]")
+            numbers = "ประเภท: ถ้อยแถลง/รายงาน ไม่มีตัวเลขคาดการณ์ล่วงหน้า"
+
+        if re.search(r"speaks|speech|bessent|powell|federal reserve|treasury", headline_l):
+            effect = "เป็นถ้อยแถลงหรือสัญญาณนโยบาย ตลาดจะตอบสนองต่อน้ำเสียงและทิศทางบอนด์ยีลด์มากกว่าตัวเลขเศรษฐกิจ."
+            guidance = "หลีกเลี่ยงการเปิดสถานะระหว่างแถลง และรอให้ราคา/ยีลด์ยืนยันหลังตลาดรับข้อมูล."
+        elif re.search(r"adp|nonfarm|payroll|employment|unemployment|cpi|ppi|pce|inflation", headline_l):
+            effect = "ตัวเลขสูงกว่าคาดมักหนุน USD และกดดันทองคำระยะสั้น; ตัวเลขต่ำกว่าคาดมักเป็นแรงหนุนให้ทองคำ."
+            guidance = "เทียบตัวเลขจริงกับคาดการณ์ แล้วใช้การตอบสนองของราคาและ Treasury yields เป็นตัวกรอง."
+        elif re.search(r"api|crude|oil|inventory|statistical bulletin|energy", headline_l):
+            effect = "สะท้อนอุปทานพลังงานและเงินเฟ้อทางอ้อม ผลต่อทองคำมักจำกัด เว้นแต่ข้อมูลจะเปลี่ยนมุมมองเงินเฟ้อหรือทิศทาง USD อย่างมีนัยสำคัญ."
+            guidance = "ให้น้ำหนัก USD และ yields หลังตัวเลขมากกว่าข่าวน้ำมันโดยตรง."
+        elif "BULL" in bias:
+            effect = "หาก USD และ Treasury yields อ่อนลง จะเป็นแรงหนุนต่อทองคำ; ต้องดูการยืนของราคาหลังข่าว."
+            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
+        elif "BEAR" in bias:
+            effect = "หาก USD และ Treasury yields แข็งขึ้น จะกดดันทองคำ; ต้องดูการยอมรับของราคาหลังข่าว."
+            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
+        else:
+            effect = "ผลต่อทองคำขึ้นกับ USD และ Treasury yields หลังข้อมูลจริง จึงยังไม่ควรตีความทิศทางจากข่าวเพียงอย่างเดียว."
+            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
+
+        stage_label = {
+            "NEW": "ข่าวใหม่",
+            "PRE_EVENT": "ใกล้ประกาศ",
+            "RELEASED": "ตัวเลขออกแล้ว",
+        }.get(phase.upper(), phase)
+        lines.append(f"• {headline} [{impact} | {stage_label}]")
+        lines.append(f"ข้อมูล: {numbers}")
         lines.append(f"ผลกระทบ: {effect}")
         lines.append(f"แนวทาง: {guidance}")
-    return "\n".join(lines)
+    return "\n\n".join(lines)
 
 
 __all__ = ["render_market_commentary", "render_trade_plan", "render_macro_news"]

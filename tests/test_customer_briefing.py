@@ -48,7 +48,13 @@ def test_commentary_uses_institutional_three_section_language():
     assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "กลยุทธ์:" in article
-    assert "ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม" in article
+    assert "ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม" in article
+    assert "\n\n<b>โครงสร้างราคาและโมเมนตัม</b>" in article
+    assert "\n\n<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>" in article
+    assert "Net Gamma <b>+98.53M</b>" in article
+    assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
+    assert "inventory ของ dealer" not in article
+    assert "แผนหลัก: Pending" not in article
 
 
 def test_trade_plan_is_deterministic_and_reads_canonical_pending_order():
@@ -177,3 +183,27 @@ def test_breakout_stop_cap_is_half_box_on_narrow_range():
     buy = next(x for x in plan["pending_orders"] if x["order_type"] == "BUY_STOP")
     assert buy["stop"] >= 100.0
     assert 103.0 - buy["stop"] <= 3.0
+
+
+def test_macro_news_renders_forecast_previous_and_speech_without_fake_numbers():
+    parsed = _parsed()
+    parsed["news_context"] = [
+        {
+            "headline": "US CPI",
+            "impact_tier": "HIGH",
+            "freshness": "FRESH",
+            "forecast": "2.7%",
+            "previous": "2.9%",
+        },
+        {
+            "headline": "Bessent Speaks",
+            "impact_tier": "MEDIUM",
+            "freshness": "FRESH",
+            "forecast": None,
+            "previous": None,
+        },
+    ]
+    text = render_macro_news(parsed, {})
+    assert "คาดการณ์: 2.7%" in text
+    assert "ก่อนหน้า: 2.9%" in text
+    assert "ประเภท: ถ้อยแถลง/รายงาน ไม่มีตัวเลขคาดการณ์ล่วงหน้า" in text

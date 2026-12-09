@@ -3,6 +3,18 @@ import hashlib,re
 from datetime import datetime
 from intelligence.news.models import NewsItem,NewsSeverity
 
+def _calendar_field(calendar: dict, *keys: str) -> tuple[str | None, str | None]:
+    for key in keys:
+        value = calendar.get(key)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text in {"", "-", "—", "–", "n/a", "N/A", "NA"}:
+            continue
+        return text, key
+    return None, None
+
+
 def normalize_news(raw:dict, *,detected_at:datetime)->NewsItem:
     headline=str(raw.get("headline") or "").strip(); source=str(raw.get("source") or "").strip(); url=str(raw.get("url") or "").strip(); published=raw.get("published_at")
     if not headline or not source or not url or not isinstance(published,datetime) or published.tzinfo is None: raise ValueError("INVALID_NEWS_ITEM")
@@ -51,12 +63,12 @@ def normalize_news(raw:dict, *,detected_at:datetime)->NewsItem:
         detected_at=detected_at,
         event_time=raw.get("event_time"),
         actual=_calendar_value("actual"),
-        forecast=_calendar_value("forecast"),
-        previous=_calendar_value("previous"),
+        forecast=_calendar_field(calendar, "forecast", "consensus", "estimate")[0],
+        previous=_calendar_field(calendar, "previous", "prev")[0],
         calendar_data_status=str(calendar.get("data_status") or "UNKNOWN"),
         actual_source=calendar.get("actual_source"),
-        forecast_source=calendar.get("forecast_source"),
-        previous_source=calendar.get("previous_source"),
+        forecast_source=calendar.get("forecast_source") or _calendar_field(calendar, "forecast", "consensus", "estimate")[1],
+        previous_source=calendar.get("previous_source") or _calendar_field(calendar, "previous", "prev")[1],
         calendar_retrieved_at=calendar_retrieved_at,
         language=str(raw.get("language") or "en"),
         category=str(raw.get("category") or "UNKNOWN"),
