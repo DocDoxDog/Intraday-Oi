@@ -330,7 +330,8 @@ def test_clear_structure_never_flips_direction_for_risk_only():
 
     assert plan["structural_bias"] == "BULLISH"
     assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
-    assert plan["pending_orders"][0]["route"] == "BUY_SUPPORT_LIMIT"
+    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["order_type"] == "BUY_STOP"
     assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
 
 
