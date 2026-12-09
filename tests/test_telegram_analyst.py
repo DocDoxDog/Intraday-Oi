@@ -83,7 +83,7 @@ def test_telegram_escapes_dynamic_trade_level_text():
     }}}
     message=telegram._format_trade_plan_message({},ai)
     assert "&lt;4180" in message
-    assert "R:R" in message
+    assert "Risk Gate" in message
 
 def test_trade_plan_ladders_are_directionally_monotonic():
     from src.market_state import normalize_analyst_output
@@ -213,10 +213,10 @@ def test_telegram_renders_support_reaction_long_setup():
     }}}
     message=telegram._format_trade_plan_message({},ai)
     assert "BUY" in message
-    assert "Entry <b>4,072.88</b>" in message
-    assert "SL <b>4,067.88</b>" in message
-    assert "TP1 <b>4,082.88</b>" in message
-    assert "R:R <b>2.00</b>" in message
+    assert "BUY : 4,072.88" in message
+    assert "SL : <b>4,067.88 (5.0 จุด)</b>" in message
+    assert "TP : TP1 4,082.88" in message
+    assert "R:R1 <b>2.00</b>" in message
 def test_trade_execution_plan_exposes_primary_alternative_and_non_fill_trigger():
     from src.trade_plan_engine import build_trade_execution_plan
 
@@ -271,7 +271,7 @@ def test_telegram_does_not_borrow_generic_targets_for_a_route_without_tp():
     from src import telegram
     ai={"trade_plan":{"execution_plan":{"primary_setup":{"side":"LONG","state":"ARMED","trigger":4119.86,"stop":4114.86,"targets":[]}}}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "สถานะ <b>เข้าใกล้จุดเข้า" in message
+    assert "สถานะ: <b>รอยืนยันเงื่อนไข (WAIT)</b>" in message
     assert "Entry <b>" not in message
     assert "TP1" not in message
     assert "4,139.86" not in message
@@ -280,7 +280,7 @@ def test_telegram_uses_route_specific_targets_only():
     from src import telegram
     ai={"trade_plan":{"execution_plan":{"primary_setup":{"side":"LONG","state":"ARMED","trigger":4140,"stop":4130,"targets":[]}}}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "สถานะ <b>เข้าใกล้จุดเข้า" in message
+    assert "สถานะ: <b>รอยืนยันเงื่อนไข (WAIT)</b>" in message
     assert "Entry <b>" not in message
     assert "TP1" not in message
     assert "4,150.00" not in message and "4,050.00" not in message
@@ -501,7 +501,7 @@ def test_analysis_formatter_uses_canonical_pending_plan_instead_of_wall_fallback
         }
     }
     message = telegram._format_analysis_message(parsed, ai)
-    assert "Pending SELL 3,795.00" in message
+    assert "SELL : 3,795.00" in message
     assert "SL 3,810.00" in message
     assert "TP 3,760.00" in message
     assert "รอขอบกรอบ" not in message
@@ -562,7 +562,7 @@ def test_telegram_renders_actionable_pending_orders():
     assert "BUY_STOP" in message
     assert "SELL_STOP" in message
     assert "TP4" in message
-    assert "ไม่ต้องรอข้อความรอบถัดไป" in message
+    assert "Risk Gate: <b>ผ่าน</b>" in message
 
 
 def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
