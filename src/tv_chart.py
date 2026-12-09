@@ -144,185 +144,6 @@ def _sync_live_candle(candles: list[dict[str, Any]], live_cfd: float | None) -> 
     return candles
 
 
-def _extract_oi_profile(parsed: dict[str, Any], basis: float) -> list[dict[str, Any]]:
-    raw = parsed.get("raw_series") or {}
-    rows = raw.get("strike_rows") or raw.get("oi_profile") or []
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        strike_cfd = _n(row.get("strike_cfd"))
-        if strike_cfd is None:
-            strike = _n(row.get("strike"))
-            if strike is None:
-                continue
-            strike_cfd = strike - basis
-        call_oi = (
-            _n(row.get("oiCall"))
-            if row.get("oiCall") is not None
-            else _n(row.get("call"))
-        )
-        put_oi = (
-            _n(row.get("oiPut"))
-            if row.get("oiPut") is not None
-            else _n(row.get("put"))
-        )
-        out.append(
-            {
-                "strike": strike_cfd,
-                "call": call_oi or 0.0,
-                "put": put_oi or 0.0,
-                "call_change": (
-                    _n(row.get("call_change"))
-                    if row.get("call_change") is not None
-                    else _n(row.get("oiCallChange"))
-                ),
-                "put_change": (
-                    _n(row.get("put_change"))
-                    if row.get("put_change") is not None
-                    else _n(row.get("oiPutChange"))
-                ),
-                "net_gex": _n(row.get("net_gex") or row.get("aggregate_gex")),
-            }
-        )
-    return sorted(out, key=lambda item: item["strike"])
-
-
-def _normalise_setup(
-    setup: dict[str, Any] | None,
-    role: str,
-    min_rr: float | None = 1.0,
-    *,
-    confirmed_hint: bool | None = None,
-) -> dict[str, Any] | None:
-    if not isinstance(setup, dict):
-        return None
-    if str(setup.get("status") or "").upper() in {"SKIP", "INVALID", "CANCELLED"}:
-        return None
-
-    entry = _n(
-        setup.get("entry")
-        if setup.get("entry") is not None
-        else setup.get("trigger")
-        if setup.get("trigger") is not None
-        else setup.get("entry_reference")
-    )
-    stop = _n(setup.get("stop") if setup.get("stop") is not None else setup.get("sl"))
-    raw_targets = list(setup.get("targets") or [])
-    if not raw_targets:
-        raw_targets = [
-            setup.get(key)
-            for key in ("tp1", "tp2", "tp3", "tp4")
-            if setup.get(key) is not None
-        ]
-    targets = [_n(item) for item in raw_targets[:4]]
-    targets = [item for item in targets if item is not None]
-
-    if entry is None or stop is None or not targets:
-        return None
-
-    side = str(setup.get("side") or setup.get("direction") or "").upper()
-    is_long = side.startswith(("LONG", "BUY"))
-    is_short = side.startswith(("SHORT", "SELL"))
-    if is_long == is_short:
-        return None
-
-    risk = abs(entry - stop)
-    if risk <= 0:
-        return None
-    if is_long and not (stop < entry and all(target > entry for target in targets)):
-        return None
-    if is_short and not (stop > entry and all(target < entry for target in targets)):
-        return None
-
-    targets = sorted(targets, reverse=is_short)
-    rr_in = [_n(value) for value in (setup.get("rr") or [])]
-    rr = [
-        rr_in[index]
-        if index < len(rr_in) and rr_in[index] is not None
-        else abs(target - entry) / risk
-        for index, target in enumerate(targets)
-    ]
-    if not rr:
-        return None
-    if min_rr is not None and rr[0] < min_rr:
-        return None
-
-    risk_status = str(setup.get("risk_status") or setup.get("risk_gate") or "").upper()
-    state = str(setup.get("state") or "").upper()
-    execution_ready = bool(setup.get("execution_ready"))
-    confirmed = (
-        confirmed_hint
-        if confirmed_hint is not None
-        else (
-            execution_ready
-            or state in {"CONFIRMED", "TRIGGERED", "ENTERED"}
-            or risk_status in {"PASS", "PASSED"}
-        )
-    )
-
-    order_type = str(
-        setup.get("order_type") or ("BUY_STOP" if is_long else "SELL_STOP")
-    ).replace("_", " ")
-    return {
-        "role": role,
-        "side": "LONG" if is_long else "SHORT",
-        "order_type": order_type,
-        "entry": entry,
-        "stop": stop,
-        "targets": targets,
-        "rr": rr,
-        "risk_status": risk_status,
-        "execution_ready": execution_ready,
-        "confirmed": confirmed,
-    }
-
-
-def extract_setups(
-    parsed: dict[str, Any],
-    ai_result: dict[str, Any] | None = None,
-    min_rr: float | None = 1.0,
-) -> list[dict[str, Any]]:
-    """Read only the canonical execution plan; never rebuild a plan for the chart."""
-    ai_result = ai_result or {}
-    plan = (
-        (ai_result.get("trade_plan") or {}).get("execution_plan")
-        or ai_result.get("execution_plan")
-        or ((parsed.get("raw_series") or {}).get("canonical_execution_plan") or {})
-    )
-    out: list[dict[str, Any]] = []
-    plan_permission = str(plan.get("trade_permission") or "").upper()
-    plan_state = str(plan.get("state") or "").upper()
-    plan_confirmed = (
-        plan_state in {"CONFIRMED", "TRIGGERED", "ENTERED"}
-        and plan_permission == "ENTER_CONDITION_SATISFIED"
-    )
-
-    for index, order in enumerate(plan.get("pending_orders") or []):
-        item = _normalise_setup(
-            order,
-            "PRIMARY" if str(order.get("role") or "").upper().startswith("PRIMARY") else "ALT",
-            min_rr=min_rr,
-            confirmed_hint=plan_confirmed,
-        )
-        if item is not None:
-            out.append(item)
-
-    if out:
-        return out[:2]
-
-    for key, role in (("primary_setup", "PRIMARY"), ("alternative_setup", "ALT")):
-        item = _normalise_setup(
-            plan.get(key),
-            role,
-            min_rr=min_rr,
-            confirmed_hint=plan_confirmed,
-        )
-        if item is not None:
-            out.append(item)
-    return out[:2]
-
-
 def _ict_label(raw: Any, with_date: bool) -> str:
     text = str(raw or "").strip().replace("T", " ")
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
@@ -371,12 +192,9 @@ def _price_window(
     candles: list[dict[str, Any]],
     current: float | None,
     sd: float | None,
-    setups: list[dict[str, Any]],
     *,
     timeframe: str = "m15",
     direction: str = "SIDEWAYS",
-    down_1sd: float | None = None,
-    up_1sd: float | None = None,
 ) -> tuple[float, float]:
     """Keep price action readable; distant IV/OI SD values stay in the header."""
     candle_low = min(row["low"] for row in candles)
@@ -409,13 +227,6 @@ def _price_window(
         deficit = span - (high - low)
         low -= deficit * down_share
         high += deficit * up_share
-    if current is not None:
-        proximity = span * 0.20
-        for setup in setups:
-            for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
-                if abs(level - current) <= span + proximity:
-                    low = min(low, level)
-                    high = max(high, level)
     return low, high
 def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
     span = max(high - low, 1.0)
@@ -903,18 +714,15 @@ def render_tv_chart(
     dte = _n(parsed.get("dte"))
     sd = implied_sd(current, iv, dte)
     down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
-    setups = extract_setups(parsed, ai_result=ai_result, min_rr=None)
     oi_direction = str(
         ((parsed.get("raw_series") or {}).get("market_story_chart") or {})
         .get("oi_sd_lock", {}).get("direction")
         or "SIDEWAYS"
     ).upper()
     low, high = _price_window(
-        candles, current, sd, setups,
+        candles, current, sd,
         timeframe=timeframe,
         direction=oi_direction,
-        down_1sd=down_1sd,
-        up_1sd=up_1sd,
     )
 
     raw = parsed.get("raw_series") or {}
