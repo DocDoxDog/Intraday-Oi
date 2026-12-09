@@ -357,6 +357,53 @@ def send_news(
     if errors:
         raise RuntimeError("Telegram news delivery failed: " + " | ".join(errors))
 
+
+def send_customer_news_card(
+    parsed: dict,
+    ai_result: dict,
+    *,
+    chat_ids: list[str],
+    audit_callback: Callable[[str, str, int, str | None], None] | None = None,
+) -> None:
+    """Send Card 3 independently from the analyst cooldown path."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
+    message = render_macro_news(parsed, ai_result)
+    if not message.strip():
+        return
+
+    errors: list[str] = []
+    for cid in [str(x).strip() for x in chat_ids if str(x).strip()]:
+        sent_messages = 0
+        try:
+            for chunk in _chunk(message):
+                _post_with_retry(
+                    TELEGRAM_API.format(token=token),
+                    {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+                )
+                sent_messages += 1
+                time.sleep(0.25)
+            if audit_callback:
+                audit_callback("SENT", cid, sent_messages, None)
+            print(f"✅ Telegram MACRO NEWS CARD sent to {cid}")
+        except Exception as exc:
+            if _quarantine_recipient(cid, exc):
+                if audit_callback:
+                    audit_callback("QUARANTINED", cid, sent_messages, str(exc))
+                continue
+            if audit_callback:
+                audit_callback(
+                    "PARTIAL" if sent_messages > 0 else "FAILED",
+                    cid,
+                    sent_messages,
+                    str(exc),
+                )
+            errors.append(f"{cid}: {exc}")
+            print(f"⚠️ Telegram MACRO NEWS CARD failed for {cid}: {exc}", flush=True)
+    if errors:
+        raise RuntimeError("Telegram macro news card delivery failed: " + " | ".join(errors))
+
 def _prepare_telegram_photo(image_bytes: bytes) -> tuple[bytes, str, str]:
     """Preserve chart text sharpness; JPEG is only a size fallback."""
     try:
@@ -474,16 +521,10 @@ def send(
 
             # Text delivery is isolated from narrative/plan rendering. A single
             # renderer regression must never erase the customer text after images succeed.
-            customer_news_alerts = (
-                ((parsed.get("raw_series") or {}).get("news_event") or {}).get("customer_card_alert_actions")
-                or []
-            )
             text_jobs = [
                 (_format_analysis_message, _fallback_analysis_message, "analysis"),
                 (_format_trade_plan_message, _fallback_trade_plan_message, "trade plan"),
             ]
-            if customer_news_alerts:
-                text_jobs.append((render_macro_news, lambda p, a: "", "macro/news"))
             for renderer, fallback, label in text_jobs:
                 try:
                     message = renderer(parsed, ai_result)
