@@ -272,7 +272,7 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     assert "Call Wall 3,801.12" in text
     assert "Put +492" in text
     assert "Call +304" in text
-    assert "M15 ปิดเหนือ 3,781.12" in text
+    assert "ยืนเหนือ 3,781.12" in text
     assert "RR_BELOW_MIN" not in text
     assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in text
     assert "inventory ของ dealer" not in text
