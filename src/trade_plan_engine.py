@@ -1119,6 +1119,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             atr=atr, spread=spread, slippage=None,
         )
         order_type = "BUY_STOP" if is_long else "SELL_STOP"
+        stop_distance = abs(trigger - current) if trigger is not None and current is not None else None
+        stop_order_too_far = stop_distance is not None and stop_distance > 7.0
         rr = [_risk_reward(side, trigger, stop, target) for target in valid_targets]
         route.update({
             "side": side,
@@ -1126,8 +1128,10 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "entry_mode": "PENDING_ORDER",
             "entry_reference_role": "BOUNDARY_TRIGGER",
             "order_type": order_type,
-            "pending_order_ready": True,
+            "pending_order_ready": not stop_order_too_far,
             "execution_ready": False,
+            "pending_order_block_reason": "STOP_TOO_FAR" if stop_order_too_far else None,
+            "stop_distance_points": round(stop_distance, 4) if stop_distance is not None else None,
             "title": "BUY — เบรกกรอบ" if is_long else "SELL — หลุดกรอบ",
             "strategy": "BOUNDARY_BREAKOUT",
             "state": "ARMED",
@@ -1139,10 +1143,13 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "risk": risk,
             "risk_blocked": risk.get("status") != "PASS",
             "pending_plan_ready": True,
-            "risk_plan_status": "PASS" if risk.get("status") == "PASS" else "WARNING",
-            "risk_plan_warning": None if risk.get("status") == "PASS" else str(
+            "risk_plan_status": "PASS" if risk.get("status") == "PASS" and not stop_order_too_far else "WARNING",
+            "risk_plan_warning": (
+                "STOP_TOO_FAR: breakout entry is more than 7 points from current price"
+                if stop_order_too_far
+                else None if risk.get("status") == "PASS" else str(
                 risk.get("reason") or risk.get("message") or "Risk Gate warning"
-            ),
+            )),
             "action": action,
             "confirmation": [
                 "pending order activates only when price reaches the boundary",
