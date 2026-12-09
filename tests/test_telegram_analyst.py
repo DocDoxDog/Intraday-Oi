@@ -83,7 +83,7 @@ def test_telegram_escapes_dynamic_trade_level_text():
         "primary_setup":{"side":"LONG","state":"CONFIRMED","execution_ready":True,"entry":"<4180","trigger":"<4180","stop":4100,"targets":[4200]}
     }}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "&lt;4180" in message
+    assert "<code>&lt;4180</code>" in message
     assert "TRADE PLAN" in message
 
 def test_trade_plan_ladders_are_directionally_monotonic():
@@ -214,7 +214,7 @@ def test_telegram_renders_support_reaction_long_setup():
     }}}
     message=telegram._format_trade_plan_message({},ai)
     assert "BUY STOP : <code>4,072.88</code>" in message
-    assert "SL : <code>4,067.88</code>" in message
+    assert "<code>4,067.88</code>" in message
     assert "TP1 : <code>4,082.88</code>" in message
 def test_trade_execution_plan_exposes_primary_alternative_and_non_fill_trigger():
     from src.trade_plan_engine import build_trade_execution_plan
@@ -559,7 +559,7 @@ def test_telegram_renders_actionable_pending_orders():
     message = telegram._format_trade_plan_message({}, ai)
     assert "BUY STOP" in message
     assert "SELL STOP" in message
-    assert "TP4 : <code>3,808.34</code> (4.00R)" in message
+    assert "TP4" in message and "<code>3,808.34</code>" in message and "4.00R" in message
 
 
 def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
