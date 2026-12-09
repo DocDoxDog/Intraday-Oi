@@ -1496,11 +1496,6 @@ def run():
                     ),
                     recipient_success_callback=lambda cid: pending_notified["telegram"].add(cid),
                 )
-                # Card 3 is considered delivered only after the analyst bundle
-                # reaches Telegram without raising. Its stage keys then persist
-                # through the existing local news-event memory.
-                for action in customer_news_alert_actions:
-                    remember_sent_event(action, sent_news_event_keys, when=detected_at)
                 print("✅ Sent to Telegram (recipient-scoped cooldown)")
             except Exception as e:
                 print(f"⚠️  Telegram send failed (data still saved to Supabase): {e}", file=sys.stderr)
@@ -1508,6 +1503,28 @@ def run():
             print("⏭️ No Telegram recipients eligible for this analyst cycle")
     else:
         print("⏭️ Standard analyst bundle skipped for daily_plan mode")
+
+    # Card 3 is an independent, trigger-gated customer delivery. It must not
+    # be blocked by the analyst recipient cooldown.
+    if delivery_enabled and chat_ids and customer_news_alert_actions:
+        try:
+            telegram.send_customer_news_card(
+                parsed,
+                ai_result,
+                chat_ids=chat_ids,
+                audit_callback=_make_delivery_audit(
+                    "customer-news-card",
+                    "telegram_news_card",
+                    sink=pending_delivery_events,
+                ),
+            )
+            for action in customer_news_alert_actions:
+                remember_sent_event(action, sent_news_event_keys, when=detected_at)
+            print(
+                f"✅ Sent MACRO & NEWS ANALYSIS card ({len(customer_news_alert_actions)} trigger(s))"
+            )
+        except Exception as e:
+            print(f"⚠️  Telegram MACRO & NEWS card failed: {e}", file=sys.stderr)
 
     # Regular headline announcement and scheduled lifecycle events are separate
     # channels. Event alerts are never gated by the analyst cooldown.
