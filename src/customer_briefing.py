@@ -475,7 +475,7 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         targets = list(active.get("targets") or [])[:4]
         rr = list(active.get("rr") or [])[:4]
         lines = [
-            "<b>🔄 ACTIVE TRADE UPDATE — XAUUSD</b>",
+            "<b>🔄 ACTIVE ORDER TRACKER — XAUUSD</b>",
             f"สถานะ: {str(active.get('status')).replace('_', ' ')}"
             + (f" · {unrealized_r:+.2f}R" if unrealized_r is not None else "")
             + (f" · แผนต้นฉบับรอบ: {_observed_local({'observed_at': active.get('origin_as_of')})} น." if active.get("origin_as_of") else ""),
