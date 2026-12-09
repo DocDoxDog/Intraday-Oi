@@ -102,9 +102,12 @@ def _merge(calendar: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[s
         row["fact_status"] = "OFFICIAL_CONFIRMED"
         row["source_provenance"] = sources
         row["official_url"] = best.get("url")
-        if not row.get("actual") and best.get("actual"):
+        # First-party releases own the factual value. The calendar remains the
+        # consensus/timing source and is not allowed to overwrite an official
+        # Actual/Previous once verified.
+        if best.get("actual"):
             row["actual"] = best.get("actual")
-        if not row.get("previous") and best.get("previous"):
+        if best.get("previous"):
             row["previous"] = best.get("previous")
         if best.get("category"):
             row["fact_category"] = best.get("category")
@@ -137,12 +140,19 @@ def reconcile_news_evidence(items: list[dict[str, Any]]) -> list[dict[str, Any]]
             row["source_provenance"] = [str(calendar.get("source") or "UNKNOWN")]
             output.append(row)
 
-    for row in rows:
+    for row_index, row in enumerate(rows):
         role = _role(row)
         if role == "CALENDAR":
             continue
         if role == "OFFICIAL":
-            if rows.index(row) in used_official:
+            # Track source rows by their original index; rows.index(row) is
+            # unsafe when two source records have identical payloads.
+            official_index = None
+            for idx, official in enumerate(officials):
+                if official is row:
+                    official_index = idx
+                    break
+            if official_index is not None and official_index in used_official:
                 continue
             copied = dict(row)
             copied.setdefault("fact_source", row.get("source"))
