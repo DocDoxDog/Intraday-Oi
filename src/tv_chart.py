@@ -15,9 +15,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.offsetbox import AnnotationBbox, HPacker, TextArea
 from matplotlib.patches import Rectangle
-from matplotlib.ticker import FuncFormatter, MaxNLocator, MultipleLocator
+from matplotlib.ticker import FuncFormatter, MultipleLocator
 
 BG = "#10141c"
 GRID = "#293241"
@@ -38,8 +37,6 @@ ICT = timezone(timedelta(hours=7))
 BARS = {"m15": 115, "h1": 115}
 TF_LABEL = {"m15": "M15", "h1": "H1"}
 MIN_BARS = 30
-FUTURE_SLOTS = 18
-LEFT_MARGIN = 17
 CHART_DPI = 260
 
 
@@ -146,185 +143,6 @@ def _sync_live_candle(candles: list[dict[str, Any]], live_cfd: float | None) -> 
     return candles
 
 
-def _extract_oi_profile(parsed: dict[str, Any], basis: float) -> list[dict[str, Any]]:
-    raw = parsed.get("raw_series") or {}
-    rows = raw.get("strike_rows") or raw.get("oi_profile") or []
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        strike_cfd = _n(row.get("strike_cfd"))
-        if strike_cfd is None:
-            strike = _n(row.get("strike"))
-            if strike is None:
-                continue
-            strike_cfd = strike - basis
-        call_oi = (
-            _n(row.get("oiCall"))
-            if row.get("oiCall") is not None
-            else _n(row.get("call"))
-        )
-        put_oi = (
-            _n(row.get("oiPut"))
-            if row.get("oiPut") is not None
-            else _n(row.get("put"))
-        )
-        out.append(
-            {
-                "strike": strike_cfd,
-                "call": call_oi or 0.0,
-                "put": put_oi or 0.0,
-                "call_change": (
-                    _n(row.get("call_change"))
-                    if row.get("call_change") is not None
-                    else _n(row.get("oiCallChange"))
-                ),
-                "put_change": (
-                    _n(row.get("put_change"))
-                    if row.get("put_change") is not None
-                    else _n(row.get("oiPutChange"))
-                ),
-                "net_gex": _n(row.get("net_gex") or row.get("aggregate_gex")),
-            }
-        )
-    return sorted(out, key=lambda item: item["strike"])
-
-
-def _normalise_setup(
-    setup: dict[str, Any] | None,
-    role: str,
-    min_rr: float | None = 1.0,
-    *,
-    confirmed_hint: bool | None = None,
-) -> dict[str, Any] | None:
-    if not isinstance(setup, dict):
-        return None
-    if str(setup.get("status") or "").upper() in {"SKIP", "INVALID", "CANCELLED"}:
-        return None
-
-    entry = _n(
-        setup.get("entry")
-        if setup.get("entry") is not None
-        else setup.get("trigger")
-        if setup.get("trigger") is not None
-        else setup.get("entry_reference")
-    )
-    stop = _n(setup.get("stop") if setup.get("stop") is not None else setup.get("sl"))
-    raw_targets = list(setup.get("targets") or [])
-    if not raw_targets:
-        raw_targets = [
-            setup.get(key)
-            for key in ("tp1", "tp2", "tp3", "tp4")
-            if setup.get(key) is not None
-        ]
-    targets = [_n(item) for item in raw_targets[:4]]
-    targets = [item for item in targets if item is not None]
-
-    if entry is None or stop is None or not targets:
-        return None
-
-    side = str(setup.get("side") or setup.get("direction") or "").upper()
-    is_long = side.startswith(("LONG", "BUY"))
-    is_short = side.startswith(("SHORT", "SELL"))
-    if is_long == is_short:
-        return None
-
-    risk = abs(entry - stop)
-    if risk <= 0:
-        return None
-    if is_long and not (stop < entry and all(target > entry for target in targets)):
-        return None
-    if is_short and not (stop > entry and all(target < entry for target in targets)):
-        return None
-
-    targets = sorted(targets, reverse=is_short)
-    rr_in = [_n(value) for value in (setup.get("rr") or [])]
-    rr = [
-        rr_in[index]
-        if index < len(rr_in) and rr_in[index] is not None
-        else abs(target - entry) / risk
-        for index, target in enumerate(targets)
-    ]
-    if not rr:
-        return None
-    if min_rr is not None and rr[0] < min_rr:
-        return None
-
-    risk_status = str(setup.get("risk_status") or setup.get("risk_gate") or "").upper()
-    state = str(setup.get("state") or "").upper()
-    execution_ready = bool(setup.get("execution_ready"))
-    confirmed = (
-        confirmed_hint
-        if confirmed_hint is not None
-        else (
-            execution_ready
-            or state in {"CONFIRMED", "TRIGGERED", "ENTERED"}
-            or risk_status in {"PASS", "PASSED"}
-        )
-    )
-
-    order_type = str(
-        setup.get("order_type") or ("BUY_STOP" if is_long else "SELL_STOP")
-    ).replace("_", " ")
-    return {
-        "role": role,
-        "side": "LONG" if is_long else "SHORT",
-        "order_type": order_type,
-        "entry": entry,
-        "stop": stop,
-        "targets": targets,
-        "rr": rr,
-        "risk_status": risk_status,
-        "execution_ready": execution_ready,
-        "confirmed": confirmed,
-    }
-
-
-def extract_setups(
-    parsed: dict[str, Any],
-    ai_result: dict[str, Any] | None = None,
-    min_rr: float | None = 1.0,
-) -> list[dict[str, Any]]:
-    """Read only the canonical execution plan; never rebuild a plan for the chart."""
-    ai_result = ai_result or {}
-    plan = (
-        (ai_result.get("trade_plan") or {}).get("execution_plan")
-        or ai_result.get("execution_plan")
-        or ((parsed.get("raw_series") or {}).get("canonical_execution_plan") or {})
-    )
-    out: list[dict[str, Any]] = []
-    plan_permission = str(plan.get("trade_permission") or "").upper()
-    plan_state = str(plan.get("state") or "").upper()
-    plan_confirmed = (
-        plan_state in {"CONFIRMED", "TRIGGERED", "ENTERED"}
-        and plan_permission == "ENTER_CONDITION_SATISFIED"
-    )
-
-    for index, order in enumerate(plan.get("pending_orders") or []):
-        item = _normalise_setup(
-            order,
-            "PRIMARY" if str(order.get("role") or "").upper().startswith("PRIMARY") else "ALT",
-            min_rr=min_rr,
-            confirmed_hint=plan_confirmed,
-        )
-        if item is not None:
-            out.append(item)
-
-    if out:
-        return out[:2]
-
-    for key, role in (("primary_setup", "PRIMARY"), ("alternative_setup", "ALT")):
-        item = _normalise_setup(
-            plan.get(key),
-            role,
-            min_rr=min_rr,
-            confirmed_hint=plan_confirmed,
-        )
-        if item is not None:
-            out.append(item)
-    return out[:2]
-
-
 def _ict_label(raw: Any, with_date: bool) -> str:
     text = str(raw or "").strip().replace("T", " ")
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
@@ -373,12 +191,9 @@ def _price_window(
     candles: list[dict[str, Any]],
     current: float | None,
     sd: float | None,
-    setups: list[dict[str, Any]],
     *,
     timeframe: str = "m15",
     direction: str = "SIDEWAYS",
-    down_1sd: float | None = None,
-    up_1sd: float | None = None,
 ) -> tuple[float, float]:
     """Keep price action readable; distant IV/OI SD values stay in the header."""
     candle_low = min(row["low"] for row in candles)
@@ -411,13 +226,6 @@ def _price_window(
         deficit = span - (high - low)
         low -= deficit * down_share
         high += deficit * up_share
-    if current is not None:
-        proximity = span * 0.20
-        for setup in setups:
-            for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
-                if abs(level - current) <= span + proximity:
-                    low = min(low, level)
-                    high = max(high, level)
     return low, high
 def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
     span = max(high - low, 1.0)
@@ -662,213 +470,6 @@ def _draw_setup(
         ),
     )
 
-def _draw_oi_profile(
-    px: Any,
-    rows: list[dict[str, Any]],
-    low: float,
-    high: float,
-) -> None:
-    rows = [row for row in rows if low <= float(row["strike"]) <= high]
-    if not rows:
-        return
-
-    strikes = sorted(float(row["strike"]) for row in rows)
-    gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b - a > 0]
-    step = min(gaps) if gaps else 5.0
-    height = max(step * 0.34, 1.0)
-    max_oi = max(
-        max(float(row.get("call") or 0.0), float(row.get("put") or 0.0))
-        for row in rows
-    ) or 1.0
-
-    # Tight OI panel: both profiles stay anchored at the right spine and
-    # extend left without creating a large empty black gutter.
-    px.set_xlim(-max_oi * 1.35, 0.0)
-    _draw_net_gex_spline(px, rows, max_oi)
-    px.axvline(0, color=TEXT, linewidth=1.05, alpha=0.70, zorder=2)
-
-    for row in rows:
-        y = float(row["strike"])
-        call_oi = float(row.get("call") or 0.0)
-        put_oi = float(row.get("put") or 0.0)
-        if call_oi > 0:
-            px.barh(
-                y + height * 0.48,
-                -call_oi,
-                height=height,
-                left=0,
-                color="#60a5fa",
-                alpha=0.96,
-                zorder=3,
-            )
-        if put_oi > 0:
-            px.barh(
-                y - height * 0.48,
-                -put_oi,
-                height=height,
-                left=0,
-                color="#fbbf24",
-                alpha=0.96,
-                zorder=3,
-            )
-
-    # Strike labels live directly on the right price spine.
-    display_strikes = strikes
-    if len(display_strikes) > 32:
-        stride = max(1, math.ceil(len(display_strikes) / 32))
-        display_strikes = display_strikes[::stride]
-        if strikes[-1] not in display_strikes:
-            display_strikes.append(strikes[-1])
-
-    px.yaxis.tick_right()
-    px.tick_params(
-        axis="y", left=False, right=True, labelleft=False, labelright=True,
-        colors="#e2e8f0", labelsize=8.5, length=3, pad=3,
-    )
-    px.yaxis.set_major_locator(MultipleLocator(10.0))
-    px.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-
-    # Combined OI/ΔOI label sits immediately left of the longer bar.
-    ranked = sorted(
-        rows,
-        key=lambda row: (float(row.get("call") or 0.0) + float(row.get("put") or 0.0)),
-        reverse=True,
-    )[:18]
-    label_gap = max((high - low) * 0.036, step * 1.2)
-    chosen: list[float] = []
-    for row in ranked:
-        strike = float(row["strike"])
-        if all(abs(strike - existing) >= label_gap for existing in chosen):
-            chosen.append(strike)
-
-    for strike in sorted(chosen):
-        row = min(rows, key=lambda item: abs(float(item["strike"]) - strike))
-        call_value = int(round(float(row.get("call") or 0.0)))
-        put_value = int(round(float(row.get("put") or 0.0)))
-        call_change = _n(row.get("call_change"))
-        put_change = _n(row.get("put_change"))
-        longest = max(call_value, put_value, 1)
-        call_delta = f"{call_change:+.0f}" if call_change is not None else "—"
-        put_delta = f"{put_change:+.0f}" if put_change is not None else "—"
-        def _delta_color(value: float | None) -> str:
-            if value is None or abs(value) < 0.5:
-                return "#64748b"
-            return "#4ade80" if value > 0 else "#f87171"
-
-        children = [TextArea(
-            f"C {call_value}",
-            textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
-        )]
-        if call_change is not None:
-            children.append(TextArea(
-                f" {call_change:+.0f}",
-                textprops={"color": _delta_color(call_change), "fontsize": 6.8, "fontweight": "bold"},
-            ))
-        children.append(TextArea(
-            f" · P {put_value}",
-            textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
-        ))
-        if put_change is not None:
-            children.append(TextArea(
-                f" {put_change:+.0f}",
-                textprops={"color": _delta_color(put_change), "fontsize": 6.8, "fontweight": "bold"},
-            ))
-        delta_box = HPacker(children=children, align="center", sep=1.5, mode="fixed")
-        label_box = AnnotationBbox(
-            delta_box,
-            (-longest * 1.04, strike),
-            xybox=(0, 0),
-            xycoords="data",
-            boxcoords="offset points",
-            box_alignment=(1.0, 0.5),
-            frameon=True,
-            bboxprops=dict(
-                boxstyle="round,pad=0.16",
-                facecolor=BG,
-                edgecolor=GRID,
-                linewidth=0.45,
-                alpha=0.95,
-            ),
-            pad=0.0,
-            zorder=12,
-        )
-        label_box.set_clip_on(True)
-        px.add_artist(label_box)
-
-
-
-
-
-def _draw_flow_guides(ax: Any, candles: list[dict[str, Any]], timeframe: str) -> None:
-    """Subtle session VWAP + EMA21 guides behind price action."""
-    if str(timeframe).lower() not in {"m15", "h1"} or len(candles) < 3:
-        return
-    ema = None
-    alpha_ema = 2.0 / 22.0
-    session_pv = 0.0
-    session_vol = 0.0
-    previous_session = None
-    vwap_values = []
-    ema_values = []
-    for row in candles:
-        close = float(row["close"])
-        typical = (float(row["high"]) + float(row["low"]) + close) / 3.0
-        volume = max(float(row.get("volume") or 0.0), 0.0)
-        session = _ict_date(row.get("datetime"))
-        if session != previous_session:
-            session_pv = 0.0
-            session_vol = 0.0
-            previous_session = session
-        session_pv += typical * volume
-        session_vol += volume
-        vwap_values.append(session_pv / session_vol if session_vol > 0 else typical)
-        ema = close if ema is None else (alpha_ema * close + (1.0 - alpha_ema) * ema)
-        ema_values.append(ema)
-    xs = list(range(len(candles)))
-    ax.plot(xs, vwap_values, color="#f8fafc", linewidth=0.85, linestyle=(0, (3, 4)),
-            alpha=0.50, antialiased=True, zorder=2.5)
-    ax.plot(xs, ema_values, color="#38bdf8", linewidth=1.1,
-            alpha=0.45, antialiased=True, zorder=2.6)
-
-
-def _cubic_spline_points(points: list[tuple[float, float]], samples_per_segment: int = 8) -> list[tuple[float, float]]:
-    """Piecewise cubic Hermite interpolation without a SciPy dependency."""
-    if len(points) < 3:
-        return points
-    points = sorted(points)
-    out = []
-    for index in range(len(points) - 1):
-        x0, y0 = points[max(0, index - 1)]
-        x1, y1 = points[index]
-        x2, y2 = points[index + 1]
-        x3, y3 = points[min(len(points) - 1, index + 2)]
-        dt = max(x2 - x1, 1e-9)
-        m1 = (y2 - y0) / max(x2 - x0, 1e-9)
-        m2 = (y3 - y1) / max(x3 - x1, 1e-9)
-        for step in range(samples_per_segment):
-            t = step / float(samples_per_segment)
-            h00 = 2*t**3 - 3*t**2 + 1
-            h10 = t**3 - 2*t**2 + t
-            h01 = -2*t**3 + 3*t**2
-            h11 = t**3 - t**2
-            y = h00*y1 + h10*dt*m1 + h01*y2 + h11*dt*m2
-            x = x1 + (x2 - x1) * t
-            out.append((x, y))
-    out.append(points[-1])
-    return out
-
-
-def _draw_net_gex_spline(px: Any, rows: list[dict[str, Any]], max_oi: float) -> None:
-    usable = [(float(row["strike"]), float(row.get("net_gex") or 0.0))
-              for row in rows if row.get("net_gex") is not None]
-    if len(usable) < 3:
-        return
-    max_abs = max(abs(value) for _, value in usable) or 1.0
-    points = [(strike, -(gex / max_abs) * max_oi * 0.82) for strike, gex in usable]
-    curve = _cubic_spline_points(points, samples_per_segment=10)
-    px.plot([x for _, x in curve], [y for y, _ in curve], color="#5eead4",
-            linewidth=1.15, alpha=0.78, antialiased=True, zorder=8)
-
 def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) -> None:
     gamma = state.get("gamma") or {}
     positive = list(gamma.get("positive_concentrations") or [])
@@ -1112,88 +713,56 @@ def render_tv_chart(
     dte = _n(parsed.get("dte"))
     sd = implied_sd(current, iv, dte)
     down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
-    setups = extract_setups(parsed, ai_result=ai_result, min_rr=None)
     oi_direction = str(
         ((parsed.get("raw_series") or {}).get("market_story_chart") or {})
         .get("oi_sd_lock", {}).get("direction")
         or "SIDEWAYS"
     ).upper()
     low, high = _price_window(
-        candles, current, sd, setups,
+        candles, current, sd,
         timeframe=timeframe,
         direction=oi_direction,
-        down_1sd=down_1sd,
-        up_1sd=up_1sd,
     )
 
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
-    profile = _extract_oi_profile(parsed, basis or 0.0)
 
+    # One job per image: price + structure only. OI is rendered by the
+    # dedicated OI profile image, not squeezed into this chart.
     fig = plt.figure(figsize=(18.0, 11.5), dpi=CHART_DPI, facecolor=BG)
-    ax = fig.add_axes([0.012, 0.085, 0.790, 0.80], facecolor=BG)
-    px = fig.add_axes([0.805, 0.085, 0.150, 0.80], sharey=ax, facecolor=BG)
-    price_scale = fig.add_axes([0.958, 0.085, 0.030, 0.80], sharey=ax, facecolor=BG)
+    ax = fig.add_axes([0.025, 0.085, 0.94, 0.80], facecolor=BG)
 
-    for axis in (ax, px):
-        for spine in axis.spines.values():
-            spine.set_visible(False)
-        axis.set_axisbelow(True)
-        axis.grid(axis="y", color=GRID, linewidth=0.48, alpha=0.52)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.spines["right"].set_visible(True)
+    ax.spines["right"].set_color("#394352")
+    ax.spines["right"].set_linewidth(1.0)
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color=GRID, linewidth=0.48, alpha=0.46)
 
     _draw_header(fig, parsed, timeframe)
 
     count = len(candles)
-    # Reserve a dedicated future lane for the execution plan. Historical candles
-    # always end before this lane begins.
-    ax.set_xlim(-LEFT_MARGIN, count + FUTURE_SLOTS)
+    ax.set_xlim(-2, count + 2)
     ax.set_ylim(low, high)
     ax.tick_params(axis="x", colors=TEXT, labelsize=7.6, length=0, pad=3)
-    ax.yaxis.tick_left()
+    ax.yaxis.tick_right()
     ax.tick_params(
         axis="y",
-        left=True,
-        labelleft=True,
-        right=False,
-        labelright=False,
+        left=False,
+        labelleft=False,
+        right=True,
+        labelright=True,
         colors="#e2e8f0",
         labelsize=8.5,
         length=3,
-        pad=4,
+        pad=5,
     )
     ax.yaxis.set_major_locator(MultipleLocator(10.0))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-    ax.grid(axis="x", color=GRID, linewidth=0.45, alpha=0.46)
+    ax.grid(axis="x", color=GRID, linewidth=0.36, alpha=0.30)
 
-    px.tick_params(axis="x", bottom=False, labelbottom=False)
-    px.yaxis.tick_right()
-    px.tick_params(
-        axis="y",
-        left=False,
-        right=True,
-        labelleft=False,
-        labelright=True,
-        colors="#e2e8f0",
-        labelsize=8.0,
-        length=3,
-        pad=3,
-    )
-    px.axvline(0, color="#566273", linewidth=1.05, alpha=0.80, zorder=2)
-
-    for spine in price_scale.spines.values():
-        spine.set_visible(False)
-    price_scale.spines["right"].set_visible(True)
-    price_scale.spines["right"].set_color("#394352")
-    price_scale.spines["right"].set_linewidth(1.0)
-    price_scale.tick_params(
-        axis="y", right=True, labelright=True, left=False, labelleft=False,
-        colors="#e2e8f0", labelsize=8.5, length=3, pad=4,
-    )
-    price_scale.yaxis.set_major_locator(MultipleLocator(5.0))
-    price_scale.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-    price_scale.tick_params(axis="x", bottom=False, top=False, labelbottom=False, labeltop=False)
-
-    _draw_flow_guides(ax, candles, timeframe)
+    # Price is rendered directly; no EMA/VWAP/synthetic smoothing overlays.
     _draw_candles(ax, candles)
     _draw_gamma_blocks(ax, state, low, high)
     _draw_structure_lines(ax, state, low, high, current)
@@ -1271,31 +840,14 @@ def render_tv_chart(
                 zorder=14,
             )
 
-    # Trade plans live only in the future area, immediately after the latest candle.
-    # This is intentionally independent of historical candle x-coordinates.
-    box_x0 = count + 1.5
-    box_width = FUTURE_SLOTS - 3.0
-    for setup in setups[:2]:
-        _draw_setup(
-            ax,
-            setup,
-            box_x0,
-            box_width,
-            low,
-            high,
-            timeframe=timeframe,
-        )
-
     # Current price marker in the main chart.
     if current is not None and low <= current <= high:
         ax.axhline(current, color=LIVE, linewidth=1.9, alpha=1.0, zorder=20)
-        px.axhline(current, color=LIVE, linewidth=1.4, alpha=0.92, zorder=20)
-        price_scale.axhline(current, color=LIVE, linewidth=1.45, alpha=1.0, zorder=20)
-        price_scale.text(
-            0.01,
+        ax.text(
+            1.002,
             current,
             f" {_fmt(current)} ",
-            transform=price_scale.get_yaxis_transform(),
+            transform=ax.get_yaxis_transform(),
             color="#0b0e11",
             fontsize=9.4,
             fontweight="bold",
@@ -1303,7 +855,12 @@ def render_tv_chart(
             va="center",
             clip_on=False,
             zorder=24,
-            bbox=dict(boxstyle="square,pad=0.28", facecolor=LIVE, edgecolor=LIVE, linewidth=0.75),
+            bbox=dict(
+                boxstyle="square,pad=0.28",
+                facecolor=LIVE,
+                edgecolor=LIVE,
+                linewidth=0.75,
+            ),
         )
 
     # Time axis.
@@ -1325,19 +882,6 @@ def render_tv_chart(
         previous_date = date
     ax.set_xticks(ticks)
     ax.set_xticklabels(labels)
-
-    # Right OI profile: both Put and Call are right-anchored at x=0.
-    _draw_oi_profile(px, profile, low, high)
-
-    # Compact profile caption follows the same left/center/right geometry.
-    fig.text(
-        0.855,
-        0.905,
-        "PUT / CALL OI (ΔOI)  |  STRIKE",
-        color=MUTED,
-        fontsize=6.5,
-        ha="center",
-    )
 
     # Footer with the same coordinate context used by the text cards.
     down_span = (current - down_1sd) if current is not None and down_1sd is not None else None
@@ -1361,16 +905,6 @@ def render_tv_chart(
         fontsize=6.8,
         va="bottom",
     )
-    fig.text(
-        0.985,
-        0.032,
-        "OI = structure / ΔOI = position-change evidence / SD = expected move magnitude",
-        color=MUTED,
-        fontsize=6.1,
-        ha="right",
-        va="bottom",
-    )
-
     out = BytesIO()
     fig.savefig(
         out,
@@ -1385,4 +919,4 @@ def render_tv_chart(
     return out.getvalue()
 
 
-__all__ = ["render_tv_chart", "extract_setups", "_normalise_setup"]
+__all__ = ["render_tv_chart"]

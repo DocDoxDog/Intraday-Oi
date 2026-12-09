@@ -136,8 +136,10 @@ def _draw_current_price_marker(
     for col_idx in range(max_col + 1):
         cell = cell_map.get((table_row, col_idx))
         if cell is not None:
-            cell.set_edgecolor("#facc15")
-            cell.set_linewidth(1.6)
+            cell.set_edgecolor("#d4a72c")
+            cell.set_linewidth(1.15)
+            if col_idx == 0:
+                cell.set_facecolor("#fff7cc")
     return current
 
 
@@ -293,7 +295,6 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
             f"{len(rows)} source strikes around current Futures"
             + (f" • ~{source_span:.0f} source span" if source_span is not None else "")
             + " • PRICE converted to CFD • DTE in header • USD M per 1% move"
-            + (f" • LIVE CFD {live_current:,.2f}" if live_current is not None else "")
         )
     else:
         subtitle = (
@@ -326,9 +327,26 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
         0.945 if not full else 0.96,
         " | ".join(meta_parts),
         ha="center",
-        fontsize=9.5 if not full else 9,
+        fontsize=9.2 if not full else 8.8,
         weight="bold",
     )
+    if live_current is not None:
+        fig.text(
+            0.985,
+            0.985,
+            f"LIVE CFD {live_current:,.2f}",
+            ha="right",
+            va="top",
+            fontsize=8.3,
+            weight="bold",
+            color="#6b5200",
+            bbox=dict(
+                boxstyle="round,pad=0.22",
+                facecolor="#fff7cc",
+                edgecolor="#d4a72c",
+                linewidth=0.55,
+            ),
+        )
     fig.text(0.5, 0.008, subtitle, ha="center", fontsize=8)
 
     fig.tight_layout(
