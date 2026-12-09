@@ -12,6 +12,12 @@ from typing import Callable
 import requests
 
 from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
+from src.decision_object import (
+    DecisionObject,
+    build_decision_object,
+    render_market_analysis_card,
+    render_trade_plan_card,
+)
 from src.market_state import desk_note_schedule
 from src.telegram_delivery import post_json_with_retry, post_multipart_with_retry
 from src.recipient_memory import forget_cached_chat_id
@@ -143,21 +149,35 @@ def _note_levels(parsed: dict, ai_result: dict) -> tuple[list[float], list[float
     return sorted(resist)[:2], sorted(support, reverse=True)[:2]
 
 
-def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
-    """Render the canonical three-card Market Commentary language."""
+def _format_analysis_message(
+    parsed: dict,
+    ai_result: dict,
+    *,
+    decision: DecisionObject | None = None,
+) -> str:
+    """Render Card 1 from one canonical DecisionObject when supplied."""
+    if decision is not None:
+        return render_market_analysis_card(decision)
     try:
         return render_market_commentary(parsed, ai_result)
     except Exception as exc:
-        print(f"⚠️ Telegram commentary renderer failed: {type(exc).__name__}: {exc}", flush=True)
+        print(f"⚠️ Telegram legacy commentary renderer failed: {type(exc).__name__}: {exc}", flush=True)
         return _fallback_analysis_message(parsed, ai_result)
 
 
-def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
-    """Render the deterministic canonical Trade Plan card."""
+def _format_trade_plan_message(
+    parsed: dict,
+    ai_result: dict,
+    *,
+    decision: DecisionObject | None = None,
+) -> str:
+    """Render Card 2 from the same canonical DecisionObject as Card 1."""
+    if decision is not None:
+        return render_trade_plan_card(decision)
     try:
         return render_trade_plan(parsed, ai_result)
     except Exception as exc:
-        print(f"⚠️ Telegram trade-plan renderer failed: {type(exc).__name__}: {exc}", flush=True)
+        print(f"⚠️ Telegram legacy trade-plan renderer failed: {type(exc).__name__}: {exc}", flush=True)
         return _fallback_trade_plan_message(parsed, ai_result)
 
 
@@ -366,8 +386,10 @@ def send_customer_news_card(
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
     recipient_success_callback: Callable[[str], None] | None = None,
 ) -> None:
-    """Send Card 3 independently from the analyst cooldown path."""
-    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    """Compatibility path for Card 3; suppress duplicate delivery if already sent."""
+    delivery_state = parsed.setdefault("_delivery", {})
+    if delivery_state.get("customer_news_card_sent"):
+        return
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
     message = render_macro_news(parsed, ai_result)
@@ -493,31 +515,83 @@ def send(
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
     recipient_success_callback: Callable[[str], None] | None = None,
 ) -> None:
+    """Send the analyst bundle in deterministic customer order.
+
+    1. Market Analysis
+    2. Trade Plan
+    3. News / Event
+    4. Charts
+
+    Card 1 and Card 2 are rendered from one DecisionObject created once per
+    delivery cycle. Charts remain presentation-only.
+    """
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
     if chat_ids is None:
         raise RuntimeError("ต้องระบุ chat_ids ที่ผ่านการอนุมัติจาก customer registry")
+
     chat_ids = [str(cid).strip() for cid in chat_ids if str(cid).strip()]
     if not chat_ids:
         raise RuntimeError("ไม่มี authorized chat_ids ให้ส่ง")
 
+    decision = build_decision_object(parsed, ai_result)
+    analysis_message = _format_analysis_message(parsed, ai_result, decision=decision)
+    trade_plan_message = _format_trade_plan_message(parsed, ai_result, decision=decision)
+
+    event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
+    card3_due = bool(event_state.get("customer_card_alert_actions"))
+    news_message = render_macro_news(parsed, ai_result) if card3_due else ""
+
     errors: list[str] = []
     for cid in chat_ids:
         sent_messages = 0
+        photo_failures: list[str] = []
         try:
+            # 1. Market Analysis
+            for chunk in _chunk(analysis_message):
+                _post_with_retry(
+                    TELEGRAM_API.format(token=token),
+                    {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+                )
+                sent_messages += 1
+                time.sleep(0.25)
+
+            # 2. Trade Plan
+            for chunk in _chunk(trade_plan_message):
+                _post_with_retry(
+                    TELEGRAM_API.format(token=token),
+                    {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+                )
+                sent_messages += 1
+                time.sleep(0.25)
+
+            # 3. News / Event
+            if news_message.strip():
+                for chunk in _chunk(news_message):
+                    _post_with_retry(
+                        TELEGRAM_API.format(token=token),
+                        {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+                    )
+                    sent_messages += 1
+                    time.sleep(0.25)
+                parsed.setdefault("_delivery", {})["customer_news_card_sent"] = True
+
+            # 4. Charts
             photo_jobs = [
                 (gamma_table_bytes, gamma_table_url, "GOLD GAMMA TABLE — Multi-Expiration"),
                 (gamma_table_full_bytes, gamma_table_full_url, "GOLD GAMMA TABLE — FULL DATA"),
                 (screenshot_bytes, screenshot_url, "QUIKSTRIKE OI — Source Screenshot"),
                 (market_story_bytes or volatility_profile_bytes, None, "GOLD MARKET STORY — Price Journey & Positioning"),
             ]
-            if market_story_h1_bytes:  # optional extra page: never counted as a missing source
-                photo_jobs.append((market_story_h1_bytes, None, "GOLD MARKET STORY H1 — Context & Positioning"))
+            if market_story_h1_bytes:
+                photo_jobs.append(
+                    (market_story_h1_bytes, None, "GOLD MARKET STORY H1 — Context & Positioning")
+                )
             photo_jobs.append(
                 (smc_chart_bytes, None, "GOLD PRICE ACTION — SMC / CISD / ORB / MSNR / WYCKOFF")
             )
-            photo_failures = []
+
             photo_requested = any(image_bytes or image_url for image_bytes, image_url, _ in photo_jobs)
             for image_bytes, image_url, caption in photo_jobs:
                 if not (image_bytes or image_url):
@@ -532,38 +606,6 @@ def send(
                     photo_failures.append(f"{caption}: {exc}")
                     print(f"⚠️ Telegram photo failed ({caption}) for {cid}: {exc}", flush=True)
 
-            # Text delivery is isolated from narrative/plan rendering. A single
-            # renderer regression must never erase the customer text after images succeed.
-            text_jobs = [
-                (_format_analysis_message, _fallback_analysis_message, "analysis"),
-                (_format_trade_plan_message, _fallback_trade_plan_message, "trade plan"),
-            ]
-            for renderer, fallback, label in text_jobs:
-                try:
-                    message = renderer(parsed, ai_result)
-                except Exception as exc:
-                    print(
-                        f"⚠️ Telegram {label} renderer failed for {cid}: {exc}; using deterministic fallback",
-                        flush=True,
-                    )
-                    message = fallback(parsed, ai_result)
-                if not str(message or "").strip():
-                    continue
-                for chunk in _chunk(message):
-                    try:
-                        _post_with_retry(
-                            TELEGRAM_API.format(token=token),
-                            {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
-                        )
-                        sent_messages += 1
-                        time.sleep(0.25)
-                    except Exception as exc:
-                        print(
-                            f"⚠️ Telegram {label} text send failed for {cid}: {exc}",
-                            flush=True,
-                        )
-                        raise
-
             if audit_callback:
                 audit_callback(
                     "PARTIAL" if photo_failures else "SENT",
@@ -571,9 +613,6 @@ def send(
                     sent_messages,
                     " | ".join(photo_failures) if photo_failures else None,
                 )
-            # A recipient is "notified" only when the complete analyst
-            # bundle is delivered. Text-only success after chart failure must
-            # remain PARTIAL so the next cycle can retry the missing bundle.
             if recipient_success_callback and (not photo_requested or not photo_failures):
                 try:
                     recipient_success_callback(cid)
@@ -589,7 +628,7 @@ def send(
                     flush=True,
                 )
             else:
-                print(f"✅ Telegram analyst bundle sent to {cid}")
+                print(f"✅ Telegram unified analyst bundle sent to {cid}")
         except Exception as exc:
             if _quarantine_recipient(cid, exc):
                 if audit_callback:
