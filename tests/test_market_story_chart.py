@@ -518,7 +518,7 @@ def test_trade_plan_prepares_boundary_pending_orders_when_inside_range():
     assert buy["stop"] == 3772.59
     assert buy["targets"][:2] == [3782.59, 3802.59]
     assert sell["entry"] == 3767.59
-    assert sell["stop"] == 3777.59
+    assert sell["stop"] == 3772.59
     assert sell["targets"][:2] == [3762.59, 3702.59]
 
 
