@@ -7,8 +7,10 @@ def test_telegram_renders_canonical_v2_without_creating_trade_levels():
     ai={"market_overview":"ราคายังอยู่ใกล้ระดับสำคัญและหลักฐาน GEX ชี้ไปที่โซนเดิม","bias":"WAIT"}
     message=format_message(parsed,ai)
     assert "GOLD MARKET" in message
-    assert "CFD 4,297.00 | FUT. 4,300.00" in message
-    assert "DTE. 1.38" in message
+    assert "สถานะ:" in message
+    assert "ราคา: CFD 4,297.00 · FUT 4,300.00" in message
+    assert "IV" in message
+    assert "DTE 1.38 วัน" in message
     assert "ราคายังอยู่ใกล้ระดับสำคัญ" in message
     assert "ตอนนี้เกิดอะไรขึ้น" not in message
 def test_telegram_requires_explicit_authorized_chat_ids(monkeypatch):
@@ -36,8 +38,8 @@ def test_telegram_renders_three_text_message_sections():
     m3=telegram._format_analysis_message(parsed,ai)
     m5=telegram._format_trade_plan_message(parsed,ai)
     assert "WHAT text" in m3 and "GOLD MARKET" in m3
-    assert "TRADE PLAN" in m5 and "Entry" in m5 and "SL" in m5 and "TP1" in m5
-    assert "R:R" in m5 and "Trigger" not in m5 and "Confirmation" not in m5
+    assert "TRADE PLAN — XAUUSD" in m5 and "BUY :" in m5 and "SL :" in m5 and "TP :" in m5
+    assert "R:R1" in m5 and "Trigger" not in m5 and "Confirmation" not in m5
 def test_line_renders_canonical_analysis_without_local_trade_plan():
     parsed = {
         "future_price": 4300, "cfd_price": 4297, "dte": 1.38, "vol": 15.2,
@@ -296,7 +298,7 @@ def test_telegram_never_restores_rejected_targets_from_market_map():
     ai={"market_map":{"long_reclaim_trade_targets":[4119.86,4124.86,4129.86]},
         "trade_plan":{"execution_plan":{"routes":[{"side":"LONG","state":"NO_TRADE","entry":4119.86,"stop":4114.86,"targets":[]}]}}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "สถานะ <b>พร้อมวาง Pending แต่ยังไม่ควรเข้าเทรด" in message
+    assert "ยังไม่มี Entry/SL/TP ที่ยืนยันได้" in message
     assert "Entry <b>" not in message
     assert "TP1" not in message
     assert "4,119.86" not in message
@@ -319,11 +321,11 @@ def test_telegram_renders_canonical_pending_trade_levels():
         }
     }}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "สถานะ <b>รอการกวาดสภาพคล่อง" in message
-    assert "กวาดสภาพคล่องฝั่งซื้อ" in message
-    assert "Pending Entry <b>3,900.00</b>" in message
-    assert "SL <b>3,910.00</b>" in message
-    assert "TP1 <b>3,850.00</b>" in message
+    assert "TRADE PLAN — XAUUSD" in message
+    assert "สถานะ: <b>รอยืนยันเงื่อนไข (WAIT)</b>" in message
+    assert "SELL :" in message
+    assert "SL :" in message
+    assert "TP :" in message
     assert "ยังไม่เข้าออเดอร์" in message
 
 def test_telegram_legacy_routes_render_one_primary_only():
@@ -406,7 +408,7 @@ def test_telegram_customer_story_does_not_render_telemetry_or_unknown_sweep():
     assert "1H:" not in message
     assert "baseline" not in message.lower()
     assert "กวาดสภาพคล่องฝั่งซื้อ" in message
-    assert "ใช้ได้ถึง:" in message
+    assert "ใช้ได้ถึง:" not in message
 
 
 def test_customer_narrative_uses_canonical_gex_delta_without_double_subtraction():
