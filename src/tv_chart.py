@@ -476,6 +476,8 @@ def _draw_setup(
     width: float,
     low: float,
     high: float,
+    *,
+    timeframe: str = "m15",
 ) -> None:
     is_long = setup["side"] == "LONG"
     primary = setup["role"] == "PRIMARY"
@@ -524,14 +526,16 @@ def _draw_setup(
         )
 
     cx = x0 + width / 2.0
+    tp1_close_to_entry = abs(targets[0] - entry) < 12.0
+    h1_tp1 = str(timeframe).lower() == "h1" and tp1_close_to_entry
     _tag(
         ax,
         cx,
         targets[0],
         f"TP1 {_fmt(targets[0])}  {rr[0]:.2f}R",
         UP,
-        va="bottom" if not is_long else "top",
-        dy=4 if not is_long else -4,
+        va=("bottom" if is_long else "top") if h1_tp1 else ("bottom" if not is_long else "top"),
+        dy=(9 if is_long else -9) if h1_tp1 else (4 if not is_long else -4),
         alpha=0.95,
     )
     risk_points = abs(entry - stop)
@@ -1021,7 +1025,19 @@ def render_tv_chart(
     ax.set_xlim(-LEFT_MARGIN, count + FUTURE_SLOTS)
     ax.set_ylim(low, high)
     ax.tick_params(axis="x", colors=TEXT, labelsize=7.6, length=0, pad=3)
-    ax.tick_params(axis="y", left=False, labelleft=False, labelsize=8.0)
+    ax.tick_params(
+        axis="y",
+        left=True,
+        labelleft=True,
+        right=False,
+        labelright=False,
+        colors="#94a3b8",
+        labelsize=8.0,
+        length=3,
+        pad=4,
+    )
+    ax.yaxis.set_major_locator(MultipleLocator(10.0))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
     ax.grid(axis="x", color=GRID, linewidth=0.45, alpha=0.46)
 
     px.tick_params(axis="x", bottom=False, labelbottom=False)
@@ -1126,6 +1142,7 @@ def render_tv_chart(
             box_width,
             low,
             high,
+            timeframe=timeframe,
         )
 
     # Current price marker in the main chart.
@@ -1185,7 +1202,13 @@ def render_tv_chart(
     fig.text(
         0.015,
         0.032,
-        f"{TF_LABEL[timeframe]} PRICE JOURNEY  ·  {count} bars  ·  IV SD ±{_fmt(sd)}  ·  CFD {_fmt(current)}",
+        (
+            f"{TF_LABEL[timeframe]} PRICE JOURNEY  ·  {count} bars  ·  "
+            f"OI 1SD {_fmt(down_1sd, 1)} / {_fmt(up_1sd, 1)}  ·  CFD {_fmt(current)}"
+            if down_1sd is not None and up_1sd is not None
+            else f"{TF_LABEL[timeframe]} PRICE JOURNEY  ·  {count} bars  ·  "
+                 f"IV SD ±{_fmt(sd)}  ·  CFD {_fmt(current)}"
+        ),
         color=MUTED,
         fontsize=6.8,
         va="bottom",
