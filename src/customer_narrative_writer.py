@@ -492,7 +492,7 @@ def _human_article(
     if support is not None and resistance is not None and current is not None:
         if support < current < resistance:
             location = (
-                f"ราคาทองคำพักตัวในกรอบ {_f(support)} – {_f(resistance)} "
+                f"ตอนนี้ราคาทองคำยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} "
                 f"และทรงตัวที่ {_f(current)}."
             )
             middle = (
@@ -516,9 +516,12 @@ def _human_article(
         middle = f"ภาพ H4/H1 อยู่ที่ {h4}/{h1} และ M15/M5 อยู่ที่ {m15}/{m5}."
         structure_action = "รอให้ราคายืนยันผ่านระดับสำคัญก่อนตัดสินใจ"
 
-    thesis = str((state.get("thesis") or {}).get("primary_thesis") or "").strip().rstrip(".")
-    if thesis:
-        structure_text = f"{location} {middle} {thesis}. {structure_action}."
+    thesis_data = state.get("thesis") or {}
+    thesis = str(thesis_data.get("primary_thesis") or "").strip().rstrip(".")
+    thesis_action = str(thesis_data.get("preferred_action") or "").strip().rstrip(".")
+    thesis_parts = [x for x in (thesis, thesis_action) if x]
+    if thesis_parts:
+        structure_text = f"{location} {middle} {'. '.join(thesis_parts)}. {structure_action}."
     else:
         structure_text = f"{location} {middle} {structure_action}."
 
@@ -631,9 +634,10 @@ def _human_article(
             f"Expiry {roll.get('front_code') or 'front'} → {roll.get('next_code') or 'next'} possible roll"
             + (f" ราว {estimated:,.0f} OI" if estimated is not None else "")
         )
-        oi_sentence += f" {roll_text}; ใช้เป็นบริบทของการย้าย OI ไม่ใช่สัญญาณ direction."
+        oi_sentence += f" {roll_text}; ไม่ใช้เป็น direction เดี่ยว."
     oi_sentence += (
-        " OI บอกการเปลี่ยนแปลงสถานะรวม แต่ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย "
+        " ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับ strike location และ price reaction. "
+        "OI บอกการเปลี่ยนแปลงสถานะรวม แต่ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย "
         "และเราไม่เห็น inventory ของ dealer จริง จึงใช้ร่วมกับ price reaction เท่านั้น."
     )
 
@@ -654,6 +658,18 @@ def _human_article(
         }.get(preferred_event)
         if detected_text:
             strategy_parts.append(detected_text + " ให้ดูการตอบสนองของราคาต่อระดับสำคัญ")
+    squeeze = (raw.get("market_psychology") or {}).get("squeeze") or {}
+    squeeze_status = str(squeeze.get("status") or "").strip().upper()
+    if squeeze_status:
+        squeeze_label = {
+            "NOT_CONFIRMED": "Squeeze ยังไม่ยืนยัน",
+            "CONFIRMED": "Squeeze ยืนยันแล้ว",
+        }.get(squeeze_status, f"Squeeze {squeeze_status.replace('_', ' ').lower()}")
+        strategy_parts.append(squeeze_label)
+
+    if liquidity and not any("สภาพคล่อง" in part for part in strategy_parts):
+        strategy_parts.append("สภาพคล่องยังไม่ให้ trigger เพิ่มเติม")
+
     risk_warning = ""
     for order in pending_orders[:1]:
         rr_values = [x for x in (order.get("rr") or []) if x is not None]
