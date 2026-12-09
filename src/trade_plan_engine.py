@@ -5,6 +5,7 @@ has triggered, or is confirmed. It never places an order.
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from src.confirmation_engine import confirm_setup
@@ -98,6 +99,41 @@ def _risk_reward(side: str, entry: float | None, stop: float | None, tp: float |
     if risk <= 0 or reward <= 0:
         return None
     return round(reward / risk, 2)
+
+
+def _minimum_rr1() -> float:
+    try:
+        return max(0.0, float(os.environ.get("MIN_RR1", "1.0")))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _range_breakout_stop(
+    side: str,
+    trigger: float | None,
+    support: float | None,
+    resistance: float | None,
+    atr: float | None,
+) -> float | None:
+    """Return an in-box breakout invalidation, never the opposite boundary.
+
+    The stop sits inside the range. By default it uses the box midpoint; when
+    ATR is available, the distance is capped at 1.25 ATR. A floor of roughly
+    one-third of the box prevents an unrealistically tight stop in noisy ranges.
+    """
+    if None in (trigger, support, resistance):
+        return None
+    width = float(resistance) - float(support)
+    if width <= 0:
+        return None
+    half_box = width * 0.50
+    min_distance = width * 0.33
+    if atr is not None and atr > 0:
+        distance = min(half_box, max(min_distance, float(atr) * 1.25))
+    else:
+        distance = half_box
+    distance = min(half_box, max(min_distance, distance))
+    return round(float(trigger) - distance, 5) if str(side).upper().startswith("LONG") else round(float(trigger) + distance, 5)
 
 
 def validate_pending_orders(
@@ -326,14 +362,26 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 continue
             if target not in valid_targets:
                 valid_targets.append(target)
-        targets = sorted(valid_targets, reverse=not is_long)
+        source_targets = sorted(valid_targets, reverse=not is_long)
+        source_rr = [_risk_reward(side, trigger, stop, x) for x in source_targets]
+        minimum_rr1 = _minimum_rr1()
+        qualified_targets = [
+            target for target, rr_value in zip(source_targets, source_rr)
+            if rr_value is not None and rr_value >= minimum_rr1
+        ]
+        rejected_targets = [target for target in source_targets if target not in qualified_targets]
+        # TP1 is the nearest source-derived level that actually satisfies the
+        # minimum R:R. A nearer strike that is <1R remains research context and
+        # cannot become an executable TP1 merely because it is closer.
+        targets = qualified_targets
         rr = [_risk_reward(side, trigger, stop, x) for x in targets]
         risk_per_unit = abs(trigger - stop) if trigger is not None and stop is not None else None
-        rr1_ok = bool(rr) and rr[0] is not None and rr[0] >= 1.0
+        rr1_ok = bool(rr) and rr[0] is not None and rr[0] >= minimum_rr1
         effective_state = str(conf.get("state") or "WAIT")
         risk = evaluate_setup_risk(
             side, trigger, stop, targets,
             atr=atr, spread=spread, slippage=None,
+            min_rr=minimum_rr1,
         )
 
         risk_blocked = risk.get("status") != "PASS"
@@ -348,16 +396,20 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 effective_state = "COUNTERTREND_CONFIRMED"
 
         order_type = _pending_order_type(key, side)
-        # A pending plan is allowed to exist before confirmation/risk PASS.
-        # The order is only a plan for manual/downstream placement; execution
-        # authority remains NONE. Risk status is carried as a warning, not used
-        # to erase the source-derived Entry/SL/TP.
+        # pending_plan_ready means the source-derived geometry exists.
+        # pending_order_ready is stricter: the route may enter the published
+        # pending-order set only after the deterministic Risk Gate passes.
         pending_plan_ready = bool(
             trigger is not None
             and stop is not None
-            and targets
+            and source_targets
         )
-        pending_order_ready = pending_plan_ready
+        pending_order_ready = bool(
+            pending_plan_ready
+            and targets
+            and risk.get("status") == "PASS"
+            and rr1_ok
+        )
         return {
             "side": side,
             "route": key,
@@ -375,10 +427,13 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "trigger": trigger,
             "entry_reference": trigger,
             "stop": stop,
+            "source_targets": source_targets,
+            "source_rr": source_rr,
+            "rejected_targets": rejected_targets,
             "targets": targets,
             "rr": rr,
             "risk_per_unit": risk_per_unit,
-            "minimum_rr1": 1.0,
+            "minimum_rr1": minimum_rr1,
             "rr1_eligible": rr1_ok,
             "risk": risk,
             "risk_blocked": risk_blocked,
@@ -712,19 +767,36 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         if not valid_targets:
             return None
 
+        source_targets = list(valid_targets)
+        source_rr = [_risk_reward(side, trigger, stop, target) for target in source_targets]
+        minimum_rr1 = _minimum_rr1()
+        qualified_targets = [
+            target for target, rr_value in zip(source_targets, source_rr)
+            if rr_value is not None and rr_value >= minimum_rr1
+        ]
         risk = evaluate_setup_risk(
-            side, trigger, stop, valid_targets,
+            side, trigger, stop, qualified_targets,
             atr=atr, spread=spread, slippage=None,
+            min_rr=minimum_rr1,
         )
         order_type = "BUY_STOP" if is_long else "SELL_STOP"
-        rr = [_risk_reward(side, trigger, stop, target) for target in valid_targets]
+        rr = [_risk_reward(side, trigger, stop, target) for target in qualified_targets]
+        pending_plan_ready = bool(trigger is not None and stop is not None and source_targets)
+        pending_order_ready = bool(
+            pending_plan_ready
+            and qualified_targets
+            and risk.get("status") == "PASS"
+            and rr
+            and rr[0] is not None
+            and rr[0] >= minimum_rr1
+        )
         route.update({
             "side": side,
             "route": "BUY_BREAKOUT" if is_long else "SELL_BREAKDOWN",
             "entry_mode": "PENDING_ORDER",
             "entry_reference_role": "BOUNDARY_TRIGGER",
             "order_type": order_type,
-            "pending_order_ready": True,
+            "pending_order_ready": pending_order_ready,
             "execution_ready": False,
             "title": "BUY — เบรกกรอบ" if is_long else "SELL — หลุดกรอบ",
             "strategy": "BOUNDARY_BREAKOUT",
@@ -732,11 +804,14 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "trigger": trigger,
             "entry_reference": trigger,
             "stop": stop,
-            "targets": valid_targets[:5],
+            "source_targets": source_targets[:5],
+            "source_rr": source_rr[:5],
+            "rejected_targets": [x for x in source_targets if x not in qualified_targets][:5],
+            "targets": qualified_targets[:5],
             "rr": rr[:5],
             "risk": risk,
             "risk_blocked": risk.get("status") != "PASS",
-            "pending_plan_ready": True,
+            "pending_plan_ready": pending_plan_ready,
             "risk_plan_status": "PASS" if risk.get("status") == "PASS" else "WARNING",
             "risk_plan_warning": None if risk.get("status") == "PASS" else str(
                 risk.get("reason") or risk.get("message") or "Risk Gate warning"
@@ -803,7 +878,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     long_reclaim,
                     side="LONG",
                     trigger=resistance,
-                    stop=support,
+                    stop=_range_breakout_stop("LONG", resistance, support, resistance, atr),
                     targets=buy_targets,
                     action="ราคาทะลุขอบบน → BUY STOP; ใช้ M5 เป็นตัวกรองคุณภาพหลัง trigger",
                     cancel_if="กรอบถูกยกเลิกหรือราคากลับลงใต้ขอบล่างก่อน trigger",
@@ -813,7 +888,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                     short_breakdown,
                     side="SHORT",
                     trigger=support,
-                    stop=resistance,
+                    stop=_range_breakout_stop("SHORT", support, support, resistance, atr),
                     targets=sell_targets,
                     action="ราคาหลุดขอบล่าง → SELL STOP; ใช้ M5 เป็นตัวกรองคุณภาพหลัง trigger",
                     cancel_if="กรอบถูกยกเลิกหรือราคากลับเหนือขอบบนก่อน trigger",
@@ -832,7 +907,13 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             boundary_trigger = _n(levels.get("support_current"))
             boundary_stop = _n(market_map.get("short_breakdown_stop"))
             if boundary_stop is None or boundary_stop <= _n(levels.get("support_current") or 0):
-                boundary_stop = _n(levels.get("resistance_current"))
+                boundary_stop = _range_breakout_stop(
+                    "SHORT",
+                    boundary_trigger,
+                    _n(levels.get("support_current")),
+                    _n(levels.get("resistance_current")),
+                    atr,
+                )
             boundary_targets = [
                 _n(x) for x in (
                     levels.get("support_deep"),
@@ -845,7 +926,13 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             boundary_trigger = _n(levels.get("resistance_current"))
             boundary_stop = _n(market_map.get("long_reclaim_stop"))
             if boundary_stop is None or boundary_stop >= _n(levels.get("resistance_current") or 0):
-                boundary_stop = _n(levels.get("support_current"))
+                boundary_stop = _range_breakout_stop(
+                    "LONG",
+                    boundary_trigger,
+                    _n(levels.get("support_current")),
+                    _n(levels.get("resistance_current")),
+                    atr,
+                )
             boundary_targets = [
                 _n(x) for x in (
                     levels.get("resistance_far"),
@@ -928,7 +1015,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     if str(primary.get("route") or "").upper() != "WAIT_RANGE":
         if (
             isinstance(alternative, dict)
-            and bool(primary.get("pending_order_ready"))
+            and bool(primary.get("pending_plan_ready"))
             and bool(alternative.get("pending_order_ready"))
         ):
             primary_quality = _pending_quality(primary)
@@ -956,7 +1043,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 primary["selection_reason"] = "PRIMARY_SELECTED_SINGLE_DIRECTION"
                 publication_reason = "PRIMARY_SELECTED_SINGLE_DIRECTION"
         elif (
-            not bool(primary.get("pending_order_ready"))
+            not bool(primary.get("pending_plan_ready"))
             and isinstance(alternative, dict)
             and bool(alternative.get("pending_order_ready"))
         ):
@@ -1039,6 +1126,6 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "Risk failure blocks execution and renders WAIT/NO_TRADE.",
             "Counter-trend confirmation never promotes the global directional state.",
             "Valid source-derived pending orders may be prepared before the next scrape; live execution remains downstream.",
-            "Pending-plan readiness requires only source-derived Entry/SL/TP geometry; a Risk Gate warning must be shown instead of deleting the scenario.",
+            "Pending-plan readiness means source geometry exists; published pending orders require a passing Risk Gate and RR-qualified TP1.",
         ],
     }
