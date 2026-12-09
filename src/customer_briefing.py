@@ -216,6 +216,10 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     put_wall = _n(gamma.get("put_wall"))
     oi_put = _n(flow.get("oi_change_put"))
     oi_call = _n(flow.get("oi_change_call"))
+    fe_metrics = raw_series.get("fe_metrics") or state.get("fe_metrics") or {}
+    fe_surface = fe_metrics.get("volatility_surface") or {}
+    fe_basis = fe_metrics.get("basis") or {}
+    fe_regimes = fe_metrics.get("regimes") or {}
 
     range_data = state.get("range") or state.get("price_range") or {}
     range_low = _n(
@@ -355,11 +359,35 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         oi_parts.append(f"Call {oi_call:+,.0f}")
     oi_note = "ข้อมูล OI เป็นยอดสะสมที่เผยแพร่ ใช้ประเมินแนวปะทะร่วมกับพฤติกรรมราคาเท่านั้น."
     oi_read = f" รอบนี้ OI เปลี่ยน {' · '.join(oi_parts)}. {oi_note}" if oi_parts else f" {oi_note}"
+    fe_bits: list[str] = []
+    term_regime = str(fe_surface.get("term_regime") or "").upper()
+    skew_regime = str(fe_surface.get("skew_regime") or "").upper()
+    vanna_regime = str(fe_regimes.get("vanna") or "").upper()
+    charm_regime = str(fe_regimes.get("charm") or "").upper()
+    basis_z = _n(fe_basis.get("basis_zscore"))
+    if term_regime == "BACKWARDATION":
+        fe_bits.append("IV ระยะสั้นตึงกว่าสัญญาถัดไป")
+    elif term_regime == "CONTANGO":
+        fe_bits.append("IV ระยะสั้นผ่อนลงเมื่อเทียบสัญญาถัดไป")
+    if skew_regime == "CALL_SKEW_DEMAND":
+        fe_bits.append("25Δ Call skew เด่น")
+    elif skew_regime == "PUT_SKEW_DEMAND":
+        fe_bits.append("25Δ Put skew เด่น")
+    if vanna_regime == "VANNA_TAILWIND":
+        fe_bits.append("Vanna เป็นแรงส่งเมื่อ IV ลด")
+    elif vanna_regime == "VANNA_HEADWIND":
+        fe_bits.append("Vanna เป็นแรงต้านเมื่อ IV เปลี่ยน")
+    if charm_regime == "CHARM_PINNING":
+        fe_bits.append("Charm มีโอกาสดึงราคาเข้าหาจุดสมดุลเมื่อ DTE ต่ำ")
+    if basis_z is not None and abs(basis_z) >= 2.0:
+        fe_bits.append(f"Basis Z {basis_z:+.2f} ผิดปกติ")
+    fe_read = (" " + " · ".join(fe_bits) + ".") if fe_bits else ""
     options_read = (
         f"{gamma_read}{flip_read}{wall_read}"
         + (f" IV {_f(iv)}% / DTE {_f(dte)}d." if iv is not None and dte is not None else "")
         + oi_read
         + rollover_note
+        + fe_read
     )
 
     strongest_label = _safe_customer_text(strongest.get("hypothesis")).replace("_", " ")
