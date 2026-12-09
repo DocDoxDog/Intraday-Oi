@@ -987,6 +987,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "cancel_if": route.get("cancel_if"),
             "risk_status": route.get("risk_plan_status"),
             "risk_warning": route.get("risk_plan_warning"),
+            "preferred_liquidity_event": route.get("preferred_liquidity_event"),
         }
 
     def _pending_quality(route: dict[str, Any]) -> tuple[int, float]:
