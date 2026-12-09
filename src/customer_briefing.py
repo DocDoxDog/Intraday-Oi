@@ -276,8 +276,8 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         )
     elif inside_range:
         structure_read = (
-            f"ราคายังอยู่ในกรอบ {_f(range_low)} – {_f(range_high)} ที่ {_f(cfd)}. "
-            f"โครงสร้างหลายกรอบยังต้องรอขอบกรอบ, liquidity และ reaction ที่ระดับสำคัญ; Wyckoff: {wyckoff}."
+            f"ราคาทองคำยังอยู่ในกรอบ {_f(range_low)} – {_f(range_high)} ที่ {_f(cfd)}. "
+            f"โครงสร้างหลายกรอบอยู่ในช่วงรอ reaction ที่ขอบกรอบและระดับสำคัญ; Wyckoff: {wyckoff}."
         )
     else:
         structure_read = (
@@ -427,9 +427,9 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             + (f" · IV {_f(iv)}%" if iv is not None else "")
             + (f" · DTE {_f(dte)}d" if dte is not None else ""),
             "<b>โครงสร้างราคาและสภาพคล่อง</b>\n" + structure_read,
-            "<b>กลไกออปชันและภาวะ Gamma</b>\n" + options_read,
+            "<b>มุมมองออปชันและภาวะ Gamma</b>\n" + options_read,
             "<b>จิตวิทยาตลาดและกับดักรายย่อย</b>\n" + psychology_read,
-            "<b>กลยุทธ์และการคุมวินัย</b>\n" + f"{confirmation}. {invalidation}. {risk_clause}",
+            "<b>กลยุทธ์และการคุมวินัย</b>\n" + f"<b>กลยุทธ์:</b> {confirmation}. {invalidation}. {risk_clause}",
         ]
     )
     return _customer_copy_filter(result)
