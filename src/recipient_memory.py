@@ -30,6 +30,120 @@ def recipient_cache_path() -> Path:
     )
 
 
+def recipient_quarantine_path() -> Path:
+    return Path(
+        os.environ.get(
+            "OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH",
+            ".runtime/telegram_recipient_quarantine.json",
+        )
+    )
+
+
+def _quarantine_hours() -> float:
+    try:
+        return max(
+            1.0,
+            float(os.environ.get("OI_TELEGRAM_RECIPIENT_QUARANTINE_HOURS", "168")),
+        )
+    except (TypeError, ValueError):
+        return 168.0
+
+
+def load_quarantined_chat_ids(
+    *,
+    path: str | os.PathLike[str] | None = None,
+) -> set[str]:
+    target = Path(path) if path else recipient_quarantine_path()
+    try:
+        payload: dict[str, Any] = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return set()
+
+    now = datetime.now(timezone.utc)
+    active: set[str] = set()
+    changed = False
+    rows = payload.get("quarantined") if isinstance(payload.get("quarantined"), dict) else {}
+    for chat_id, expires_at in rows.items():
+        try:
+            expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00")).astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            changed = True
+            continue
+        if expiry > now:
+            active.add(str(chat_id).strip())
+        else:
+            changed = True
+
+    if changed:
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                json.dumps(
+                    {
+                        "version": "telegram-recipient-quarantine-v1",
+                        "quarantined": {
+                            cid: rows[cid]
+                            for cid in sorted(active)
+                            if cid in rows
+                        },
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+    return active
+
+
+def quarantine_chat_id(
+    chat_id: str,
+    *,
+    path: str | os.PathLike[str] | None = None,
+    hours: float | None = None,
+) -> bool:
+    target = Path(path) if path else recipient_quarantine_path()
+    normalized = str(chat_id or "").strip()
+    if not is_valid_chat_id(normalized):
+        return False
+
+    active = load_quarantined_chat_ids(path=target)
+    if normalized in active:
+        return False
+
+    try:
+        payload: dict[str, Any] = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        payload = {}
+
+    rows = payload.get("quarantined") if isinstance(payload.get("quarantined"), dict) else {}
+    expiry = datetime.now(timezone.utc) + timedelta(hours=hours if hours is not None else _quarantine_hours())
+    rows[normalized] = expiry.isoformat()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            {
+                "version": "telegram-recipient-quarantine-v1",
+                "quarantined": rows,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return True
+
+
+def filter_quarantined_chat_ids(values: list[str] | tuple[str, ...] | None) -> list[str]:
+    quarantined = load_quarantined_chat_ids()
+    return [cid for cid in clean_chat_ids(values) if cid not in quarantined]
+
+
 def save_authorized_chat_ids(
     chat_ids: list[str],
     *,
@@ -83,7 +197,8 @@ def load_cached_chat_ids(
     rows = payload.get("authorized_chat_ids")
     if not isinstance(rows, list):
         return []
-    return clean_chat_ids(rows)
+    quarantined = load_quarantined_chat_ids()
+    return [cid for cid in clean_chat_ids(rows) if cid not in quarantined]
 
 
 
@@ -92,26 +207,24 @@ def forget_cached_chat_id(
     *,
     path: str | os.PathLike[str] | None = None,
 ) -> bool:
-    """Remove a Telegram chat ID from the last-known cache after a permanent API rejection.
+    """Quarantine a stale chat and remove it from the degraded cache."""
+    normalized = str(chat_id or "").strip()
+    quarantine_chat_id(normalized)
 
-    This only mutates the degraded-delivery cache. It never changes Supabase
-    authorization or environment-backed active customer configuration.
-    """
     target = Path(path) if path else recipient_cache_path()
     try:
         payload: dict[str, Any] = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        return False
+        return True
 
     rows = payload.get("authorized_chat_ids")
     if not isinstance(rows, list):
-        return False
+        return True
 
-    normalized = str(chat_id or "").strip()
-    kept = clean_chat_ids([str(row) for row in rows if str(row).strip() != normalized])
-    changed = len(kept) != len(clean_chat_ids([str(row) for row in rows]))
-    if not changed:
-        return False
+    original = clean_chat_ids([str(row) for row in rows])
+    kept = [cid for cid in original if cid != normalized]
+    if kept == original:
+        return True
 
     save_authorized_chat_ids(kept, path=target)
     return True
