@@ -1019,6 +1019,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "alternative_setup": alternative,
         "trade_permission": permission,
         "execution_ready": executable_primary,
+        "publication_reason": publication_reason,
         "pending_orders": pending_orders,
         "coherence_rejections": coherence_rejections,
         "long": primary_long,
@@ -1031,7 +1032,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "rules": [
             "A structural zone is not an entry price.",
             "Entry becomes actionable only after route confirmation and risk gate pass.",
-            "Primary follows the shared direction gate (structural bias unless a tactical breach changes execution side); alternative is the contingency route.",
+            "Primary follows the shared direction gate; outside WAIT_RANGE the alternative remains contingency context and is not published as a simultaneous pending order.",
             "TP1-TP5 must come from source-derived structural nodes; missing levels stay UNKNOWN.",
             "No structural target means NO_TRADE rather than a fabricated price ladder.",
             "Risk failure blocks execution and renders WAIT/NO_TRADE.",
