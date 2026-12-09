@@ -130,6 +130,7 @@ def _extract_candles(
                 "high": h,
                 "low": l,
                 "close": c,
+                "volume": _n(row.get("volume")) or 0.0,
             }
         )
     return out[-limit:]
@@ -183,6 +184,7 @@ def _extract_oi_profile(parsed: dict[str, Any], basis: float) -> list[dict[str, 
                     if row.get("put_change") is not None
                     else _n(row.get("oiPutChange"))
                 ),
+                "net_gex": _n(row.get("net_gex") or row.get("aggregate_gex")),
             }
         )
     return sorted(out, key=lambda item: item["strike"])
@@ -682,6 +684,7 @@ def _draw_oi_profile(
     # Tight OI panel: both profiles stay anchored at the right spine and
     # extend left without creating a large empty black gutter.
     px.set_xlim(-max_oi * 1.35, 0.0)
+    _draw_net_gex_spline(px, rows, max_oi)
     px.axvline(0, color=TEXT, linewidth=1.05, alpha=0.70, zorder=2)
 
     for row in rows:
@@ -793,6 +796,78 @@ def _draw_oi_profile(
         px.add_artist(label_box)
 
 
+
+
+
+def _draw_flow_guides(ax: Any, candles: list[dict[str, Any]], timeframe: str) -> None:
+    """Subtle session VWAP + EMA21 guides behind price action."""
+    if str(timeframe).lower() not in {"m15", "h1"} or len(candles) < 3:
+        return
+    ema = None
+    alpha_ema = 2.0 / 22.0
+    session_pv = 0.0
+    session_vol = 0.0
+    previous_session = None
+    vwap_values = []
+    ema_values = []
+    for row in candles:
+        close = float(row["close"])
+        typical = (float(row["high"]) + float(row["low"]) + close) / 3.0
+        volume = max(float(row.get("volume") or 0.0), 0.0)
+        session = _ict_date(row.get("datetime"))
+        if session != previous_session:
+            session_pv = 0.0
+            session_vol = 0.0
+            previous_session = session
+        session_pv += typical * volume
+        session_vol += volume
+        vwap_values.append(session_pv / session_vol if session_vol > 0 else typical)
+        ema = close if ema is None else (alpha_ema * close + (1.0 - alpha_ema) * ema)
+        ema_values.append(ema)
+    xs = list(range(len(candles)))
+    ax.plot(xs, vwap_values, color="#f8fafc", linewidth=0.85, linestyle=(0, (3, 4)),
+            alpha=0.50, antialiased=True, zorder=2.5)
+    ax.plot(xs, ema_values, color="#38bdf8", linewidth=1.1,
+            alpha=0.45, antialiased=True, zorder=2.6)
+
+
+def _cubic_spline_points(points: list[tuple[float, float]], samples_per_segment: int = 8) -> list[tuple[float, float]]:
+    """Piecewise cubic Hermite interpolation without a SciPy dependency."""
+    if len(points) < 3:
+        return points
+    points = sorted(points)
+    out = []
+    for index in range(len(points) - 1):
+        x0, y0 = points[max(0, index - 1)]
+        x1, y1 = points[index]
+        x2, y2 = points[index + 1]
+        x3, y3 = points[min(len(points) - 1, index + 2)]
+        dt = max(x2 - x1, 1e-9)
+        m1 = (y2 - y0) / max(x2 - x0, 1e-9)
+        m2 = (y3 - y1) / max(x3 - x1, 1e-9)
+        for step in range(samples_per_segment):
+            t = step / float(samples_per_segment)
+            h00 = 2*t**3 - 3*t**2 + 1
+            h10 = t**3 - 2*t**2 + t
+            h01 = -2*t**3 + 3*t**2
+            h11 = t**3 - t**2
+            y = h00*y1 + h10*dt*m1 + h01*y2 + h11*dt*m2
+            x = x1 + (x2 - x1) * t
+            out.append((x, y))
+    out.append(points[-1])
+    return out
+
+
+def _draw_net_gex_spline(px: Any, rows: list[dict[str, Any]], max_oi: float) -> None:
+    usable = [(float(row["strike"]), float(row.get("net_gex") or 0.0))
+              for row in rows if row.get("net_gex") is not None]
+    if len(usable) < 3:
+        return
+    max_abs = max(abs(value) for _, value in usable) or 1.0
+    points = [(strike, -(gex / max_abs) * max_oi * 0.82) for strike, gex in usable]
+    curve = _cubic_spline_points(points, samples_per_segment=10)
+    px.plot([x for _, x in curve], [y for y, _ in curve], color="#5eead4",
+            linewidth=1.15, alpha=0.78, antialiased=True, zorder=8)
 
 def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) -> None:
     gamma = state.get("gamma") or {}
@@ -1047,7 +1122,7 @@ def render_tv_chart(
     state = raw.get("market_state") or {}
     profile = _extract_oi_profile(parsed, basis or 0.0)
 
-    fig = plt.figure(figsize=(18.0, 10.0), dpi=CHART_DPI, facecolor=BG)
+    fig = plt.figure(figsize=(18.0, 11.5), dpi=CHART_DPI, facecolor=BG)
     ax = fig.add_axes([0.012, 0.085, 0.790, 0.80], facecolor=BG)
     px = fig.add_axes([0.805, 0.085, 0.150, 0.80], sharey=ax, facecolor=BG)
     price_scale = fig.add_axes([0.958, 0.085, 0.030, 0.80], sharey=ax, facecolor=BG)
@@ -1110,6 +1185,7 @@ def render_tv_chart(
     price_scale.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
     price_scale.tick_params(axis="x", bottom=False, top=False, labelbottom=False, labeltop=False)
 
+    _draw_flow_guides(ax, candles, timeframe)
     _draw_candles(ax, candles)
     _draw_gamma_blocks(ax, state, low, high)
     _draw_structure_lines(ax, state, low, high, current)
@@ -1122,9 +1198,12 @@ def render_tv_chart(
             ax.axhspan(visible_low, visible_high, color="#38bdf8", alpha=0.06, zorder=0)
             ax.axhline(range_low, color="#38bdf8", linewidth=0.78, linestyle=(0, (4, 4)), alpha=0.68, zorder=2)
             ax.axhline(range_high, color="#38bdf8", linewidth=0.78, linestyle=(0, (4, 4)), alpha=0.68, zorder=2)
+            # Keep the range badge out of the left structural-label gutter.
+            # SUP/RES pills live at x≈0.015; the range badge starts farther right
+            # so identical levels remain readable on narrow mobile renders.
             ax.annotate(
                 f"ACTIVE RANGE {_fmt(range_low)} – {_fmt(range_high)}",
-                (0.015, range_high),
+                (0.20, range_high),
                 xytext=(0, 3),
                 textcoords="offset points",
                 transform=ax.get_yaxis_transform(),
@@ -1288,7 +1367,7 @@ def render_tv_chart(
     fig.savefig(
         out,
         format="png",
-        dpi=CHART_DPI,
+        dpi=220,
         facecolor=BG,
         bbox_inches="tight",
         pad_inches=0.035,

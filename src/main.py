@@ -78,8 +78,9 @@ from src.json_safety import to_json_safe
 from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_failure
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 from src.news_daily_brief import maybe_daily_board, mark_sent
-from intelligence.quant_fe import build_fe_metrics
+from intelligence.quant_fe import build_fe_metrics, build_conviction_score
 from src.github_trade_ledger import sync_trade_ledger
+from src.github_quant_archive import archive_trade_plan, archive_fe_snapshot, archive_news_rows
 from intelligence.news.ff_breaking import collect_new_ff_breaking
 from intelligence.news.news_store import (
     build_market_news_row,
@@ -797,6 +798,10 @@ def run():
                 market_news_items,
                 detected_at=detected_at,
             )
+            try:
+                archive_news_rows(market_news_items, observed_at=detected_at)
+            except Exception as archive_error:
+                print(f"⚠️  Git news archive unavailable: {archive_error}", file=sys.stderr)
             print(f"    market_news upserted={stored_market_news}")
         except Exception as news_store_error:
             print(
@@ -1263,6 +1268,22 @@ def run():
         fe_metrics = build_fe_metrics(parsed)
         parsed.setdefault("raw_series", {})["fe_metrics"] = fe_metrics
         market_state["fe_metrics"] = fe_metrics
+        try:
+            conviction = build_conviction_score(
+                parsed,
+                execution=execution_for_context if "execution_for_context" in locals() else {},
+                fe_metrics=fe_metrics,
+                state=market_state,
+            )
+        except Exception as conviction_error:
+            conviction = {"version": "conviction-v1", "score": 0.0, "grade": "NO-TRADE", "side": "NONE", "error": type(conviction_error).__name__}
+        parsed.setdefault("raw_series", {})["conviction"] = conviction
+        market_state["conviction"] = conviction
+        print(
+            "    Conviction: {} {} score={}".format(
+                conviction.get("grade"), conviction.get("side"), conviction.get("score")
+            )
+        )
         print(
             "    FE metrics: status={} vanna={} charm={} term={} skew={} basis_z={}".format(
                 fe_metrics.get("status"),
@@ -1482,6 +1503,18 @@ def run():
                 active_trade_state.get("unrealized_r"),
             )
         )
+
+    # Compact Git quant archive: structured evidence only, never PNG images.
+    try:
+        archive_fe_snapshot(parsed, fe_metrics)
+        archive_trade_plan(
+            parsed,
+            canonical_execution,
+            active_trade_state=active_trade_state,
+            conviction=parsed.get("raw_series", {}).get("conviction"),
+        )
+    except Exception as archive_error:
+        print(f"⚠️  Git quant archive unavailable: {archive_error}", file=sys.stderr)
 
     # Customer charts are rendered only after normalization/audit so they read
     # exactly the same execution plan that Telegram and Discord will publish.
