@@ -64,6 +64,27 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     )
 
 
+
+
+def _duration_minutes(start_value: Any, end_value: Any) -> float | None:
+    def parse(value: Any) -> datetime | None:
+        if value is None:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            return None
+
+    start = parse(start_value)
+    end = parse(end_value)
+    if start is None or end is None:
+        return None
+    return round(max(0.0, (end - start).total_seconds() / 60.0), 2)
+
+
 def _performance(history: list[dict[str, Any]]) -> dict[str, Any]:
     closed = [row for row in history if str(row.get("outcome") or "").upper() in {"WIN", "LOSS", "BE", "EXPIRED"}]
     wins = sum(1 for row in closed if str(row.get("outcome") or "").upper() == "WIN")
@@ -207,8 +228,10 @@ def sync_trade_ledger(
                 "realized_r": state.get("r_multiple"),
                 "mfe_r": state.get("max_favorable_r"),
                 "mae_r": state.get("max_adverse_r"),
-                "duration_mins": None,
-                "gamma_regime": "POSITIVE" if _num((parsed.get("raw_series") or {}).get("market_state", {}).get("gamma", {}).get("net_gex")) or 0 > 0 else "NEGATIVE",
+                "duration_mins": _duration_minutes(state.get("origin_as_of"), now),
+                "gamma_regime": "POSITIVE" if (
+                    (_num((parsed.get("raw_series") or {}).get("market_state", {}).get("gamma", {}).get("net_gex")) or 0.0) > 0
+                ) else "NEGATIVE",
                 "vanna_regime": regimes.get("vanna"),
                 "charm_regime": regimes.get("charm"),
             })
