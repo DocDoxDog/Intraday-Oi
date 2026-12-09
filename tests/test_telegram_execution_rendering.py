@@ -1,9 +1,10 @@
 from pathlib import Path
 
 
-def test_telegram_analysis_requires_execution_gate_before_entry_prices():
-    source = Path(__file__).resolve().parents[1] / "src" / "telegram.py"
+def test_customer_trade_card_reads_canonical_execution_plan():
+    source = Path(__file__).resolve().parents[1] / "src" / "customer_briefing.py"
     text = source.read_text(encoding="utf-8")
 
-    assert "primary_execution_ready = bool(primary_setup.get(\"execution_ready\"))" in text
-    assert "and primary_execution_ready" in text
+    assert 'execution_plan' in text
+    assert 'pending_orders' in text
+    assert 'NO_TRADE' in text
