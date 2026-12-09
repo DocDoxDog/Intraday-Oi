@@ -517,7 +517,6 @@ def _draw_oi_profile(
         if all(abs(strike - existing) >= label_gap for existing in chosen):
             chosen.append(strike)
 
-    renderer = px.figure.canvas.get_renderer()
     for strike in sorted(chosen):
         row = min(rows, key=lambda item: abs(float(item["strike"]) - strike))
         call_value = int(round(float(row.get("call") or 0.0)))
