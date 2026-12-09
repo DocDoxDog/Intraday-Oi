@@ -173,6 +173,35 @@ def _filter_telegram_recipients(
     return eligible, skipped
 
 
+def _sync_live_candles(parsed: dict) -> None:
+    """Make the live CFD the single source of truth for the final OHLC bar."""
+    live = parsed.get("cfd_price")
+    try:
+        live = float(live)
+    except (TypeError, ValueError):
+        return
+    technical = parsed.get("technical_context") or {}
+    raw = parsed.setdefault("raw_series", {})
+    ohlcv = technical.get("ohlcv") or raw.get("ohlcv") or {}
+    if not isinstance(ohlcv, dict):
+        return
+    for timeframe in ("m15", "h1", "h4"):
+        rows = ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or []
+        if not rows or not isinstance(rows[-1], dict):
+            continue
+        last = rows[-1]
+        try:
+            last["close"] = live
+            last["high"] = max(float(last["high"]), live)
+            last["low"] = min(float(last["low"]), live)
+        except (KeyError, TypeError, ValueError):
+            continue
+    technical["ohlcv"] = ohlcv
+    parsed["technical_context"] = technical
+    raw["ohlcv"] = ohlcv
+
+
+
 def run():
     # Live path never writes to Supabase. Delivery audit/notified actions are
     # buffered in memory and flushed by the final best-effort persistence stage.
@@ -1323,6 +1352,7 @@ def run():
     except Exception as e:
         print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
 
+    _sync_live_candles(parsed)
     market_story_bytes, m15_renderer = _render_market_story_with_fallback(
         parsed, "m15", ai_result=ai_result
     )
