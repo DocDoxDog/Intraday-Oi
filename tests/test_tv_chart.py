@@ -14,7 +14,7 @@ def _parsed():
             "low": 3737 + i * 0.35,
             "close": 3742 + i * 0.35,
         }
-        for i in range(72)
+        for i in range(115)
     ]
     return {
         "observed_at": "2026-12-09T06:30:00+00:00",
@@ -117,10 +117,49 @@ def test_tv_chart_h1_uses_h1_bars_and_rejects_missing_timeframe():
         render_tv_chart(parsed, "h1", ai_result=_ai())
 
 
-def test_tv_chart_setup_filter_hides_sub_one_r_plan():
+def test_tv_chart_keeps_sub_one_r_pending_setup_for_visualisation():
     parsed = _parsed()
     ai = _ai()
     ai["trade_plan"]["execution_plan"]["pending_orders"][0]["rr"] = [0.33, 1.67, 3.0]
-    setups = extract_setups(parsed, ai_result=ai)
-    assert len(setups) == 1
-    assert setups[0]["side"] == "SHORT"
+    ai["trade_plan"]["execution_plan"]["pending_orders"][0]["risk_status"] = "RR_BELOW_MIN"
+    setups = extract_setups(parsed, ai_result=ai, min_rr=None)
+    assert len(setups) == 2
+    assert setups[0]["side"] == "LONG"
+    assert setups[0]["risk_status"] == "RR_BELOW_MIN"
+    assert setups[0]["confirmed"] is False
+
+
+def test_tv_chart_uses_reference_history_and_future_lane_constants():
+    import src.tv_chart as tv_chart
+    assert tv_chart.BARS["m15"] == 115
+    assert tv_chart.BARS["h1"] == 115
+    assert tv_chart.FUTURE_SLOTS == 26
+
+
+def test_tv_chart_oi_profile_is_right_anchored_and_both_bars_extend_left():
+    import matplotlib.pyplot as plt
+    from src.tv_chart import _draw_oi_profile
+
+    fig, ax = plt.subplots()
+    rows = [
+        {"strike": 3800.0, "call": 500, "put": 300, "call_change": 20, "put_change": -10},
+        {"strike": 3795.0, "call": 200, "put": 450, "call_change": -5, "put_change": 12},
+    ]
+    _draw_oi_profile(ax, rows, 3790.0, 3805.0)
+
+    assert ax.get_xlim()[1] == 0.0
+    bars = [patch for patch in ax.patches if patch.get_width() != 0]
+    assert bars
+    assert all(patch.get_width() < 0 for patch in bars)
+    assert ax.yaxis.get_label_position() == "right"
+    plt.close(fig)
+
+
+def test_tv_chart_renders_risk_blocked_setup_in_future_lane():
+    parsed = _parsed()
+    ai = _ai()
+    ai["trade_plan"]["execution_plan"]["pending_orders"][0]["rr"] = [0.33, 0.50, 1.0]
+    ai["trade_plan"]["execution_plan"]["pending_orders"][0]["risk_status"] = "RR_BELOW_MIN"
+    ai["trade_plan"]["execution_plan"]["state"] = "WAIT"
+    data = render_tv_chart(parsed, "m15", ai_result=ai)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
