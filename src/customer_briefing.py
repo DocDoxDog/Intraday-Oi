@@ -36,6 +36,7 @@ def _clean_legacy(value: Any) -> str:
     text = str(value or "").strip()
     if not text:
         return ""
+    text = re.sub(r"\bบริเวณ\s+UNKNOWN\b", "บริเวณระดับสำคัญ", text, flags=re.IGNORECASE)
     text = re.sub(r"\bUNKNOWN\b", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\bN/?A\b", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+บริเวณ\s+(?=แล้ว|และ|แต่|ก่อน|หลัง|\.|,|$)", " ", text)
