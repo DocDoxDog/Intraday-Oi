@@ -175,6 +175,55 @@ def load_active_trade_plan(client: Any, instrument: str) -> dict[str, Any] | Non
     rows = result.data or []
     return rows[0] if rows else None
 
+CLOSED_STATUSES = ("TP1", "TP2", "TP3", "TP4", "SL", "LOSS", "WIN", "BE", "BREAKEVEN", "CLOSED")
+
+
+def summarize_trade_performance(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize closed journal rows using realized R, never pending plans."""
+    wins = losses = breakevens = 0
+    net_r = 0.0
+    total = 0
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        status = str(row.get("status") or "").upper()
+        r = _num(row.get("r_multiple"))
+        if r is None:
+            r = 0.0
+        if status.startswith("TP") or status == "WIN" or (status == "CLOSED" and r > 0):
+            wins += 1
+        elif status in {"SL", "LOSS"} or (status == "CLOSED" and r < 0):
+            losses += 1
+        elif status in {"BE", "BREAKEVEN"} or status == "CLOSED":
+            breakevens += 1
+        else:
+            continue
+        total += 1
+        net_r += r
+
+    decided = wins + losses
+    return {
+        "total": total,
+        "wins": wins,
+        "losses": losses,
+        "breakevens": breakevens,
+        "win_rate": round((wins / decided) * 100.0, 2) if decided else None,
+        "net_r": round(net_r, 4),
+        "expectancy_r": round(net_r / total, 4) if total else None,
+    }
+
+
+def load_trade_performance(client: Any, instrument: str) -> dict[str, Any]:
+    result = (
+        client.table("trade_plan_journal")
+        .select("status,r_multiple")
+        .eq("instrument", instrument)
+        .in_("status", list(CLOSED_STATUSES))
+        .limit(2000)
+        .execute()
+    )
+    return summarize_trade_performance(result.data or [])
+
 
 def _now(parsed: dict[str, Any]) -> datetime:
     raw = parsed.get("observed_at") or parsed.get("retrieved_at")
@@ -329,6 +378,24 @@ def sync_active_trade_plan(
     instrument = _instrument(parsed)
     current = _num(parsed.get("cfd_price"))
     now = _now(parsed)
+
+    def with_performance(state: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not state:
+            return state
+        try:
+            state["performance"] = load_trade_performance(client, instrument)
+        except Exception:
+            state["performance"] = {
+                "total": 0,
+                "wins": 0,
+                "losses": 0,
+                "breakevens": 0,
+                "win_rate": None,
+                "net_r": 0.0,
+                "expectancy_r": None,
+            }
+        return state
+
     active = load_active_trade_plan(client, instrument)
 
     if active:
@@ -398,7 +465,7 @@ def sync_active_trade_plan(
                 )
                 active_state["origin_as_of"] = active.get("as_of")
                 _update_plan(client, str(active["plan_id"]), active_state)
-                return active_state
+                return with_performance(active_state)
 
         active_state = evaluate_active_trade_state(
             active,
@@ -409,19 +476,22 @@ def sync_active_trade_plan(
         active_state["origin_as_of"] = active.get("as_of")
         _update_plan(client, str(active["plan_id"]), active_state)
         if active_state.get("status") in ACTIVE_STATUSES:
-            return active_state
+            return with_performance(active_state)
         return None
 
-    return (
-        evaluate_active_trade_state(
-            inserted,
-            current_price=current,
-            raw_series=parsed.get("raw_series") or {},
-            now=now,
+    if (inserted := _insert_pending_plan(client, parsed, execution_plan, snapshot_id=snapshot_id)):
+        return with_performance(
+            evaluate_active_trade_state(
+                inserted,
+                current_price=current,
+                raw_series=parsed.get("raw_series") or {},
+                now=now,
+            )
         )
-        if (inserted := _insert_pending_plan(client, parsed, execution_plan, snapshot_id=snapshot_id))
-        else None
-    )
+    try:
+        return {"performance": load_trade_performance(client, instrument)}
+    except Exception:
+        return {"performance": {"total": 0, "wins": 0, "losses": 0, "breakevens": 0, "win_rate": None, "net_r": 0.0, "expectancy_r": None}}
 
 
 def mark_plan_outcome(client: Any, plan_id: str, outcome: dict[str, Any]) -> None:
@@ -453,5 +523,7 @@ __all__ = [
     "persist_trade_plan_journal",
     "mark_plan_outcome",
     "load_active_trade_plan",
+    "load_trade_performance",
+    "summarize_trade_performance",
     "sync_active_trade_plan",
 ]
