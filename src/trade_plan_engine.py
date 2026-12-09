@@ -328,6 +328,18 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 valid_targets.append(target)
         targets = sorted(valid_targets, reverse=not is_long)
         rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+
+        # Breakout TP1 must clear at least 1R. A nearby strike is still useful
+        # evidence, but it should not become the first execution target when it
+        # cannot pay for the structural risk of the breakout.
+        if str(key).upper() in {"BUY_BREAKOUT", "SELL_BREAKDOWN"}:
+            qualified = [
+                target for target, reward_risk in zip(targets, rr)
+                if reward_risk is not None and reward_risk >= 1.0
+            ]
+            targets = qualified
+            rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+
         risk_per_unit = abs(trigger - stop) if trigger is not None and stop is not None else None
         rr1_ok = bool(rr) and rr[0] is not None and rr[0] >= 1.0
         effective_state = str(conf.get("state") or "WAIT")
