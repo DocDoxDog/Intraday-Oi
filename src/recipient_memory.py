@@ -84,3 +84,34 @@ def load_cached_chat_ids(
     if not isinstance(rows, list):
         return []
     return clean_chat_ids(rows)
+
+
+
+def forget_cached_chat_id(
+    chat_id: str,
+    *,
+    path: str | os.PathLike[str] | None = None,
+) -> bool:
+    """Remove a Telegram chat ID from the last-known cache after a permanent API rejection.
+
+    This only mutates the degraded-delivery cache. It never changes Supabase
+    authorization or environment-backed active customer configuration.
+    """
+    target = Path(path) if path else recipient_cache_path()
+    try:
+        payload: dict[str, Any] = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return False
+
+    rows = payload.get("authorized_chat_ids")
+    if not isinstance(rows, list):
+        return False
+
+    normalized = str(chat_id or "").strip()
+    kept = clean_chat_ids([str(row) for row in rows if str(row).strip() != normalized])
+    changed = len(kept) != len(clean_chat_ids([str(row) for row in rows]))
+    if not changed:
+        return False
+
+    save_authorized_chat_ids(kept, path=target)
+    return True
