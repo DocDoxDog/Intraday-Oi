@@ -15,7 +15,6 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.offsetbox import AnnotationBbox, HPacker, TextArea
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import FuncFormatter, MaxNLocator, MultipleLocator
 
@@ -38,7 +37,6 @@ ICT = timezone(timedelta(hours=7))
 BARS = {"m15": 115, "h1": 115}
 TF_LABEL = {"m15": "M15", "h1": "H1"}
 MIN_BARS = 30
-FUTURE_SLOTS = 18
 LEFT_MARGIN = 17
 CHART_DPI = 260
 
@@ -662,213 +660,6 @@ def _draw_setup(
         ),
     )
 
-def _draw_oi_profile(
-    px: Any,
-    rows: list[dict[str, Any]],
-    low: float,
-    high: float,
-) -> None:
-    rows = [row for row in rows if low <= float(row["strike"]) <= high]
-    if not rows:
-        return
-
-    strikes = sorted(float(row["strike"]) for row in rows)
-    gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b - a > 0]
-    step = min(gaps) if gaps else 5.0
-    height = max(step * 0.34, 1.0)
-    max_oi = max(
-        max(float(row.get("call") or 0.0), float(row.get("put") or 0.0))
-        for row in rows
-    ) or 1.0
-
-    # Tight OI panel: both profiles stay anchored at the right spine and
-    # extend left without creating a large empty black gutter.
-    px.set_xlim(-max_oi * 1.35, 0.0)
-    _draw_net_gex_spline(px, rows, max_oi)
-    px.axvline(0, color=TEXT, linewidth=1.05, alpha=0.70, zorder=2)
-
-    for row in rows:
-        y = float(row["strike"])
-        call_oi = float(row.get("call") or 0.0)
-        put_oi = float(row.get("put") or 0.0)
-        if call_oi > 0:
-            px.barh(
-                y + height * 0.48,
-                -call_oi,
-                height=height,
-                left=0,
-                color="#60a5fa",
-                alpha=0.96,
-                zorder=3,
-            )
-        if put_oi > 0:
-            px.barh(
-                y - height * 0.48,
-                -put_oi,
-                height=height,
-                left=0,
-                color="#fbbf24",
-                alpha=0.96,
-                zorder=3,
-            )
-
-    # Strike labels live directly on the right price spine.
-    display_strikes = strikes
-    if len(display_strikes) > 32:
-        stride = max(1, math.ceil(len(display_strikes) / 32))
-        display_strikes = display_strikes[::stride]
-        if strikes[-1] not in display_strikes:
-            display_strikes.append(strikes[-1])
-
-    px.yaxis.tick_right()
-    px.tick_params(
-        axis="y", left=False, right=True, labelleft=False, labelright=True,
-        colors="#e2e8f0", labelsize=8.5, length=3, pad=3,
-    )
-    px.yaxis.set_major_locator(MultipleLocator(10.0))
-    px.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-
-    # Combined OI/ΔOI label sits immediately left of the longer bar.
-    ranked = sorted(
-        rows,
-        key=lambda row: (float(row.get("call") or 0.0) + float(row.get("put") or 0.0)),
-        reverse=True,
-    )[:18]
-    label_gap = max((high - low) * 0.036, step * 1.2)
-    chosen: list[float] = []
-    for row in ranked:
-        strike = float(row["strike"])
-        if all(abs(strike - existing) >= label_gap for existing in chosen):
-            chosen.append(strike)
-
-    for strike in sorted(chosen):
-        row = min(rows, key=lambda item: abs(float(item["strike"]) - strike))
-        call_value = int(round(float(row.get("call") or 0.0)))
-        put_value = int(round(float(row.get("put") or 0.0)))
-        call_change = _n(row.get("call_change"))
-        put_change = _n(row.get("put_change"))
-        longest = max(call_value, put_value, 1)
-        call_delta = f"{call_change:+.0f}" if call_change is not None else "—"
-        put_delta = f"{put_change:+.0f}" if put_change is not None else "—"
-        def _delta_color(value: float | None) -> str:
-            if value is None or abs(value) < 0.5:
-                return "#64748b"
-            return "#4ade80" if value > 0 else "#f87171"
-
-        children = [TextArea(
-            f"C {call_value}",
-            textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
-        )]
-        if call_change is not None:
-            children.append(TextArea(
-                f" {call_change:+.0f}",
-                textprops={"color": _delta_color(call_change), "fontsize": 6.8, "fontweight": "bold"},
-            ))
-        children.append(TextArea(
-            f" · P {put_value}",
-            textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
-        ))
-        if put_change is not None:
-            children.append(TextArea(
-                f" {put_change:+.0f}",
-                textprops={"color": _delta_color(put_change), "fontsize": 6.8, "fontweight": "bold"},
-            ))
-        delta_box = HPacker(children=children, align="center", sep=1.5, mode="fixed")
-        label_box = AnnotationBbox(
-            delta_box,
-            (-longest * 1.04, strike),
-            xybox=(0, 0),
-            xycoords="data",
-            boxcoords="offset points",
-            box_alignment=(1.0, 0.5),
-            frameon=True,
-            bboxprops=dict(
-                boxstyle="round,pad=0.16",
-                facecolor=BG,
-                edgecolor=GRID,
-                linewidth=0.45,
-                alpha=0.95,
-            ),
-            pad=0.0,
-            zorder=12,
-        )
-        label_box.set_clip_on(True)
-        px.add_artist(label_box)
-
-
-
-
-
-def _draw_flow_guides(ax: Any, candles: list[dict[str, Any]], timeframe: str) -> None:
-    """Subtle session VWAP + EMA21 guides behind price action."""
-    if str(timeframe).lower() not in {"m15", "h1"} or len(candles) < 3:
-        return
-    ema = None
-    alpha_ema = 2.0 / 22.0
-    session_pv = 0.0
-    session_vol = 0.0
-    previous_session = None
-    vwap_values = []
-    ema_values = []
-    for row in candles:
-        close = float(row["close"])
-        typical = (float(row["high"]) + float(row["low"]) + close) / 3.0
-        volume = max(float(row.get("volume") or 0.0), 0.0)
-        session = _ict_date(row.get("datetime"))
-        if session != previous_session:
-            session_pv = 0.0
-            session_vol = 0.0
-            previous_session = session
-        session_pv += typical * volume
-        session_vol += volume
-        vwap_values.append(session_pv / session_vol if session_vol > 0 else typical)
-        ema = close if ema is None else (alpha_ema * close + (1.0 - alpha_ema) * ema)
-        ema_values.append(ema)
-    xs = list(range(len(candles)))
-    ax.plot(xs, vwap_values, color="#f8fafc", linewidth=0.85, linestyle=(0, (3, 4)),
-            alpha=0.50, antialiased=True, zorder=2.5)
-    ax.plot(xs, ema_values, color="#38bdf8", linewidth=1.1,
-            alpha=0.45, antialiased=True, zorder=2.6)
-
-
-def _cubic_spline_points(points: list[tuple[float, float]], samples_per_segment: int = 8) -> list[tuple[float, float]]:
-    """Piecewise cubic Hermite interpolation without a SciPy dependency."""
-    if len(points) < 3:
-        return points
-    points = sorted(points)
-    out = []
-    for index in range(len(points) - 1):
-        x0, y0 = points[max(0, index - 1)]
-        x1, y1 = points[index]
-        x2, y2 = points[index + 1]
-        x3, y3 = points[min(len(points) - 1, index + 2)]
-        dt = max(x2 - x1, 1e-9)
-        m1 = (y2 - y0) / max(x2 - x0, 1e-9)
-        m2 = (y3 - y1) / max(x3 - x1, 1e-9)
-        for step in range(samples_per_segment):
-            t = step / float(samples_per_segment)
-            h00 = 2*t**3 - 3*t**2 + 1
-            h10 = t**3 - 2*t**2 + t
-            h01 = -2*t**3 + 3*t**2
-            h11 = t**3 - t**2
-            y = h00*y1 + h10*dt*m1 + h01*y2 + h11*dt*m2
-            x = x1 + (x2 - x1) * t
-            out.append((x, y))
-    out.append(points[-1])
-    return out
-
-
-def _draw_net_gex_spline(px: Any, rows: list[dict[str, Any]], max_oi: float) -> None:
-    usable = [(float(row["strike"]), float(row.get("net_gex") or 0.0))
-              for row in rows if row.get("net_gex") is not None]
-    if len(usable) < 3:
-        return
-    max_abs = max(abs(value) for _, value in usable) or 1.0
-    points = [(strike, -(gex / max_abs) * max_oi * 0.82) for strike, gex in usable]
-    curve = _cubic_spline_points(points, samples_per_segment=10)
-    px.plot([x for _, x in curve], [y for y, _ in curve], color="#5eead4",
-            linewidth=1.15, alpha=0.78, antialiased=True, zorder=8)
-
 def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) -> None:
     gamma = state.get("gamma") or {}
     positive = list(gamma.get("positive_concentrations") or [])
@@ -1128,72 +919,43 @@ def render_tv_chart(
 
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
-    profile = _extract_oi_profile(parsed, basis or 0.0)
 
+    # One job per image: price + structure only. OI is rendered by the
+    # dedicated OI profile image, not squeezed into this chart.
     fig = plt.figure(figsize=(18.0, 11.5), dpi=CHART_DPI, facecolor=BG)
-    ax = fig.add_axes([0.012, 0.085, 0.790, 0.80], facecolor=BG)
-    px = fig.add_axes([0.805, 0.085, 0.150, 0.80], sharey=ax, facecolor=BG)
-    price_scale = fig.add_axes([0.958, 0.085, 0.030, 0.80], sharey=ax, facecolor=BG)
+    ax = fig.add_axes([0.025, 0.085, 0.94, 0.80], facecolor=BG)
 
-    for axis in (ax, px):
-        for spine in axis.spines.values():
-            spine.set_visible(False)
-        axis.set_axisbelow(True)
-        axis.grid(axis="y", color=GRID, linewidth=0.48, alpha=0.52)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.spines["right"].set_visible(True)
+    ax.spines["right"].set_color("#394352")
+    ax.spines["right"].set_linewidth(1.0)
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color=GRID, linewidth=0.48, alpha=0.46)
 
     _draw_header(fig, parsed, timeframe)
 
     count = len(candles)
-    # Reserve a dedicated future lane for the execution plan. Historical candles
-    # always end before this lane begins.
-    ax.set_xlim(-LEFT_MARGIN, count + FUTURE_SLOTS)
+    ax.set_xlim(-2, count + 2)
     ax.set_ylim(low, high)
     ax.tick_params(axis="x", colors=TEXT, labelsize=7.6, length=0, pad=3)
-    ax.yaxis.tick_left()
+    ax.yaxis.tick_right()
     ax.tick_params(
         axis="y",
-        left=True,
-        labelleft=True,
-        right=False,
-        labelright=False,
+        left=False,
+        labelleft=False,
+        right=True,
+        labelright=True,
         colors="#e2e8f0",
         labelsize=8.5,
         length=3,
-        pad=4,
+        pad=5,
     )
     ax.yaxis.set_major_locator(MultipleLocator(10.0))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-    ax.grid(axis="x", color=GRID, linewidth=0.45, alpha=0.46)
+    ax.grid(axis="x", color=GRID, linewidth=0.36, alpha=0.30)
 
-    px.tick_params(axis="x", bottom=False, labelbottom=False)
-    px.yaxis.tick_right()
-    px.tick_params(
-        axis="y",
-        left=False,
-        right=True,
-        labelleft=False,
-        labelright=True,
-        colors="#e2e8f0",
-        labelsize=8.0,
-        length=3,
-        pad=3,
-    )
-    px.axvline(0, color="#566273", linewidth=1.05, alpha=0.80, zorder=2)
-
-    for spine in price_scale.spines.values():
-        spine.set_visible(False)
-    price_scale.spines["right"].set_visible(True)
-    price_scale.spines["right"].set_color("#394352")
-    price_scale.spines["right"].set_linewidth(1.0)
-    price_scale.tick_params(
-        axis="y", right=True, labelright=True, left=False, labelleft=False,
-        colors="#e2e8f0", labelsize=8.5, length=3, pad=4,
-    )
-    price_scale.yaxis.set_major_locator(MultipleLocator(5.0))
-    price_scale.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-    price_scale.tick_params(axis="x", bottom=False, top=False, labelbottom=False, labeltop=False)
-
-    _draw_flow_guides(ax, candles, timeframe)
+    # Price is rendered directly; no EMA/VWAP/synthetic smoothing overlays.
     _draw_candles(ax, candles)
     _draw_gamma_blocks(ax, state, low, high)
     _draw_structure_lines(ax, state, low, high, current)
@@ -1271,31 +1033,14 @@ def render_tv_chart(
                 zorder=14,
             )
 
-    # Trade plans live only in the future area, immediately after the latest candle.
-    # This is intentionally independent of historical candle x-coordinates.
-    box_x0 = count + 1.5
-    box_width = FUTURE_SLOTS - 3.0
-    for setup in setups[:2]:
-        _draw_setup(
-            ax,
-            setup,
-            box_x0,
-            box_width,
-            low,
-            high,
-            timeframe=timeframe,
-        )
-
     # Current price marker in the main chart.
     if current is not None and low <= current <= high:
         ax.axhline(current, color=LIVE, linewidth=1.9, alpha=1.0, zorder=20)
-        px.axhline(current, color=LIVE, linewidth=1.4, alpha=0.92, zorder=20)
-        price_scale.axhline(current, color=LIVE, linewidth=1.45, alpha=1.0, zorder=20)
-        price_scale.text(
-            0.01,
+        ax.text(
+            1.002,
             current,
             f" {_fmt(current)} ",
-            transform=price_scale.get_yaxis_transform(),
+            transform=ax.get_yaxis_transform(),
             color="#0b0e11",
             fontsize=9.4,
             fontweight="bold",
@@ -1303,7 +1048,12 @@ def render_tv_chart(
             va="center",
             clip_on=False,
             zorder=24,
-            bbox=dict(boxstyle="square,pad=0.28", facecolor=LIVE, edgecolor=LIVE, linewidth=0.75),
+            bbox=dict(
+                boxstyle="square,pad=0.28",
+                facecolor=LIVE,
+                edgecolor=LIVE,
+                linewidth=0.75,
+            ),
         )
 
     # Time axis.
@@ -1325,19 +1075,6 @@ def render_tv_chart(
         previous_date = date
     ax.set_xticks(ticks)
     ax.set_xticklabels(labels)
-
-    # Right OI profile: both Put and Call are right-anchored at x=0.
-    _draw_oi_profile(px, profile, low, high)
-
-    # Compact profile caption follows the same left/center/right geometry.
-    fig.text(
-        0.855,
-        0.905,
-        "PUT / CALL OI (ΔOI)  |  STRIKE",
-        color=MUTED,
-        fontsize=6.5,
-        ha="center",
-    )
 
     # Footer with the same coordinate context used by the text cards.
     down_span = (current - down_1sd) if current is not None and down_1sd is not None else None
@@ -1361,16 +1098,6 @@ def render_tv_chart(
         fontsize=6.8,
         va="bottom",
     )
-    fig.text(
-        0.985,
-        0.032,
-        "OI = structure / ΔOI = position-change evidence / SD = expected move magnitude",
-        color=MUTED,
-        fontsize=6.1,
-        ha="right",
-        va="bottom",
-    )
-
     out = BytesIO()
     fig.savefig(
         out,
