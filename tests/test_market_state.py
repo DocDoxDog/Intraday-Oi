@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from src.market_state import enrich_market_state, normalize_analyst_output
 
 
@@ -310,3 +312,13 @@ def test_market_state_exposes_evidence_contract_and_data_health():
     assert state["data_health"]["overall"] in {"HEALTHY", "DEGRADED"}
     assert state["evidence_contract"]["DERIVED"]
     assert "dealer_gex_sign_convention" in state["evidence_contract"]["MODEL_ASSUMPTION"]
+
+def test_desk_note_schedule_has_45_minute_validity_horizon():
+    from src.market_state import desk_note_schedule
+
+    out = desk_note_schedule("2026-10-02T13:07:00+00:00")
+    observed = datetime.fromisoformat(out["observed_at"])
+    valid_until = datetime.fromisoformat(out["valid_until"])
+    assert (valid_until - observed).total_seconds() == 33 * 60
+    assert out["valid_until_label"].endswith("20:45")
+
