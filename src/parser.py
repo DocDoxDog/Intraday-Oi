@@ -339,7 +339,12 @@ def parse(raw):
             snapshots.append(parsed_item)
 
         primary_raw = {k: v for k, v in raw.items() if k != "expiration_snapshots"}
-        front = parse(primary_raw)
+        if primary_raw.get("chart_data"):
+            front = parse(primary_raw)
+        else:
+            # Some multi-expiry payloads provide the primary chart only inside
+            # expiration_snapshots. Use the first normalized snapshot as front.
+            front = snapshots[0] if snapshots else parse(primary_raw)
 
         # Keep the front contract for the multi-expiry view, but once the
         # front reaches the final 0DTE window, make the next non-expired
