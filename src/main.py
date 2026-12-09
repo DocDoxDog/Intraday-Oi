@@ -68,6 +68,7 @@ from src.macro_causality import build_macro_event_causality
 from src.market_psychology import build_market_psychology
 from src.volatility_profile_chart import render_volatility_profile
 from src.tv_chart import render_tv_chart
+from src.smc_chart import render_smc_chart
 from src.squeeze_engine import build_squeeze_playbook
 from src.oi_sd_memory import build_oi_sd_lock
 from src.utility_layer import build_utility_layer
@@ -1264,6 +1265,12 @@ def run():
     market_story_h1_bytes, h1_renderer = _render_market_story_with_fallback(
         parsed, "h1", ai_result=ai_result
     )
+    smc_chart_bytes: bytes | None = None
+    try:
+        smc_chart_bytes = render_smc_chart(parsed, timeframe="m15")
+        print("    ✅ Image #6 rendered: SMC / Price Action Structure")
+    except Exception as e:
+        print(f"    ⚠️ Image #6 unavailable: {type(e).__name__}: {e}", file=sys.stderr)
     if market_story_bytes:
         print(
             f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]"
@@ -1492,6 +1499,7 @@ def run():
                     gamma_table_full_bytes=gamma_table_full_bytes,
                     market_story_bytes=market_story_bytes,
                     market_story_h1_bytes=market_story_h1_bytes,
+                    smc_chart_bytes=smc_chart_bytes,
                     chat_ids=eligible_chat_ids,
                     audit_callback=_make_delivery_audit(
                         parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
@@ -1638,6 +1646,7 @@ def run():
                     ("03_oi_source.png", screenshot_bytes),
                     ("04_market_story_m15.png", market_story_bytes),
                     ("05_chart_h1.png", market_story_h1_bytes),
+                    ("06_smc_structure.png", smc_chart_bytes),
                 ],
             )
         except Exception as e:
