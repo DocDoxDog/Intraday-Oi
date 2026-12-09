@@ -11,8 +11,6 @@ from typing import Callable
 
 import requests
 
-from src.customer_narrative import build_customer_narrative
-from src.customer_narrative_writer import build_human_article
 from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
 from src.market_state import desk_note_schedule
 from src.telegram_delivery import post_json_with_retry
