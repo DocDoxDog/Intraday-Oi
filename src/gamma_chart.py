@@ -298,7 +298,8 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
     else:
         subtitle = (
             f"All available observed strikes and series ({len(all_columns)}) "
-"• USD M per 1% move • blank = no source observation"
+            "• USD M per 1% move • blank = no source observation"
+            + (f" • LIVE CFD {live_current:,.2f}" if live_current is not None else "")
         )
 
     fig.suptitle(
