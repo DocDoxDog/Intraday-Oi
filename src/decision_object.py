@@ -49,6 +49,14 @@ class DecisionObject:
     active_trade: dict[str, Any] = field(default_factory=dict)
     no_trade_reason: str = ""
 
+    def __post_init__(self) -> None:
+        if self.data_truth not in TRUTH_VALUES:
+            raise ValueError(f"invalid data_truth: {self.data_truth!r}")
+        if self.action not in ACTIONS:
+            raise ValueError(f"invalid action: {self.action!r}")
+        if self.confidence not in CONFIDENCE_VALUES:
+            raise ValueError(f"invalid confidence: {self.confidence!r}")
+
 
 def _n(value: Any) -> float | None:
     if value in (None, "") or isinstance(value, bool):
@@ -79,36 +87,38 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
     raw = parsed.get("raw_series") or {}
     runtime = raw.get("runtime_quality") or {}
     explicit = str(raw.get("data_truth") or parsed.get("data_truth") or "").upper()
-    if explicit in TRUTH_VALUES:
+    status = str(runtime.get("status") or "").upper()
+    issues = [str(x).upper() for x in (runtime.get("issues") or [])]
+    critical = runtime.get("critical_fields") or {}
+
+    stale_critical = any(
+        str(value).upper() in {"STALE", "EXPIRED"} for value in critical.values()
+    ) if isinstance(critical, dict) else False
+    invalid_critical = any(
+        str(value).upper() in {"INVALID", "MISSING", "FALSE"} for value in critical.values()
+    ) if isinstance(critical, dict) else False
+
+    if any("STALE" in issue or "EXPIRED" in issue for issue in issues) or stale_critical:
+        truth = "STALE"
+    elif invalid_critical or any(
+        token in issue
+        for issue in issues
+        for token in ("MISSING", "INVALID")
+    ):
+        truth = "INVALID"
+    elif status == "BLOCKED":
+        truth = "INVALID"
+    elif status == "PARTIAL":
+        truth = "PARTIAL"
+    elif explicit in TRUTH_VALUES:
         truth = explicit
     else:
-        status = str(runtime.get("status") or "").upper()
-        issues = [str(x).upper() for x in (runtime.get("issues") or [])]
-        critical = runtime.get("critical_fields") or {}
-        stale_critical = any(
-            str(value).upper() in {"STALE", "EXPIRED"} for value in critical.values()
-        ) if isinstance(critical, dict) else False
-        invalid_critical = any(
-            str(value).upper() in {"INVALID", "MISSING", "FALSE"} for value in critical.values()
-        ) if isinstance(critical, dict) else False
-        if any("STALE" in issue or "EXPIRED" in issue for issue in issues) or stale_critical:
-            truth = "STALE"
-        elif invalid_critical or any(
-            token in issue
-            for issue in issues
-            for token in ("MISSING", "INVALID")
-        ):
-            truth = "INVALID"
-        elif status == "BLOCKED":
-            truth = "INVALID"
-        elif status == "PARTIAL":
-            truth = "PARTIAL"
-        else:
-            health = str(((raw.get("market_state") or {}).get("data_health") or {}).get("status") or "").upper()
-            truth = "PARTIAL" if health in {"DEGRADED", "PARTIAL"} else "FRESH"
+        health = str(
+            ((raw.get("market_state") or {}).get("data_health") or {}).get("status") or ""
+        ).upper()
+        truth = "PARTIAL" if health in {"DEGRADED", "PARTIAL"} else "FRESH"
 
     freshness: dict[str, str] = {}
-    critical = runtime.get("critical_fields") or {}
     if isinstance(critical, dict):
         for key, value in critical.items():
             flag = str(value).upper()
@@ -123,11 +133,11 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
 
 
 def _execution(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, Any]:
-    ai_plan = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
-    if ai_plan:
-        return ai_plan
     raw = parsed.get("raw_series") or {}
-    return raw.get("canonical_execution_plan") or {}
+    canonical = raw.get("canonical_execution_plan") or {}
+    if isinstance(canonical, dict) and canonical:
+        return canonical
+    return ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
 
 
 def _state(parsed: dict[str, Any]) -> dict[str, Any]:
@@ -197,7 +207,7 @@ def _validated_walls(
     return call, put, combined
 
 
-def _range_from_state(state: dict[str, Any], call_wall: float | None, put_wall: float | None) -> tuple[float | None, float | None]:
+def _range_from_state(state: dict[str, Any]) -> tuple[float | None, float | None]:
     levels = state.get("levels") or {}
     range_data = state.get("range") or state.get("price_range") or {}
     low = _n(state.get("range_low"))
@@ -207,11 +217,11 @@ def _range_from_state(state: dict[str, Any], call_wall: float | None, put_wall: 
     if high is None and isinstance(range_data, dict):
         high = _n(range_data.get("high"))
     if low is None:
-        candidate = _n(put_wall) or _n(levels.get("support_current"))
-        low = candidate
+        low = _n(levels.get("support_current"))
     if high is None:
-        candidate = _n(call_wall) or _n(levels.get("resistance_current"))
-        high = candidate
+        high = _n(levels.get("resistance_current"))
+    if low is not None and high is not None and low >= high:
+        return None, None
     return low, high
 
 
@@ -290,7 +300,11 @@ def _scenario(execution: dict[str, Any], state: dict[str, Any], spot: float | No
     conditions = [str(x).strip() for x in (primary.get("conditions") or order.get("conditions") or []) if str(x).strip()]
 
     if entry is not None and not conditions:
-        if direction == "BUY":
+        if order_type == "BUY_LIMIT":
+            conditions = [f"ราคาลงมาถึง {_fmt(entry)}", f"M15 ยังยืนเหนือ {_fmt(entry)}", "ไม่หลุดฐานที่ใช้วางแผน"]
+        elif order_type == "SELL_LIMIT":
+            conditions = [f"ราคาขึ้นมาถึง {_fmt(entry)}", f"M15 ยังยืนต่ำกว่า {_fmt(entry)}", "ไม่กลับขึ้นเหนือระดับที่ใช้วางแผน"]
+        elif direction == "BUY":
             conditions = [f"ราคาผ่าน {_fmt(entry)}", f"M15 ปิดเหนือ {_fmt(entry)}", "แท่งถัดไปไม่กลับเข้ากรอบเดิม"]
         elif direction == "SELL":
             conditions = [f"ราคาหลุด {_fmt(entry)}", f"M15 ปิดต่ำกว่า {_fmt(entry)}", "แท่งถัดไปไม่กลับเข้ากรอบเดิม"]
@@ -415,7 +429,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     net_gex = _n(gamma.get("net_gex"))
     gamma_flip = _n(gamma.get("gamma_flip"))
     call_wall, put_wall, walls_combined = _validated_walls(parsed, cfd, fut, gamma)
-    low, high = _range_from_state(state, call_wall, put_wall)
+    low, high = _range_from_state(state)
 
     active = raw.get("active_trade_state") or {}
     if not isinstance(active, dict):
@@ -631,9 +645,6 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
             level_lines.append(item)
         if len(level_lines) >= 4:
             break
-    while len(level_lines) < 4:
-        fallback = levels[len(level_lines)] if len(levels) > len(level_lines) else {"role": "OI_ZONE", "price": None, "label": "ระดับสำคัญ"}
-        level_lines.append(fallback)
 
     rendered_levels = []
     for idx, item in enumerate(level_lines[:4]):
@@ -647,10 +658,18 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         if p.get("range_low") is not None and p.get("range_high") is not None
         else "ยังระบุกรอบไม่ได้"
     )
+    if p.get("range_low") is not None and p.get("range_high") is not None:
+        location_text = (
+            f"ราคาปัจจุบัน {_fmt(t.get('cfd'))} อยู่ในกรอบ {range_text}"
+            if p.get("dist_to_high") is not None and p.get("dist_to_low") is not None
+            else f"ราคาปัจจุบัน {_fmt(t.get('cfd'))} อยู่ใกล้กรอบ {range_text}"
+        )
+    else:
+        location_text = f"ราคาปัจจุบัน {_fmt(t.get('cfd'))} และยังระบุกรอบหลักไม่ได้จากข้อมูลที่มี"
+
     market_read = (
-        f"ราคาปัจจุบัน {_fmt(t.get('cfd'))} อยู่ในกรอบ {range_text} "
-        f"และภาพรวมอยู่ในช่วง{decision.market_state.lower()}. "
-        f"{'ยังอยู่กลางกรอบ จึงยังไม่เร่งเพิ่มความเสี่ยง.' if p.get('dist_to_high') is not None and p.get('dist_to_low') is not None and min(p.get('dist_to_high'), p.get('dist_to_low')) > 2 else 'กำลังเข้าใกล้ระดับที่ต้องจับตา.'}"
+        f"{location_text} และภาพรวมอยู่ในช่วง{decision.market_state.lower()}. "
+        f"{'ยังไม่อยู่ใกล้ขอบกรอบ จึงยังไม่เร่งเพิ่มความเสี่ยง.' if p.get('dist_to_high') is not None and p.get('dist_to_low') is not None and min(p.get('dist_to_high'), p.get('dist_to_low')) > 2 else 'กำลังเข้าใกล้ระดับที่ต้องจับตา.'}"
     )
     options_read = (
         f"{o.get('summary') or 'โครงสร้าง Options ยังสรุปไม่ได้'} "
@@ -693,24 +712,6 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     s = decision.primary_scenario
     failure = decision.failure_scenario
 
-    if decision.action == "NO TRADE":
-        reason = decision.no_trade_reason or (
-            "ข้อมูลสำคัญไม่พร้อมสำหรับการเปิดสถานะใหม่"
-            if decision.data_truth in {"STALE", "INVALID"}
-            else "เกณฑ์ความเสี่ยงยังไม่อนุญาต"
-        )
-        text = (
-            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n\n"
-            "สถานะ: NO TRADE\n\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"เหตุผล:\n{reason}\n\n"
-            "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้\n\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"แผนหมดอายุ: {decision.expires_at_ict}"
-        )
-        return sanitize_customer_card(text, card="trade")
-
-    direction = s.get("direction") or "NONE"
     if decision.active_trade.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}:
         active = decision.active_trade
         side = "BUY" if str(active.get("side") or "").upper().startswith("LONG") else "SELL"
@@ -732,6 +733,23 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             f"แผนหมดอายุ: {decision.expires_at_ict}",
         ])
         return sanitize_customer_card("\n".join(lines), card="trade")
+
+    if decision.action == "NO TRADE":
+        reason = decision.no_trade_reason or (
+            "ข้อมูลสำคัญไม่พร้อมสำหรับการเปิดสถานะใหม่"
+            if decision.data_truth in {"STALE", "INVALID"}
+            else "เกณฑ์ความเสี่ยงยังไม่อนุญาต"
+        )
+        text = (
+            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n\n"
+            "สถานะ: NO TRADE\n\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"เหตุผล:\n{reason}\n\n"
+            "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้\n\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"แผนหมดอายุ: {decision.expires_at_ict}"
+        )
+        return sanitize_customer_card(text, card="trade")
 
     conds = list(s.get("conditions") or [])
     condition_lines = [f"{idx}. {item}" for idx, item in enumerate(conds[:3], 1)]
