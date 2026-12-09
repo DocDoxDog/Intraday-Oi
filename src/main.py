@@ -1129,26 +1129,6 @@ def run():
     # renderer/validator without letting the LLM mutate its source values.
     ai_result["time_series"] = (parsed.get("raw_series") or {}).get("time_series") or {}
 
-    # Chart bytes are rendered only after normalization so M15/H1 consume the
-    # exact canonical execution plan delivered to Telegram/Discord.
-    try:
-        sd_lock = build_oi_sd_lock(parsed)
-        if sd_lock:
-            parsed.setdefault("raw_series", {}).setdefault("market_story_chart", {})["oi_sd_lock"] = sd_lock
-    except Exception as e:
-        print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
-
-    market_story_bytes, m15_renderer = _render_market_story_with_fallback(parsed, "m15")
-    market_story_h1_bytes, h1_renderer = _render_market_story_with_fallback(parsed, "h1")
-    if market_story_bytes:
-        print(f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]")
-    else:
-        print("    ⚠️ Image #4 unavailable after canonical + fallback renderers", file=sys.stderr)
-    if market_story_h1_bytes:
-        print(f"    ✅ Image #5 rendered: H1 Context + OI Positioning [{h1_renderer}]")
-    else:
-        print("    ℹ️ Image #5 unavailable; M15 image is unaffected", file=sys.stderr)
-
     ai_failed = "error" in ai_result
     if ai_failed:
         # LLM failure must degrade analyst quality, not collapse the market read into a raw data dump.
@@ -1308,6 +1288,27 @@ def run():
         f"trade_plan={((ai_result.get('trade_plan') or {}).get('status') or 'UNKNOWN')} "
         f"direction={((ai_result.get('trade_plan') or {}).get('direction') or 'UNKNOWN')}"
     )
+
+    # Render customer charts only after analyst normalization has populated
+    # the canonical execution plan used by every downstream renderer.
+    try:
+        sd_lock = build_oi_sd_lock(parsed)
+        if sd_lock:
+            parsed.setdefault("raw_series", {}).setdefault("market_story_chart", {})["oi_sd_lock"] = sd_lock
+    except Exception as e:
+        print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
+
+    market_story_bytes, m15_renderer = _render_market_story_with_fallback(parsed, "m15")
+    market_story_h1_bytes, h1_renderer = _render_market_story_with_fallback(parsed, "h1")
+    if market_story_bytes:
+        print(f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]")
+    else:
+        print("    ⚠️ Image #4 unavailable after canonical + fallback renderers", file=sys.stderr)
+    if market_story_h1_bytes:
+        print(f"    ✅ Image #5 rendered: H1 Context + OI Positioning [{h1_renderer}]")
+    else:
+        print("    ℹ️ Image #5 unavailable; M15 image is unaffected", file=sys.stderr)
+
 
     # Supabase persistence is intentionally deferred until after Telegram/LINE delivery.
     # All live customer output below uses in-memory bytes/context only.
