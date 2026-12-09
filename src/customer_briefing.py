@@ -283,6 +283,7 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
                 "rr": list(primary.get("rr") or [])[:4],
                 "risk_status": primary.get("risk_plan_status"),
                 "risk_warning": primary.get("risk_plan_warning"),
+                "preferred_liquidity_event": primary.get("preferred_liquidity_event"),
             }]
     state_label = {
         "WAIT": "รอยืนยันกรอบ",
