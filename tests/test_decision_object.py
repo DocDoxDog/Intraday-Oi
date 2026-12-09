@@ -113,8 +113,8 @@ def test_stale_data_fails_closed_and_suppresses_execution():
     trade = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
-    assert "งดเปิดสถานะใหม่" in analysis
-    assert "งดเปิดสถานะใหม่" in trade
+    assert "สถานะตลาด: ข้อมูลยังไม่พร้อม" in analysis
+    assert "สถานะ: งดเปิดสถานะใหม่" in trade
     assert "Entry:" not in trade
     assert "SL:" not in trade
     assert "TP1:" not in trade
