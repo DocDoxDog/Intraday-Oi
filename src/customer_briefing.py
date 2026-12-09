@@ -336,6 +336,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             "<b>กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)</b>\n"
             + options_read,
             "<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง (Execution Playbook)</b>\n"
+            + "<b>กลยุทธ์:</b> "
             + execution_read
             + (
                 " เป้าหมายคือให้ execution สอดคล้องกับ thesis ไม่ใช่ให้ข่าวหรือ OI เป็นตัวสร้าง direction แยกจากโครงสร้างราคา."
