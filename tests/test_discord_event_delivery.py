@@ -241,6 +241,7 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
         images=[
             ("01_gamma.png", b"1"), ("02_gamma_full.png", b"2"),
             ("03_oi_source.png", b"3"), ("04_market_story_m15.png", b"4"),
+            ("05_chart_h1.png", b"5"), ("06_smc_structure.png", b"6"),
         ],
         state=tmp_state,
     )
