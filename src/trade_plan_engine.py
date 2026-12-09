@@ -930,7 +930,6 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             isinstance(alternative, dict)
             and bool(primary.get("pending_order_ready"))
             and bool(alternative.get("pending_order_ready"))
-            and _opposite_routes_share_boundary(primary, alternative)
         ):
             primary_quality = _pending_quality(primary)
             alternative_quality = _pending_quality(alternative)
@@ -938,7 +937,9 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             alternative_risk_pass = str(alternative.get("risk_plan_status") or "").upper() == "PASS"
 
             # Only MIXED/transition structure may switch to the contingency for
-            # risk quality. Clear BULLISH/BEARISH structure keeps its direction.
+            # risk quality. The alternative may live at a different source-derived
+            # boundary; requiring identical triggers would block valid contingency
+            # routes. Clear BULLISH/BEARISH structure keeps its direction.
             transition_state = structural_bias == "MIXED" or route_bias == "MIXED"
             if (
                 transition_state
