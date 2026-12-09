@@ -422,8 +422,17 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             else:
                 lines.append("• เงื่อนไข: รอพฤติกรรมราคาตาม execution plan")
         if stop is not None:
-            risk_points = abs(float(trigger) - float(stop))
-            lines.append(f"• SL : <b>{_escape(_show(stop))} ({risk_points:.1f} จุด)</b>")
+            trigger_num = n(trigger)
+            stop_num = n(stop)
+            risk_points = (
+                abs(trigger_num - stop_num)
+                if trigger_num is not None and stop_num is not None
+                else None
+            )
+            sl_text = _show(stop)
+            if risk_points is not None:
+                sl_text += f" ({risk_points:.1f} จุด)"
+            lines.append(f"• SL : <b>{_escape(sl_text)}</b>")
         if targets:
             lines.append(
                 "• TP : "
@@ -435,7 +444,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         rr_values = [x for x in (primary.get("rr") or []) if x is not None]
         rr1 = n(rr_values[0]) if rr_values else None
         if rr1 is None:
-            entry_num = n(entry)
+            entry_num = n(trigger)
             stop_num = n(stop)
             tp_num = n(targets[0]) if targets else None
             if entry_num is not None and stop_num is not None and tp_num is not None:
