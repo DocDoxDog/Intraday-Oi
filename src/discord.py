@@ -331,6 +331,36 @@ def _retry_delay(response: Any, attempt: int) -> float:
     return max(0.0, min(delay, _RETRY_CAP_SECONDS))
 
 
+def _prepare_discord_attachment(name: str, image_bytes: bytes) -> bytes:
+    """Keep Discord image attachments lossless and report their real pixel size.
+
+    The renderer is responsible for resolution. This final layer must never resize
+    or JPEG-compress chart pixels; it only validates PNG data and losslessly
+    re-encodes it when possible.
+    """
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        source = Image.open(BytesIO(image_bytes))
+        source.load()
+        width, height = source.size
+        if width < 2400:
+            print(f"⚠️ Discord image resolution low: {name}={width}x{height}", flush=True)
+        else:
+            print(f"✅ Discord image resolution: {name}={width}x{height}", flush=True)
+
+        if source.mode not in {"RGB", "RGBA", "L", "LA"}:
+            source = source.convert("RGBA")
+        out = BytesIO()
+        source.save(out, format="PNG", optimize=True, compress_level=9)
+        return out.getvalue()
+    except Exception as exc:
+        # Never block live delivery because the optional quality audit failed.
+        print(f"🟠 Discord image quality pass skipped for {name}: {type(exc).__name__}: {exc}", flush=True)
+        return image_bytes
+
+
 def _post_webhook(
     content: str,
     files: list[tuple[str, bytes]] | None = None,
@@ -472,7 +502,11 @@ def send_event_updates(
         article = "ข้อมูลตลาดพร้อมแล้ว แต่รอบนี้ยังสร้างบทวิเคราะห์ฉบับเต็มไม่ได้"
 
     attach = os.environ.get("DISCORD_ATTACH_CHARTS", "1").strip().lower() not in {"0", "false", "no", "off"}
-    supplied_images = {str(name): data for name, data in (images or []) if data}
+    supplied_images = {
+        str(name): _prepare_discord_attachment(str(name), data)
+        for name, data in (images or [])
+        if data
+    }
     required_names = (
         "01_gamma.png",
         "02_gamma_full.png",
