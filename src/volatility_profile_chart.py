@@ -574,6 +574,8 @@ def render_volatility_profile(
         length=0,
     )
     profile_ax.tick_params(axis="x", bottom=False, top=False, labelbottom=False)
+    profile_ax.set_xlim(0.0, 1.0)
+    profile_transform = profile_ax.get_xaxis_transform()
 
     # ── Price journey ────────────────────────────────────────────────────────
     for i, row in enumerate(candles):
@@ -917,6 +919,7 @@ def render_volatility_profile(
                         facecolor=BLUE,
                         edgecolor="none",
                         alpha=0.90 if is_live_row else 0.82,
+                        transform=profile_transform,
                         zorder=4,
                     )
                 )
