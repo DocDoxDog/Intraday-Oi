@@ -17,7 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.offsetbox import AnnotationBbox, HPacker, TextArea
 from matplotlib.patches import Rectangle
-from matplotlib.ticker import FuncFormatter, MaxNLocator
+from matplotlib.ticker import FuncFormatter, MaxNLocator, MultipleLocator
 
 BG = "#10141c"
 GRID = "#293241"
@@ -334,6 +334,29 @@ def _ict_date(raw: Any) -> str:
         return text[:10]
 
 
+def _active_range_bounds(state: dict[str, Any]) -> tuple[float | None, float | None]:
+    """Return the source-bound active consolidation range when available."""
+    levels = state.get("levels") or {}
+    range_data = state.get("range") or state.get("price_range") or {}
+    low = _n(
+        state.get("range_low")
+        if state.get("range_low") is not None
+        else range_data.get("low")
+        if isinstance(range_data, dict) and range_data.get("low") is not None
+        else levels.get("support_current")
+    )
+    high = _n(
+        state.get("range_high")
+        if state.get("range_high") is not None
+        else range_data.get("high")
+        if isinstance(range_data, dict) and range_data.get("high") is not None
+        else levels.get("resistance_current")
+    )
+    if low is None or high is None or high <= low:
+        return None, None
+    return low, high
+
+
 def _price_window(
     candles: list[dict[str, Any]],
     current: float | None,
@@ -570,14 +593,12 @@ def _draw_setup(
         )
 
     top_edge = max(entry, stop, *targets)
-    chip_y = min(high, top_edge)
-    chip_dy = 6 if chip_y < high else -6
     chip_color = UP if is_long else DOWN
     chip_text = f"{setup['role']} {setup['side']}" + ("" if confirmed else " · PENDING")
     ax.annotate(
         chip_text,
-        (x0 + 0.25, chip_y),
-        xytext=(0, chip_dy),
+        (x0 + 0.25, top_edge),
+        xytext=(0, 7),
         textcoords="offset points",
         color=chip_color,
         fontsize=7.8,
@@ -617,7 +638,7 @@ def _draw_oi_profile(
 
     # Reference-image layout: both profiles are anchored to the right spine
     # and extend left, stacked around each strike.
-    px.set_xlim(-max_oi * 2.35, 0.0)
+    px.set_xlim(-max_oi * 2.45, 0.0)
     px.axvline(0, color=TEXT, linewidth=1.05, alpha=0.70, zorder=2)
 
     for row in rows:
@@ -653,22 +674,27 @@ def _draw_oi_profile(
         if strikes[-1] not in display_strikes:
             display_strikes.append(strikes[-1])
 
-    px.set_yticks(display_strikes)
-    px.set_yticklabels(
-        [f"{strike:,.2f}" for strike in display_strikes],
-        color="#eef2f7",
-        fontsize=7.4,
-        fontweight="bold",
-    )
-    px.tick_params(
-        axis="y",
-        right=True,
-        labelright=True,
-        left=False,
-        labelleft=False,
-        pad=4,
-        length=0,
-    )
+    px.set_yticks([])
+    px.set_yticklabels([])
+    px.tick_params(axis="y", left=False, right=False, labelleft=False, labelright=False, length=0)
+
+    # Compact strike markers stay inside the OI panel; the actual TradingView
+    # price scale is rendered separately on the outer-right spine.
+    for strike in display_strikes:
+        px.text(
+            0.0,
+            strike,
+            f"{strike:,.2f}",
+            transform=px.get_yaxis_transform(),
+            color="#b8c3cf",
+            fontsize=5.7,
+            fontweight="bold",
+            ha="right",
+            va="center",
+            zorder=11,
+            clip_on=True,
+            bbox=dict(boxstyle="round,pad=0.06", facecolor=BG, edgecolor="none", alpha=0.82),
+        )
 
     # Combined OI/ΔOI label sits immediately left of the longer bar.
     ranked = sorted(
@@ -692,26 +718,54 @@ def _draw_oi_profile(
         longest = max(call_value, put_value, 1)
         call_delta = f"{call_change:+.0f}" if call_change is not None else "—"
         put_delta = f"{put_change:+.0f}" if put_change is not None else "—"
-        px.annotate(
-            f"C {call_value} {call_delta}   P {put_value} {put_delta}",
+        def _delta_color(value: float | None) -> str:
+            if value is None or abs(value) < 0.5:
+                return "#64748b"
+            return "#4ade80" if value > 0 else "#f87171"
+
+        delta_box = HPacker(
+            children=[
+                TextArea(
+                    f"C {call_value}",
+                    textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
+                ),
+                TextArea(
+                    f" {call_delta}",
+                    textprops={"color": _delta_color(call_change), "fontsize": 6.8, "fontweight": "bold"},
+                ),
+                TextArea(
+                    f"   P {put_value}",
+                    textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
+                ),
+                TextArea(
+                    f" {put_delta}",
+                    textprops={"color": _delta_color(put_change), "fontsize": 6.8, "fontweight": "bold"},
+                ),
+            ],
+            align="center",
+            sep=1.5,
+            mode="fixed",
+        )
+        label_box = AnnotationBbox(
+            delta_box,
             (-longest * 1.04, strike),
-            xytext=(0, 0),
-            textcoords="offset points",
-            color=TEXT,
-            fontsize=6.8,
-            fontweight="bold",
-            ha="right",
-            va="center",
-            zorder=12,
-            annotation_clip=True,
-            bbox=dict(
-                boxstyle="round,pad=0.14",
+            xybox=(0, 0),
+            xycoords="data",
+            boxcoords="offset points",
+            box_alignment=(1.0, 0.5),
+            frameon=True,
+            bboxprops=dict(
+                boxstyle="round,pad=0.16",
                 facecolor=BG,
                 edgecolor=GRID,
                 linewidth=0.45,
-                alpha=0.94,
+                alpha=0.95,
             ),
+            pad=0.0,
+            zorder=12,
         )
+        label_box.set_clip_on(True)
+        px.add_artist(label_box)
 
 
 
@@ -944,6 +998,7 @@ def render_tv_chart(
     fig = plt.figure(figsize=(18.0, 10.0), dpi=CHART_DPI, facecolor=BG)
     ax = fig.add_axes([0.012, 0.085, 0.79, 0.80], facecolor=BG)
     px = fig.add_axes([0.805, 0.085, 0.135, 0.80], sharey=ax, facecolor=BG)
+    price_scale = fig.add_axes([0.945, 0.085, 0.044, 0.80], sharey=ax, facecolor=BG)
 
     for axis in (ax, px):
         for spine in axis.spines.values():
@@ -963,15 +1018,62 @@ def render_tv_chart(
     ax.grid(axis="x", color=GRID, linewidth=0.45, alpha=0.46)
 
     px.tick_params(axis="x", bottom=False, labelbottom=False)
-    px.yaxis.tick_right()
-    px.tick_params(axis="y", colors="#d8dee7", labelsize=7.6, length=0)
-    px.yaxis.set_major_locator(MaxNLocator(nbins=12, steps=[1, 2, 5, 10]))
-    px.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-    px.axvline(0, color=GRID, linewidth=0.8)
+    px.axvline(0, color="#566273", linewidth=1.05, alpha=0.80, zorder=2)
+
+    for spine in price_scale.spines.values():
+        spine.set_visible(False)
+    price_scale.spines["right"].set_visible(True)
+    price_scale.spines["right"].set_color("#394352")
+    price_scale.spines["right"].set_linewidth(1.0)
+    price_scale.tick_params(
+        axis="y", right=True, labelright=True, left=False, labelleft=False,
+        colors="#e5e7eb", labelsize=8.2, length=3, pad=4,
+    )
+    price_scale.yaxis.set_major_locator(MultipleLocator(5.0))
+    price_scale.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
+    price_scale.tick_params(axis="x", bottom=False, top=False, labelbottom=False, labeltop=False)
 
     _draw_candles(ax, candles)
     _draw_gamma_blocks(ax, state, low, high)
     _draw_structure_lines(ax, state, low, high, current)
+
+    range_low, range_high = _active_range_bounds(state)
+    if range_low is not None and range_high is not None:
+        visible_low = max(low, range_low)
+        visible_high = min(high, range_high)
+        if visible_low < visible_high:
+            ax.axhspan(visible_low, visible_high, color="#38bdf8", alpha=0.06, zorder=0)
+            ax.axhline(range_low, color="#38bdf8", linewidth=0.78, linestyle=(0, (4, 4)), alpha=0.68, zorder=2)
+            ax.axhline(range_high, color="#38bdf8", linewidth=0.78, linestyle=(0, (4, 4)), alpha=0.68, zorder=2)
+            ax.annotate(
+                f"ACTIVE RANGE {_fmt(range_low)} – {_fmt(range_high)}",
+                (0.015, range_high),
+                xytext=(0, 3),
+                textcoords="offset points",
+                transform=ax.get_yaxis_transform(),
+                color="#7dd3fc",
+                fontsize=6.3,
+                fontweight="bold",
+                ha="left",
+                va="bottom",
+                bbox=dict(boxstyle="round,pad=0.10", facecolor=BG, edgecolor="#38bdf8", linewidth=0.45, alpha=0.92),
+                zorder=17,
+            )
+
+    # TradingView-style watermark: quiet enough to sit behind the evidence map.
+    ax.text(
+        0.53,
+        0.50,
+        f"XAUUSD · {TF_LABEL[timeframe]} · CFD",
+        transform=ax.transAxes,
+        color="#ffffff",
+        alpha=0.075,
+        fontsize=22,
+        fontweight="bold",
+        ha="center",
+        va="center",
+        zorder=0,
+    )
 
     # SD is an expected-move magnitude; OI 1SD uses directional bounds.
     for k, (minus, plus) in sd_levels(current, sd).items():
@@ -1022,21 +1124,21 @@ def render_tv_chart(
     # Current price marker in the main chart.
     if current is not None and low <= current <= high:
         ax.axhline(current, color=LIVE, linewidth=1.9, alpha=1.0, zorder=20)
-        # Right-spine price tag is sufficient to identify LIVE price.
-        px.axhline(current, color=LIVE, linewidth=1.8, alpha=1.0, zorder=20)
-        px.text(
-            1.01,
+        px.axhline(current, color=LIVE, linewidth=1.4, alpha=0.92, zorder=20)
+        price_scale.axhline(current, color=LIVE, linewidth=1.45, alpha=1.0, zorder=20)
+        price_scale.text(
+            0.01,
             current,
             f" {_fmt(current)} ",
-            transform=px.get_yaxis_transform(),
+            transform=price_scale.get_yaxis_transform(),
             color="#0b0e11",
             fontsize=9.4,
             fontweight="bold",
             ha="left",
             va="center",
             clip_on=False,
-            zorder=12,
-            bbox=dict(boxstyle="square,pad=0.25", facecolor=LIVE, edgecolor=LIVE, linewidth=0.75),
+            zorder=24,
+            bbox=dict(boxstyle="square,pad=0.28", facecolor=LIVE, edgecolor=LIVE, linewidth=0.75),
         )
 
     # Time axis.
