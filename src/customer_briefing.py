@@ -206,6 +206,13 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             if targets:
                 line += f" | TP {_f(targets[0])}"
             lines.append(line)
+        event = str(order.get("preferred_liquidity_event") or "").upper()
+        event_label = {
+            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+        }.get(event)
+        if event_label:
+            lines.append(f"ก่อนเข้าให้เห็น{event_label}ตามเงื่อนไขของแผน.")
         if str(order.get("risk_status") or "").upper() == "WARNING":
             lines.append("Risk Gate ยังไม่ผ่าน จึงใช้เป็นแผนรอและยังไม่ควรส่งคำสั่งจริง.")
     else:
