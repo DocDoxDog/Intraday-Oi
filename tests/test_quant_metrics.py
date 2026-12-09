@@ -84,7 +84,7 @@ def test_expected_range_unknown_without_iv():
     assert out["raw_series"]["market_state"]["quant_metrics"]["volatility"]["expected_range"] is None
 
 
-def test_expected_range_near_expiry_uses_one_hour_floor():
+def test_expected_range_near_expiry_uses_two_hour_floor():
     parsed = {
         "future_price": 4000.0,
         "cfd_price": 3975.0,
