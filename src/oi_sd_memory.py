@@ -160,6 +160,7 @@ class OISDLockStore:
             levels = previous.get("levels")
             if (
                 locked_at
+                and str(previous.get("version") or "") == "oi-sd-lock-v3-live-asymmetric"
                 and isinstance(levels, dict)
                 and observed_at - locked_at <= timedelta(hours=max_age_hours)
             ):
