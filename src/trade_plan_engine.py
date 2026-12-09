@@ -330,7 +330,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
 
         # Use the same structural midpoint stop for directional breakout routes
         # whether they were built from a live route or a boundary fallback.
-        if str(key).upper() in {"BUY_BREAKOUT", "SELL_BREAKDOWN"}:
+        if str(key).upper() in {"BUY_BREAKOUT", "LONG_RECLAIM", "SELL_BREAKDOWN", "SHORT_BREAKDOWN"}:
             range_low = _n(levels.get("support_current"))
             range_high = _n(levels.get("resistance_current"))
             if (
