@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+import html
+import re
 
 
 def _n(value: Any) -> float | None:
@@ -21,6 +23,24 @@ def _n(value: Any) -> float | None:
 def _f(value: Any, digits: int = 2) -> str:
     number = _n(value)
     return f"{number:,.{digits}f}" if number is not None else "-"
+
+
+def _display(value: Any, digits: int = 2) -> str:
+    number = _n(value)
+    if number is not None:
+        return f"{number:,.{digits}f}"
+    return html.escape(str(value or "-"), quote=False)
+
+
+def _clean_legacy(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"\bUNKNOWN\b", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bN/?A\b", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+บริเวณ\s+(?=แล้ว|และ|แต่|ก่อน|หลัง|\.|,|$)", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
 
 
 def _trend(value: Any) -> str:
@@ -101,12 +121,12 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         "",
         "<b>โครงสร้างราคาและโมเมนตัม</b>",
     ]
-    legacy_overview = str(
+    legacy_overview = _clean_legacy(
         ai_result.get("market_overview")
         or ai_result.get("what")
         or ai_result.get("liquidity_story")
         or ""
-    ).strip()
+    )
     if legacy_overview:
         lines.append(legacy_overview)
 
@@ -223,7 +243,12 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     primary = execution.get("primary_setup")
     if not isinstance(primary, dict):
         routes = [x for x in (execution.get("routes") or []) if isinstance(x, dict)]
-        primary = routes[0] if routes else {}
+        bias = str(ai_result.get("structural_bias") or ai_result.get("bias") or "").upper()
+        preferred_side = "SHORT" if bias in {"BEARISH", "SELL"} else "LONG" if bias in {"BULLISH", "BUY"} else ""
+        primary = next(
+            (route for route in routes if str(route.get("side") or "").upper().startswith(preferred_side)),
+            routes[0] if routes else {},
+        )
     state = str(
         execution.get("state")
         or primary.get("state")
@@ -232,10 +257,16 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     if not pending and primary.get("trigger") is not None and primary.get("stop") is not None:
         primary_targets = [x for x in (primary.get("targets") or []) if x is not None][:4]
         if primary_targets:
-            pending = [{
+            primary_side = str(primary.get("side") or "").upper()
+        inferred_order_type = (
+            "BUY_STOP" if primary_side.startswith("LONG")
+            else "SELL_STOP" if primary_side.startswith("SHORT")
+            else ""
+        )
+        pending = [{
                 "role": "PRIMARY",
                 "side": primary.get("side"),
-                "order_type": primary.get("order_type"),
+                "order_type": primary.get("order_type") or inferred_order_type,
                 "entry": primary.get("trigger") or primary.get("entry_reference") or primary.get("entry"),
                 "stop": primary.get("stop"),
                 "targets": primary_targets,
@@ -245,8 +276,11 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
             }]
     state_label = {
         "WAIT": "รอยืนยันกรอบ",
-        "ARMED": "รอเงื่อนไขเข้า",
+        "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข",
         "TRIGGERED": "แตะระดับแล้ว — รอยืนยัน",
+        "TRIGGERED_WAIT_CONFIRMATION": "แตะระดับแล้ว — รอพฤติกรรมราคาที่ระดับ",
+        "PENDING_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
+        "WAIT_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
         "CONFIRMED": "พร้อมตามเงื่อนไข",
         "NO_TRADE": "พร้อมวาง Pending แต่ยังไม่ควรเข้าเทรด",
         "COUNTERTREND_ROUTE_CONFIRMED": "สวนโครงสร้างหลัก — รอเพิ่มหลักฐาน",
@@ -279,15 +313,15 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         entry = _n(order.get("entry"))
         stop = _n(order.get("stop"))
         risk = abs(entry - stop) if entry is not None and stop is not None else None
-        header.append(f"{emoji} <b>{order_type} : {_f(entry)}</b>")
-        header.append(f"• SL : {_f(stop)}" + (f" ({risk:.1f} จุด)" if risk is not None else ""))
+        header.append(f"{emoji} <b>{order_type.replace("_", " ") or title + " STOP"} : {_display(entry)}</b>")
+        header.append(f"• SL : {_display(stop)}" + (f" ({risk:.1f} จุด)" if risk is not None else ""))
         targets = list(order.get("targets") or [])[:4]
         rr = list(order.get("rr") or [])
         tp_text = []
         for i, target in enumerate(targets, 1):
             value = _n(target)
             r = _n(rr[i - 1]) if i - 1 < len(rr) else None
-            tp_text.append(f"{_f(value)} ({r:.2f}R)" if r is not None else _f(value))
+            tp_text.append(f"{_display(value)} ({r:.2f}R)" if r is not None else _display(value))
         if tp_text:
             header.append("• TP : " + " · ".join(tp_text))
         if str(order.get("risk_status") or "").upper() == "WARNING":
