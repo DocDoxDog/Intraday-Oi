@@ -335,6 +335,8 @@ def _scenario(execution: dict[str, Any], state: dict[str, Any], spot: float | No
         "tp2": targets[1] if len(targets) > 1 else None,
         "tp3": targets[2] if len(targets) > 2 else None,
         "tp4": targets[3] if len(targets) > 3 else None,
+        "failure_trigger": failure_trigger,
+        "failure_action": failure_action,
         "watch_levels": tuple(dict.fromkeys(watch))[:2],
         "action": action,
     }
