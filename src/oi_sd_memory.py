@@ -73,9 +73,10 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     variance = sum(((price - mean) ** 2) * weight for price, weight in weighted) / weight_sum
     std = variance ** 0.5
 
-    # Directional expected range is anchored to the live CFD price. The OI
-    # dispersion supplies the base 1SD magnitude; trend controls only the
-    # asymmetric split. This is display/risk context, not dealer inventory.
+    # Directional expected range is anchored to the live CFD price. The base
+    # 1SD magnitude must match the chart's implied-volatility SD calculation;
+    # OI dispersion is only a fallback when IV/DTE are unavailable. This is
+    # display/risk context, not dealer inventory.
     state = raw.get("market_state") or {}
     decision = state.get("decision") or state.get("decision_framework") or {}
     structural = str(
@@ -92,9 +93,17 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     if live is None:
         return None
 
-    # total_1sd_span = 2 * base_iv_1sd. Use OI dispersion as the observed
-    # base magnitude, then split it 65/35, 35/65 or 50/50 around LIVE.
-    total_1sd_span = 2.0 * std
+    iv_pct = _n(parsed.get("vol"))
+    dte_days = _n(parsed.get("dte"))
+    base_iv_1sd = None
+    if live > 0 and iv_pct is not None and iv_pct > 0 and dte_days is not None and dte_days > 0:
+        eff_dte = max(dte_days, 2.0 / 24.0)
+        base_iv_1sd = live * (iv_pct / 100.0) * (eff_dte / 365.0) ** 0.5
+    if base_iv_1sd is None or base_iv_1sd <= 0:
+        base_iv_1sd = std
+
+    # total_1sd_span = 2 * base_iv_1sd. Split it 65/35, 35/65 or 50/50.
+    total_1sd_span = 2.0 * base_iv_1sd
     if structural == "BULLISH":
         w_up, w_down, direction = 0.65, 0.35, "BULLISH"
     elif structural == "BEARISH":
@@ -158,11 +167,18 @@ class OISDLockStore:
         if previous and not force_refresh and str(previous.get("contract") or "").strip() == contract:
             locked_at = _parse_ts(previous.get("locked_at"))
             levels = previous.get("levels")
+            previous_direction = str(previous.get("direction") or "").upper()
+            current_direction = str((levels or {}).get("direction") or "").upper()
+            anchor = _n(previous.get("anchor_price"))
+            live = _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("future_price"))
+            same_anchor = anchor is not None and live is not None and abs(anchor - live) <= 0.25
             if (
                 locked_at
                 and str(previous.get("version") or "") == "oi-sd-lock-v3-live-asymmetric"
                 and isinstance(levels, dict)
                 and observed_at - locked_at <= timedelta(hours=max_age_hours)
+                and same_anchor
+                and previous_direction == current_direction
             ):
                 return previous
 
@@ -180,6 +196,7 @@ class OISDLockStore:
             or _n(parsed.get("basis_diff")),
             "locked_at": observed_at.isoformat(),
             "levels": levels,
+            "anchor_price": levels.get("mean"),
             "expected_range_lower": levels.get("expected_range_lower"),
             "expected_range_upper": levels.get("expected_range_upper"),
             "direction": levels.get("direction", "NEUTRAL"),
