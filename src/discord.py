@@ -517,7 +517,7 @@ def send_event_updates(
         "0", "false", "no", "off"
     }
     missing_images = [name for name in required_names if not supplied_images.get(name)]
-    files = (
+    image_files = (
         [(name, supplied_images[name]) for name in required_names]
         if attach and not missing_images
         else []
@@ -549,17 +549,29 @@ def send_event_updates(
         if scenarios:
             parts.append(scenarios)
         chunks = _split_message("\n\n".join(x for x in parts if x))
-        if files:
-            chunks.append("📈 Market Story — M15 / H1")
         sent_chunks = 0
         for position, chunk in enumerate(chunks):
-            is_last = position == len(chunks) - 1
             try:
-                _post_webhook(chunk, files if (files and is_last) else None)
+                # Text is sent without attachments. Keeping charts out of the
+                # text message prevents Discord's multi-image mosaic layout.
+                _post_webhook(chunk)
             except Exception as exc:
                 print(f"⚠️ Discord delivery failed for {key} (part {position + 1}/{len(chunks)}): {exc}", flush=True)
                 break
             sent_chunks += 1
+
+        if sent_chunks == len(chunks) and image_files:
+            for image_index, (image_name, image_data) in enumerate(image_files, start=1):
+                try:
+                    label = f"📈 {image_index}/{len(image_files)} — {image_name.rsplit('.', 1)[0]}"
+                    _post_webhook(label, [(image_name, image_data)])
+                    sent_chunks += 1
+                except Exception as exc:
+                    print(
+                        f"⚠️ Discord image delivery failed for {key} ({image_name}): {exc}",
+                        flush=True,
+                    )
+                    break
         if sent_chunks == 0:
             continue                                  # nothing reached Discord: retry next heartbeat
         if sent_chunks < len(chunks):
