@@ -362,3 +362,30 @@ def test_trade_plan_active_order_uses_tracker_and_performance_stats():
     assert "Win Rate 60.0%" in text
     assert "Net +8.0R (10 เทรด)" in text
     assert "Expectancy +0.80R" in text
+
+
+def test_macro_news_formats_home_sales_millions_and_distinguishes_inventory():
+    parsed = _parsed()
+    parsed["news_context"] = [
+        {
+            "currency": "USD",
+            "headline": "Existing Home Sales",
+            "impact_tier": "MEDIUM",
+            "freshness": "FRESH",
+            "forecast": "3.65B",
+            "previous": "3.75M",
+        },
+        {
+            "currency": "USD",
+            "headline": "Final Wholesale Inventories m/m",
+            "impact_tier": "MEDIUM",
+            "freshness": "FRESH",
+            "forecast": "0.8",
+            "previous": "0.9%",
+        },
+    ]
+    text = render_macro_news(parsed, {})
+    assert "3.65M" in text
+    assert "3.65B" not in text
+    assert "0.8%" in text
+    assert "สต็อกสินค้า" in text
