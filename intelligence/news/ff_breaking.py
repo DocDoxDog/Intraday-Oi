@@ -141,7 +141,7 @@ def fetch_ff_breaking_news(
             "summary_snippet": "",
             "detected_at_utc": detected_at.isoformat(),
         })
-    return rows
+    return rows[:5]
 
 
 def collect_new_ff_breaking(
