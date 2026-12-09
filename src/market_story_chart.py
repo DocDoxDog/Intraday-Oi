@@ -1149,8 +1149,9 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
 
     out = BytesIO()
     fig.savefig(out, format="png",
-                dpi=165 if options["mobile"] else 175,
-                facecolor=DARK, bbox_inches="tight", pad_inches=0.025)
+                dpi=250 if options["mobile"] else 260,
+                facecolor=DARK, bbox_inches="tight", pad_inches=0.025,
+                pil_kwargs={"compress_level": 9})
     plt.close(fig)
     return out.getvalue()
 

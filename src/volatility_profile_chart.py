@@ -312,9 +312,9 @@ def render_volatility_profile(
     *,
     timeframe: str = "h1",
     sd_window: int = 24,
-    width: int = 2560,
-    height: int = 1440,
-    dpi: int = 160,
+    width: int = 3840,
+    height: int = 2160,
+    dpi: int = 240,
 ) -> bytes:
     """Render a polished TradingView-style chart with a compact OI profile.
 
@@ -737,6 +737,7 @@ def render_volatility_profile(
     fig.savefig(
         out, format="png", dpi=dpi, facecolor=DARK,
         bbox_inches="tight", pad_inches=0.035,
+        pil_kwargs={"compress_level": 9},
     )
     plt.close(fig)
     return out.getvalue()

@@ -102,7 +102,7 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
 
     fig, ax = plt.subplots(
         figsize=(fig_width, fig_height),
-        dpi=220 if full else 160,
+        dpi=260 if full else 240,
         facecolor="white",
     )
     ax.axis("off")
@@ -251,6 +251,7 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
         format="png",
         bbox_inches="tight",
         facecolor="white",
+        pil_kwargs={"compress_level": 9},
     )
     plt.close(fig)
     return out.getvalue()

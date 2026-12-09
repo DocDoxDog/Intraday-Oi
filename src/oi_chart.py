@@ -16,7 +16,7 @@ def render_oi_positioning(rows: list[dict], title: str = "Gold OI Intraday Posit
     put_change = [r.get("oi_delta_put") if r.get("oi_delta_put") is not None else r.get("oiPutChange") or r.get("oichgvPut") or 0 for r in data]
     call_change = [r.get("oi_delta_call") if r.get("oi_delta_call") is not None else r.get("oiCallChange") or r.get("oichgvCall") or 0 for r in data]
 
-    fig, ax = plt.subplots(figsize=(14, 6), dpi=130)
+    fig, ax = plt.subplots(figsize=(14, 6), dpi=220)
     width = 0.36
     x = list(range(len(strikes)))
     ax.bar([i - width / 2 for i in x], put_oi, width, color="#f2b544", label="Put OI")
@@ -40,6 +40,6 @@ def render_oi_positioning(rows: list[dict], title: str = "Gold OI Intraday Posit
 
     fig.tight_layout()
     out = BytesIO()
-    fig.savefig(out, format="png", bbox_inches="tight")
+    fig.savefig(out, format="png", bbox_inches="tight", pil_kwargs={"compress_level": 9})
     plt.close(fig)
     return out.getvalue()

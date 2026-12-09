@@ -419,6 +419,7 @@ def scrape(url: str | None = None) -> dict:
         browser = _launch_browser(p)
         context_options = {
             "viewport": {"width": 1600, "height": 1000},
+            "device_scale_factor": 2,
             "extra_http_headers": {"Referer": QUIKSTRIKE_REFERER},
         }
         if os.path.exists(QUIKSTRIKE_SESSION_STATE):

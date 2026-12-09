@@ -331,6 +331,36 @@ def _retry_delay(response: Any, attempt: int) -> float:
     return max(0.0, min(delay, _RETRY_CAP_SECONDS))
 
 
+def _prepare_discord_attachment(name: str, image_bytes: bytes) -> bytes:
+    """Keep Discord image attachments lossless and report their real pixel size.
+
+    The renderer is responsible for resolution. This final layer must never resize
+    or JPEG-compress chart pixels; it only validates PNG data and losslessly
+    re-encodes it when possible.
+    """
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        source = Image.open(BytesIO(image_bytes))
+        source.load()
+        width, height = source.size
+        if width < 2400:
+            print(f"⚠️ Discord image resolution low: {name}={width}x{height}", flush=True)
+        else:
+            print(f"✅ Discord image resolution: {name}={width}x{height}", flush=True)
+
+        if source.mode not in {"RGB", "RGBA", "L", "LA"}:
+            source = source.convert("RGBA")
+        out = BytesIO()
+        source.save(out, format="PNG", optimize=True, compress_level=9)
+        return out.getvalue()
+    except Exception as exc:
+        # Never block live delivery because the optional quality audit failed.
+        print(f"🟠 Discord image quality pass skipped for {name}: {type(exc).__name__}: {exc}", flush=True)
+        return image_bytes
+
+
 def _post_webhook(
     content: str,
     files: list[tuple[str, bytes]] | None = None,
@@ -472,7 +502,11 @@ def send_event_updates(
         article = "ข้อมูลตลาดพร้อมแล้ว แต่รอบนี้ยังสร้างบทวิเคราะห์ฉบับเต็มไม่ได้"
 
     attach = os.environ.get("DISCORD_ATTACH_CHARTS", "1").strip().lower() not in {"0", "false", "no", "off"}
-    supplied_images = {str(name): data for name, data in (images or []) if data}
+    supplied_images = {
+        str(name): _prepare_discord_attachment(str(name), data)
+        for name, data in (images or [])
+        if data
+    }
     required_names = (
         "01_gamma.png",
         "02_gamma_full.png",
@@ -483,7 +517,7 @@ def send_event_updates(
         "0", "false", "no", "off"
     }
     missing_images = [name for name in required_names if not supplied_images.get(name)]
-    files = (
+    image_files = (
         [(name, supplied_images[name]) for name in required_names]
         if attach and not missing_images
         else []
@@ -515,21 +549,41 @@ def send_event_updates(
         if scenarios:
             parts.append(scenarios)
         chunks = _split_message("\n\n".join(x for x in parts if x))
-        if files:
-            chunks.append("📈 Market Story — M15 / H1")
         sent_chunks = 0
+        delivery_complete = True
+
         for position, chunk in enumerate(chunks):
-            is_last = position == len(chunks) - 1
             try:
-                _post_webhook(chunk, files if (files and is_last) else None)
+                # Text is sent without attachments. Keeping charts out of the
+                # text message prevents Discord's multi-image mosaic layout.
+                _post_webhook(chunk)
             except Exception as exc:
+                delivery_complete = False
                 print(f"⚠️ Discord delivery failed for {key} (part {position + 1}/{len(chunks)}): {exc}", flush=True)
                 break
             sent_chunks += 1
-        if sent_chunks == 0:
-            continue                                  # nothing reached Discord: retry next heartbeat
-        if sent_chunks < len(chunks):
-            print(f"🟠 Discord event {key} partially delivered ({sent_chunks}/{len(chunks)})", flush=True)
+
+        if delivery_complete and image_files:
+            for image_index, (image_name, image_data) in enumerate(image_files, start=1):
+                try:
+                    label = f"📈 {image_index}/{len(image_files)} — {image_name.rsplit('.', 1)[0]}"
+                    _post_webhook(label, [(image_name, image_data)])
+                    sent_chunks += 1
+                except Exception as exc:
+                    delivery_complete = False
+                    print(
+                        f"⚠️ Discord image delivery failed for {key} ({image_name}): {exc}",
+                        flush=True,
+                    )
+                    break
+
+        if not delivery_complete:
+            print(
+                f"🟠 Discord event {key} partially delivered ({sent_chunks} messages); "
+                "state remains pending for retry",
+                flush=True,
+            )
+            continue
         state["sent"][key] = now.astimezone(UTC).isoformat()   # avoid re-sending part 1 next run
         delivered.append(key)
         print(f"✅ Discord delivered: {key}", flush=True)

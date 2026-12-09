@@ -102,6 +102,8 @@ def test_market_story_chart_renders_latest_dark_layered_png():
     from io import BytesIO
 
     image = Image.open(BytesIO(data)).convert("RGB")
+    assert image.width >= 4000
+    assert image.height >= 2400
     r, g, b = image.getpixel((20, 20))
     assert r < 40 and g < 50 and b < 45
 
