@@ -313,7 +313,8 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         entry = _n(order.get("entry"))
         stop = _n(order.get("stop"))
         risk = abs(entry - stop) if entry is not None and stop is not None else None
-        header.append(f"{emoji} <b>{order_type.replace("_", " ") or title + " STOP"} : {_display(entry)}</b>")
+        display_order_type = order_type or f"{title} STOP"
+        header.append(f"{emoji} <b>{display_order_type} : {_display(entry)}</b>")
         header.append(f"• SL : {_display(stop)}" + (f" ({risk:.1f} จุด)" if risk is not None else ""))
         targets = list(order.get("targets") or [])[:4]
         rr = list(order.get("rr") or [])
