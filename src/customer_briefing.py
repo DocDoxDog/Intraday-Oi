@@ -458,6 +458,22 @@ def _wall_tag(target: float | None, gamma: dict[str, Any]) -> str:
     return ""
 
 
+def _performance_line(performance: dict[str, Any] | None) -> str:
+    if not isinstance(performance, dict):
+        return ""
+    total = int(_n(performance.get("total")) or 0)
+    if total <= 0:
+        return ""
+    wr = _n(performance.get("win_rate"))
+    net_r = _n(performance.get("net_r")) or 0.0
+    expectancy = _n(performance.get("expectancy_r"))
+    line = f"📊 สถิติระบบ: Win Rate {wr:.1f}%" if wr is not None else "📊 สถิติระบบ: Win Rate n/a"
+    line += f" · Net {net_r:+.1f}R ({total} เทรด)"
+    if expectancy is not None:
+        line += f" · Expectancy {expectancy:+.2f}R"
+    return line
+
+
 def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     execution = _execution(parsed, ai_result)
     active = execution.get("active_trade_state") or (parsed.get("raw_series") or {}).get("active_trade_state") or {}
@@ -585,6 +601,10 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         f"สถานะ: {state_label} ({state})" + (f" · ⚠️ {risk_warning}" if risk_warning else ""),
         f"ใช้ได้ถึง: {_valid_until(parsed)}",
     ]
+    performance_line = _performance_line(
+        execution.get("performance")
+        or ((parsed.get("raw_series") or {}).get("active_trade_state") or {}).get("performance")
+    )
     if not pending:
         header.append("ยังไม่มี Pending Order ที่พร้อมใช้งาน; รอระดับตัดสินถัดไป")
         return "\n".join(header)
@@ -636,6 +656,8 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         if idx == 0 and len(pending) > 1:
             header.append("—")
 
+    if performance_line:
+        header.append(performance_line)
     header.extend([
         "เงื่อนไขบริหารออเดอร์:",
         "• ตั้ง SL ทันทีที่เปิดสถานะ และเลื่อน SL มาจุดเข้าเมื่อถึง TP1",
