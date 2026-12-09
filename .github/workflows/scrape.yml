@@ -33,6 +33,9 @@ on:
     types: [run-analysis]
 # [run-live] emergency recovery trigger - recipient cache decrypt must always run after cache restore
 
+permissions:
+  contents: write
+
 concurrency:
   group: oi-live-analysis
   # A live scrape can legitimately take >15 minutes (QuikStrike + rendering).
@@ -207,6 +210,23 @@ jobs:
           DISCORD_TIMEOUT_SECONDS: "15"
           OI_DISCORD_EVENT_STATE_PATH: .runtime/discord_event_delivery.json
         run: python scripts/run_live_with_emergency.py
+
+      - name: Archive trade journal and OHLCV
+        if: always()
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python scripts/sync_github_journal.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/journal REPORTS/TRADE_PERFORMANCE.md data/ohlcv
+          if git diff --cached --quiet; then
+            echo "ℹ️ No journal/OHLCV changes to commit"
+          else
+            git commit -m "chore(journal): update trade state & performance stats [skip ci]"
+            git push
+          fi
 
       - name: Encrypt Telegram recipient registry
         if: always()
