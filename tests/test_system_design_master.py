@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+# Master-design regression coverage: chart anchoring, SD regime, viewport and lifecycle.
 from src.oi_sd_memory import _compute_levels
 from src.tv_chart import _price_window, _sync_live_candle
 
