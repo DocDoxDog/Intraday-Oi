@@ -712,6 +712,8 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     s = decision.primary_scenario
     failure = decision.failure_scenario
 
+    direction = s.get("direction") or "NONE"
+
     if decision.active_trade.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}:
         active = decision.active_trade
         side = "BUY" if str(active.get("side") or "").upper().startswith("LONG") else "SELL"
