@@ -5,6 +5,8 @@ has triggered, or is confirmed. It never places an order.
 """
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
 from typing import Any
 
 from src.confirmation_engine import confirm_setup
@@ -19,6 +21,258 @@ def _n(v: Any) -> float | None:
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+ACTIVE_TRADE_STATES = {"PENDING", "RUNNING", "TP1_SECURED", "TRAILING"}
+FINAL_TRADE_STATES = {"CLOSED", "SL", "TP1", "TP2", "TP3", "TP4", "INVALIDATED", "BREAKEVEN"}
+
+
+def _targets(value: Any) -> list[float]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return []
+    if not isinstance(value, list):
+        return []
+    out: list[float] = []
+    for raw in value:
+        number = _n(raw)
+        if number is not None and number not in out:
+            out.append(number)
+    return out
+
+
+def _pending_triggered(order_type: str, side: str, current: float, entry: float) -> bool:
+    order_type = str(order_type or "").upper()
+    side = str(side or "").upper()
+    if order_type == "BUY_STOP" or side.startswith("LONG") and "STOP" in order_type:
+        return current >= entry
+    if order_type == "BUY_LIMIT" or side.startswith("LONG"):
+        return current <= entry
+    if order_type == "SELL_STOP" or side.startswith("SHORT") and "STOP" in order_type:
+        return current <= entry
+    if order_type == "SELL_LIMIT" or side.startswith("SHORT"):
+        return current >= entry
+    return False
+
+
+def _structure_invalidation(raw_series: dict[str, Any], side: str, current: float) -> tuple[bool, str]:
+    state = raw_series.get("market_state") or {}
+    gamma = state.get("gamma") or {}
+    flip = _n(gamma.get("gamma_flip"))
+    side = str(side or "").upper()
+    reasons: list[str] = []
+    if flip is not None:
+        if side.startswith("LONG") and current < flip:
+            reasons.append(f"Gamma Flip {_f_active(flip)}")
+        elif side.startswith("SHORT") and current > flip:
+            reasons.append(f"Gamma Flip {_f_active(flip)}")
+
+    psychology = raw_series.get("market_psychology") or {}
+    events = psychology.get("structure_events") or []
+    for event in reversed(events):
+        if not isinstance(event, dict):
+            continue
+        label = str(event.get("event") or "").upper()
+        direction = str(event.get("direction") or "").upper()
+        reaction = str(event.get("reaction") or "").upper()
+        if label in {"CHOCH", "BOS"} or reaction in {"REJECT_UP", "REJECT_DOWN"}:
+            if side.startswith("LONG") and (direction == "DOWN" or reaction in {"REJECT_UP", "REJECT_DOWN"} and "UP" in reaction):
+                reasons.append("โครงสร้างเปลี่ยนเป็นฝั่งลง")
+                break
+            if side.startswith("SHORT") and direction == "UP":
+                reasons.append("โครงสร้างเปลี่ยนเป็นฝั่งขึ้น")
+                break
+    return bool(reasons), " / ".join(dict.fromkeys(reasons))
+
+
+def _f_active(value: float) -> str:
+    return f"{value:,.2f}"
+
+
+def evaluate_active_trade_state(
+    plan: dict[str, Any],
+    *,
+    current_price: float | None,
+    raw_series: dict[str, Any] | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Advance a persisted plan through PENDING/RUNNING/secured/trailing states.
+
+    This is deterministic and has no broker authority. It uses the persisted
+    original geometry once a trade is running; newer pending plans cannot
+    overwrite Entry/Original SL/TPs.
+    """
+    now_dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    raw_series = raw_series or {}
+    snapshot = plan.get("outcome_snapshot") or {}
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+
+    status = str(plan.get("status") or snapshot.get("status") or "PENDING").upper()
+    if status == "OPEN":
+        status = "PENDING"
+    side = str(plan.get("side") or snapshot.get("side") or "").upper()
+    order_type = str(snapshot.get("order_type") or plan.get("order_type") or "").upper()
+    entry = _n(plan.get("entry"))
+    original_stop = _n(snapshot.get("original_stop"))
+    if original_stop is None:
+        original_stop = _n(plan.get("stop"))
+    active_stop = _n(snapshot.get("active_stop"))
+    if active_stop is None:
+        active_stop = original_stop
+    targets = _targets(plan.get("targets"))
+    rr = [_risk_reward(side, entry, original_stop, target) for target in targets]
+    hit_tps = [int(x) for x in snapshot.get("hit_tps", []) if str(x).isdigit()]
+    hit_times = snapshot.get("tp_hit_times") or {}
+    entry_hit_at = plan.get("entry_hit_at") or snapshot.get("entry_hit_at")
+
+    result = {
+        "version": "active-order-v1",
+        "plan_id": str(plan.get("plan_id") or ""),
+        "status": status,
+        "lifecycle_state": status,
+        "route": plan.get("route"),
+        "side": side,
+        "order_type": order_type,
+        "entry": entry,
+        "original_stop": original_stop,
+        "active_stop": active_stop,
+        "targets": targets[:4],
+        "rr": rr[:4],
+        "origin_as_of": plan.get("as_of") or snapshot.get("origin_as_of"),
+        "entry_hit_at": entry_hit_at,
+        "hit_tps": hit_tps,
+        "tp_hit_times": hit_times,
+        "current_price": current_price,
+        "unrealized_points": None,
+        "unrealized_r": None,
+        "early_exit": False,
+        "early_exit_reason": "",
+        "active_stop_reason": snapshot.get("active_stop_reason"),
+        "updated_at": now_dt.isoformat(),
+    }
+    if entry is None or original_stop is None or current_price is None or side not in {"LONG", "SHORT"}:
+        result["status"] = "PENDING"
+        result["lifecycle_state"] = "PENDING"
+        return result
+
+    risk = abs(entry - original_stop)
+    if risk <= 0:
+        result["status"] = "INVALIDATED"
+        result["lifecycle_state"] = "INVALIDATED"
+        result["early_exit_reason"] = "invalid risk geometry"
+        return result
+
+    if status == "PENDING":
+        if not _pending_triggered(order_type, side, current_price, entry):
+            return result
+        result["status"] = "RUNNING"
+        result["lifecycle_state"] = "RUNNING"
+        entry_hit_at = entry_hit_at or now_dt.isoformat()
+        result["entry_hit_at"] = entry_hit_at
+
+    long_side = side == "LONG"
+    pnl_points = (current_price - entry) if long_side else (entry - current_price)
+    pnl_r = pnl_points / risk
+    result["unrealized_points"] = round(pnl_points, 4)
+    result["unrealized_r"] = round(pnl_r, 4)
+
+    # Stop is evaluated before new TP hits on the same snapshot.
+    if (long_side and current_price <= float(active_stop)) or ((not long_side) and current_price >= float(active_stop)):
+        close_state = "BREAKEVEN" if hit_tps and abs(float(active_stop) - entry) <= 1e-8 else "SL"
+        result["status"] = close_state
+        result["lifecycle_state"] = close_state
+        result["exit_price"] = active_stop
+        result["r_multiple"] = round((active_stop - entry) / risk if long_side else (entry - active_stop) / risk, 4)
+        if close_state == "SL":
+            result["sl_hit_at"] = now_dt.isoformat()
+        result["active_stop_reason"] = "STOP_HIT"
+        return result
+
+    for index, target in enumerate(targets[:4], start=1):
+        hit = current_price >= target if long_side else current_price <= target
+        if hit and index not in hit_tps:
+            hit_tps.append(index)
+            hit_times[str(index)] = now_dt.isoformat()
+    hit_tps.sort()
+    result["hit_tps"] = hit_tps
+    result["tp_hit_times"] = hit_times
+
+    final_target_index = len(targets[:4])
+    if final_target_index and final_target_index in hit_tps:
+        final_target = targets[final_target_index - 1]
+        result["status"] = f"TP{final_target_index}"
+        result["lifecycle_state"] = result["status"]
+        result["exit_price"] = final_target
+        result["r_multiple"] = round(_risk_reward(side, entry, original_stop, final_target) or 0.0, 4)
+        return result
+
+    if 1 in hit_tps and abs(float(active_stop) - entry) > 1e-8:
+        active_stop = entry
+        result["active_stop"] = entry
+        result["active_stop_reason"] = "TP1_BREAKEVEN"
+        result["status"] = "TP1_SECURED"
+        result["lifecycle_state"] = "TP1_SECURED"
+
+    early, early_reason = _structure_invalidation(raw_series, side, current_price)
+    result["early_exit"] = early
+    result["early_exit_reason"] = early_reason
+    if early and 1 in hit_tps:
+        result["status"] = "TRAILING"
+        result["lifecycle_state"] = "TRAILING"
+        result["active_stop_reason"] = "STRUCTURE_INVALIDATION_TRAIL_REVIEW"
+    elif not early and result["status"] not in {"TP1_SECURED", "TRAILING"}:
+        result["status"] = "RUNNING"
+        result["lifecycle_state"] = "RUNNING"
+
+    result["active_stop"] = active_stop
+    return result
+
+
+def apply_active_trade_state(
+    execution_plan: dict[str, Any],
+    active_trade_state: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Overlay a persisted active trade so every customer renderer sees one plan."""
+    if not isinstance(active_trade_state, dict):
+        return execution_plan
+    status = str(active_trade_state.get("status") or "").upper()
+    if status not in ACTIVE_TRADE_STATES:
+        return execution_plan
+    payload = dict(execution_plan or {})
+    order = {
+        "role": "PRIMARY",
+        "active": True,
+        "status": status,
+        "state": status,
+        "side": active_trade_state.get("side"),
+        "route": active_trade_state.get("route"),
+        "order_type": active_trade_state.get("order_type"),
+        "entry": active_trade_state.get("entry"),
+        "stop": active_trade_state.get("active_stop"),
+        "original_stop": active_trade_state.get("original_stop"),
+        "active_stop": active_trade_state.get("active_stop"),
+        "targets": list(active_trade_state.get("targets") or [])[:4],
+        "rr": list(active_trade_state.get("rr") or [])[:4],
+        "hit_tps": list(active_trade_state.get("hit_tps") or []),
+        "current_price": active_trade_state.get("current_price"),
+        "unrealized_points": active_trade_state.get("unrealized_points"),
+        "unrealized_r": active_trade_state.get("unrealized_r"),
+        "early_exit": active_trade_state.get("early_exit"),
+        "early_exit_reason": active_trade_state.get("early_exit_reason"),
+        "cancel_if": None,
+        "execution_authority": "NONE",
+    }
+    payload["state"] = status
+    payload["trade_permission"] = "ACTIVE_TRADE_MANAGEMENT"
+    payload["execution_ready"] = False
+    payload["active_trade_state"] = active_trade_state
+    payload["pending_orders"] = [order]
+    payload["primary_setup"] = order
+    payload["publication_reason"] = "ACTIVE_TRADE_LOCKED"
+    return payload
 
 
 def _trend(state: dict[str, Any], tf: str) -> str:
