@@ -31,3 +31,19 @@ def test_recipient_cache_can_forget_permanently_rejected_chat(tmp_path):
     assert forget_cached_chat_id("123", path=path) is True
     assert load_cached_chat_ids(path=path) == ["456"]
     assert forget_cached_chat_id("123", path=path) is False
+
+
+
+def test_quarantine_filters_rejected_chat_id(tmp_path, monkeypatch):
+    from src.recipient_memory import (
+        filter_quarantined_chat_ids,
+        quarantine_chat_id,
+        load_quarantined_chat_ids,
+    )
+
+    quarantine = tmp_path / "quarantine.json"
+    monkeypatch.setenv("OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH", str(quarantine))
+
+    assert quarantine_chat_id("123", path=quarantine, hours=24) is True
+    assert "123" in load_quarantined_chat_ids(path=quarantine)
+    assert filter_quarantined_chat_ids(["123", "456"]) == ["456"]
