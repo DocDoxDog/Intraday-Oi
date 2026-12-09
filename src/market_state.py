@@ -25,8 +25,7 @@ def desk_note_schedule(observed_at: Any = None) -> dict[str, str]:
     local = dt.astimezone(BANGKOK_TZ)
     minute = (local.minute // 15) * 15
     slot_time = local.replace(minute=minute, second=0, microsecond=0)
-    valid = slot_time + timedelta(minutes=15)
-
+    # Keep the analyst note alive long enough to cover a two-M15 confirmation window\n    # plus one 15-minute buffer. The timestamp is a validity horizon, not an\n    # execution trigger.\n    valid = slot_time + timedelta(minutes=45)\n
     return {
         "slot": slot_time.strftime("%H:%M"),
         "observed_at": local.isoformat(),
