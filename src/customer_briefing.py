@@ -150,7 +150,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
 
     header = (
         f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>\n"
-        f"สถานะ: {status} | ราคา: CFD <code>{_f(cfd)}</code> · FUT <code>{_f(fut)}</code>"
+        f"สถานะ: {status} | ราคา: CFD {_f(cfd)} · FUT {_f(fut)}"
         + (f" (Basis {_f(basis)})" if basis is not None else "")
         + f" | IV {_f(iv)}% | DTE {_f(dte)}"
     )
@@ -192,6 +192,19 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         "ไม่สามารถระบุฝั่งซื้อหรือขายสุทธิ ใช้ประกอบการดูพฤติกรรมราคาเท่านั้น</i>"
     )
 
+    liquidity = state.get("liquidity") or {}
+    preferred_event = str(liquidity.get("preferred_event") or "").upper()
+    liquidity_gate = str(liquidity.get("gate") or "").upper()
+    liquidity_label = {
+        "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
+        "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
+    }.get(preferred_event)
+    liquidity_sentence = ""
+    if liquidity_label and liquidity_gate in {"WAITING", "SWEEP_PENDING"}:
+        liquidity_sentence = f" ตอนนี้กำลังรอ{liquidity_label}ก่อนยืนยันทางเข้า."
+    elif liquidity_label and liquidity_gate == "SWEEP_DETECTED":
+        liquidity_sentence = f" เกิด{liquidity_label}แล้ว ให้ดูการตอบสนองของราคาต่อระดับสำคัญ."
+
     gamma_note = ""
     if net_gex is not None:
         gamma_note = (
@@ -210,6 +223,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             else "รอการยืนยันหลังราคาทดสอบระดับตัดสิน และคุมความเสี่ยงตาม execution plan."
         )
         + gamma_note
+        + liquidity_sentence
     )
 
     return "\n\n".join([header, structure, "\n".join(oi_lines), strategy])
