@@ -625,6 +625,23 @@ def sanitize_customer_card(text: str, *, card: str) -> str:
     return out.strip()
 
 
+def _customer_action_label(action: str) -> str:
+    return {
+        "BUY": "ซื้อ",
+        "SELL": "ขาย",
+        "WAIT": "รอ",
+        "NO TRADE": "งดเปิดสถานะใหม่",
+    }.get(str(action or "").upper(), "รอ")
+
+
+def _customer_confidence_label(confidence: str) -> str:
+    return {
+        "LOW": "ต่ำ",
+        "MODERATE": "ปานกลาง",
+        "HIGH": "สูง",
+    }.get(str(confidence or "").upper(), "ต่ำ")
+
+
 def render_market_analysis_card(decision: DecisionObject) -> str:
     t = decision.telemetry
     p = decision.price_structure
@@ -677,8 +694,8 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         f"{oi.get('summary') or ''}. "
         f"ระดับใกล้ราคา: {oi.get('nearby_strikes_context') or '-'}."
     )
-    catalyst_read = c.get("summary") or "ยังไม่มีข้อมูล catalyst เพียงพอ"
-    level_text = "\n".join(rendered_levels)
+    catalyst_read = c.get("summary") or "ยังไม่มีข้อมูลข่าวที่เพียงพอ"
+    level_text = "\n".join(rendered_levels) or "ยังไม่มีระดับที่เชื่อถือได้จากข้อมูลรอบนี้"
     summary = (
         "ตลาดยังไม่เลือกทางชัดเจน จึงไม่ไล่ราคากลางกรอบ"
         if decision.action == "WAIT"
@@ -690,7 +707,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
     text = (
         f"📊 XAUUSD MARKET ANALYSIS — {decision.as_of_ict} ICT\n"
         f"สถานะตลาด: {decision.market_state}\n"
-        f"คำสั่งระบบ: {decision.action} · ความมั่นใจ: {decision.confidence}\n\n"
+        f"คำสั่งตอนนี้: {_customer_action_label(decision.action)} · ความมั่นใจ: {_customer_confidence_label(decision.confidence)}\n\n"
         f"CFD {_fmt(t.get('cfd'))} · FUT {_fmt(t.get('fut'))}\n"
         f"Basis {_fmt(t.get('basis'))} · IV {_fmt(t.get('atm_iv'))}% · DTE {_fmt(t.get('dte'))}d\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -716,12 +733,13 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
 
     if decision.active_trade.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}:
         active = decision.active_trade
-        side = "BUY" if str(active.get("side") or "").upper().startswith("LONG") else "SELL"
+        active_raw_side = str(active.get("side") or "").upper()
+        side = "BUY" if active_raw_side.startswith("LONG") else "SELL" if active_raw_side.startswith("SHORT") else "UNKNOWN"
         targets = list(active.get("targets") or [])[:4]
         hit_tps = {int(x) for x in active.get("hit_tps") or [] if str(x).isdigit()}
         lines = [
             f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT",
-            f"\nสถานะ: ACTIVE {side}",
+            f"\nสถานะ: {"ถือ BUY อยู่" if side == "BUY" else "ถือ SELL อยู่" if side == "SELL" else "สถานะเดิมยังระบุฝั่งไม่ได้"}",
             "━━━━━━━━━━━━━━━━━━━━",
             f"Entry: {_fmt(active.get('entry'))}",
             f"SL: {_fmt(active.get('active_stop'))}",
@@ -730,7 +748,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             lines.append(f"TP{idx}: {_fmt(target)}" + (" ✅ HIT" if idx in hit_tps else ""))
         lines.extend([
             "━━━━━━━━━━━━━━━━━━━━",
-            "RISK RULE",
+            "กฎความเสี่ยง",
             "ตั้ง SL ทันที และเลื่อน SL ตามกฎเมื่อถึง TP1",
             f"แผนหมดอายุ: {decision.expires_at_ict}",
         ])
@@ -774,9 +792,9 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
 
     text = (
         f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n\n"
-        f"สถานะ: {decision.action}\n\n"
+        f"สถานะ: {_customer_action_label(decision.action)}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"PRIMARY PLAN — {direction}\n\n"
+        f"แผนหลัก — {"ซื้อ" if direction == "BUY" else "ขาย" if direction == "SELL" else "รอ"}\n\n"
         "เงื่อนไขเปิดสถานะ:\n"
         + "\n".join(condition_lines)
         + "\n\nเมื่อครบเงื่อนไขจึงเปิดสถานะ\n"
@@ -785,14 +803,14 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         + "".join(f"TP{i}: {_fmt(value)}\n" for i, value in enumerate(tp_values, 1) if value is not None)
         + (f"ห้ามไล่ราคา: เกิน {_fmt(max_chase)}\n" if max_chase is not None else "")
         + "\n━━━━━━━━━━━━━━━━━━━━\n\n"
-        "FAILURE PLAN\n\n"
+        "เมื่อแผนไม่เป็นไปตามเงื่อนไข\n\n"
         + f"{failure.get('trigger_text') or 'เมื่อเงื่อนไขหลักไม่เกิดขึ้น'}:\n"
         + f"{failure.get('outcome_action') or 'ยกเลิกแผน'}\n\n"
         "จับตา:\n"
         + watch_lines
         + "\n\n━━━━━━━━━━━━━━━━━━━━\n\n"
-        "RISK RULE\n\n"
-        + f"Hard Invalidation: {_fmt(decision.risk.get('hard_invalidation'))}\n\n"
+        "กฎความเสี่ยง\n\n"
+        + f"จุดยกเลิกแผน: {_fmt(decision.risk.get('hard_invalidation'))}\n\n"
         + "เมื่อเปิดสถานะ: ตั้ง SL ทันที\n"
         + "เมื่อถึง TP1: ใช้กฎเลื่อน SL ตามระบบ\n"
         + "หากข้อมูลสำคัญกลายเป็น STALE / INVALID: ไม่เปิดสถานะใหม่\n\n"
