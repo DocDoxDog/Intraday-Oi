@@ -132,7 +132,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
 
     if support is not None and resistance is not None and cfd is not None:
         if support < cfd < resistance:
-            location = f"ราคาพักตัวในกรอบ {_f(support)}–{_f(resistance)} และยังอยู่กลางกรอบที่ {_f(cfd)}"
+            location = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} และยังอยู่กลางกรอบที่ {_f(cfd)}"
         elif cfd >= resistance:
             location = f"ราคาอยู่เหนือขอบบน {_f(resistance)} ที่ {_f(cfd)}"
         else:
