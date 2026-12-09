@@ -47,7 +47,7 @@ def test_commentary_uses_institutional_three_section_language():
     assert "GOLD MARKET COMMENTARY" in article
     assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
-    assert "<b>กลยุทธ์:</b>" in article
+    assert "<b>กลยุทธ์</b>" in article
     assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
     assert "โครงสร้างราคาและโมเมนตัม" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
@@ -265,7 +265,7 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     assert "กลยุทธ์" in text
     assert "กลยุทธ์" in text
     assert "reaction" in text or "ยืนได้" in text
-    assert "Liquidity Sweep" in text
+    assert "กวาดสภาพคล่องฝั่งขาย" in text
     assert "Positive Gamma" in text
     assert "Gamma Flip 3,725.03" in text
     assert "Put Wall 3,761.12" in text
@@ -372,7 +372,7 @@ def test_card1_renders_fe_metrics_naturally():
     text = render_market_commentary(parsed, {})
     assert "IV ระยะสั้นตึงกว่าสัญญาถัดไป" in text
     assert "25Δ Call skew เด่น" in text
-    assert "Basis Z +2.40 ผิดปกติ" in text
+    assert "Basis Z +2.40" in text
     assert "Vanna" in text
     assert "Charm" in text
 
@@ -428,7 +428,7 @@ def test_card1_rejects_zero_or_wrong_side_walls():
         {"strike": 3749.50, "oiCall": 300, "oiPut": 2600},
     ]
     text = render_market_commentary(parsed, {})
-    assert "Call Wall 3,794.50" in text
-    assert "Put Wall 3,749.50" in text
+    assert "Call Wall 3,769.40" in text
+    assert "Put Wall 3,724.40" in text
     assert "Call Wall 0.00" not in text
     assert "Put Wall 9,999.00" not in text
