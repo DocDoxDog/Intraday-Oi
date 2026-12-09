@@ -502,20 +502,15 @@ def send_event_updates(
     delivered: list[str] = []
 
     try:
-        # Telegram and Discord must read the same customer-language layer.
-        # Event headers differ by channel, but the market commentary does not.
-        narrative = build_customer_narrative(parsed, ai_result)
-        article = build_human_article(parsed, narrative, ai_result).strip()
+        # Discord uses the same three customer briefing cards as Telegram.
+        cards = [
+            ("analysis", render_market_commentary(parsed, ai_result)),
+            ("trade_plan", __import__("src.customer_briefing", fromlist=["render_trade_plan"]).render_trade_plan(parsed, ai_result)),
+            ("macro_news", __import__("src.customer_briefing", fromlist=["render_macro_news"]).render_macro_news(parsed, ai_result)),
+        ]
     except Exception as exc:
-        article = str(
-            ai_result.get("market_overview")
-            or ai_result.get("liquidity_story")
-            or ai_result.get("what")
-            or ""
-        ).strip()
-        print(f"🟠 Discord narrative renderer degraded: {type(exc).__name__}: {exc}", flush=True)
-    if not article:
-        article = "ข้อมูลตลาดพร้อมแล้ว แต่รอบนี้ยังสร้างบทวิเคราะห์ฉบับเต็มไม่ได้"
+        cards = []
+        print(f"🟠 Discord customer briefing renderer degraded: {type(exc).__name__}: {exc}", flush=True)
 
     attach = os.environ.get("DISCORD_ATTACH_CHARTS", "1").strip().lower() not in {"0", "false", "no", "off"}
     supplied_images = {
@@ -528,9 +523,9 @@ def send_event_updates(
         "02_gamma_full.png",
         "03_oi_source.png",
         "04_market_story_m15.png",
+        "05_chart_h1.png",
+        "06_smc_structure.png",
     )
-    optional_h1 = supplied_images.get("05_chart_h1.png")
-    optional_smc = supplied_images.get("06_smc_structure.png")
     require_bundle = os.environ.get("DISCORD_REQUIRE_FOUR_IMAGES", "1").strip().lower() not in {
         "0", "false", "no", "off"
     }
@@ -540,12 +535,6 @@ def send_event_updates(
         if attach and not missing_images
         else []
     )
-    if attach and optional_h1:
-        image_files.append(("05_chart_h1.png", optional_h1))
-    if attach and optional_smc:
-        image_files.append(("06_smc_structure.png", optional_smc))
-    scenarios = _scenario_block(parsed, ai_result) if any(str(i["key"]) not in state["sent"] for i in plan) else ""
-
     if attach and require_bundle and missing_images:
         print(
             "⚠️ Discord image bundle incomplete; event delivery is held for retry: "
@@ -567,9 +556,18 @@ def send_event_updates(
         note = _context_note(item)
         if note:
             parts.append(note)
-        parts.append(article.strip())
-        if scenarios:
-            parts.append(scenarios)
+
+        for card_name, card_text in cards:
+            if not str(card_text or "").strip():
+                continue
+            card_header = {
+                "analysis": "🟦 CARD 1 — MARKET COMMENTARY",
+                "trade_plan": "🟩 CARD 2 — TRADE PLAN",
+                "macro_news": "🟨 CARD 3 — MACRO & NEWS",
+            }.get(card_name, card_name)
+            parts.append(f"<b>{card_header}</b>")
+            parts.append(str(card_text).strip())
+
         chunks = _split_message("\n\n".join(x for x in parts if x))
         sent_chunks = 0
         delivery_complete = True
