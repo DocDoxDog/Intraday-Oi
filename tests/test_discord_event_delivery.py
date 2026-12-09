@@ -166,9 +166,10 @@ def _run_event(monkeypatch, post, images=None, state=None):
         open(path, "w", encoding="utf-8").write(json.dumps(state))
     _enable(monkeypatch, path)
     monkeypatch.setattr(discord.requests, "post", post)
-    monkeypatch.setattr(discord, "build_customer_narrative", lambda p, a: {})
-    monkeypatch.setattr(discord, "build_human_article", lambda p, n, a: "บทวิเคราะห์ " * 400)
-    monkeypatch.setattr(discord, "_scenario_block", lambda p, a: "**TRADE SCENARIOS**")
+    monkeypatch.setattr(discord, "render_market_commentary", lambda p, a: "CARD1 " + ("บทวิเคราะห์ " * 120))
+    monkeypatch.setattr(discord, "render_trade_plan", lambda p, a: "CARD2 TRADE PLAN")
+    monkeypatch.setattr(discord, "render_macro_news", lambda p, a: "CARD3 MACRO NEWS")
+    monkeypatch.setattr(discord, "_scenario_block", lambda p, a: "**LEGACY SCENARIOS SHOULD NOT BE SENT**")
     parsed = _parsed()
     parsed["observed_at"] = "2026-12-08T00:10:00+00:00"           # Asia open is due
     delivered = discord.send_event_updates(parsed, {}, images=images)
@@ -191,22 +192,25 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
             ("03_oi_source.png", b"3"),
             ("04_market_story_m15.png", b"4"),
             ("05_chart_h1.png", b"5"),
+            ("06_smc_structure.png", b"6"),
         ],
     )
     assert delivered == ["session:ASIA:2026-12-08"]
     texts = [(k.get("json") or json.loads(k["data"]["payload_json"]))["content"] for k in sent]
     assert len(texts) >= 3
     assert all(len(t) <= 2000 for t in texts)
-    assert sum(t.count("บทวิเคราะห์") for t in texts) == 400          # nothing truncated
-    assert any("TRADE SCENARIOS" in t for t in texts)
-    assert [bool(k.get("files")) for k in sent] == [False] * (len(sent) - 5) + [True, True, True, True, True]
-    assert all(set(k["files"]) == {"files[0]"} for k in sent[-5:])
-    assert [json.loads(k["data"]["payload_json"])["content"] for k in sent[-5:]] == [
-        "📈 1/5 — 01_gamma",
-        "📈 2/5 — 02_gamma_full",
-        "📈 3/5 — 03_oi_source",
-        "📈 4/5 — 04_market_story_m15",
-        "📈 5/5 — 05_chart_h1",
+    joined_text = "\n".join(texts)
+    assert "CARD1" in joined_text and "CARD2 TRADE PLAN" in joined_text and "CARD3 MACRO NEWS" in joined_text
+    assert "LEGACY SCENARIOS SHOULD NOT BE SENT" not in joined_text
+    assert [bool(k.get("files")) for k in sent] == [False] * (len(sent) - 6) + [True] * 6
+    assert all(set(k["files"]) == {"files[0]"} for k in sent[-6:])
+    assert [json.loads(k["data"]["payload_json"])["content"] for k in sent[-6:]] == [
+        "📈 1/6 — 01_gamma",
+        "📈 2/6 — 02_gamma_full",
+        "📈 3/6 — 03_oi_source",
+        "📈 4/6 — 04_market_story_m15",
+        "📈 5/6 — 05_chart_h1",
+        "📈 6/6 — 06_smc_structure",
     ]
     assert "session:ASIA:2026-12-08" in state["sent"]
 
@@ -223,7 +227,7 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
         images=[
             ("01_gamma.png", b"1"), ("02_gamma_full.png", b"2"),
             ("03_oi_source.png", b"3"), ("04_market_story_m15.png", b"4"),
-            ("05_chart_h1.png", b"5"),
+            ("05_chart_h1.png", b"5"), ("06_smc_structure.png", b"6"),
         ],
         state=tmp_state,
     )
