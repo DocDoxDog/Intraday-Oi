@@ -329,3 +329,29 @@ def test_macro_news_dedupes_same_currency_and_headline():
     text = render_macro_news(parsed, {})
     assert text.count("ADP Weekly Employment Change") == 1
     assert text.count("ก่อนหน้า:") == 1
+
+
+def test_commentary_never_leaks_raw_dicts_or_rollover_debug_logs():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state.update({
+        "thesis": {"version": "regime-v2", "regime": "TRANSITION", "bias": "MIXED"},
+        "psychology": {
+            "players": {
+                "strongest": {
+                    "hypothesis": {"version": "flow-v1", "read": {"state": "TRAPPED_BUYERS"}}
+                }
+            }
+        },
+    })
+    parsed["expiration_rollover"] = True
+    parsed["primary_expiration_code"] = "G2RZ6"
+    text = render_market_commentary(
+        parsed,
+        {"thesis": {"summary": {"bad": "dict"}}, "risks": [{"raw": "dict"}]},
+    )
+    assert "{" not in text
+    assert "}" not in text
+    assert "Wyckoff" not in text
+    assert "สัญญาหลักถูกสลับไป" not in text
+    assert "regime-v2" not in text
