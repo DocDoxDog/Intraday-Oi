@@ -173,7 +173,10 @@ def _basis_z(parsed: dict[str, Any], basis_history: Iterable[float] | None = Non
     values = [x for x in values if x is not None]
     if len(values) < 10:
         raw = parsed.get("raw_series") or {}
-        for source in (raw.get("historical_memory"), raw.get("basis_history"), raw.get("time_series")):
+        direct = raw.get("basis_history")
+        if isinstance(direct, list):
+            values.extend(x for x in (_num(v) for v in direct) if x is not None)
+        for source in (raw.get("historical_memory"), raw.get("time_series")):
             if isinstance(source, dict):
                 seq = source.get("basis") or source.get("basis_diff") or source.get("values")
                 if isinstance(seq, list):
