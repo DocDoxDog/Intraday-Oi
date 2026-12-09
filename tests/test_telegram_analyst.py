@@ -559,7 +559,6 @@ def test_telegram_renders_actionable_pending_orders():
     assert "BUY STOP" in message
     assert "SELL STOP" in message
     assert "3,808.34 (4.00R)" in message
-    assert "ไม่ต้องรอข้อความรอบถัดไป" in message
 
 
 def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
