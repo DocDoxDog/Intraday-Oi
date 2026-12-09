@@ -777,7 +777,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         )
         text = (
             f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n\n"
-            "สถานะ: NO TRADE\n\n"
+            "สถานะ: งดเปิดสถานะใหม่\n\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             f"เหตุผล:\n{reason}\n\n"
             "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้\n\n"
