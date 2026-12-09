@@ -889,12 +889,19 @@ def _draw_structure_lines(
     ):
         specs.append(("RES", resistance, CALL, "dashed"))
 
+    used_label_levels: list[float] = []
+    min_gap = max((high - low) * 0.038, 0.75)
     for label, level, color, style in specs:
         if level is None or not low <= level <= high:
             continue
         if label in seen:
             continue
         seen.add(label)
+        label_level = _label_y(level, low, high, margin_ratio=0.02)
+        for existing in used_label_levels:
+            if abs(label_level - existing) < min_gap:
+                label_level = min(high - min_gap, existing + min_gap)
+        used_label_levels.append(label_level)
         ax.axhline(
             level,
             color=color,
@@ -905,7 +912,7 @@ def _draw_structure_lines(
         )
         ax.annotate(
             f"{label} {_fmt(level)}",
-            (0.015, level),
+            (0.015, label_level),
             xytext=(0, 0),
             textcoords="offset points",
             transform=ax.get_yaxis_transform(),
