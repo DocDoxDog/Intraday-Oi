@@ -144,6 +144,9 @@ def _customer_copy_filter(text: str) -> str:
     for pattern, replacement in replacements:
         out = re.sub(pattern, replacement, out, flags=re.IGNORECASE)
     out = re.sub(r"\bไม่ไล่ราคาในกลางกรอบ\.\s*ไม่ไล่ราคาในกลางกรอบ\.", "ไม่ไล่ราคาในกลางกรอบ.", out)
+    out = re.sub(r"\s*สถานะตลาด:\s*[^.。]+[.。]", "", out)
+    out = re.sub(r"\s*ส่วนต่าง\s+Futures-CFD\s+[+\-\d,\.]+\s*(?:ใช้เทียบระดับราคาสองตลาด)?[.。]?", "", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
     return out
 
 
@@ -298,7 +301,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     else:
         oi_read = f" {oi_note}"
 
-    options_read = f"{gamma_read}.{flip_read}.{wall_read}.{basis_read}.{vol_read}.{oi_read}".replace("..", ".").strip()
+    options_read = f"{gamma_read}.{flip_read}.{wall_read}.{vol_read}.{oi_read}".replace("..", ".").strip()
 
     condition = _market_condition_label(state, cfd, range_low, range_high, net_gex, gamma_flip)
 
@@ -338,7 +341,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             + (f" · DTE {_f(dte)}d" if dte is not None else ""),
             "<b>โครงสร้างราคาและสภาพคล่อง</b>\n"
             + structure_read
-            + f" สถานะตลาด: {condition}.",
+            ,
             "<b>มุมมองออปชันและภาวะ Gamma</b>\n"
             + options_read,
             "<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง</b>\n"
@@ -521,12 +524,20 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     ]
 
     rows = []
+    seen_news: set[tuple[str, str]] = set()
     for item in source_rows:
         impact = str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "").upper()
         if impact not in {"HIGH", "MEDIUM", "CRITICAL"}:
             continue
         if not action_rows and not _news_fresh(item):
             continue
+        currency = str(item.get("currency") or item.get("ccy") or item.get("country") or "").strip().upper()
+        headline = str(item.get("headline") or item.get("title") or "").strip()
+        normalized_headline = re.sub(r"[^a-z0-9ก-๙]+", " ", headline.lower()).strip()
+        news_key = (currency, normalized_headline)
+        if not normalized_headline or news_key in seen_news:
+            continue
+        seen_news.add(news_key)
         rows.append(item)
         if len(rows) >= 5:
             break
