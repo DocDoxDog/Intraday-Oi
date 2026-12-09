@@ -69,6 +69,84 @@ def _display_strike(strike_futures: Any, context: dict[str, Any]) -> float | Non
         return strike
     return round(strike - future + cfd, 5)
 
+def _row_total_gex(row: dict[str, Any], columns: list[dict[str, Any]]) -> float:
+    return sum(
+        float(row.get(col.get("code")) or 0.0)
+        for col in columns
+        if isinstance(row.get(col.get("code")), (int, float))
+    )
+
+
+def _trim_full_rows(
+    rows: list[dict[str, Any]],
+    columns: list[dict[str, Any]],
+    context: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Keep the useful local gamma map while preserving strong distant GEX."""
+    current = _num(context.get("cfd_price"))
+    if current is None:
+        return rows
+    kept = []
+    for row in rows:
+        displayed = _display_strike(row.get("strike"), context)
+        if displayed is None:
+            continue
+        distance = abs(displayed - current)
+        total_gex = _row_total_gex(row, columns)
+        if distance <= 125.0 or abs(total_gex) >= 1_000_000.0:
+            kept.append(row)
+    return kept
+
+
+def _draw_current_price_marker(
+    ax: Any,
+    table: Any,
+    rows: list[dict[str, Any]],
+    context: dict[str, Any],
+) -> None:
+    """Draw a gold divider between the two strike rows around current CFD."""
+    current = _num(context.get("cfd_price"))
+    if current is None or len(rows) < 2:
+        return
+    displayed = [
+        _display_strike(row.get("strike"), context)
+        for row in rows
+    ]
+    pairs = [
+        (idx, value)
+        for idx, value in enumerate(displayed)
+        if value is not None
+    ]
+    if len(pairs) < 2:
+        return
+    for (idx_a, a), (idx_b, b) in zip(pairs, pairs[1:]):
+        if a >= current >= b or b >= current >= a:
+            lower_idx = idx_b if b <= a else idx_a
+            cell = table[(lower_idx + 1, 0)]  # +1 for the header row
+            y = cell.get_y() + cell.get_height()
+            ax.plot(
+                [0.01, 0.99],
+                [y, y],
+                transform=ax.transAxes,
+                color="#facc15",
+                linewidth=1.6,
+                solid_capstyle="butt",
+                zorder=50,
+            )
+            ax.text(
+                0.012,
+                y + 0.004,
+                f"CURRENT {current:,.2f}",
+                transform=ax.transAxes,
+                color="#facc15",
+                fontsize=7.5,
+                weight="bold",
+                ha="left",
+                va="bottom",
+                zorder=51,
+            )
+            return
+
 
 def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
     import matplotlib
@@ -83,6 +161,8 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
         raise ValueError("GAMMA_MATRIX_EMPTY")
 
     rows = all_rows if full else _compact_rows(gamma_matrix)
+    if full:
+        rows = _trim_full_rows(rows, columns, context)
     if not rows:
         raise ValueError("GAMMA_MATRIX_EMPTY")
 
@@ -184,6 +264,8 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
             cell.get_text().set_color("white")
             cell.get_text().set_fontsize(10.5 if full else 15)
             cell.set_facecolor("#263238")
+
+    _draw_current_price_marker(ax, table, rows, context)
 
     title = (
         "GOLD GAMMA TABLE — FULL DATA"
