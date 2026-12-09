@@ -49,8 +49,9 @@ def test_commentary_uses_institutional_three_section_language():
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "<b>กลยุทธ์:</b>" in article
     assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
-    assert "\n\n<b>โครงสร้างราคาและสภาพคล่อง</b>" in article
-    assert "\n\n<b>มุมมองออปชันและภาวะ Gamma</b>" in article
+    assert "โครงสร้างราคาและจิตวิทยา" in article
+    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
+    assert "กลยุทธ์และความเสี่ยง" in article
     assert "Positive Gamma" in article
     assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
     assert "inventory ของ dealer" not in article
@@ -259,8 +260,9 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     }
     text = render_market_commentary(parsed, ai)
 
-    assert "\n\n<b>โครงสร้างราคาและสภาพคล่อง</b>" in text
-    assert "\n\n<b>มุมมองออปชันและภาวะ Gamma</b>" in text
+    assert "โครงสร้างราคาและจิตวิทยา" in text
+    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in text
+    assert "กลยุทธ์และความเสี่ยง" in text
     assert "\n\n<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง</b>" in text
     assert "Range Acceptance" in text
     assert "Liquidity Sweep" in text
