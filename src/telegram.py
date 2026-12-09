@@ -389,6 +389,9 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
 
     side = str(primary.get("side") or "").upper()
     title = "BUY" if side.startswith("LONG") else "SELL" if side.startswith("SHORT") else ""
+    primary_execution_ready = bool(primary.get("execution_ready"))
+    permission = str(execution.get("trade_permission") or "").upper()
+    execution_ready = primary_execution_ready and permission == "ENTER_CONDITION_SATISFIED"
     trigger = primary.get("trigger") or primary.get("entry_reference") or primary.get("entry")
     stop = primary.get("stop")
     targets = [x for x in (primary.get("targets") or []) if x is not None][:4]
