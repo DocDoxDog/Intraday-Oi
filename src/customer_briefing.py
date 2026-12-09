@@ -352,6 +352,14 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
             tp_text.append(f"{_display(value)} ({r:.2f}R)" if r is not None else _display(value))
         if tp_text:
             header.append("• TP : " + " · ".join(tp_text))
+        event = str(order.get("preferred_liquidity_event") or "").upper()
+        event_label = {
+            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+        }.get(event)
+        if event_label:
+            header.append(f"• ก่อนเข้า: ต้องเห็น{event_label}ตามเงื่อนไขของแผน")
+
         if str(order.get("risk_status") or "").upper() == "WARNING":
             header.append("• ⚠️ Risk Gate ยังไม่ผ่าน แผนนี้เป็น Pending scenario เท่านั้น")
         barriers = [
