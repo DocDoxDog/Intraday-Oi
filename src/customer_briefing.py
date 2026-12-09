@@ -160,6 +160,11 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     decision = state.get("decision") or {}
     liquidity = state.get("liquidity") or {}
     execution = _execution(parsed, ai_result)
+    raw_series = parsed.get("raw_series") or {}
+    psychology = raw_series.get("market_psychology") or {}
+    psychology_players = psychology.get("players") or {}
+    strongest_hypothesis = psychology_players.get("strongest") or {}
+    market_game = psychology_players.get("market_game") or {}
 
     cfd = _n(parsed.get("cfd_price"))
     fut = _n(parsed.get("future_price"))
@@ -301,7 +306,50 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     else:
         oi_read = f" {oi_note}"
 
-    options_read = f"{gamma_read}.{flip_read}.{wall_read}.{vol_read}.{oi_read}".replace("..", ".").strip()
+    news_rows = [
+        item for item in (parsed.get("news_context") or [])
+        if isinstance(item, dict)
+        and str(item.get("impact_tier") or item.get("impact") or "").upper() in {"HIGH", "CRITICAL"}
+        and _news_fresh(item)
+    ]
+    macro_clause = ""
+    if news_rows:
+        macro_clause = (
+            f" ข่าวแรงที่ยัง active คือ {str(news_rows[0].get('headline') or news_rows[0].get('title') or 'US event').strip()} "
+            "จึงไม่ควรตีความการ breakout จากราคาอย่างเดียว"
+        )
+
+    options_read = f"{gamma_read}.{flip_read}.{wall_read}.{vol_read}.{oi_read}{macro_clause}".replace("..", ".").strip()
+
+    psychology_state = str(psychology.get("state") or "").upper()
+    if upper_test and net_gex is not None and net_gex > 0:
+        psychology_read = (
+            f"ราคากำลังจ่อ {_f(range_high)} และ Positive Gamma ยังเป็นแรงหน่วง "
+            "จุดนี้มักกระตุ้น FOMO ให้ไล่ซื้อก่อนเห็น acceptance; ระวัง Liquidity Sweep เหนือขอบบนแล้วกลับเข้ากรอบ. "
+            f"ถ้า M15 ปิดและยืนเหนือ {_f(range_high)} ได้จริง ฝั่งที่ชอร์ตสวน breakout มีโอกาสต้องปิดสถานะ ทำให้เกิด Short-Covering Pain Trade ไปหา node ถัดไป"
+        )
+    elif lower_test and net_gex is not None and net_gex > 0:
+        psychology_read = (
+            f"ราคากำลังจ่อขอบล่าง {_f(range_low)}; อย่ารีบ short จากความกลัวเพียงอย่างเดียว "
+            "เพราะ Positive Gamma ยังมีโอกาสช่วยให้เกิดแรงเด้งและ stop hunt ใต้กรอบ. "
+            f"ถ้า M15 ปิดต่ำกว่า {_f(range_low)} และรับราคาด้านล่างได้จริง จึงค่อยให้น้ำหนักกับแรงตามน้ำ"
+        )
+    elif strongest_hypothesis.get("read"):
+        psychology_read = (
+            f"ภาพจิตวิทยาที่เด่นสุดคือ {str(strongest_hypothesis.get('hypothesis') or 'POSITIONING_UNRESOLVED')}: "
+            f"{str(strongest_hypothesis.get('read'))}. "
+            f"เงื่อนไขยืนยันคือ {str(strongest_hypothesis.get('confirm_with') or 'price + IV + wall response')}; "
+            f"เงื่อนไขยกเลิกคือ {str(strongest_hypothesis.get('invalidate_with') or 'ข้อมูลไม่สอดคล้อง')}"
+        )
+    elif market_game.get("read"):
+        psychology_read = (
+            f"{str(market_game.get('read'))}. "
+            f"วิธีเล่นของระบบคือ {str(market_game.get('our_action') or 'รอ price reaction ก่อนเลือกฝั่ง')}"
+        )
+    elif psychology_state:
+        psychology_read = f"สถานะ crowd/market psychology ตอนนี้คือ {psychology_state.replace('_', ' ')}; ใช้ price reaction เป็นตัวตัดสิน ไม่ไล่ตามอารมณ์ตลาด"
+    else:
+        psychology_read = "ยังไม่มีหลักฐานด้าน crowd psychology ที่แข็งแรงพอ จึงไม่เดา FOMO หรือ pain trade จาก OI อย่างเดียว"
 
     condition = _market_condition_label(state, cfd, range_low, range_high, net_gex, gamma_flip)
 
@@ -340,12 +388,14 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             + (f" · IV {_f(iv)}%" if iv is not None else "")
             + (f" · DTE {_f(dte)}d" if dte is not None else ""),
             "<b>โครงสร้างราคาและสภาพคล่อง</b>\n"
-            + structure_read
-            ,
+            + structure_read,
             "<b>มุมมองออปชันและภาวะ Gamma</b>\n"
             + options_read,
+            "<b>จิตวิทยาตลาดและกับดักรายย่อย</b>\n"
+            + psychology_read,
             "<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง</b>\n"
-            + f"<b>กลยุทธ์:</b> {confirmation}. {invalidation}. {risk_clause}",
+            + f"<b>กลยุทธ์:</b> {confirmation}. {invalidation}. {risk_clause}. "
+            "วินัย: ไม่ chase แท่งแรกหลัง breakout; รอ acceptance/retest ก่อนเพิ่มความเสี่ยง",
         ]
     )
     return _customer_copy_filter(result)
@@ -376,6 +426,43 @@ def _wall_tag(target: float | None, gamma: dict[str, Any]) -> str:
 
 def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     execution = _execution(parsed, ai_result)
+    active = execution.get("active_trade_state") or (parsed.get("raw_series") or {}).get("active_trade_state") or {}
+    if isinstance(active, dict) and str(active.get("status") or "").upper() in {"RUNNING", "TP1_SECURED", "TRAILING"}:
+        side = str(active.get("side") or "").upper()
+        title = "BUY" if side.startswith("LONG") else "SELL"
+        emoji = "🟢" if title == "BUY" else "🔴"
+        entry = _n(active.get("entry"))
+        current = _n(active.get("current_price") or parsed.get("cfd_price"))
+        original_stop = _n(active.get("original_stop"))
+        active_stop = _n(active.get("active_stop"))
+        unrealized_points = _n(active.get("unrealized_points"))
+        unrealized_r = _n(active.get("unrealized_r"))
+        hit_tps = [int(x) for x in (active.get("hit_tps") or []) if str(x).isdigit()]
+        targets = list(active.get("targets") or [])[:4]
+        rr = list(active.get("rr") or [])[:4]
+        lines = [
+            "<b>🔄 ACTIVE TRADE UPDATE — XAUUSD</b>",
+            f"สถานะ: {str(active.get('status')).replace('_', ' ')}"
+            + (f" · {unrealized_r:+.2f}R" if unrealized_r is not None else "")
+            + (f" · แผนต้นฉบับรอบ: {_observed_local({'observed_at': active.get('origin_as_of')})} น." if active.get("origin_as_of") else ""),
+            f"{emoji} <b>{title} @ <code>{_display(entry)}</code></b>"
+            + (f" · ราคาปัจจุบัน <code>{_display(current)}</code>" if current is not None else "")
+            + (f" · {unrealized_points:+.1f} จุด" if unrealized_points is not None else ""),
+            f"• Original SL : <code>{_display(original_stop)}</code>"
+            + (f" → Updated SL : <code>{_display(active_stop)}</code>" if active_stop is not None else ""),
+        ]
+        for i, target in enumerate(targets, 1):
+            rr_text = f" ({_n(rr[i-1]):.2f}R)" if i-1 < len(rr) and _n(rr[i-1]) is not None else ""
+            marker = " ✅ HIT" if i in hit_tps else " ⏳"
+            lines.append(f"• TP{i} : <code>{_display(target)}</code>{rr_text}{marker}")
+        if active.get("early_exit"):
+            lines.append(f"⚠️ EARLY EXIT / TRAIL SL: {str(active.get('early_exit_reason') or 'โครงสร้างสวนทาง')} ")
+        elif 1 in hit_tps and active_stop == entry:
+            lines.append("• จัดการออเดอร์: TP1 ถูกแตะแล้ว — SL เลื่อนมาที่ Breakeven เพื่อถือลุ้น TP ต่อ")
+        else:
+            lines.append("• จัดการออเดอร์: ถือแผนเดิมต่อ ตราบใดที่ Active SL และโครงสร้างยังไม่ถูกทำลาย")
+        return "\n".join(lines)
+
     pending = [x for x in (execution.get("pending_orders") or []) if isinstance(x, dict)]
     primary = execution.get("primary_setup")
     if not isinstance(primary, dict):
