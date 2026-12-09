@@ -75,7 +75,6 @@ def test_trade_plan_is_deterministic_and_reads_canonical_pending_order():
     assert "SL : 3,757.40 (7.5 จุด)" in text
     assert "TP : 3,774.90 (1.33R)" in text
     assert "ใช้ได้ถึง: 09 Dec 2026 13:15" not in text
-    assert "ใช้ได้ถึง: 09 Dec 2026 13:15" not in text
 
 
 def test_macro_news_only_emits_fresh_high_medium_items():
