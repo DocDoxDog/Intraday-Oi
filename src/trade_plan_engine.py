@@ -327,6 +327,28 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             if target not in valid_targets:
                 valid_targets.append(target)
         targets = sorted(valid_targets, reverse=not is_long)
+
+        # Use the same structural midpoint stop for directional breakout routes
+        # whether they were built from a live route or a boundary fallback.
+        if str(key).upper() in {"BUY_BREAKOUT", "SELL_BREAKDOWN"}:
+            range_low = _n(levels.get("support_current"))
+            range_high = _n(levels.get("resistance_current"))
+            if (
+                range_low is not None
+                and range_high is not None
+                and range_high > range_low
+            ):
+                box_width = range_high - range_low
+                midpoint = (range_low + range_high) / 2.0
+                noise_floor = min(box_width * 0.50, max(box_width * 0.35, (atr or 0.0) * 0.50))
+                effective_stop = trigger - noise_floor if is_long else trigger + noise_floor
+                stop = (
+                    max(range_low, min(midpoint, effective_stop))
+                    if is_long
+                    else min(range_high, max(midpoint, effective_stop))
+                )
+                stop = round(stop, 5)
+
         rr = [_risk_reward(side, trigger, stop, x) for x in targets]
 
         # Breakout TP1 must clear at least 1R. A nearby strike is still useful
