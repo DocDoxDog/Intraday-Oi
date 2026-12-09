@@ -151,16 +151,23 @@ def _draw_current_price_marker(
                 zorder=50,
             )
             ax.text(
-                0.012,
+                0.995,
                 y + 0.004,
-                f"CURRENT {current:,.2f}",
+                f"◀ LIVE {current:,.2f}",
                 transform=ax.transAxes,
                 color="#facc15",
-                fontsize=7.8,
+                fontsize=7.6,
                 weight="bold",
-                ha="left",
+                ha="right",
                 va="bottom",
+                clip_on=False,
                 zorder=51,
+                bbox=dict(
+                    boxstyle="round,pad=0.10",
+                    facecolor="#fff7cc",
+                    edgecolor="#facc15",
+                    linewidth=0.55,
+                ),
             )
             return
 
