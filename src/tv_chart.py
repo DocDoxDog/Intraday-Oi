@@ -920,4 +920,4 @@ def render_tv_chart(
     return out.getvalue()
 
 
-__all__ = ["render_tv_chart", "extract_setups", "_normalise_setup"]
+__all__ = ["render_tv_chart"]
