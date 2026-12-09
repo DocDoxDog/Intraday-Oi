@@ -487,7 +487,9 @@ def _render_trade_setup(ax: Any, plan: dict[str, Any], low: float, high: float, 
     """Backward-compatible renderer for a single primary setup."""
     execution = plan if "primary_setup" in plan else {}
     setup = execution.get("primary_setup") or {}
-    if setup and setup.get("trigger") is not None:
+    # Do not render a full trade box for a research/blocked route. Pending
+    # orders that pass the publication gate are rendered by _render_pending_orders.
+    if setup and setup.get("execution_ready") and setup.get("trigger") is not None:
         order = {
             "side": setup.get("side"),
             "order_type": setup.get("order_type"),
@@ -751,7 +753,8 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     trade_plan: dict[str, Any] = {}
     if options["show_trade"]:
         try:
-            trade_plan = build_trade_execution_plan(state)
+            canonical = (parsed.get("raw_series") or {}).get("canonical_execution_plan") or {}
+            trade_plan = canonical if isinstance(canonical, dict) and canonical else build_trade_execution_plan(state)
         except Exception:
             trade_plan = {}
 
