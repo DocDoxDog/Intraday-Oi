@@ -730,16 +730,22 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     failure = decision.failure_scenario
 
     direction = s.get("direction") or "NONE"
+    direction_label = "ซื้อ" if direction == "BUY" else "ขาย" if direction == "SELL" else "รอ"
 
     if decision.active_trade.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}:
         active = decision.active_trade
         active_raw_side = str(active.get("side") or "").upper()
         side = "BUY" if active_raw_side.startswith("LONG") else "SELL" if active_raw_side.startswith("SHORT") else "UNKNOWN"
+        active_status_label = (
+            "ถือ BUY อยู่" if side == "BUY"
+            else "ถือ SELL อยู่" if side == "SELL"
+            else "สถานะเดิมยังระบุฝั่งไม่ได้"
+        )
         targets = list(active.get("targets") or [])[:4]
         hit_tps = {int(x) for x in active.get("hit_tps") or [] if str(x).isdigit()}
         lines = [
             f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT",
-            f"\nสถานะ: {"ถือ BUY อยู่" if side == "BUY" else "ถือ SELL อยู่" if side == "SELL" else "สถานะเดิมยังระบุฝั่งไม่ได้"}",
+            f"\nสถานะ: {active_status_label}",
             "━━━━━━━━━━━━━━━━━━━━",
             f"Entry: {_fmt(active.get('entry'))}",
             f"SL: {_fmt(active.get('active_stop'))}",
