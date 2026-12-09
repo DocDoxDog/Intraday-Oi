@@ -33,3 +33,50 @@ def test_telegram_cooldown_still_respects_authorized_recipient_state():
 
     assert eligible == ["100"]
     assert skipped == [("200", 120.0)]
+
+
+
+def test_market_story_falls_back_when_canonical_renderer_fails(monkeypatch):
+    from src import main
+
+    monkeypatch.setattr(
+        main,
+        "render_market_story_chart",
+        lambda parsed, timeframe: (_ for _ in ()).throw(RuntimeError("renderer boom")),
+    )
+    monkeypatch.setattr(
+        main,
+        "render_volatility_profile",
+        lambda parsed, timeframe="h1": b"fallback-" + timeframe.encode(),
+    )
+
+    image, renderer = main._render_market_story_with_fallback({}, "m15")
+
+    assert image == b"fallback-m15"
+    assert renderer == "volatility_profile_fallback"
+
+
+def test_h1_chart_failure_does_not_affect_m15_call_path(monkeypatch):
+    from src import main
+
+    calls = []
+
+    def canonical(parsed, timeframe):
+        calls.append(("canonical", timeframe))
+        if timeframe == "h1":
+            raise RuntimeError("h1 boom")
+        return b"m15"
+
+    def fallback(parsed, timeframe="h1"):
+        calls.append(("fallback", timeframe))
+        return b"h1-fallback"
+
+    monkeypatch.setattr(main, "render_market_story_chart", canonical)
+    monkeypatch.setattr(main, "render_volatility_profile", fallback)
+
+    m15, m15_renderer = main._render_market_story_with_fallback({}, "m15")
+    h1, h1_renderer = main._render_market_story_with_fallback({}, "h1")
+
+    assert (m15, m15_renderer) == (b"m15", "canonical")
+    assert (h1, h1_renderer) == (b"h1-fallback", "volatility_profile_fallback")
+    assert calls == [("canonical", "m15"), ("canonical", "h1"), ("fallback", "h1")]
