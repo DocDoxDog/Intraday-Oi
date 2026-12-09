@@ -259,9 +259,16 @@ def _enrich_calendar_from_html(
                 calendar[f"{field}_source"] = "forexfactory_html"
                 if field == "actual":
                     actual_enriched += 1
-            elif _calendar_value(event.get(field)) is not None:
-                calendar.setdefault(field, _calendar_value(event.get(field)))
-                calendar.setdefault(f"{field}_source", "forexfactory_json")
+            else:
+                aliases = {
+                    "actual": ("actual",),
+                    "forecast": ("forecast", "consensus", "estimate"),
+                    "previous": ("previous", "prev"),
+                }[field]
+                value, source_key = _calendar_alias(event, *aliases)
+                if value is not None:
+                    calendar.setdefault(field, value)
+                    calendar.setdefault(f"{field}_source", f"forexfactory_json:{source_key}")
 
         event["calendar"]["match"] = "EXACT_OR_UNIQUE"
         if row.get("event_id"):
