@@ -44,7 +44,7 @@ def test_line_analysis_is_analysis_first_and_plain_language():
     assert "GOLD MARKET" in message
     assert "DTE 0.55" in message
     assert "ราคา" in message
-    assert "กลยุทธ์:" in message
+    assert "โครงสร้างตลาดและพฤติกรรมสภาพคล่อง" in message
     assert "Current OI" not in message
     assert "OI Change" not in message
     assert "การเปลี่ยนแปลง OI รอบนี้" in message
