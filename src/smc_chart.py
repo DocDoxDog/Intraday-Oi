@@ -29,6 +29,7 @@ BLUE = "#60a5fa"
 GOLD = "#facc15"
 ORANGE = "#fb923c"
 PURPLE = "#c4b5fd"
+CRT = "#c084fc"
 CYAN = "#67e8f9"
 ICT = timezone(timedelta(hours=7))
 
@@ -159,7 +160,7 @@ def _structure_events(rows: list[dict[str, Any]], highs: list[tuple[int, float]]
             bias = "BEARISH"
             last_low = None
 
-    return events[-8:]
+    return events[-2:]
 
 
 def _fvg_zones(rows: list[dict[str, Any]]) -> list[tuple[int, float, float, str]]:
@@ -176,7 +177,7 @@ def _fvg_zones(rows: list[dict[str, Any]]) -> list[tuple[int, float, float, str]
             mitigated = any(r["high"] >= high for r in rows[i + 1:])
             if not mitigated:
                 zones.append((i, low, high, "BEAR"))
-    return zones[-5:]
+    return zones[-3:]
 
 
 def _orb(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -264,11 +265,46 @@ def _wyckoff_state(rows: list[dict[str, Any]], current: float | None) -> str:
 
 
 def _wave_points(rows: list[dict[str, Any]]) -> list[tuple[int, float]]:
+    """Return the latest five major ZigZag pivots for presentation."""
     highs, lows = _pivots(rows, radius=3)
-    merged = sorted(highs[-5:] + lows[-5:], key=lambda x: x[0])
-    if len(merged) < 5:
-        return merged[-3:]
-    return merged[-5:]
+    merged = sorted(highs[-6:] + lows[-6:], key=lambda x: x[0])
+    compressed: list[tuple[int, float]] = []
+    for idx, level in merged:
+        if compressed and idx - compressed[-1][0] <= 2:
+            prev_idx, prev_level = compressed[-1]
+            if abs(level - rows[idx]["close"]) > abs(prev_level - rows[prev_idx]["close"]):
+                compressed[-1] = (idx, level)
+        else:
+            compressed.append((idx, level))
+    return compressed[-5:]
+
+def _crt_range(parsed: dict[str, Any], current: float | None) -> dict[str, Any] | None:
+    """Find the latest H4/H1 candle range that swept a prior high/low."""
+    for timeframe in ("h4", "h1"):
+        rows = _rows(parsed, timeframe, 96)
+        if len(rows) < 3:
+            continue
+        for idx in range(len(rows) - 1, max(0, len(rows) - 24), -1):
+            row = rows[idx]
+            prev = rows[idx - 1]
+            swept_high = row["high"] > prev["high"] and row["close"] < prev["high"]
+            swept_low = row["low"] < prev["low"] and row["close"] > prev["low"]
+            if not (swept_high or swept_low):
+                continue
+            low = float(row["low"])
+            high = float(row["high"])
+            if high <= low:
+                continue
+            return {
+                "timeframe": timeframe.upper(),
+                "low": low,
+                "high": high,
+                "equilibrium": (low + high) / 2.0,
+                "sweep": "HIGH" if swept_high else "LOW",
+                "index": idx,
+            }
+    return None
+
 
 
 def _price_window(rows: list[dict[str, Any]], current: float | None) -> tuple[float, float]:
@@ -300,11 +336,12 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     cisd, cisd_bias = _cisd_level(rows, events)
     wyckoff = _wyckoff_state(rows, current)
     wave = _wave_points(rows)
+    crt = _crt_range(parsed, current)
 
     h1_rows = _rows(parsed, "h1", 115)
     msnr = _msnr_levels(h1_rows, current) if len(h1_rows) >= 20 else []
-    bsl = sorted([p for _, p in highs if p > current], key=lambda x: abs(x-current))[:2]
-    ssl = sorted([p for _, p in lows if p < current], key=lambda x: abs(x-current))[:2]
+    bsl = sorted([p for _, p in highs if p > current], key=lambda x: abs(x-current))[:1]
+    ssl = sorted([p for _, p in lows if p < current], key=lambda x: abs(x-current))[:1]
     low, high = _price_window(rows, current)
 
     fig = plt.figure(figsize=(18, 10), dpi=260, facecolor=BG)
@@ -351,12 +388,12 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         ax.axhline(y1, color=BLUE if orb["name"] == "LONDON" else PURPLE, linewidth=0.9, linestyle=(0, (5, 4)), alpha=0.85)
         orb_color = BLUE if orb["name"] == "LONDON" else PURPLE
         ax.text(
-            2, y1, f"ORB {orb['name']} HIGH {_fmt(y1)}",
+            3, y1, f"ORB {orb['name']} HIGH {_fmt(y1)}",
             color=orb_color, fontsize=6.5, fontweight="bold",
             ha="left", va="bottom", clip_on=False,
         )
         ax.text(
-            2, y0, f"ORB {orb['name']} LOW {_fmt(y0)}",
+            3, y0, f"ORB {orb['name']} LOW {_fmt(y0)}",
             color=orb_color, fontsize=6.5, fontweight="bold",
             ha="left", va="top", clip_on=False,
         )
@@ -390,11 +427,66 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
             va="bottom" if direction == "UP" else "top",
         )
 
+    if crt:
+        ax.axhline(crt["high"], color=CRT, linewidth=0.95, linestyle=(0, (5, 4)), alpha=0.90, zorder=2)
+        ax.axhline(crt["low"], color=CRT, linewidth=0.95, linestyle=(0, (5, 4)), alpha=0.90, zorder=2)
+        ax.axhline(crt["equilibrium"], color=CRT, linewidth=0.80, linestyle=(0, (2, 4)), alpha=0.75, zorder=2)
+        ax.fill_between(
+            [0, len(rows) - 1],
+            crt["low"],
+            crt["high"],
+            color=CRT,
+            alpha=0.035,
+            zorder=0,
+        )
+
+    if len(wave) >= 2:
+        ax.plot(
+            [idx for idx, _ in wave],
+            [level for _, level in wave],
+            color="#94a3b8",
+            linewidth=0.9,
+            linestyle=(0, (4, 4)),
+            alpha=0.78,
+            zorder=2.5,
+        )
+        for number, (idx, level) in enumerate(wave, start=1):
+            row = rows[min(max(idx, 0), len(rows) - 1)]
+            is_high = abs(level - row["high"]) <= abs(level - row["low"])
+            anchor = row["high"] if is_high else row["low"]
+            ax.annotate(
+                f"({number})",
+                (idx, anchor),
+                xytext=(0, 8 if is_high else -8),
+                textcoords="offset points",
+                color=TEXT,
+                fontsize=7.4,
+                fontweight="bold",
+                ha="center",
+                va="bottom" if is_high else "top",
+                bbox=dict(
+                    boxstyle="round,pad=0.12",
+                    facecolor=BG,
+                    edgecolor="#94a3b8",
+                    linewidth=0.55,
+                    alpha=0.92,
+                ),
+                zorder=16,
+            )
+
     # Right-side structure labels are stacked in data space so CISD/BSL/SSL/MSNR
     # remain readable even when several nodes cluster within a few points.
     right_label_specs: list[tuple[str, float, float, str, float, str]] = []
+    if crt:
+        right_label_specs.extend([
+            ("CRT HIGH", crt["high"], crt["high"], CRT, 6.0, "bottom"),
+            ("CRT 50%", crt["equilibrium"], crt["equilibrium"], CRT, 6.0, "center"),
+            ("CRT LOW", crt["low"], crt["low"], CRT, 6.0, "top"),
+        ])
     if cisd is not None:
         right_label_specs.append(("CISD", cisd, cisd, ORANGE, 6.7, "bottom"))
+    if current is not None:
+        right_label_specs.append(("LIVE", current, current, "#d7ff3f", 6.0, "center"))
     for level in bsl:
         right_label_specs.append(("BSL", level, level, GOLD, 6.2, "bottom"))
     for level in ssl:
@@ -492,13 +584,13 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         price.text(0.02, current, f" {_fmt(current)} ", transform=price.get_yaxis_transform(), color="#0b0e11", fontsize=9.2, fontweight="bold", ha="left", va="center", bbox=dict(boxstyle="square,pad=0.28", facecolor="#d7ff3f", edgecolor="#d7ff3f", linewidth=0.75), clip_on=False)
 
     state_text = (
-        f"SMC · ORB {orb['name'] if orb else 'WAIT'} · CISD {cisd_bias} · "
-        f"WYCKOFF HEURISTIC: {wyckoff}"
+        f"SMC · ORB {orb['name'] if orb else 'WAIT'} · CRT {crt['timeframe'] if crt else 'WAIT'} · "
+        f"CISD {cisd_bias} · WYCKOFF HEURISTIC: {wyckoff}"
     )
     fig.text(0.045, 0.965, "GOLD PRICE ACTION STRUCTURE", color=TEXT, fontsize=16, fontweight="bold", va="top")
     fig.text(0.045, 0.938, state_text, color=CYAN, fontsize=7.2, fontweight="bold", va="top")
     fig.text(0.985, 0.965, f"{timeframe.upper()} · {len(rows)} BARS", color=MUTED, fontsize=7.5, fontweight="bold", ha="right", va="top")
-    fig.text(0.045, 0.035, "BOS / CHoCH · FVG · BSL / SSL · CISD · MSNR · WYCKOFF / WAVE", color=MUTED, fontsize=6.6, va="bottom")
+    fig.text(0.045, 0.035, "BOS / CHoCH · FVG · CRT · BSL / SSL · CISD · MSNR · ELLIOTT WAVE · WYCKOFF", color=MUTED, fontsize=6.6, va="bottom")
     fig.text(0.985, 0.035, f"CFD {_fmt(current)} · ORB {orb['name'] if orb else '—'}", color=MUTED, fontsize=6.6, ha="right", va="bottom")
 
     ticks = [round(i * (len(rows)-1) / 6) for i in range(7)] if len(rows) > 1 else [0]
