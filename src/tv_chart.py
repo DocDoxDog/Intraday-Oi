@@ -679,9 +679,9 @@ def _draw_oi_profile(
         for row in rows
     ) or 1.0
 
-    # Reference-image layout: both profiles are anchored to the right spine
-    # and extend left, stacked around each strike.
-    px.set_xlim(-max_oi * 1.45, 0.0)
+    # Tight OI panel: both profiles stay anchored at the right spine and
+    # extend left without creating a large empty black gutter.
+    px.set_xlim(-max_oi * 1.35, 0.0)
     px.axvline(0, color=TEXT, linewidth=1.05, alpha=0.70, zorder=2)
 
     for row in rows:
@@ -1040,9 +1040,9 @@ def render_tv_chart(
     profile = _extract_oi_profile(parsed, basis or 0.0)
 
     fig = plt.figure(figsize=(18.0, 10.0), dpi=CHART_DPI, facecolor=BG)
-    ax = fig.add_axes([0.012, 0.085, 0.765, 0.80], facecolor=BG)
-    px = fig.add_axes([0.790, 0.085, 0.160, 0.80], sharey=ax, facecolor=BG)
-    price_scale = fig.add_axes([0.955, 0.085, 0.035, 0.80], sharey=ax, facecolor=BG)
+    ax = fig.add_axes([0.012, 0.085, 0.790, 0.80], facecolor=BG)
+    px = fig.add_axes([0.805, 0.085, 0.150, 0.80], sharey=ax, facecolor=BG)
+    price_scale = fig.add_axes([0.958, 0.085, 0.030, 0.80], sharey=ax, facecolor=BG)
 
     for axis in (ax, px):
         for spine in axis.spines.values():
@@ -1058,14 +1058,15 @@ def render_tv_chart(
     ax.set_xlim(-LEFT_MARGIN, count + FUTURE_SLOTS)
     ax.set_ylim(low, high)
     ax.tick_params(axis="x", colors=TEXT, labelsize=7.6, length=0, pad=3)
+    ax.yaxis.tick_left()
     ax.tick_params(
         axis="y",
         left=True,
         labelleft=True,
         right=False,
         labelright=False,
-        colors="#94a3b8",
-        labelsize=8.0,
+        colors="#e2e8f0",
+        labelsize=8.5,
         length=3,
         pad=4,
     )
@@ -1074,6 +1075,18 @@ def render_tv_chart(
     ax.grid(axis="x", color=GRID, linewidth=0.45, alpha=0.46)
 
     px.tick_params(axis="x", bottom=False, labelbottom=False)
+    px.yaxis.tick_right()
+    px.tick_params(
+        axis="y",
+        left=False,
+        right=True,
+        labelleft=False,
+        labelright=True,
+        colors="#e2e8f0",
+        labelsize=8.0,
+        length=3,
+        pad=3,
+    )
     px.axvline(0, color="#566273", linewidth=1.05, alpha=0.80, zorder=2)
 
     for spine in price_scale.spines.values():
@@ -1083,7 +1096,7 @@ def render_tv_chart(
     price_scale.spines["right"].set_linewidth(1.0)
     price_scale.tick_params(
         axis="y", right=True, labelright=True, left=False, labelleft=False,
-        colors="#e5e7eb", labelsize=8.2, length=3, pad=4,
+        colors="#e2e8f0", labelsize=8.5, length=3, pad=4,
     )
     price_scale.yaxis.set_major_locator(MultipleLocator(5.0))
     price_scale.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
