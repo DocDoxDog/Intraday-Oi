@@ -477,6 +477,8 @@ def send(
                         flush=True,
                     )
                     message = fallback(parsed, ai_result)
+                if not str(message or "").strip():
+                    continue
                 for chunk in _chunk(message):
                     try:
                         _post_with_retry(
