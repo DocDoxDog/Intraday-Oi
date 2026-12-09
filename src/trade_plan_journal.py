@@ -176,6 +176,57 @@ def load_active_trade_plan(client: Any, instrument: str) -> dict[str, Any] | Non
     return rows[0] if rows else None
 
 
+def load_trade_statistics(client: Any, instrument: str = "XAU/USD") -> dict[str, Any]:
+    """Return verified closed-trade performance from the journal ledger."""
+    try:
+        result = (
+            client.table("trade_plan_journal")
+            .select("status,r_multiple,outcome_state")
+            .eq("instrument", instrument)
+            .in_("status", ["TP1", "TP2", "TP3", "TP4", "SL", "BREAKEVEN", "CLOSED", "WIN", "LOSS", "BE"])
+            .execute()
+        )
+        rows = result.data or []
+    except Exception:
+        return {"total": 0, "wins": 0, "losses": 0, "breakeven": 0, "win_rate": 0.0, "net_r": 0.0, "expectancy": 0.0}
+
+    realized: list[float] = []
+    wins = losses = breakeven = 0
+    for row in rows:
+        status = str(row.get("status") or row.get("outcome_state") or "").upper()
+        r_value = _num(row.get("r_multiple"))
+        if r_value is not None:
+            realized.append(r_value)
+        if status in {"TP1", "TP2", "TP3", "TP4", "WIN"}:
+            wins += 1
+        elif status in {"SL", "LOSS"}:
+            losses += 1
+        elif status in {"BREAKEVEN", "BE"}:
+            breakeven += 1
+    total = wins + losses + breakeven
+    return {
+        "total": total,
+        "wins": wins,
+        "losses": losses,
+        "breakeven": breakeven,
+        "win_rate": round((wins / total) * 100.0, 1) if total else 0.0,
+        "net_r": round(sum(realized), 2),
+        "expectancy": round(sum(realized) / total, 3) if total else 0.0,
+    }
+
+def _entry_touched_intrabar(parsed: dict[str, Any], entry: float | None) -> bool:
+    if entry is None:
+        return False
+    technical = parsed.get("technical_context") or {}
+    ohlcv = technical.get("ohlcv") or (parsed.get("raw_series") or {}).get("ohlcv") or {}
+    rows = ohlcv.get("m15") or ohlcv.get("M15") or []
+    if not rows:
+        return False
+    row = rows[-1] if isinstance(rows[-1], dict) else {}
+    low, high = _num(row.get("low")), _num(row.get("high"))
+    return low is not None and high is not None and low <= entry <= high
+
+
 def _now(parsed: dict[str, Any]) -> datetime:
     raw = parsed.get("observed_at") or parsed.get("retrieved_at")
     try:
@@ -346,6 +397,22 @@ def sync_active_trade_plan(
 
             # A pending plan may be refreshed only while unfilled. A route/side
             # flip is a new thesis, so close the old pending plan and allow a new one.
+            entry_touched = _entry_touched_intrabar(parsed, _num(active.get("entry")))
+            if (
+                status == "PENDING"
+                and entry_touched
+            ):
+                active_state = evaluate_active_trade_state(
+                    active,
+                    current_price=current,
+                    raw_series=parsed.get("raw_series") or {},
+                    now=now,
+                    entry_touched=True,
+                )
+                active_state["origin_as_of"] = active.get("as_of")
+                active_state["stats"] = load_trade_statistics(client, instrument)
+                _update_plan(client, str(active["plan_id"]), active_state)
+                return active_state
             if (
                 status == "PENDING"
                 and current_order
@@ -397,6 +464,7 @@ def sync_active_trade_plan(
                     now=now,
                 )
                 active_state["origin_as_of"] = active.get("as_of")
+                active_state["stats"] = load_trade_statistics(client, instrument)
                 _update_plan(client, str(active["plan_id"]), active_state)
                 return active_state
 
@@ -454,4 +522,5 @@ __all__ = [
     "mark_plan_outcome",
     "load_active_trade_plan",
     "sync_active_trade_plan",
+    "load_trade_statistics",
 ]
