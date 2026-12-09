@@ -244,7 +244,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             lines.append(
                 action.rstrip(".") + "."
                 if action
-                else "รอให้ราคาเบรกและยืนเหนือ/ใต้ระดับตัดสินก่อนเปิดสถานะ; หากยังไม่ยืนยัน ให้รอ."
+                else "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง; ไม่ไล่ราคากลางกรอบ."
             )
     return "\n".join(lines)
 
