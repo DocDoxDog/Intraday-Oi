@@ -10,8 +10,12 @@ from datetime import datetime, timedelta, timezone
 import requests
 from typing import Callable
 
-from src.customer_narrative import build_customer_narrative, _friendly_bias, _friendly_regime
-from src.telegram import _format_analysis_message as _format_desk_note_message, _format_trade_plan_message as _format_desk_trade_plan_message
+from src.customer_narrative import _friendly_bias, _friendly_regime
+from src.decision_object import (
+    build_decision_object,
+    render_market_analysis_card,
+    render_trade_plan_card,
+)
 
 
 LINE_BROADCAST_API = "https://api.line.me/v2/bot/message/broadcast"
@@ -52,9 +56,9 @@ def _show(value, digits=2) -> str:
 
 
 def format_message(parsed: dict, ai_result: dict) -> str:
-    """Use the same time-aware Desk Note narrative as Telegram."""
-    formatted = _format_desk_note_message(parsed, ai_result)
-    return re.sub(r"<[^>]+>", "", formatted)
+    """Render LINE Card 1 from the same canonical DecisionObject as Telegram."""
+    decision = build_decision_object(parsed, ai_result)
+    return render_market_analysis_card(decision)
 
 
 def narrative_regime(value: object) -> str:
@@ -66,41 +70,26 @@ def narrative_bias(value: object) -> str:
 
 
 def _levels_message(parsed: dict, ai_result: dict) -> str:
-    raw = parsed.get("raw_series") or {}
-    gamma = raw.get("multi_expiry_gamma") or {}
-    zones = raw.get("multi_expiry_gamma_zones") or {}
-    levels = ai_result.get("levels") or {}
-    scenarios = ai_result.get("scenarios") or {}
-    show = lambda v: _show(v)
-    return "\n".join([
-        "KEY LEVELS (CFD)",
-        f"🔴 ต้านไกล: {show(levels.get('resistance_far'))}",
-        f"🔴 ต้านหลัก: {show(levels.get('resistance_main'))}",
-        f"🟠 ต้านใกล้: {show(levels.get('resistance_current'))}",
-        f"🟢 รับใกล้: {show(levels.get('support_current'))}",
-        f"🟢 รับหลัก: {show(levels.get('support_main'))}",
-        f"🟢 รับลึก: {show(levels.get('support_deep'))}",
-        "",
-        "GAMMA TERM STRUCTURE",
-        f"{len(gamma.get('columns') or [])} expirations | "
-        f"+GEX zone {show(zones.get('highest_positive_gamma'))} | "
-        f"-GEX zone {show(zones.get('highest_negative_gamma'))}",
-        "",
-        "SCENARIOS",
-        f"🟢 Bull — {scenarios.get('bull') or '-'}",
-        f"🔴 Bear — {scenarios.get('bear') or '-'}",
-        f"🟡 Sideway — {scenarios.get('sideway') or '-'}",
-        "",
-        "CASE MAP",
-        f"BASE — {ai_result.get('base_case') or '-'}",
-        f"ALT — {ai_result.get('alternative_case') or '-'}",
-        f"INVALIDATION — {ai_result.get('invalidation_case') or '-'}",
-    ])
+    """Render only the canonical customer level map; no legacy scenario dump."""
+    decision = build_decision_object(parsed, ai_result)
+    lines = ["📍 ระดับสำคัญ"]
+    for item in list(decision.key_levels)[:5]:
+        price = item.get("price")
+        label = str(item.get("label") or "ระดับสำคัญ")
+        try:
+            price_text = f"{float(price):,.2f}"
+        except (TypeError, ValueError):
+            price_text = "-"
+        lines.append(f"• {price_text} — {label}")
+    if len(lines) == 1:
+        lines.append("• ยังไม่มีระดับที่เชื่อถือได้จากข้อมูลรอบนี้")
+    return "\n".join(lines)
 
 
 def _trade_plan_message(parsed: dict, ai_result: dict) -> str:
-    """Reuse the same execution-gated customer trade contract as Telegram."""
-    return re.sub(r"<[^>]+>", "", _format_desk_trade_plan_message(parsed, ai_result))
+    """Render LINE Card 2 from the same canonical DecisionObject as Telegram."""
+    decision = build_decision_object(parsed, ai_result)
+    return render_trade_plan_card(decision)
 
 def _post_broadcast(token: str, messages: list[dict]) -> None:
     response = requests.post(
