@@ -208,7 +208,7 @@ def test_telegram_analysis_uses_plan_not_action_change_labels():
     assert "ราคาทองคำยังอยู่ในกรอบ 3,850.00 – 3,900.00" in message
     assert "Gamma" in message
     assert "กลยุทธ์" in message
-    assert "ไม่ไล่ราคาในกลางกรอบ" in message
+    assert "ไม่ไล่ราคากลางกรอบ" in message
     assert "ACTION:" not in message
     assert "CHANGE:" not in message
     assert "ใช้ได้ถึง:" not in message
@@ -418,7 +418,7 @@ def test_telegram_plan_uses_reaction_boundaries_when_option_walls_collide():
             }
         }
     })
-    assert "Put Wall 3,780.70" in message
+    assert "Call/Put Wall ซ้อนกันที่ 3,780.70" in message
     assert "Call/Put Wall ซ้อนกันที่ 3,780.70" in message
     assert "ยืนใต้ 3,767.40" not in message
 
