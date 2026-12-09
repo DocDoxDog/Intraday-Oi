@@ -122,14 +122,6 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         "",
         "<b>โครงสร้างราคาและโมเมนตัม</b>",
     ]
-    legacy_parts = [
-        _clean_legacy(ai_result.get("market_overview") or ai_result.get("what") or ""),
-        _clean_legacy(ai_result.get("why") or ""),
-    ]
-    legacy_overview = " ".join(part for part in legacy_parts if part).strip()
-    if legacy_overview:
-        lines.append(legacy_overview)
-
     if support is not None and resistance is not None and cfd is not None:
         if support < cfd < resistance:
             location = f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} และยังอยู่กลางกรอบที่ {_f(cfd)}"
@@ -157,7 +149,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         lines.append("การเปลี่ยนแปลง OI รอบนี้: " + " · ".join(oi_text) + ".")
     metrics = []
     if net_gex is not None:
-        metrics.append(f"Net Gamma {_f(net_gex, 2)}")
+        metrics.append(f"Net Gamma {net_gex / 1_000_000:+.2f}M")
     if iv is not None:
         metrics.append(f"IV {_f(iv, 2)}%")
     if dte is not None:
@@ -417,13 +409,25 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         impact = str(item.get("impact_tier") or item.get("impact") or "MEDIUM").upper()
         phase = str(item.get("event_phase") or item.get("phase") or "ติดตามราคา").strip()
         bias = str(item.get("gold_bias") or item.get("direction") or "").upper()
-        if "BULL" in bias:
+        headline_l = headline.lower()
+        if re.search(r"speaks|speech|bessent|powell", headline_l):
+            effect = "เป็นถ้อยแถลงสด ไม่มีตัวเลขคาดการณ์ล่วงหน้า ตลาดจะตอบสนองต่อน้ำเสียงเชิงนโยบายและทิศทางบอนด์ยีลด์."
+            guidance = "ควรเลี่ยงการเปิดสถานะระหว่างแถลง และรอให้ราคายืนยันหลังตลาดรับข้อมูล."
+        elif re.search(r"adp|nonfarm|payroll|cpi|ppi|pce", headline_l):
+            effect = "หากตัวเลขจริงสูงกว่าคาด มักหนุน USD และกดดันทองคำระยะสั้น; หากต่ำกว่าคาดจะเป็นแรงหนุนให้ทองคำดีดตัว."
+            guidance = "ใช้ตัวเลขจริงเทียบคาดการณ์ แล้วรอการยืนยันของราคาและ Treasury yields ก่อนตามแผน."
+        elif re.search(r"api|crude|oil|inventory|statistical bulletin", headline_l):
+            effect = "สะท้อนภาวะอุปทานพลังงานและเงินเฟ้อทางอ้อม ผลกระทบต่อทองคำมักจำกัด เว้นแต่ข้อมูลจะเปลี่ยนมุมมองเงินเฟ้อหรือทิศทาง USD อย่างมีนัยสำคัญ."
+            guidance = "ให้น้ำหนักการตอบสนองของ USD และ yields มากกว่าข่าวน้ำมันโดยตรง."
+        elif "BULL" in bias:
             effect = "หาก USD และ Treasury yields อ่อนลง จะเป็นแรงหนุนต่อทองคำ; ต้องดูการยืนของราคาหลังข่าว."
+            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
         elif "BEAR" in bias:
             effect = "หาก USD และ Treasury yields แข็งขึ้น จะกดดันทองคำ; ต้องดูว่าราคายอมรับการเคลื่อนไหวใต้ระดับสำคัญหรือไม่."
+            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
         else:
-            effect = "ผลต่อทองคำขึ้นกับ USD และ Treasury yields หลังตัวเลขจริง จึงยังไม่ควรตีความทิศทางจากข่าวเพียงอย่างเดียว."
-        guidance = "หลีกเลี่ยงการเปิดสถานะช่วงแถลงสด และใช้ตัวเลขจริงยืนยันการทะลุกรอบก่อน." if phase.upper() in {"PRE", "PRE_T15", "RELEASE"} else "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
+            effect = "ผลต่อทองคำขึ้นกับ USD และ Treasury yields หลังข้อมูลจริง จึงยังไม่ควรตีความทิศทางจากข่าวเพียงอย่างเดียว."
+            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
         lines.append(f"• {headline} [{impact} | {phase}]")
         lines.append(f"ผลกระทบ: {effect}")
         lines.append(f"แนวทาง: {guidance}")
