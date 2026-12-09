@@ -211,11 +211,18 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         lower_test = cfd <= range_low + edge_buffer
         inside_range = range_low < cfd < range_high and not upper_test and not lower_test
 
+    sweep_event = str(liquidity.get("preferred_event") or "").upper()
+    sweep_label = {
+        "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+        "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+    }.get(sweep_event)
+
     if upper_test:
+        sweep_clause = f" มีการ{ sweep_label }แล้ว." if sweep_label and str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED" else ""
         structure_read = (
             f"ราคาทองคำขึ้นมาทดสอบขอบบนของกรอบ {_f(range_low)} – {_f(range_high)} "
             f"ที่ {_f(cfd)} โดย H1 {trends['h1']} / M5 {trends['m5']} ขณะที่ H4 {trends['h4']} "
-            "จุดตัดสินคือการยอมรับเหนือกรอบ หรือการแหย่กวาดสภาพคล่องแล้วดึงกลับเข้าในกรอบ "
+            f"จุดตัดสินคือการยอมรับเหนือกรอบ หรือการแหย่กวาดสภาพคล่องแล้วดึงกลับเข้าในกรอบ.{sweep_clause} "
             "จึงรอแท่ง M15 ปิดยืนเหนือขอบบนก่อนตามฝั่งซื้อ"
         )
     elif lower_test:
