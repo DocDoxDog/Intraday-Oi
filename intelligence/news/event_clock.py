@@ -206,3 +206,75 @@ def build_event_state(actions: list[dict[str, Any]], *, now: datetime | None = N
         "actions": actions,
         "count": len(actions),
     }
+
+
+def select_customer_news_card_actions(
+    items: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Select one customer-news-card trigger per event stage.
+
+    Stages are intentionally different from the lifecycle event clock:
+    NEW (first appearance), PRE_EVENT (within 30m), RELEASED (actual appears).
+    The resulting event_key is compatible with news_event_memory.
+    """
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    candidates: list[dict[str, Any]] = []
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        priority = _event_priority(item)
+        if priority not in {"CRITICAL", "HIGH", "MEDIUM"}:
+            continue
+
+        actual = item.get("actual")
+        event_dt = _dt(item.get("event_time"))
+        novelty = str(item.get("novelty") or "").upper()
+        stage: str | None = None
+        if actual not in (None, ""):
+            stage = "RELEASED"
+        elif event_dt is not None:
+            minutes = (event_dt - current).total_seconds() / 60.0
+            if 0 < minutes <= 30:
+                stage = "PRE_EVENT"
+            elif novelty == "NEW":
+                stage = "NEW"
+        elif novelty == "NEW":
+            stage = "NEW"
+
+        if stage is None:
+            continue
+
+        row = dict(item)
+        row["event_phase"] = stage
+        source = str(row.get("source") or "UNKNOWN").strip()
+        external_id = str(row.get("external_id") or row.get("news_id") or "").strip()
+        event_time = str(row.get("event_time") or "").strip()
+        row["event_key"] = f"customer_news|{source}|{external_id}|{event_time}|{stage}"
+        if event_dt is not None:
+            row["minutes_to_event"] = round((event_dt - current).total_seconds() / 60.0, 2)
+        row["event_priority"] = priority
+        candidates.append(row)
+
+    stage_rank = {"RELEASED": 0, "PRE_EVENT": 1, "NEW": 2}
+    candidates.sort(
+        key=lambda row: (
+            stage_rank.get(str(row.get("event_phase")), 99),
+            -(2 if row.get("event_priority") == "CRITICAL" else 1),
+            abs(float(row.get("minutes_to_event") or 99999)),
+        )
+    )
+    output: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in candidates:
+        key = str(row.get("event_key") or "")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        output.append(row)
+        if len(output) >= max(1, int(limit)):
+            break
+    return output
