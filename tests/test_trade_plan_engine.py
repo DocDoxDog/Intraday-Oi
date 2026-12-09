@@ -294,11 +294,11 @@ def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
     state = _state(price=4200.0)
     state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
     state["decision"] = {"structural_bias": "MIXED"}
-    state["technical"]["m15"] = {"trend": "bearish", "bos": "none", "momentum_5": 0}
-    state["technical"]["m5"] = {"trend": "neutral", "bos": "none", "momentum_5": 0}
-    state["market_map"]["long_reclaim_trade_targets"] = [4230.0]
+    state["technical"]["m15"] = {"trend": "bullish", "bos": "none", "momentum_5": 0}
+    state["technical"]["m5"] = {"trend": "bullish", "bos": "none", "momentum_5": 0}
+    # Primary long route has poor R:R; opposite short route is materially better.
+    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
     state["market_map"]["long_reclaim_stop"] = 4175.0
-    # Primary long route has poor R:R; the opposite route is materially better.
     state["market_map"]["short_rejection_trade_targets"] = [4140.0]
     state["market_map"]["short_rejection_stop"] = 4205.0
     state["order_flow"] = {}
