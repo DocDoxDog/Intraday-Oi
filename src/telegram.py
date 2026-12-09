@@ -416,6 +416,8 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             }.get(event_raw)
             if event_label:
                 lines.append(f"• เงื่อนไข: {_escape(event_label)} แล้วดู price reaction")
+            else:
+                lines.append("• เงื่อนไข: รอพฤติกรรมราคาตาม execution plan")
         if stop is not None:
             risk_points = abs(float(trigger) - float(stop))
             lines.append(f"• SL : <b>{_escape(_show(stop))} ({risk_points:.1f} จุด)</b>")
