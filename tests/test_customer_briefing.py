@@ -45,7 +45,7 @@ def test_commentary_uses_institutional_three_section_language():
         {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
     )
     assert "GOLD MARKET COMMENTARY" in article
-    assert "โครงสร้างราคาและโมเมนตัม" in article
+    assert "โครงสร้างตลาดและพฤติกรรมสภาพคล่อง" in article
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
     assert "กลยุทธ์:" in article
     assert "ข้อมูล OI สะท้อนการเปลี่ยนแปลงสถานะรวม" in article
