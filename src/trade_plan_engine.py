@@ -974,6 +974,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "stop": route.get("stop"),
             "targets": list(route.get("targets") or [])[:4],
             "rr": list(route.get("rr") or [])[:4],
+            "intervening_levels": list(route.get("intervening_levels") or [])[:3],
             "state": route.get("state"),
             "cancel_if": route.get("cancel_if"),
             "risk_status": route.get("risk_plan_status"),
