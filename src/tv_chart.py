@@ -237,7 +237,7 @@ def _normalise_setup(
 def extract_setups(
     parsed: dict[str, Any],
     ai_result: dict[str, Any] | None = None,
-    min_rr: float = 1.0,
+    min_rr: float | None = 1.0,
 ) -> list[dict[str, Any]]:
     """Read only the canonical execution plan; never rebuild a plan for the chart."""
     ai_result = ai_result or {}
@@ -247,12 +247,19 @@ def extract_setups(
         or ((parsed.get("raw_series") or {}).get("canonical_execution_plan") or {})
     )
     out: list[dict[str, Any]] = []
+    plan_permission = str(plan.get("trade_permission") or "").upper()
+    plan_state = str(plan.get("state") or "").upper()
+    plan_confirmed = (
+        plan_state in {"CONFIRMED", "TRIGGERED", "ENTERED"}
+        and plan_permission == "ENTER_CONDITION_SATISFIED"
+    )
 
     for index, order in enumerate(plan.get("pending_orders") or []):
         item = _normalise_setup(
             order,
             "PRIMARY" if str(order.get("role") or "").upper().startswith("PRIMARY") else "ALT",
             min_rr=min_rr,
+            confirmed_hint=plan_confirmed,
         )
         if item is not None:
             out.append(item)
@@ -261,7 +268,12 @@ def extract_setups(
         return out[:2]
 
     for key, role in (("primary_setup", "PRIMARY"), ("alternative_setup", "ALT")):
-        item = _normalise_setup(plan.get(key), role, min_rr=min_rr)
+        item = _normalise_setup(
+            plan.get(key),
+            role,
+            min_rr=min_rr,
+            confirmed_hint=plan_confirmed,
+        )
         if item is not None:
             out.append(item)
     return out[:2]
@@ -387,11 +399,16 @@ def _draw_setup(
 ) -> None:
     is_long = setup["side"] == "LONG"
     primary = setup["role"] == "PRIMARY"
+    confirmed = bool(setup.get("confirmed"))
     scale = 1.0 if primary else 0.55
     entry = setup["entry"]
     stop = setup["stop"]
     targets = setup["targets"]
     rr = setup["rr"]
+
+    boundary_style = "solid" if confirmed else "dashed"
+    box_alpha = 0.12 if confirmed else 0.22
+    line_alpha = scale if confirmed else max(0.58, scale * 0.80)
 
     def zone(y0: float, y1: float, color: str, alpha: float) -> None:
         ax.add_patch(
@@ -400,29 +417,53 @@ def _draw_setup(
                 width,
                 abs(y1 - y0),
                 facecolor=color,
-                edgecolor="none",
+                edgecolor=color,
+                linewidth=0.65,
+                linestyle=boundary_style,
                 alpha=alpha * scale,
                 zorder=2,
             )
         )
 
-    zone(entry, targets[0], UP, 0.25)
-    zone(entry, stop, DOWN, 0.25)
+    zone(entry, targets[0], UP, box_alpha)
+    zone(entry, stop, DOWN, box_alpha)
 
     for previous, target in zip(targets[:-1], targets[1:3]):
         if low <= target <= high:
-            zone(previous, target, UP, 0.10)
+            zone(previous, target, UP, 0.08 if confirmed else 0.12)
 
-    ax.plot([x0, x0 + width], [entry, entry], color="#b2b5be", linewidth=1.25, alpha=scale, zorder=7)
-    ax.plot([x0, x0 + width], [targets[0], targets[0]], color=UP, linewidth=1.0, alpha=scale, zorder=7)
-    ax.plot([x0, x0 + width], [stop, stop], color=DOWN, linewidth=1.0, alpha=scale, zorder=7)
+    for level, color in ((entry, "#b2b5be"), (targets[0], UP), (stop, DOWN)):
+        ax.plot(
+            [x0, x0 + width],
+            [level, level],
+            color=color,
+            linewidth=1.15,
+            alpha=line_alpha,
+            linestyle=boundary_style,
+            zorder=7,
+        )
 
     cx = x0 + width / 2.0
-    tp_text = f"TP1 {_fmt(targets[0])}  {rr[0]:.2f}R"
-    sl_text = f"SL {_fmt(stop)}  ({abs(entry - stop):.1f})"
-
-    _tag(ax, cx, targets[0], tp_text, UP, va="bottom" if not is_long else "top", dy=4 if not is_long else -4, alpha=0.95)
-    _tag(ax, cx, stop, sl_text, DOWN, va="top" if not is_long else "bottom", dy=-4 if not is_long else 4, alpha=0.95)
+    _tag(
+        ax,
+        cx,
+        targets[0],
+        f"TP1 {_fmt(targets[0])}  {rr[0]:.2f}R",
+        UP,
+        va="bottom" if not is_long else "top",
+        dy=4 if not is_long else -4,
+        alpha=0.95,
+    )
+    _tag(
+        ax,
+        cx,
+        stop,
+        f"SL {_fmt(stop)}  ({abs(entry - stop):.1f})",
+        DOWN,
+        va="top" if not is_long else "bottom",
+        dy=-4 if not is_long else 4,
+        alpha=0.95,
+    )
     _tag(
         ax,
         cx,
@@ -435,11 +476,9 @@ def _draw_setup(
         alpha=0.95,
     )
 
-    visible_tps: list[float] = []
     for index, (target, reward_risk) in enumerate(zip(targets[1:4], rr[1:4]), start=2):
         if not low <= target <= high:
             continue
-        visible_tps.append(target)
         ax.plot(
             [x0, x0 + width],
             [target, target],
@@ -469,16 +508,16 @@ def _draw_setup(
             ),
         )
 
-    # Role chip is always above the trade-box top edge. The box itself is
-    # anchored in the future area, so this label never lands on historical candles.
     top_edge = max(entry, stop, *targets[:1])
+    chip_color = UP if is_long else DOWN
+    chip_text = f"{setup['role']} {setup['side']}" + ("" if confirmed else " · PENDING")
     ax.annotate(
-        f"{setup['role']} {setup['side']}",
+        chip_text,
         (x0 + 0.25, top_edge),
         xytext=(0, 6),
         textcoords="offset points",
-        color=UP if is_long else DOWN,
-        fontsize=7.0,
+        color=chip_color,
+        fontsize=7.8,
         fontweight="bold",
         ha="left",
         va="bottom",
@@ -487,12 +526,12 @@ def _draw_setup(
         bbox=dict(
             boxstyle="round,pad=0.12",
             facecolor=BG,
-            edgecolor=UP if is_long else DOWN,
-            linewidth=0.45,
-            alpha=0.92,
+            edgecolor=chip_color,
+            linewidth=0.55,
+            linestyle=boundary_style,
+            alpha=0.96,
         ),
     )
-
 
 def _draw_oi_profile(
     px: Any,
