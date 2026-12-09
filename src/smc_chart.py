@@ -444,7 +444,10 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     for level in msnr:
         right_label_specs.append(("MSNR", level, level, PURPLE, 6.2, "bottom"))
 
-    min_gap = max((high - low) * 0.032, 1.0)
+    # The LIVE price line is a hard visual obstacle. Reserve a 2.5% vertical
+    # band around it before placing SSL/BSL/CISD labels so pills never touch
+    # the yellow execution marker.
+    min_gap = max((high - low) * 0.025, 1.0)
     ordered = sorted(right_label_specs, key=lambda item: item[1])
     placed: list[tuple[str, float, float, str, float, str]] = []
     occupied = [current] if current is not None and low <= current <= high else []
@@ -589,7 +592,7 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
 
     out = BytesIO()
-    fig.savefig(out, format="png", dpi=260, facecolor=BG, bbox_inches="tight", pad_inches=0.03, pil_kwargs={"compress_level": 9})
+    fig.savefig(out, format="png", dpi=220, facecolor=BG, bbox_inches="tight", pad_inches=0.03, pil_kwargs={"compress_level": 9})
     plt.close(fig)
     return out.getvalue()
 
