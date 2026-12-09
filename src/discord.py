@@ -16,7 +16,7 @@ from typing import Any
 import requests
 from zoneinfo import ZoneInfo
 
-from src.customer_briefing import render_market_commentary
+from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
 
 
 def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, Any]:
@@ -505,8 +505,8 @@ def send_event_updates(
         # Discord uses the same three customer briefing cards as Telegram.
         cards = [
             ("analysis", render_market_commentary(parsed, ai_result)),
-            ("trade_plan", __import__("src.customer_briefing", fromlist=["render_trade_plan"]).render_trade_plan(parsed, ai_result)),
-            ("macro_news", __import__("src.customer_briefing", fromlist=["render_macro_news"]).render_macro_news(parsed, ai_result)),
+            ("trade_plan", render_trade_plan(parsed, ai_result)),
+            ("macro_news", render_macro_news(parsed, ai_result)),
         ]
     except Exception as exc:
         cards = []
