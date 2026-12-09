@@ -42,7 +42,7 @@ def test_line_analysis_is_analysis_first_and_plain_language():
     }
     message = line.format_message(parsed, ai)
     assert "GOLD MARKET" in message
-    assert "DTE. 0.55" in message
+    assert "DTE 0.55" in message
     assert "ราคา" in message
     assert "แผน:" in message
     assert "Current OI" not in message
