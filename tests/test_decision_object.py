@@ -178,3 +178,20 @@ def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
     )
 
     assert order[:4] == ["ANALYSIS", "TRADE", "NEWS", "CHART"]
+
+
+def test_runtime_quality_stale_issue_fails_closed_even_when_status_is_pass():
+    parsed = _parsed()
+    parsed["raw_series"]["runtime_quality"] = {
+        "status": "PASS",
+        "issues": ["MARKET_STATE_STALE"],
+        "critical_fields": {
+            "future_price": True,
+            "cfd_price": True,
+            "observed_at": True,
+        },
+    }
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "STALE"
+    assert decision.action == "NO TRADE"
