@@ -429,7 +429,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             "<b>โครงสร้างราคาและสภาพคล่อง</b>\n" + structure_read,
             "<b>มุมมองออปชันและภาวะ Gamma</b>\n" + options_read,
             "<b>จิตวิทยาตลาดและกับดักรายย่อย</b>\n" + psychology_read,
-            "<b>กลยุทธ์และการคุมวินัย</b>\n" + f"<b>กลยุทธ์:</b> {confirmation}. {invalidation}. {risk_clause}",
+            "<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง</b>\n" + f"<b>กลยุทธ์:</b> {confirmation}. {invalidation}. {risk_clause}",
         ]
     )
     return _customer_copy_filter(result)
