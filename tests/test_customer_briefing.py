@@ -416,3 +416,19 @@ def test_card1_falls_back_to_source_walls_when_canonical_wall_missing():
     assert "Call Wall 3,764.90" not in text
     assert "Call Wall" in text
     assert "Put Wall" in text
+
+
+def test_card1_rejects_zero_or_wrong_side_walls():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state["gamma"]["call_wall"] = 0
+    state["gamma"]["put_wall"] = 9999
+    parsed["raw_series"]["strike_rows"] = [
+        {"strike": 3794.50, "oiCall": 2400, "oiPut": 300},
+        {"strike": 3749.50, "oiCall": 300, "oiPut": 2600},
+    ]
+    text = render_market_commentary(parsed, {})
+    assert "Call Wall 3,794.50" in text
+    assert "Put Wall 3,749.50" in text
+    assert "Call Wall 0.00" not in text
+    assert "Put Wall 9,999.00" not in text
