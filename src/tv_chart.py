@@ -498,8 +498,8 @@ def _oi_1sd_bounds(parsed: dict[str, Any], current: float | None, sd: float | No
     h1 = str(((technical.get("timeframes") or {}).get("h1") or {}).get("trend") or "").upper()
     h4 = str(((technical.get("timeframes") or {}).get("h4") or {}).get("trend") or "").upper()
     bias = bias if bias in {"BULLISH", "BEARISH"} else (h1 if h1 in {"BULLISH", "BEARISH"} else h4)
-    if bias == "BULLISH": return current - 0.80 * sd, current + 1.20 * sd
-    if bias == "BEARISH": return current - 1.20 * sd, current + 0.80 * sd
+    if bias == "BULLISH": return current - (2.0 * sd * 0.35), current + (2.0 * sd * 0.65)
+    if bias == "BEARISH": return current - (2.0 * sd * 0.65), current + (2.0 * sd * 0.35)
     return current - sd, current + sd
 
 
