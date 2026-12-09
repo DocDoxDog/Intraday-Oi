@@ -59,3 +59,25 @@ def test_smc_chart_writes_current_price_and_structure_helpers():
     assert clean
     assert highs or lows
     assert isinstance(events, list)
+
+
+def test_smc_chart_crt_detects_swept_h1_range_and_wave_pivots():
+    import src.smc_chart as smc
+
+    parsed = _parsed()
+    rows = parsed["technical_context"]["ohlcv"]["h1"]
+    rows[-2]["high"] = rows[-3]["high"] + 1.0
+    rows[-2]["low"] = rows[-3]["low"] - 0.5
+    rows[-2]["close"] = rows[-3]["high"] - 0.2
+    rows[-1]["high"] = rows[-2]["high"] - 0.1
+    rows[-1]["low"] = rows[-2]["low"] + 0.2
+    rows[-1]["close"] = rows[-2]["close"]
+
+    clean = smc._rows(parsed, "m15", 115)
+    wave = smc._wave_points(clean)
+    crt = smc._crt_range(parsed, clean[-1]["close"])
+    assert isinstance(wave, list)
+    assert len(wave) <= 5
+    assert crt is not None
+    assert crt["timeframe"] == "H1"
+    assert crt["equilibrium"] == (crt["low"] + crt["high"]) / 2.0
