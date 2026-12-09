@@ -337,3 +337,226 @@ def build_fe_metrics(
             "A Vanna/Charm regime is contextual evidence and should never override observed price acceptance/rejection.",
         ],
     }
+
+
+def _clip(value: float, lower: float = 0.0, upper: float = 1.0) -> float:
+    return max(lower, min(upper, value))
+
+
+def _directional_basis_score(basis_z: float | None, side: str) -> float:
+    """20-point directional basis score; zero Z is neutral, not bullish/bearish."""
+    if basis_z is None:
+        return 10.0
+    z = _clip(abs(float(basis_z)) / 3.0)
+    if abs(float(basis_z)) < 0.25:
+        return 10.0
+    aligned = (basis_z > 0 and side == "LONG") or (basis_z < 0 and side == "SHORT")
+    return 20.0 * z if aligned else 20.0 * (1.0 - z) * 0.35
+
+
+def _mtf_scores(parsed: dict[str, Any]) -> tuple[float, float]:
+    technical = parsed.get("technical_context") or {}
+    timeframes = technical.get("timeframes") or {}
+    weights = {"h4": 10.0, "h1": 8.0, "m15": 7.0}
+    long_score = short_score = 0.0
+    for tf, weight in weights.items():
+        trend = str((timeframes.get(tf) or {}).get("trend") or "").upper()
+        if trend == "BULLISH":
+            long_score += weight
+        elif trend == "BEARISH":
+            short_score += weight
+    return long_score, short_score
+
+
+def _range_wall_scores(
+    parsed: dict[str, Any],
+    state: dict[str, Any],
+    side: str,
+) -> float:
+    """25-point proximity score: edge-of-range receives more execution conviction."""
+    cfd = _num(parsed.get("cfd_price") or parsed.get("spot_price"))
+    levels = state.get("levels") or {}
+    range_data = state.get("range") or state.get("price_range") or {}
+    low = _num(
+        state.get("range_low")
+        if state.get("range_low") is not None
+        else range_data.get("low")
+        if isinstance(range_data, dict)
+        else None
+    )
+    high = _num(
+        state.get("range_high")
+        if state.get("range_high") is not None
+        else range_data.get("high")
+        if isinstance(range_data, dict)
+        else None
+    )
+    if low is None:
+        low = _num(levels.get("support_current"))
+    if high is None:
+        high = _num(levels.get("resistance_current"))
+
+    if cfd is not None and low is not None and high is not None and high > low:
+        if cfd <= low:
+            return 25.0 if side == "LONG" else 8.0
+        if cfd >= high:
+            return 25.0 if side == "SHORT" else 8.0
+        position = _clip((cfd - low) / (high - low))
+        return 25.0 * (1.0 - position) if side == "LONG" else 25.0 * position
+
+    gamma = state.get("gamma") or {}
+    put_wall = _num(gamma.get("put_wall"))
+    call_wall = _num(gamma.get("call_wall"))
+    if cfd is not None:
+        if side == "LONG" and put_wall is not None:
+            distance = abs(cfd - put_wall)
+            return 25.0 * _clip(1.0 - distance / max(abs(cfd) * 0.01, 25.0))
+        if side == "SHORT" and call_wall is not None:
+            distance = abs(call_wall - cfd)
+            return 25.0 * _clip(1.0 - distance / max(abs(cfd) * 0.01, 25.0))
+    return 12.5
+
+
+def _greeks_flow_score(
+    parsed: dict[str, Any],
+    state: dict[str, Any],
+    fe: dict[str, Any],
+    side: str,
+) -> float:
+    """30-point coherence score. Greeks are model exposure context, not aggressor attribution."""
+    greeks = fe.get("greeks") or {}
+    regimes = fe.get("regimes") or {}
+    gamma = state.get("gamma") or {}
+    net_gex = _num(gamma.get("net_gex"))
+    vanna = _num(greeks.get("near_spot_vanna_exposure"))
+    charm = _num(greeks.get("near_spot_charm_exposure"))
+    vanna_regime = str(regimes.get("vanna") or "").upper()
+    charm_regime = str(regimes.get("charm") or "").upper()
+
+    score = 0.0
+    # Gamma: positive gamma is a better fit for edge/pinning setups; negative
+    # gamma increases conviction only when the chosen side is already escaping.
+    raw = fe.get("basis") or {}
+    z = _num(raw.get("basis_zscore"))
+    current = _num(parsed.get("cfd_price") or parsed.get("spot_price"))
+    range_data = state.get("range") or {}
+    rlow = _num(range_data.get("low")) if isinstance(range_data, dict) else None
+    rhigh = _num(range_data.get("high")) if isinstance(range_data, dict) else None
+    outside_up = current is not None and rhigh is not None and current >= rhigh
+    outside_down = current is not None and rlow is not None and current <= rlow
+    if net_gex is not None:
+        if net_gex > 0:
+            score += 8.0 if not (side == "LONG" and outside_down) and not (side == "SHORT" and outside_up) else 4.0
+        else:
+            breakout_aligned = (side == "LONG" and outside_up) or (side == "SHORT" and outside_down)
+            score += 10.0 if breakout_aligned else 4.0
+    else:
+        score += 5.0
+
+    # Vanna: use near-spot exposure sign as the directional component.
+    if vanna is not None and abs(vanna) > 1e-9:
+        aligned = (vanna > 0 and side == "LONG") or (vanna < 0 and side == "SHORT")
+        score += 10.0 if aligned else 2.0
+    elif vanna_regime == "VANNA_TAILWIND":
+        score += 7.0
+    else:
+        score += 5.0
+
+    # Charm is primarily a pinning/decay context. It gets full credit only when
+    # the chosen route is moving toward the active range midpoint; otherwise neutral.
+    if charm_regime == "CHARM_PINNING":
+        if current is not None and rlow is not None and rhigh is not None and rhigh > rlow:
+            mid = (rlow + rhigh) / 2.0
+            toward_mid = (side == "LONG" and current < mid) or (side == "SHORT" and current > mid)
+            score += 10.0 if toward_mid else 5.0
+        else:
+            score += 6.0
+    elif charm is not None:
+        score += 5.0
+    else:
+        score += 4.0
+    return min(score, 30.0)
+
+
+def build_conviction(
+    parsed: dict[str, Any],
+    *,
+    fe_metrics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the deterministic 0–100 prop-desk conviction grade.
+
+    Score is conviction in the selected route, not a probability of profit.
+    Weights are fixed: MTF 25 / Greeks flow 30 / Basis Z 20 / Wall-range 25.
+    """
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    fe = fe_metrics or raw.get("fe_metrics") or {}
+    execution = ((raw.get("canonical_execution_plan") or {}) if isinstance(raw, dict) else {})
+    route_bias = str(
+        execution.get("route_bias")
+        or execution.get("bias")
+        or (state.get("decision") or {}).get("structural_bias")
+        or ""
+    ).upper()
+
+    mtf_long, mtf_short = _mtf_scores(parsed)
+    basis = fe.get("basis") or {}
+    basis_z = _num(basis.get("basis_zscore"))
+
+    scores: dict[str, float] = {}
+    for side, mtf_score in (("LONG", mtf_long), ("SHORT", mtf_short)):
+        total = (
+            mtf_score
+            + _greeks_flow_score(parsed, state, fe, side)
+            + _directional_basis_score(basis_z, side)
+            + _range_wall_scores(parsed, state, side)
+        )
+        scores[side] = round(min(max(total, 0.0), 100.0), 1)
+
+    # Route bias breaks near-ties so the score does not flip every heartbeat.
+    ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    direction, score = ordered[0] if ordered else ("NONE", 0.0)
+    if len(ordered) == 2 and abs(ordered[0][1] - ordered[1][1]) < 5.0:
+        if "BULL" in route_bias:
+            direction, score = "LONG", scores["LONG"]
+        elif "BEAR" in route_bias:
+            direction, score = "SHORT", scores["SHORT"]
+        else:
+            direction = "NONE"
+            score = max(scores.values()) if scores else 0.0
+
+    grade = "A+" if score >= 80.0 else "A" if score >= 65.0 else "B" if score >= 50.0 else "NO-TRADE"
+    if grade == "NO-TRADE":
+        decision = "NO_TRADE_MIDDLE_RANGE"
+        execution_mode = "NO_TRADE"
+        direction_label = "NONE"
+    elif grade == "B":
+        decision = "EDGE_ONLY_LIMIT"
+        execution_mode = "LIMIT_ONLY"
+        direction_label = direction
+    else:
+        decision = "HIGH_CONVICTION"
+        execution_mode = "DIRECT_OR_LIMIT"
+        direction_label = direction
+
+    return {
+        "version": "conviction-v1",
+        "status": "OK",
+        "score": round(float(score), 1),
+        "grade": grade,
+        "direction": direction_label,
+        "decision": decision,
+        "execution_mode": execution_mode,
+        "scores": {
+            "mtf": round(mtf_long if direction == "LONG" else mtf_short, 1) if direction != "NONE" else round(max(mtf_long, mtf_short), 1),
+            "greeks_flow": round(_greeks_flow_score(parsed, state, fe, direction if direction != "NONE" else "LONG"), 1),
+            "basis_z": round(_directional_basis_score(basis_z, direction if direction != "NONE" else "LONG"), 1),
+            "wall_range": round(_range_wall_scores(parsed, state, direction if direction != "NONE" else "LONG"), 1),
+        },
+        "basis_zscore": basis_z,
+        "route_bias": route_bias or "BALANCED",
+        "notes": [
+            "Conviction is evidence coherence, not a probability-of-profit estimate.",
+            "Vanna/Charm are OI-weighted model exposures and do not identify aggressor direction.",
+        ],
+    }
