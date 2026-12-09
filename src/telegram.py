@@ -390,6 +390,7 @@ def send_customer_news_card(
     delivery_state = parsed.setdefault("_delivery", {})
     if delivery_state.get("customer_news_card_sent"):
         return
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
     message = render_macro_news(parsed, ai_result)
