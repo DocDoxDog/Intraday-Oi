@@ -324,6 +324,7 @@ def test_telegram_renders_canonical_pending_trade_levels():
     assert "SELL LIMIT : 3,900.00" in message
     assert "SL : 3,910.00" in message
     assert "TP : 3,850.00" in message
+    assert "ก่อนเข้า: ต้องเห็นกวาดสภาพคล่องฝั่งซื้อ" in message
     assert "ยังไม่เข้าออเดอร์" in message
 
 def test_telegram_legacy_routes_render_one_primary_only():
