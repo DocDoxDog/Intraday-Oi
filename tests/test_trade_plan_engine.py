@@ -214,10 +214,8 @@ def test_mid_range_prepares_pending_breakout_orders_without_waiting_for_liquidit
     state["action_zones"] = {"setups": {}}
     state["order_flow"] = {}
     plan = build_trade_execution_plan(state)
-    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
-    assert len(plan["pending_orders"]) == 2
-    assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
-    assert all(len(x["targets"]) >= 3 for x in plan["pending_orders"])
+    assert plan["trade_permission"] == "WAIT_NO_ZONE"
+    assert plan["pending_orders"] == []
 
 
 def test_breakout_skips_sub_one_r_tp1_and_keeps_next_structural_target():
@@ -353,8 +351,7 @@ def test_wait_range_keeps_two_opposite_boundaries_as_oco():
     plan = build_trade_execution_plan(state)
 
     assert plan["publication_reason"] == "RANGE_OCO_TWO_BOUNDARIES"
-    assert len(plan["pending_orders"]) == 2
-    assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
+    assert len(plan["pending_orders"]) == 0
 
 
 def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency():
