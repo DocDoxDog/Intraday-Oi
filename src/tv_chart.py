@@ -375,9 +375,9 @@ def _draw_candles(ax: Any, candles: list[dict[str, Any]]) -> None:
         body_low, body_high = sorted((row["open"], row["close"]))
         ax.add_patch(
             Rectangle(
-                (index - 0.32, body_low),
-                0.64,
-                max(body_high - body_low, 1e-9),
+                (index - 0.35, body_low),
+                0.70,
+                max(body_high - body_low, 0.06),
                 facecolor=color,
                 edgecolor=color,
                 linewidth=0.5,
@@ -757,8 +757,8 @@ def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) 
             ax.axhline(
                 band_low,
                 color=text_color,
-                linewidth=0.9,
-                alpha=0.70,
+                linewidth=1.05,
+                alpha=0.80,
                 zorder=2,
             )
             ax.axhline(
@@ -948,7 +948,7 @@ def render_tv_chart(
         for spine in axis.spines.values():
             spine.set_visible(False)
         axis.set_axisbelow(True)
-        axis.grid(axis="y", color=GRID, linewidth=0.55, alpha=0.9)
+        axis.grid(axis="y", color=GRID, linewidth=0.48, alpha=0.52)
 
     _draw_header(fig, parsed, timeframe)
 
@@ -963,7 +963,7 @@ def render_tv_chart(
 
     px.tick_params(axis="x", bottom=False, labelbottom=False)
     px.yaxis.tick_right()
-    px.tick_params(axis="y", colors=MUTED, labelsize=7.0, length=0)
+    px.tick_params(axis="y", colors="#d8dee7", labelsize=7.6, length=0)
     px.yaxis.set_major_locator(MaxNLocator(nbins=12, steps=[1, 2, 5, 10]))
     px.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
     px.axvline(0, color=GRID, linewidth=0.8)
