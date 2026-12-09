@@ -229,12 +229,13 @@ def test_pending_plan_survives_risk_gate_warning():
     state["market_map"]["short_rejection_stop"] = 4205.0
     state["order_flow"] = {}
     plan = build_trade_execution_plan(state)
-    # The source-derived scenario is still published even when risk rejects it.
-    assert plan["long_reclaim"]["pending_order_ready"] is True
+    # Geometry remains visible as research context, but a blocked Risk Gate may
+    # not enter the published pending-order set.
+    assert plan["long_reclaim"]["pending_order_ready"] is False
     assert plan["long_reclaim"]["pending_plan_ready"] is True
     assert plan["long_reclaim"]["risk_plan_status"] == "WARNING"
-    assert any(order["route"] == "BUY_BREAKOUT" for order in plan["pending_orders"])
-    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+    assert not any(order["route"] == "BUY_BREAKOUT" for order in plan["pending_orders"])
+    assert plan["trade_permission"] == "WAIT_RISK"
 
 
 def test_pending_order_types_map_to_route_intent():
@@ -334,8 +335,9 @@ def test_clear_structure_never_flips_direction_for_risk_only():
 
     assert plan["structural_bias"] == "BULLISH"
     assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
-    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"] == []
     assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
+    assert plan["trade_permission"] == "WAIT_RISK"
 
 
 def test_wait_range_keeps_two_opposite_boundaries_as_oco():
@@ -372,12 +374,11 @@ def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency(
 
     plan = build_trade_execution_plan(state)
 
-    assert plan["long_reclaim"]["pending_order_ready"] is True
+    assert plan["long_reclaim"]["pending_order_ready"] is False
     assert plan["long_reclaim"]["pending_plan_ready"] is True
     assert plan["long_reclaim"]["risk_plan_status"] == "WARNING"
-    assert len(plan["pending_orders"]) == 1
-    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
-    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+    assert plan["pending_orders"] == []
+    assert plan["trade_permission"] == "WAIT_RISK"
 
 
 
@@ -415,3 +416,40 @@ def test_pending_publication_contract_allows_range_oco():
 
     assert kept == orders
     assert rejected == []
+
+
+def test_rr_qualified_tp1_skips_nearest_sub_one_r_strike():
+    state = _state(price=4190.0)
+    state["market_map"]["long_reclaim_trade_targets"] = [4205.0, 4210.0, 4220.0]
+    state["market_map"]["long_reclaim_stop"] = 4198.0
+    plan = build_trade_execution_plan(state)
+    setup = plan["long_reclaim"]
+    assert setup["source_targets"][:3] == [4205.0, 4210.0, 4220.0]
+    assert setup["targets"][0] == 4210.0
+    assert setup["rejected_targets"] == [4205.0]
+    assert setup["rr"][0] >= 1.0
+    assert setup["pending_order_ready"] is True
+
+
+def test_range_breakout_uses_in_box_stop_and_skips_sub_one_r_tp1():
+    state = _state(price=3757.0)
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
+    state["decision"] = {"structural_bias": "MIXED"}
+    state["levels"] = {"resistance_current": 3764.9, "support_current": 3749.9}
+    state["technical"]["m5"] = {"trend": "bullish", "bos": "none", "momentum_5": 0, "atr14": 5.0}
+    state["market_map"] = {
+        "long_reclaim_trigger": 3764.9,
+        "long_reclaim_stop": 3759.9,
+        "long_reclaim_trade_targets": [3769.9, 3774.9],
+        "short_breakdown_trigger": 3749.9,
+        "short_breakdown_stop": 3754.9,
+        "short_breakdown_trade_targets": [3744.9, 3739.9],
+    }
+    state["action_zones"] = {"setups": {}}
+    state["order_flow"] = {}
+    plan = build_trade_execution_plan(state)
+    buy = next(order for order in plan["pending_orders"] if order["order_type"] == "BUY_STOP")
+    assert 3757.3 <= buy["stop"] <= 3758.0
+    assert buy["targets"][0] == 3774.9
+    assert buy["rr"][0] >= 1.0
+
