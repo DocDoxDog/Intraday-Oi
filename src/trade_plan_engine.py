@@ -1054,7 +1054,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 *_named_levels(source, {"put_wall", "combined_wall", "fvg_bull", "cisd_bull", "crt_low"}),
             ]
             supports = sorted({x for x in candidates if x is not None and x < current}, reverse=True)
-            support = next((x for x in supports if 3.5 <= current - x <= 14.0), None)
+            support = next((x for x in supports if 3.5 <= current - x <= 15.0), None)
             if support is None:
                 return None
             entry = support + min(1.0, max(0.5, (current - support) * 0.15))
@@ -1082,7 +1082,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 *_named_levels(source, {"call_wall", "combined_wall", "fvg_bear", "cisd_bear", "crt_high"}),
             ]
             resistances = sorted({x for x in candidates if x is not None and x > current})
-            resistance = next((x for x in resistances if 3.5 <= x - current <= 14.0), None)
+            resistance = next((x for x in resistances if 3.5 <= x - current <= 15.0), None)
             if resistance is None:
                 return None
             entry = resistance - min(1.0, max(0.5, (resistance - current) * 0.15))
@@ -1413,16 +1413,19 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     publication_primary = primary
     publication_reason = "PRIMARY_ROUTE"
 
-    # Prefer a pullback LIMIT when the structural regime offers a clean
-    # 3.5–14pt retracement zone. Breakout STOP remains the fallback when price
-    # is already pressing the boundary (<=7pt) or no valid pullback geometry exists.
+    # Choose the better execution geometry. LIMIT is preferred on a clean
+    # pullback zone; STOP remains valid only when the breakout is very close
+    # (<=6.5 pts) and has the better expected R.
     if pullback_limit is not None:
         primary_distance = abs((_n(primary.get("trigger")) or current) - current) if current is not None else 999.0
         primary_type = str(primary.get("order_type") or "").upper()
-        if primary_type not in {"BUY_STOP", "SELL_STOP"} or primary_distance > 7.0:
+        primary_rr = _n((primary.get("rr") or [None])[0]) or -1.0
+        pullback_rr = _n((pullback_limit.get("rr") or [None])[0]) or -1.0
+        stop_is_tight = primary_type in {"BUY_STOP", "SELL_STOP"} and primary_distance <= 6.5
+        if (not stop_is_tight) or pullback_rr >= primary_rr:
             publication_primary = pullback_limit
             primary = pullback_limit
-            publication_reason = "PULLBACK_LIMIT_STRUCTURAL_LOCATION"
+            publication_reason = "PULLBACK_LIMIT_HIGHER_RR" if pullback_rr >= primary_rr else "PULLBACK_LIMIT_STRUCTURAL_LOCATION"
 
     if str(primary.get("route") or "").upper() != "WAIT_RANGE":
         if (
@@ -1539,5 +1542,6 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "Counter-trend confirmation never promotes the global directional state.",
             "Valid source-derived pending orders may be prepared before the next scrape; live execution remains downstream.",
             "Pending-plan readiness requires only source-derived Entry/SL/TP geometry; a Risk Gate warning must be shown instead of deleting the scenario.",
+            "Breakout STOP orders are publishable only when Entry is <= 6.5 points from current price; otherwise use a qualifying pullback LIMIT or WAIT."
         ],
     }
