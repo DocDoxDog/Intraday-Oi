@@ -229,8 +229,10 @@ def _desired_stage(action: dict[str, Any]) -> str | None:
         return "BREAKING_SENT"
     if phase in {"NEW"}:
         return "NEW"
-    if phase in {"PRE_EVENT", "PRE_T90", "PRE_T15", "LOCK"}:
+    if phase in {"PRE_EVENT", "PRE_T15", "LOCK"}:
         return "PRE_30M"
+    if phase == "PRE_T90":
+        return "NEW"
     if phase in {"RELEASED", "RELEASE"}:
         return "ACTUAL_RELEASED"
     return None
