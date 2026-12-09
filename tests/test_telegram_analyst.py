@@ -503,7 +503,7 @@ def test_analysis_formatter_uses_canonical_pending_plan_instead_of_wall_fallback
     message = telegram._format_analysis_message(parsed, ai)
     assert "GOLD MARKET COMMENTARY" in message
     assert "3,800.00" in message and "3,720.00" in message
-    assert "ราคายังรอทางออกจากกรอบ" in message
+    assert "โครงสร้างราคาและโมเมนตัม" in message
     assert "SELL : 3,795.00" not in message
 
 
