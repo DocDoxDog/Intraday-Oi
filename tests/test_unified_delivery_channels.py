@@ -125,3 +125,23 @@ def test_discord_event_cards_build_one_shared_decision_object(monkeypatch):
 
     assert delivered == ["session:TEST:2026-12-10"]
     assert len(decision_calls) == 1
+
+
+def test_line_send_builds_one_shared_decision_object(monkeypatch):
+    from src import line
+
+    calls = []
+    monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "test-token")
+    monkeypatch.setattr(line, "build_decision_object", lambda parsed, ai: calls.append((parsed, ai)) or object())
+    monkeypatch.setattr(line, "render_market_analysis_card", lambda decision: "ANALYSIS")
+    monkeypatch.setattr(line, "render_trade_plan_card", lambda decision: "TRADE")
+    monkeypatch.setattr(line, "_image_message", lambda url: {"type": "image", "url": url})
+    monkeypatch.setattr(line, "_post_push", lambda *args, **kwargs: None)
+
+    line.send(
+        _parsed(),
+        {},
+        recipient_ids=["123"],
+    )
+
+    assert len(calls) == 1
