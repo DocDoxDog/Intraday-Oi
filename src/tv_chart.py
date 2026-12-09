@@ -19,20 +19,20 @@ from matplotlib.offsetbox import AnnotationBbox, HPacker, TextArea
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 
-BG = "#131722"
-GRID = "#1e222d"
-TEXT = "#d1d4dc"
-MUTED = "#787b86"
-UP = "#10b981"
-DOWN = "#ef4444"
-CALL = "#3b82f6"
-PUT = "#f59e0b"
-LIVE = "#a3e635"
+BG = "#10141c"
+GRID = "#293241"
+TEXT = "#f3f4f6"
+MUTED = "#a7afb9"
+UP = "#22c55e"
+DOWN = "#f04444"
+CALL = "#60a5fa"
+PUT = "#fbbf24"
+LIVE = "#d7ff3f"
 ORANGE = "#fb923c"
-GOLD = "#facc15"
+GOLD = "#fde047"
 GREEN_Z = "#22c55e"
 RED_Z = "#ef4444"
-SD_COLORS = {1: "#38bdf8", 2: "#a78bfa", 3: "#f472b6"}
+SD_COLORS = {1: "#67e8f9", 2: "#c4b5fd", 3: "#f9a8d4"}
 ICT = timezone(timedelta(hours=7))
 
 BARS = {"m15": 115, "h1": 115}
@@ -368,7 +368,7 @@ def _draw_candles(ax: Any, candles: list[dict[str, Any]]) -> None:
             [index, index],
             [row["low"], row["high"]],
             color=color,
-            linewidth=0.9,
+            linewidth=1.15,
             zorder=4,
             solid_capstyle="butt",
         )
@@ -618,7 +618,7 @@ def _draw_oi_profile(
     # Reference-image layout: both profiles are anchored to the right spine
     # and extend left, stacked around each strike.
     px.set_xlim(-max_oi * 2.35, 0.0)
-    px.axvline(0, color=TEXT, linewidth=0.85, alpha=0.45, zorder=2)
+    px.axvline(0, color=TEXT, linewidth=1.05, alpha=0.70, zorder=2)
 
     for row in rows:
         y = float(row["strike"])
@@ -630,8 +630,8 @@ def _draw_oi_profile(
                 -call_oi,
                 height=height,
                 left=0,
-                color=CALL,
-                alpha=0.90,
+                color="#60a5fa",
+                alpha=0.96,
                 zorder=3,
             )
         if put_oi > 0:
@@ -640,8 +640,8 @@ def _draw_oi_profile(
                 -put_oi,
                 height=height,
                 left=0,
-                color=PUT,
-                alpha=0.90,
+                color="#fbbf24",
+                alpha=0.96,
                 zorder=3,
             )
 
@@ -656,8 +656,9 @@ def _draw_oi_profile(
     px.set_yticks(display_strikes)
     px.set_yticklabels(
         [f"{strike:,.2f}" for strike in display_strikes],
-        color=TEXT,
-        fontsize=6.8,
+        color="#eef2f7",
+        fontsize=7.4,
+        fontweight="bold",
     )
     px.tick_params(
         axis="y",
@@ -697,7 +698,7 @@ def _draw_oi_profile(
             xytext=(0, 0),
             textcoords="offset points",
             color=TEXT,
-            fontsize=6.2,
+            fontsize=6.8,
             fontweight="bold",
             ha="right",
             va="center",
@@ -843,9 +844,9 @@ def _draw_structure_lines(
         ax.axhline(
             level,
             color=color,
-            linewidth=1.15 if label in {"LIVE", "FLIP", "WALL"} else 0.85,
+            linewidth=1.65 if label in {"FLIP", "WALL"} else 1.05,
             linestyle="--" if style == "dashed" else "-",
-            alpha=0.90,
+            alpha=0.96,
             zorder=6 if label != "LIVE" else 8,
         )
         ax.annotate(
@@ -855,7 +856,7 @@ def _draw_structure_lines(
             textcoords="offset points",
             transform=ax.get_yaxis_transform(),
             color=color,
-            fontsize=7.8,
+            fontsize=8.2,
             fontweight="bold",
             ha="left",
             va="bottom" if label != "LIVE" else "top",
@@ -889,7 +890,7 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
         0.965,
         f"GOLD MARKET — {time_label} ICT",
         color=TEXT,
-        fontsize=15,
+        fontsize=16.5,
         fontweight="bold",
         va="top",
     )
@@ -900,12 +901,12 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
         0.015,
         0.929,
         f"CFD {_fmt(current)}  ·  FUT {_fmt(future)}  ·  BASIS {_fmt(basis)}  ·  {oi_label}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}",
-        color=TEXT,
-        fontsize=11.5,
+        color="#eef2f7",
+        fontsize=12.2,
         fontweight="bold",
         va="top",
     )
-    fig.text(0.985, 0.965, f"{date_label}  ·  {TF_LABEL[timeframe]}", color=MUTED, fontsize=7.2, ha="right", va="top")
+    fig.text(0.985, 0.965, f"{date_label}  ·  {TF_LABEL[timeframe]}", color=MUTED, fontsize=8.0, fontweight="bold", ha="right", va="top")
 
 
 def render_tv_chart(
@@ -956,9 +957,9 @@ def render_tv_chart(
     # always end before this lane begins.
     ax.set_xlim(-LEFT_MARGIN, count + FUTURE_SLOTS)
     ax.set_ylim(low, high)
-    ax.tick_params(axis="x", colors=MUTED, labelsize=7.2, length=0)
-    ax.tick_params(axis="y", left=False, labelleft=False)
-    ax.grid(axis="x", color=GRID, linewidth=0.55, alpha=0.75)
+    ax.tick_params(axis="x", colors=TEXT, labelsize=7.6, length=0, pad=3)
+    ax.tick_params(axis="y", left=False, labelleft=False, labelsize=8.0)
+    ax.grid(axis="x", color=GRID, linewidth=0.45, alpha=0.46)
 
     px.tick_params(axis="x", bottom=False, labelbottom=False)
     px.yaxis.tick_right()
@@ -980,9 +981,9 @@ def render_tv_chart(
             ax.axhline(
                 value,
                 color=SD_COLORS[k],
-                linewidth=0.8,
-                linestyle=(0, (4, 4)),
-                alpha=0.72,
+                linewidth=0.95,
+                linestyle=(0, (5, 4)),
+                alpha=0.78,
                 zorder=1,
             )
             ax.annotate(
@@ -990,7 +991,7 @@ def render_tv_chart(
                 (0.40, value),
                 transform=ax.get_yaxis_transform(),
                 color=SD_COLORS[k],
-                fontsize=5.8,
+                fontsize=6.4,
                 fontweight="bold",
                 ha="left",
                 va="bottom",
@@ -1019,22 +1020,22 @@ def render_tv_chart(
 
     # Current price marker in the main chart.
     if current is not None and low <= current <= high:
-        ax.axhline(current, color=LIVE, linewidth=1.1, alpha=0.95, zorder=9)
+        ax.axhline(current, color=LIVE, linewidth=1.9, alpha=1.0, zorder=20)
         # Right-spine price tag is sufficient to identify LIVE price.
-        px.axhline(current, color=LIVE, linewidth=1.1, alpha=0.95, zorder=9)
+        px.axhline(current, color=LIVE, linewidth=1.8, alpha=1.0, zorder=20)
         px.text(
             1.01,
             current,
             f" {_fmt(current)} ",
             transform=px.get_yaxis_transform(),
             color="#0b0e11",
-            fontsize=8.5,
+            fontsize=9.4,
             fontweight="bold",
             ha="left",
             va="center",
             clip_on=False,
             zorder=12,
-            bbox=dict(boxstyle="square,pad=0.25", facecolor=LIVE, edgecolor=LIVE),
+            bbox=dict(boxstyle="square,pad=0.25", facecolor=LIVE, edgecolor=LIVE, linewidth=0.75),
         )
 
     # Time axis.
@@ -1076,7 +1077,7 @@ def render_tv_chart(
         0.032,
         f"{TF_LABEL[timeframe]} PRICE JOURNEY  ·  {count} bars  ·  IV SD ±{_fmt(sd)}  ·  CFD {_fmt(current)}",
         color=MUTED,
-        fontsize=6.3,
+        fontsize=6.8,
         va="bottom",
     )
     fig.text(
