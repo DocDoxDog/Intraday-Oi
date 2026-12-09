@@ -224,31 +224,46 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
                 put_wall = max(candidates, key=lambda item: (item[0], item[1]))[2]
                 put_wall_source = "fallback"
 
-    # If the source strike map cannot provide a usable fallback, retain the
-    # canonical wall only when it is on the correct side of spot.
-    if call_wall is not None and (call_wall <= 0 or (cfd is not None and call_wall <= cfd)):
-        call_wall = None
-    if put_wall is not None and (put_wall <= 0 or (cfd is not None and put_wall >= cfd)):
-        put_wall = None
+    # Preserve a valid same-level Call/Put collision as a pinning zone even
+    # when the shared level sits on the same side of spot. A single wall that
+    # is on the wrong side is still rejected.
+    walls_collide = (
+        call_wall is not None
+        and put_wall is not None
+        and call_wall > 0
+        and put_wall > 0
+        and abs(call_wall - put_wall) <= 0.25
+    )
+    if not walls_collide:
+        if call_wall is not None and (call_wall <= 0 or (cfd is not None and call_wall <= cfd)):
+            call_wall = None
+        if put_wall is not None and (put_wall <= 0 or (cfd is not None and put_wall >= cfd)):
+            put_wall = None
 
     range_data = state.get("range") or state.get("price_range") or {}
+    range_support = (
+        put_wall
+        if put_wall is not None and (cfd is None or put_wall < cfd)
+        else levels.get("support_current")
+    )
+    range_resistance = (
+        call_wall
+        if call_wall is not None and (cfd is None or call_wall > cfd)
+        else levels.get("resistance_current")
+    )
     range_low = _n(
         state.get("range_low")
         if state.get("range_low") is not None
         else range_data.get("low")
         if isinstance(range_data, dict) and range_data.get("low") is not None
-        else put_wall
-        if put_wall is not None
-        else levels.get("support_current")
+        else range_support
     )
     range_high = _n(
         state.get("range_high")
         if state.get("range_high") is not None
         else range_data.get("high")
         if isinstance(range_data, dict) and range_data.get("high") is not None
-        else call_wall
-        if call_wall is not None
-        else levels.get("resistance_current")
+        else range_resistance
     )
 
     trends = {
@@ -300,7 +315,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         structure_read += f" ล่าสุดเกิด{ sweep_label} ที่ระดับสำคัญ จึงรอการยืนยันของราคาก่อนเพิ่มความเสี่ยง."
     if cfd is not None and put_wall is not None and call_wall is not None:
         if abs(call_wall - put_wall) <= 0.25:
-            structure_read += f" Call/Put Wall ซ้อนที่ {_f(call_wall)} เป็นโซนแม่เหล็กของราคา."
+            structure_read += f" Call/Put Wall ซ้อนกันที่ {_f(call_wall)} เป็นโซนแม่เหล็กของราคา."
         elif cfd <= put_wall + 3.0:
             structure_read += f" ราคากำลังทดสอบ Put Wall {_f(put_wall)} เป็นฐาน."
         elif cfd >= call_wall - 3.0:
