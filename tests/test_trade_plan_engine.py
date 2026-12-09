@@ -298,7 +298,8 @@ def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
     state["technical"]["m5"] = {"trend": "neutral", "bos": "none", "momentum_5": 0}
     state["market_map"]["long_reclaim_trade_targets"] = [4230.0]
     state["market_map"]["long_reclaim_stop"] = 4175.0
-    state["market_map"]["short_rejection_trade_targets"] = [4199.0]
+    # Primary long route has poor R:R; the opposite route is materially better.
+    state["market_map"]["short_rejection_trade_targets"] = [4140.0]
     state["market_map"]["short_rejection_stop"] = 4205.0
     state["order_flow"] = {}
 
@@ -306,14 +307,14 @@ def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
 
     assert plan["structural_bias"] == "MIXED"
     assert plan["publication_reason"] == "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE"
-    assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
+    assert plan["primary_setup"]["route"] == "SELL_REJECTION"
     assert len(plan["pending_orders"]) == 1
     order = plan["pending_orders"][0]
-    assert order["route"] == "BUY_BREAKOUT"
-    assert order["order_type"] == "BUY_STOP"
+    assert order["route"] == "SELL_REJECTION"
+    assert order["order_type"] == "SELL_LIMIT"
     assert order["role"] == "PRIMARY"
     assert order["risk_status"] == "PASS"
-    assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert plan["alternative_setup"]["route"] == "BUY_BREAKOUT"
     assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
 
 
