@@ -53,10 +53,19 @@ def _bangkok_day_bounds(now: datetime | None = None) -> tuple[str, str]:
     return start.astimezone(timezone.utc).isoformat(), end.astimezone(timezone.utc).isoformat()
 
 
-def get_hour_ago_snapshot(contract: str | None = None) -> dict | None:
-    """หา record ที่ใกล้เคียง 1 ชม.ก่อนที่สุด (ภายในหน้าต่าง 45-90 นาทีก่อน กันกรณีไม่มีรอบตรงเป๊ะ)"""
+def get_hour_ago_snapshot(contract: str | None = None, reference_time: str | datetime | None = None) -> dict | None:
+    """Return the nearest snapshot 45–90 minutes before the observed run time."""
     client = get_client()
-    now = datetime.now(timezone.utc)
+    if isinstance(reference_time, datetime):
+        now = reference_time.astimezone(timezone.utc) if reference_time.tzinfo else reference_time.replace(tzinfo=timezone.utc)
+    elif reference_time:
+        try:
+            now = datetime.fromisoformat(str(reference_time).replace("Z", "+00:00"))
+            now = now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            now = datetime.now(timezone.utc)
+    else:
+        now = datetime.now(timezone.utc)
     window_start = (now - timedelta(minutes=90)).isoformat()
     window_end = (now - timedelta(minutes=45)).isoformat()
 
@@ -378,11 +387,11 @@ def get_previous_multi_expiry_snapshots(
         print(f"⚠️  ดึง previous multi-expiry snapshot ไม่สำเร็จ: {exc}")
         return []
 
-def get_context(contract: str | None = None) -> dict:
+def get_context(contract: str | None = None, reference_time: str | datetime | None = None) -> dict:
     """เรียกใช้ตัวเดียวจาก main.py — คืนทั้งสองก้อนพร้อม fail-safe
     ถ้า query history พังไม่ควรทำให้ pipeline หลักล่ม แค่ analyze แบบไม่มี context ย้อนหลัง"""
     try:
-        hour_ago = get_hour_ago_snapshot(contract)
+        hour_ago = get_hour_ago_snapshot(contract, reference_time=reference_time)
     except Exception as e:
         hour_ago = None
         print(f"⚠️  ดึง hour_ago snapshot ไม่สำเร็จ: {e}")

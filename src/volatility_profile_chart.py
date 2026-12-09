@@ -39,22 +39,70 @@ def _n(value: Any) -> float | None:
         return None
 
 
-def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 72) -> list[dict[str, Any]]:
+def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 115) -> list[dict[str, Any]]:
+    """Return active CFD bars, removing market-closed artifacts before slicing.
+
+    Twelve Data can publish tiny synthetic bars around the CME maintenance
+    break/weekend reopen. Those bars are not useful price discovery and can
+    visually compress the live journey, so filtering must happen before the
+    latest-N slice.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    ICT = timezone(timedelta(hours=7))
     technical = parsed.get("technical_context") or {}
     rows = list(((technical.get("ohlcv") or {}).get(timeframe)) or [])
-    out = []
-    for row in rows[-limit:]:
+    active: list[dict[str, Any]] = []
+
+    def local_time(value: Any) -> datetime | None:
+        if not value:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(ICT)
+        except (TypeError, ValueError):
+            return None
+
+    for row in rows:
         close = _n(row.get("close"))
         op = _n(row.get("open"))
         high = _n(row.get("high"))
         low = _n(row.get("low"))
         if None in (close, op, high, low):
             continue
-        out.append({
-            "datetime": row.get("datetime"),
+
+        dt = local_time(row.get("datetime") or row.get("time"))
+        if dt is not None:
+            weekday = dt.weekday()  # Mon=0 ... Sat=5, Sun=6
+            minutes = dt.hour * 60 + dt.minute
+            # Daily CME/spot maintenance break: 04:00–05:00 ICT.
+            daily_break = 4 * 60 <= minutes < 5 * 60
+            # Weekend closure: Saturday 04:00 ICT through Monday 05:00 ICT.
+            weekend = (
+                (weekday == 5 and minutes >= 4 * 60)
+                or weekday == 6
+                or (weekday == 0 and minutes < 5 * 60)
+            )
+            if daily_break or weekend:
+                continue
+
+        price_range = high - low
+        # H1 feeds sometimes contain 0.01–0.15 point synthetic ticks around
+        # reopen/roll transitions even when high != low. Remove them only on
+        # H1; legitimate small M15 moves must remain available.
+        if timeframe.lower() == "h1" and price_range < 0.25:
+            continue
+        if high == low and op == close:
+            continue
+
+        active.append({
+            "datetime": row.get("datetime") or row.get("time"),
             "open": op, "high": high, "low": low, "close": close,
         })
-    return out
+
+    return active[-limit:]
 
 
 def _rolling_sd(rows: list[dict[str, Any]], window: int = 24) -> dict[str, float | None]:

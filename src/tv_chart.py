@@ -79,21 +79,50 @@ def sd_levels(spot: float | None, sd: float | None) -> dict[int, tuple[float, fl
 def _extract_candles(
     parsed: dict[str, Any], timeframe: str, limit: int
 ) -> list[dict[str, Any]]:
+    from datetime import datetime, timedelta, timezone
+
+    ICT = timezone(timedelta(hours=7))
     tech = parsed.get("technical_context") or {}
     ohlcv = tech.get("ohlcv") or (parsed.get("raw_series") or {}).get("ohlcv") or {}
     rows = ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or []
     out: list[dict[str, Any]] = []
+
+    def local_time(value: Any) -> datetime | None:
+        if not value:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(ICT)
+        except (TypeError, ValueError):
+            return None
+
     for row in rows:
         if not isinstance(row, dict):
             continue
         o, h, l, c = (_n(row.get(key)) for key in ("open", "high", "low", "close"))
         if None in (o, h, l, c):
             continue
-        # Closed/holiday snapshots with zero range add no price information and
-        # visually compress the live journey. Filter them before taking the
-        # latest N bars so the chart keeps the most recent moving candles.
+
+        dt = local_time(row.get("datetime") or row.get("time"))
+        if dt is not None:
+            weekday = dt.weekday()
+            minutes = dt.hour * 60 + dt.minute
+            daily_break = 4 * 60 <= minutes < 5 * 60
+            weekend = (
+                (weekday == 5 and minutes >= 4 * 60)
+                or weekday == 6
+                or (weekday == 0 and minutes < 5 * 60)
+            )
+            if daily_break or weekend:
+                continue
+
+        if timeframe.lower() == "h1" and (h - l) < 0.25:
+            continue
         if h == l and o == c:
             continue
+
         out.append(
             {
                 "datetime": row.get("datetime") or row.get("time") or "",
@@ -498,18 +527,19 @@ def _draw_setup(
             (x0 + width - 0.3, target),
             xytext=(0, 3 if is_long else -3),
             textcoords="offset points",
-            color=UP,
-            fontsize=6.5,
+            color="#ffffff",
+            fontsize=7.2,
+            fontweight="bold",
             ha="right",
             va="bottom" if is_long else "top",
             zorder=16,
             annotation_clip=False,
             bbox=dict(
-                boxstyle="round,pad=0.10",
-                facecolor=BG,
-                edgecolor=UP,
-                linewidth=0.4,
-                alpha=0.90,
+                boxstyle="round,pad=0.12",
+                facecolor="#15803d",
+                edgecolor="#15803d",
+                linewidth=0.5,
+                alpha=0.92,
             ),
         )
 

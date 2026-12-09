@@ -72,14 +72,46 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     mean = sum(price * weight for price, weight in weighted) / weight_sum
     variance = sum(((price - mean) ** 2) * weight for price, weight in weighted) / weight_sum
     std = variance ** 0.5
+
+    # Directional OI range: keep the OI-weighted mean as the center, but
+    # widen the expected side that agrees with the active trend and tighten
+    # the opposite side. This is a display/risk-context model, not a claim
+    # about dealer positioning.
+    state = raw.get("market_state") or {}
+    decision = state.get("decision") or state.get("decision_framework") or {}
+    structural = str(
+        decision.get("structural_bias")
+        or decision.get("bias")
+        or ""
+    ).upper()
+    technical = parsed.get("technical_context") or {}
+    h1_trend = str(((technical.get("timeframes") or {}).get("h1") or {}).get("trend") or "").upper()
+    h4_trend = str(((technical.get("timeframes") or {}).get("h4") or {}).get("trend") or "").upper()
+    if structural not in {"BULLISH", "BEARISH"}:
+        structural = h1_trend if h1_trend in {"BULLISH", "BEARISH"} else h4_trend
+    if structural == "BULLISH":
+        upper_span, lower_span = 1.20 * std, 0.80 * std
+        direction = "BULLISH"
+    elif structural == "BEARISH":
+        upper_span, lower_span = 0.80 * std, 1.20 * std
+        direction = "BEARISH"
+    else:
+        upper_span = lower_span = std
+        direction = "NEUTRAL"
+
+    expected_lower = mean - lower_span
+    expected_upper = mean + upper_span
     return {
-        "-3SD": round(mean - 3.0 * std, 5),
-        "-2SD": round(mean - 2.0 * std, 5),
-        "-1SD": round(mean - std, 5),
+        "-3SD": round(mean - 3.0 * lower_span, 5),
+        "-2SD": round(mean - 2.0 * lower_span, 5),
+        "-1SD": round(expected_lower, 5),
         "mean": round(mean, 5),
-        "+1SD": round(mean + std, 5),
-        "+2SD": round(mean + 2.0 * std, 5),
-        "+3SD": round(mean + 3.0 * std, 5),
+        "+1SD": round(expected_upper, 5),
+        "+2SD": round(mean + 2.0 * upper_span, 5),
+        "+3SD": round(mean + 3.0 * upper_span, 5),
+        "expected_range_lower": round(expected_lower, 5),
+        "expected_range_upper": round(expected_upper, 5),
+        "direction": direction,
     }
 
 
@@ -132,7 +164,7 @@ class OISDLockStore:
             return previous
 
         lock = {
-            "version": "oi-sd-lock-v1",
+            "version": "oi-sd-lock-v2-directional",
             "status": "LOCKED",
             "source": "oi_weighted_current_snapshot",
             "data_quality": "OBSERVED_PAIRED_OI",
@@ -141,6 +173,9 @@ class OISDLockStore:
             or _n(parsed.get("basis_diff")),
             "locked_at": observed_at.isoformat(),
             "levels": levels,
+            "expected_range_lower": levels.get("expected_range_lower"),
+            "expected_range_upper": levels.get("expected_range_upper"),
+            "direction": levels.get("direction", "NEUTRAL"),
         }
         try:
             self.save(lock)

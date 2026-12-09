@@ -538,7 +538,45 @@ def _chart_oi_sd(parsed: dict[str, Any], live_sd: dict[str, Any]) -> dict[str, A
         std = (high - low) / 6.0
     out["mean"] = mean
     out["std"] = std
-    for k, mult in (("-1SD", -1), ("+1SD", 1), ("-2SD", -2), ("+2SD", 2)):
+
+    expected_lower = _n(locked.get("expected_range_lower"))
+    expected_upper = _n(locked.get("expected_range_upper"))
+    direction = str(locked.get("direction") or "").upper()
+
+    # Backward-compatible fallback for older locks: skew the 1SD window
+    # from the deterministic structural trend without exposing model jargon.
+    if expected_lower is None or expected_upper is None:
+        state = raw.get("market_state") or {}
+        decision = state.get("decision") or state.get("decision_framework") or {}
+        structural = str(
+            decision.get("structural_bias")
+            or decision.get("bias")
+            or ""
+        ).upper()
+        technical = parsed.get("technical_context") or {}
+        timeframes = technical.get("timeframes") or {}
+        h1 = str((timeframes.get("h1") or {}).get("trend") or "").upper()
+        h4 = str((timeframes.get("h4") or {}).get("trend") or "").upper()
+        direction = structural if structural in {"BULLISH", "BEARISH"} else (
+            h1 if h1 in {"BULLISH", "BEARISH"} else h4
+        )
+        if direction == "BULLISH":
+            lower_span, upper_span = 0.80 * std, 1.20 * std
+        elif direction == "BEARISH":
+            lower_span, upper_span = 1.20 * std, 0.80 * std
+        else:
+            lower_span = upper_span = std
+        expected_lower = mean - lower_span
+        expected_upper = mean + upper_span
+
+    if expected_lower is not None and expected_upper is not None:
+        out_levels["-1SD"] = expected_lower
+        out_levels["+1SD"] = expected_upper
+        out["expected_range_lower"] = expected_lower
+        out["expected_range_upper"] = expected_upper
+        out["direction"] = direction or "NEUTRAL"
+
+    for k, mult in (("-2SD", -2), ("+2SD", 2)):
         out_levels[k] = mean + mult * std
     out["levels"] = out_levels
     out["lock_source"] = str(locked.get("source") or "upstream_snapshot")
@@ -691,7 +729,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     options = _chart_options(parsed)
     anchor = build_cfd_price_anchor(parsed)
 
-    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=60)
+    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=115)
     if len(candles) < 12:
         raise ValueError("MARKET_STORY_H1_NO_OHLC" if timeframe == "h1" else "MARKET_STORY_M15_NO_OHLC")
 
@@ -1110,9 +1148,10 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         ("CFD", _fmt(current), GREEN),
         ("FUT", _fmt(futures), TEXT),
         ("BASIS", f"{basis:+.2f}" if basis is not None else "—", GOLD),
-        ("OI 3SD",
-         f"{_fmt(oi_sd.get('levels', {}).get('-3SD'), 1)} / {_fmt(oi_sd.get('levels', {}).get('+3SD'), 1)}"
-         if oi_sd.get("levels", {}).get("-3SD") is not None and oi_sd.get("levels", {}).get("+3SD") is not None
+        ("OI 1SD",
+         f"{_fmt(oi_sd.get('expected_range_lower') or oi_sd.get('levels', {}).get('-1SD'), 1)} / {_fmt(oi_sd.get('expected_range_upper') or oi_sd.get('levels', {}).get('+1SD'), 1)}"
+         if (oi_sd.get("expected_range_lower") or oi_sd.get("levels", {}).get("-1SD")) is not None
+         and (oi_sd.get("expected_range_upper") or oi_sd.get("levels", {}).get("+1SD")) is not None
          else "—", PINK),
         ("IV", f"{iv:.2f}%" if iv is not None else "—", GREEN),
         ("DTE", f"{dte:.2f}" if dte is not None else "—", TEXT),

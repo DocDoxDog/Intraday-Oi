@@ -149,7 +149,7 @@ def test_tv_chart_filters_flat_dead_candles_before_latest_slice():
         "open": 3600.0, "high": 3600.0, "low": 3600.0, "close": 3600.0,
     })
     candles = tv_chart._extract_candles(parsed, "m15", 115)
-    assert len(candles) == 115
+    assert len(candles) == 111  # four fixture bars fall in the 04:00–05:00 ICT maintenance break
     assert all(not (c["high"] == c["low"] and c["open"] == c["close"]) for c in candles)
 
 def test_tv_chart_oi_profile_is_right_anchored_and_both_bars_extend_left():

@@ -537,7 +537,7 @@ def _h1_parsed(n_h1=72, n_m15=0):
             "h1": [{"datetime": f"2026-12-0{3 + (i // 24)}T{i % 24:02d}:00:00Z",
                     "open": 3700 + i, "high": 3708 + i, "low": 3694 + i, "close": 3704 + i}
                    for i in range(n_h1)],
-            "m15": [{"datetime": f"2026-12-05T{(i // 4) % 24:02d}:{(i % 4) * 15:02d}:00Z",
+            "m15": [{"datetime": f"2026-12-04T{(i // 4) % 24:02d}:{(i % 4) * 15:02d}:00Z",
                      "open": 3740 + i * 0.3, "high": 3744 + i * 0.3, "low": 3737 + i * 0.3, "close": 3742 + i * 0.3}
                     for i in range(n_m15)],
         }},
