@@ -648,6 +648,18 @@ def _news_fresh(item: dict[str, Any]) -> bool:
     return freshness not in {"STALE", "EXPIRED"}
 
 
+def _normalize_news_number(value: Any, headline: str) -> str:
+    text = str(value).strip()
+    if re.search(r"existing\s+home\s+sales|home\s+sales", headline, re.I):
+        text = re.sub(r"(?<=\d)B\b", "M", text, flags=re.I)
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+            text += "M"
+    if re.search(r"wholesale\s+inventories|inventories|inventory", headline, re.I):
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+            text += "%"
+    return text
+
+
 def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     event_state = ((parsed.get("raw_series") or {}).get("news_event") or {})
     action_rows = [
@@ -688,6 +700,9 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         actual = item.get("actual")
         forecast = item.get("forecast")
         previous = item.get("previous")
+        actual = _normalize_news_number(actual, headline) if actual not in (None, "") else actual
+        forecast = _normalize_news_number(forecast, headline) if forecast not in (None, "") else forecast
+        previous = _normalize_news_number(previous, headline) if previous not in (None, "") else previous
         bias = str(item.get("gold_bias") or item.get("direction") or "").upper()
         headline_l = headline.lower()
 
@@ -716,7 +731,19 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         elif re.search(r"adp|nonfarm|payroll|employment|unemployment|cpi|ppi|pce|inflation", headline_l):
             effect = "ตัวเลขสูงกว่าคาดมักหนุน USD และกดดันทองคำระยะสั้น; ตัวเลขต่ำกว่าคาดมักเป็นแรงหนุนให้ทองคำ."
             guidance = "เทียบตัวเลขจริงกับคาดการณ์ แล้วใช้การตอบสนองของราคาและ Treasury yields เป็นตัวกรอง."
-        elif re.search(r"api|crude|oil|inventory|statistical bulletin|energy", headline_l):
+        elif re.search(r"existing home sales|pending home sales|housing|home sales|building permits|housing starts", headline_l):
+            effect = "สะท้อนกำลังซื้อและภาคที่อยู่อาศัยภายใต้ต้นทุนกู้ยืม; อ่อนกว่าคาดมักลดแรงหนุน USD/yields และช่วยทอง ขณะที่แข็งกว่าคาดให้ผลตรงข้าม."
+            guidance = "เทียบ Actual กับ Forecast แล้วรอ price reaction และ Treasury yields ยืนยัน ไม่ไล่ราคาในวินาทีแรก."
+        elif re.search(r"wholesale inventories|inventories|inventory", headline_l):
+            effect = "ข้อมูลสต็อกมีผลต่อทองคำทางอ้อมและโดยปกติน้ำหนักต่ำกว่าข่าวเงินเฟ้อ/แรงงาน เว้นแต่ surprise จะใหญ่จนเปลี่ยนมุมมองการเติบโต."
+            guidance = "ใช้เป็นตัวประกอบกับ USD/yields; ถ้าตลาดไม่ตอบสนอง ให้ยึดโครงสร้างราคาเดิม."
+        elif re.search(r"gdp|gross domestic product", headline_l):
+            effect = "GDP แข็งกว่าคาดมักหนุน USD/yields และกดทองระยะสั้น; GDP อ่อนกว่าคาดมีโอกาสลดแรงกดดันต่อทอง."
+            guidance = "รอ yield reaction หลังตัวเลขก่อนเลือกฝั่ง และยืนยันด้วยระดับราคาที่แผนกำหนด."
+        elif re.search(r"manufacturing|ism|pmi|factory|durable goods", headline_l):
+            effect = "ข้อมูลภาคการผลิตสะท้อนแรงส่งเศรษฐกิจ; แข็งกว่าคาดมักทำให้ USD/yields แข็งขึ้น ส่วนอ่อนกว่าคาดมีแนวโน้มตรงข้าม."
+            guidance = "ใช้ Actual-vs-Forecast เป็นตัวกระตุ้น แล้วดูว่าเกิด acceptance เหนือ/ใต้ระดับสำคัญหรือไม่."
+        elif re.search(r"api|crude|oil|statistical bulletin|energy", headline_l):
             effect = "สะท้อนอุปทานพลังงานและเงินเฟ้อทางอ้อม ผลต่อทองคำมักจำกัด เว้นแต่ข้อมูลจะเปลี่ยนมุมมองเงินเฟ้อหรือทิศทาง USD อย่างมีนัยสำคัญ."
             guidance = "ให้น้ำหนัก USD และ yields หลังตัวเลขมากกว่าข่าวน้ำมันโดยตรง."
         elif "BULL" in bias:
