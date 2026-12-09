@@ -297,3 +297,35 @@ def test_commentary_does_not_infer_dealer_direction_from_oi_or_gamma():
     assert "Negative Gamma" in text
     assert "dealer ถือสถานะฝั่งใด" not in text
     assert "ข้อมูล OI เป็นยอดสะสมที่เผยแพร่ ใช้ประเมินแนวปะทะร่วมกับพฤติกรรมราคาเท่านั้น" in text
+
+
+def test_commentary_strips_raw_state_and_basis_fragments():
+    parsed = _parsed()
+    parsed["raw_series"]["market_state"]["range"] = {"low": 3749.9, "high": 3764.9}
+    parsed["raw_series"]["market_state"]["decision"] = {"structural_bias": "MIXED"}
+    text = render_market_commentary(parsed, {"trade_plan": {"execution_plan": {"state": "WAIT"}}})
+    assert "สถานะตลาด:" not in text
+    assert "ส่วนต่าง Futures-CFD" not in text
+
+
+def test_macro_news_dedupes_same_currency_and_headline():
+    parsed = _parsed()
+    parsed["news_context"] = [
+        {
+            "currency": "USD",
+            "headline": "ADP Weekly Employment Change",
+            "impact_tier": "HIGH",
+            "freshness": "FRESH",
+            "previous": "16.5K",
+        },
+        {
+            "currency": "USD",
+            "headline": "ADP Weekly Employment Change",
+            "impact_tier": "HIGH",
+            "freshness": "FRESH",
+            "previous": "21.0K",
+        },
+    ]
+    text = render_macro_news(parsed, {})
+    assert text.count("ADP Weekly Employment Change") == 1
+    assert text.count("ก่อนหน้า:") == 1
