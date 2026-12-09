@@ -712,6 +712,29 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         if not valid_targets:
             return None
 
+        # Breakout invalidation is tied to the active range midpoint rather
+        # than the opposite range edge. This keeps the stop tied to the
+        # structure that actually fails after a breakout. ATR is used only as
+        # a noise floor and is capped at half the box.
+        effective_stop = stop
+        range_low = _n(levels.get("support_current"))
+        range_high = _n(levels.get("resistance_current"))
+        if (
+            range_low is not None
+            and range_high is not None
+            and range_high > range_low
+            and str(route.get("route") or "").upper() in {"BUY_BREAKOUT", "SELL_BREAKDOWN"}
+        ):
+            box_width = range_high - range_low
+            midpoint = (range_low + range_high) / 2.0
+            noise_floor = min(box_width * 0.50, max(box_width * 0.35, (atr or 0.0) * 0.50))
+            effective_stop = trigger - noise_floor if is_long else trigger + noise_floor
+            if is_long:
+                effective_stop = max(range_low, min(midpoint, effective_stop))
+            else:
+                effective_stop = min(range_high, max(midpoint, effective_stop))
+        stop = round(effective_stop, 5) if effective_stop is not None else stop
+
         risk = evaluate_setup_risk(
             side, trigger, stop, valid_targets,
             atr=atr, spread=spread, slippage=None,
