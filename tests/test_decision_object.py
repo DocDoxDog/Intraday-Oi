@@ -291,3 +291,30 @@ def test_active_trade_is_preserved_when_new_entry_is_blocked():
     assert "สถานะ: ถือ BUY อยู่" in text
     assert "Entry: 3,788.00" in text
     assert "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้" not in text
+
+
+def test_partial_data_fails_closed_and_has_low_confidence():
+    parsed = _parsed()
+    parsed["raw_series"]["data_truth"] = "PARTIAL"
+    decision = build_decision_object(parsed, {})
+
+    assert decision.action == "NO TRADE"
+    assert decision.confidence == "LOW"
+    assert "งดเปิดสถานะใหม่" in render_market_analysis_card(decision)
+
+
+def test_buy_stop_without_side_infers_long_direction():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "ARMED",
+        "primary_setup": {
+            "order_type": "BUY_STOP",
+            "entry": 3791.33,
+            "stop": 3786.33,
+            "targets": [3801.33],
+        },
+    }
+    decision = build_decision_object(parsed, {})
+
+    assert decision.primary_scenario["direction"] == "BUY"
+    assert decision.primary_scenario["entry_price"] == 3791.33
