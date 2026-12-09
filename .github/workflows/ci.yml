@@ -25,7 +25,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest
       - name: Import production entrypoint
-        run: PYTHONPATH=. python -c "import src.main"
+        run: PYTHONPATH=. python -c "import src.main; import scripts.run_live_with_emergency"
       - name: Run tests
         run: PYTHONPATH=. pytest -q
 
