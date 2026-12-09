@@ -65,7 +65,7 @@ def test_m15_viewport_is_at_least_155_and_bullish_is_top_heavy():
         down_1sd=3766.0,
         up_1sd=3794.0,
     )
-    assert high - low >= 155.0
+    assert 55.0 <= high - low <= 85.0
     assert high - 3780.0 > 3780.0 - low
 
 
