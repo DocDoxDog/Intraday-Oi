@@ -185,10 +185,13 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     call_wall = _n(gamma.get("call_wall"))
     put_wall = _n(gamma.get("put_wall"))
 
-    # Presentation fallback: use real source strikes only when canonical walls
-    # are missing. Never fabricate a price.
+    # Presentation fallback: canonical walls are preferred, but invalid
+    # customer-facing walls (None/0/wrong side) are replaced from real source data.
     strike_rows = raw_series.get("oi_positioning_rows") or raw_series.get("strike_rows") or []
     future = _n(parsed.get("future_price"))
+    call_wall_source = "canonical"
+    put_wall_source = "canonical"
+
     if isinstance(strike_rows, list) and cfd is not None and future is not None:
         valid_rows = [r for r in strike_rows if isinstance(r, dict) and _n(r.get("strike")) is not None]
 
@@ -196,25 +199,37 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             value = _n(strike)
             return None if value is None else value - future + cfd
 
-        if call_wall is None:
+        call_invalid = call_wall is None or call_wall <= 0 or call_wall <= cfd
+        put_invalid = put_wall is None or put_wall <= 0 or put_wall >= cfd
+
+        if call_invalid:
             candidates = []
             for row in valid_rows:
                 level = to_cfd(row.get("strike"))
                 call_oi = _n(row.get("oiCall"))
                 if level is not None and level > cfd and call_oi is not None:
-                    candidates.append((call_oi, level))
+                    candidates.append((call_oi, -abs(level - cfd), level))
             if candidates:
-                call_wall = max(candidates, key=lambda item: item[0])[1]
+                call_wall = max(candidates, key=lambda item: (item[0], item[1]))[2]
+                call_wall_source = "fallback"
 
-        if put_wall is None:
+        if put_invalid:
             candidates = []
             for row in valid_rows:
                 level = to_cfd(row.get("strike"))
                 put_oi = _n(row.get("oiPut"))
                 if level is not None and level < cfd and put_oi is not None:
-                    candidates.append((put_oi, level))
+                    candidates.append((put_oi, -abs(level - cfd), level))
             if candidates:
-                put_wall = max(candidates, key=lambda item: item[0])[1]
+                put_wall = max(candidates, key=lambda item: (item[0], item[1]))[2]
+                put_wall_source = "fallback"
+
+    # If the source strike map cannot provide a usable fallback, retain the
+    # canonical wall only when it is on the correct side of spot.
+    if call_wall is not None and (call_wall <= 0 or (cfd is not None and call_wall <= cfd)):
+        call_wall = None
+    if put_wall is not None and (put_wall <= 0 or (cfd is not None and put_wall >= cfd)):
+        put_wall = None
 
     range_data = state.get("range") or state.get("price_range") or {}
     range_low = _n(
