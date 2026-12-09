@@ -573,9 +573,9 @@ def _human_article(
     if wall_parts:
         ref_levels.append("Option Walls จริงอยู่ที่ " + " / ".join(wall_parts))
     if gamma_wall_up_next is not None:
-        ref_levels.append(f"Next +Gamma { _f(gamma_wall_up_next) }")
+        ref_levels.append(f"Next +Gamma {_f(gamma_wall_up_next)}")
     if gamma_wall_down_next is not None:
-        ref_levels.append(f"Next -Gamma { _f(gamma_wall_down_next) }")
+        ref_levels.append(f"Next -Gamma {_f(gamma_wall_down_next)}")
 
     oi_changes = []
     if put_change is not None:
