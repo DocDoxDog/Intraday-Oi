@@ -632,6 +632,7 @@ def run():
     print("[5.8/9] Fetching governed macro/news announcements...")
     new_news_rows = []
     news_event_actions = []
+    customer_news_alert_actions: list[dict] = []
     daily_news_brief = None
     try:
         detected_at = datetime.fromisoformat(parsed["observed_at"].replace("Z", "+00:00"))
