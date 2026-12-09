@@ -492,7 +492,7 @@ def _human_article(
     if support is not None and resistance is not None and current is not None:
         if support < current < resistance:
             location = (
-                f"ตอนนี้ราคาทองคำยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} "
+                f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)} "
                 f"และทรงตัวที่ {_f(current)}."
             )
             middle = (
