@@ -213,13 +213,13 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         gamma_regime = (
             f"Net Gamma อยู่ที่ {_f(net_gex / 1_000_000, 2)}M เป็น Positive Gamma regime "
             "ซึ่งในเชิง model สอดคล้องกับแรง hedge ที่ช่วยลดการไล่ราคาและเอื้อต่อ mean-reversion/pinning "
-            "ระหว่าง Put Wall และ Call Wall; นี่เป็น regime hypothesis ไม่ใช่หลักฐานว่า inventory ของ dealer จริงเป็น Long Gamma."
+            "ระหว่าง Put Wall และ Call Wall; นี่เป็น regime hypothesis ไม่ใช่หลักฐานว่า dealer ถือสถานะ Long Gamma จริง."
         )
     else:
         gamma_regime = (
             f"Net Gamma อยู่ที่ {_f(net_gex / 1_000_000, 2)}M เป็น Negative Gamma regime "
             "ซึ่งในเชิง model มีโอกาสเพิ่ม feedback ตามการเคลื่อนไหวของราคาและทำให้ volatility ขยายตัวเมื่อหลุดระดับสำคัญ; "
-            "ยังไม่ใช่หลักฐานว่า dealer ถือ inventory ฝั่งใด."
+            "ยังไม่ใช่หลักฐานว่า dealer ถือสถานะฝั่งใด."
         )
 
     flip_relation = ""
@@ -267,7 +267,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     else:
         oi_context = (
             " ข้อมูล OI ที่เผยแพร่ใช้บอกการเปลี่ยนแปลงสถานะรวม ไม่สามารถระบุ buyer/seller "
-            "สุทธิหรือ inventory ของ dealer จริงได้ จึงใช้เป็นบริบทประกอบ ไม่ใช่ direction เดี่ยว."
+            "สุทธิหรือสถานะของ dealer จริงได้ จึงใช้เป็นบริบทประกอบ ไม่ใช่ direction เดี่ยว."
         )
 
     options_read = (
