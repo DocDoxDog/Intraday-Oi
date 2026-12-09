@@ -269,20 +269,31 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         return result
 
     def target_list(prefix: str, legacy_prefix: str | None = None) -> list[float | None]:
-        # Canonical market_map stores route targets as a source-derived list
-        # (e.g. long_reclaim_trade_targets). Older payloads may expose tp1..tp5.
-        values = [_n(market_map.get(f"{prefix}_tp{i}")) for i in range(1, 6)]
-        if not any(v is not None for v in values):
-            candidates = [
-                market_map.get(f"{prefix}_trade_targets"),
-                market_map.get(f"{prefix}_targets"),
-                market_map.get(legacy_prefix) if legacy_prefix else None,
-            ]
-            for candidate in candidates:
-                if isinstance(candidate, list):
-                    values = [_n(x) for x in candidate[:5]]
-                    if any(v is not None for v in values):
-                        break
+        # Merge every source-derived representation. Legacy scalar TP fields and
+        # canonical target arrays can coexist during migrations; taking only the
+        # first source silently hides valid structural targets such as TP2/TP3.
+        values: list[float | None] = []
+        seen: set[float] = set()
+
+        def add(value: Any) -> None:
+            number = _n(value)
+            if number is None or number in seen:
+                return
+            seen.add(number)
+            values.append(number)
+
+        for index in range(1, 6):
+            add(market_map.get(f"{prefix}_tp{index}"))
+
+        candidates = (
+            market_map.get(f"{prefix}_trade_targets"),
+            market_map.get(f"{prefix}_targets"),
+            market_map.get(legacy_prefix) if legacy_prefix else None,
+        )
+        for candidate in candidates:
+            if isinstance(candidate, list):
+                for value in candidate[:5]:
+                    add(value)
         return values
 
     def _pending_order_type(route: str, side: str) -> str:
