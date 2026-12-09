@@ -444,6 +444,8 @@ def _human_article(
     call_wall = _n(gamma.get("call_wall"))
     put_wall = _n(gamma.get("put_wall"))
     gamma_flip = _n(gamma.get("gamma_flip"))
+    gamma_wall_up_next = _n(levels.get("gamma_wall_up_next"))
+    gamma_wall_down_next = _n(levels.get("gamma_wall_down_next"))
     gex = _n(gamma.get("net_gex"))
     iv = _n(parsed.get("vol")) or _n(vol.get("iv"))
     dte = _n(parsed.get("dte"))
@@ -570,6 +572,10 @@ def _human_article(
         wall_parts.append(f"Call {_f(call_wall)}")
     if wall_parts:
         ref_levels.append("Option Walls จริงอยู่ที่ " + " / ".join(wall_parts))
+    if gamma_wall_up_next is not None:
+        ref_levels.append(f"Next +Gamma { _f(gamma_wall_up_next) }")
+    if gamma_wall_down_next is not None:
+        ref_levels.append(f"Next -Gamma { _f(gamma_wall_down_next) }")
 
     oi_changes = []
     if put_change is not None:
@@ -638,7 +644,9 @@ def _human_article(
     oi_sentence += (
         " ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับ strike location และ price reaction. "
         "OI บอกการเปลี่ยนแปลงสถานะรวม แต่ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย "
-        "และเราไม่เห็น inventory ของ dealer จริง จึงใช้ร่วมกับ price reaction เท่านั้น."
+        "และเราไม่เห็น inventory ของ dealer จริง. "
+        "ในมุม dealer การ hedge เป็นเพียง hypothesis ไม่ใช่หลักฐานว่าใครถือสถานะอะไร "
+        "จึงใช้ร่วมกับ price reaction เท่านั้น."
     )
 
     # 3) Strategy.
