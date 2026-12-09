@@ -418,7 +418,8 @@ def test_telegram_plan_uses_reaction_boundaries_when_option_walls_collide():
             }
         }
     })
-    assert "Put Wall 3,780.70" in message\n    assert "Call/Put Wall ซ้อนกันที่ 3,780.70" in message
+    assert "Put Wall 3,780.70" in message
+    assert "Call/Put Wall ซ้อนกันที่ 3,780.70" in message
     assert "ยืนใต้ 3,767.40" not in message
 
 
