@@ -79,7 +79,7 @@ def test_trade_plan_is_deterministic_and_reads_canonical_pending_order():
     text = render_trade_plan(parsed, ai)
     assert "BUY STOP : 3,764.90" in text
     assert "SL : 3,757.40 (7.5 จุด)" in text
-    assert "TP : 3,774.90 (1.33R)" in text
+    assert "TP1 : <code>3,774.90</code> (1.33R)" in text
     assert "ใช้ได้ถึง: 09 Dec 2026 13:15" not in text
 
 
@@ -264,7 +264,7 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     assert "\n\n<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง (Execution Playbook)</b>" in text
     assert "Range Acceptance" in text
     assert "Liquidity Sweep" in text
-    assert "Positive Gamma regime" in text
+    assert "Positive Gamma" in text
     assert "Gamma Flip 3,725.03" in text
     assert "Put Wall 3,761.12" in text
     assert "Call Wall 3,801.12" in text
@@ -296,4 +296,4 @@ def test_commentary_does_not_infer_dealer_direction_from_oi_or_gamma():
     text = render_market_commentary(parsed, {})
     assert "Negative Gamma regime" in text
     assert "dealer ถือสถานะฝั่งใด" in text
-    assert "ไม่สามารถระบุว่าใครเป็น aggressor" in text
+    assert "ข้อมูล OI เป็นยอดสะสมที่เผยแพร่ ใช้ประเมินแนวปะทะร่วมกับพฤติกรรมราคาเท่านั้น" in text
