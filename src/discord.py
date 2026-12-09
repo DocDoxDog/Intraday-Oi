@@ -16,12 +16,18 @@ from typing import Any
 import requests
 from zoneinfo import ZoneInfo
 
-from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
+from src.decision_object import (
+    build_decision_object,
+    render_market_analysis_card,
+    render_trade_plan_card,
+)
+from src.customer_briefing import render_macro_news
 
 
 def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, Any]:
-    """Compatibility surface: Discord now sources customer copy from customer_briefing."""
-    return {"commentary": render_market_commentary(parsed, ai_result)}
+    """Compatibility surface: Discord sources Card 1 from DecisionObject."""
+    decision = build_decision_object(parsed, ai_result)
+    return {"commentary": render_market_analysis_card(decision)}
 
 
 def build_human_article(
@@ -29,8 +35,9 @@ def build_human_article(
     narrative: dict[str, Any] | None,
     ai_result: dict[str, Any],
 ) -> str:
-    """Shared customer-language adapter used by Discord and Telegram."""
-    return render_market_commentary(parsed, ai_result)
+    """Shared customer-language adapter backed by the canonical DecisionObject."""
+    decision = build_decision_object(parsed, ai_result)
+    return render_market_analysis_card(decision)
 
 UTC = timezone.utc
 ICT = ZoneInfo("Asia/Bangkok")
@@ -502,10 +509,11 @@ def send_event_updates(
     delivered: list[str] = []
 
     try:
-        # Discord uses the same three customer briefing cards as Telegram.
+        # Build the canonical DecisionObject once; all customer cards consume it.
+        decision = build_decision_object(parsed, ai_result)
         cards = [
-            ("analysis", render_market_commentary(parsed, ai_result)),
-            ("trade_plan", render_trade_plan(parsed, ai_result)),
+            ("analysis", render_market_analysis_card(decision)),
+            ("trade_plan", render_trade_plan_card(decision)),
             ("macro_news", render_macro_news(parsed, ai_result)),
         ]
     except Exception as exc:
