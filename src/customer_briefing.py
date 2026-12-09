@@ -254,7 +254,6 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         else ""
     )
 
-    oi_context = ""
     if oi_put is not None or oi_call is not None:
         pieces = []
         if oi_put is not None:
@@ -262,8 +261,13 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         if oi_call is not None:
             pieces.append(f"Call {oi_call:+,.0f}")
         oi_context = (
-            f" รอบนี้ OI เปลี่ยน { ' · '.join(pieces) } ซึ่งบอกว่ามีการเปลี่ยนแปลงสถานะทั้งสองฝั่ง "
+            f" รอบนี้ OI เปลี่ยน {' · '.join(pieces)} ซึ่งบอกว่ามีการเปลี่ยนแปลงสถานะ "
             "แต่ไม่สามารถระบุว่าใครเป็น aggressor หรือ buyer/seller สุทธิได้ จึงใช้เป็น evidence ร่วมกับราคาและตำแหน่ง strike เท่านั้น."
+        )
+    else:
+        oi_context = (
+            " ข้อมูล OI ที่เผยแพร่ใช้บอกการเปลี่ยนแปลงสถานะรวม ไม่สามารถระบุ buyer/seller "
+            "สุทธิหรือ inventory ของ dealer จริงได้ จึงใช้เป็นบริบทประกอบ ไม่ใช่ direction เดี่ยว."
         )
 
     options_read = (
