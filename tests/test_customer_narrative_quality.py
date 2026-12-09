@@ -211,7 +211,7 @@ def test_telegram_analysis_uses_plan_not_action_change_labels():
     assert "ไม่ไล่ราคากลางกรอบ" in message
     assert "ACTION:" not in message
     assert "CHANGE:" not in message
-    assert "ใช้ได้ถึง:" in message
+    assert "ใช้ได้ถึง:" not in message
 
 def test_telegram_hides_trade_levels_until_execution_gate_passes():
     parsed = {"cfd_price": 3993.70, "future_price": 4007.90, "dte": 1.16, "raw_series": {}}
