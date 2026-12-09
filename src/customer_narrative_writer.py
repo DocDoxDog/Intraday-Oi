@@ -561,24 +561,36 @@ def _human_article(
         oi_changes.append(f"Call {call_change:+,.0f}")
 
     strike_effects: list[str] = []
-    if put_nodes:
-        strike, change = put_nodes[0]
-        relation = "เหนือราคา" if current is not None and strike > current else "ใต้ราคา"
-        role = (
-            "เป็นแนวทดสอบเหนือราคา"
-            if relation == "เหนือราคา"
-            else "มีลักษณะเป็นฐานมากกว่า"
-        )
-        strike_effects.append(f"Put {_f(strike)} ({change:+,.0f}, {relation}) {role}")
-    if call_nodes:
-        strike, change = call_nodes[0]
-        relation = "เหนือราคา" if current is not None and strike > current else "ใต้ราคา"
-        role = (
-            "เป็นแนวทดสอบด้านบน"
-            if relation == "เหนือราคา"
-            else "ไม่ควรเรียกเป็นแนวต้านตรง ๆ"
-        )
-        strike_effects.append(f"Call {_f(strike)} ({change:+,.0f}, {relation}) {role}")
+    hypotheses = [
+        x
+        for x in (((raw.get("market_psychology") or {}).get("positioning_intent") or {}).get("hypotheses") or [])
+        if isinstance(x, dict) and _n(x.get("strike")) is not None and _n(x.get("delta_oi")) not in (None, 0)
+    ]
+    if hypotheses:
+        hypotheses.sort(key=lambda x: (-float(x.get("confidence_score") or 0), abs(float(x["strike"]) - float(current or x["strike"]))))
+        for item in hypotheses[:2]:
+            side = str(item.get("side") or "").upper()
+            strike = _n(item.get("strike"))
+            change = _n(item.get("delta_oi"))
+            if side not in {"CALL", "PUT"} or strike is None or change is None:
+                continue
+            relation = "เหนือราคา" if current is not None and strike > current else "ใต้ราคา" if current is not None and strike < current else "ตรงราคา"
+            if side == "CALL":
+                role = "อยู่เหนือราคาและกำลังเป็นจุดที่ต้องพิสูจน์" if relation == "เหนือราคา" else "อยู่ใต้ราคาและไม่ควรเรียกเป็นแนวต้านตรง ๆ"
+            else:
+                role = "อยู่เหนือราคาและเป็นแนวทดสอบ" if relation == "เหนือราคา" else "อยู่ใต้ราคาและมีลักษณะเป็นฐานมากกว่า"
+            strike_effects.append(f"{side} {'เพิ่ม' if change > 0 else 'ลด'} {abs(change):,.0f} ที่ {_f(strike)} ({relation}) {role}")
+    else:
+        if put_nodes:
+            strike, change = put_nodes[0]
+            relation = "เหนือราคา" if current is not None and strike > current else "ใต้ราคา"
+            role = "เป็นแนวทดสอบเหนือราคา" if relation == "เหนือราคา" else "มีลักษณะเป็นฐานมากกว่า"
+            strike_effects.append(f"Put {_f(strike)} ({change:+,.0f}, {relation}) {role}")
+        if call_nodes:
+            strike, change = call_nodes[0]
+            relation = "เหนือราคา" if current is not None and strike > current else "ใต้ราคา"
+            role = "เป็นแนวทดสอบด้านบน" if relation == "เหนือราคา" else "ไม่ควรเรียกเป็นแนวต้านตรง ๆ"
+            strike_effects.append(f"Call {_f(strike)} ({change:+,.0f}, {relation}) {role}")
 
     option_open = " / ".join(x for x in (gamma_text, vol_text) if x)
     option_refs = " / ".join(ref_levels)
@@ -598,6 +610,14 @@ def _human_article(
         oi_sentence += f" รอบนี้ OI เปลี่ยนเป็น {' / '.join(oi_changes)}."
     if strike_effects:
         oi_sentence += " แนวที่ต้องติดตามคือ " + " และ ".join(strike_effects) + "."
+    roll = (((raw.get("expiry_intelligence") or {}).get("comparison") or {}).get("front_to_next") or {})
+    if roll.get("roll_candidate"):
+        estimated = _n(roll.get("estimated_roll_oi"))
+        roll_text = (
+            f"Expiry {roll.get('front_code') or 'front'} → {roll.get('next_code') or 'next'} possible roll"
+            + (f" ราว {estimated:,.0f} OI" if estimated is not None else "")
+        )
+        oi_sentence += f" {roll_text}; ใช้เป็นบริบทของการย้าย OI ไม่ใช่สัญญาณ direction."
     oi_sentence += (
         " OI บอกการเปลี่ยนแปลงสถานะรวม แต่ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย "
         "และเราไม่เห็น inventory ของ dealer จริง จึงใช้ร่วมกับ price reaction เท่านั้น."
