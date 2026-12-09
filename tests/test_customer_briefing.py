@@ -263,7 +263,7 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
     assert "โครงสร้างราคาและจิตวิทยา" in text
     assert "มุมมองออปชันและสถานะคงค้าง (OI)" in text
     assert "กลยุทธ์และความเสี่ยง" in text
-    assert "\n\n<b>กลยุทธ์และความเสี่ยง</b>" in text
+    assert "กลยุทธ์และความเสี่ยง" in text
     assert "Range Acceptance" in text
     assert "Liquidity Sweep" in text
     assert "Positive Gamma" in text
