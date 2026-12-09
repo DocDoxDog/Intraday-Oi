@@ -522,6 +522,17 @@ def _human_article(
     else:
         structure_text = f"{location} {middle} {structure_action}."
 
+    # Preserve a small amount of explicitly supplied analyst context when the
+    # canonical market state is sparse; never let legacy prose override levels.
+    if not levels and not gamma and not flow and not technical and not liquidity and not vol:
+        legacy = [
+            str(ai_result.get("market_overview") or ai_result.get("what") or "").strip(),
+            str(ai_result.get("why") or "").strip(),
+        ]
+        legacy = [x for x in legacy if x]
+        if legacy:
+            structure_text = f"{structure_text} {' '.join(legacy[:2])}"
+
     # 2) Options and OI.
     oi_parts: list[str] = []
     if gex is not None:
@@ -628,6 +639,21 @@ def _human_article(
 
     # 3) Strategy.
     strategy_parts = [structure_action]
+    preferred_event = str(liquidity.get("preferred_event") or "").upper()
+    liquidity_gate = str(liquidity.get("gate") or "").upper()
+    if liquidity_gate in {"WAITING", "SWEEP_PENDING"}:
+        wait_text = {
+            "BUY_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งซื้อ",
+            "SELL_SIDE_SWEEP": "กำลังรอการกวาดสภาพคล่องฝั่งขาย",
+        }.get(preferred_event, "กำลังรอ price reaction ที่ระดับสำคัญ")
+        strategy_parts.append(wait_text)
+    elif liquidity_gate == "SWEEP_DETECTED":
+        detected_text = {
+            "BUY_SIDE_SWEEP": "เกิดการกวาดสภาพคล่องฝั่งซื้อแล้ว",
+            "SELL_SIDE_SWEEP": "เกิดการกวาดสภาพคล่องฝั่งขายแล้ว",
+        }.get(preferred_event)
+        if detected_text:
+            strategy_parts.append(detected_text + " ให้ดูการตอบสนองของราคาต่อระดับสำคัญ")
     risk_warning = ""
     for order in pending_orders[:1]:
         rr_values = [x for x in (order.get("rr") or []) if x is not None]
