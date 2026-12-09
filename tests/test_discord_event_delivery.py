@@ -190,6 +190,7 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
             ("02_gamma_full.png", b"2"),
             ("03_oi_source.png", b"3"),
             ("04_market_story_m15.png", b"4"),
+            ("05_chart_h1.png", b"5"),
         ],
     )
     assert delivered == ["session:ASIA:2026-12-08"]
@@ -198,13 +199,14 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
     assert all(len(t) <= 2000 for t in texts)
     assert sum(t.count("บทวิเคราะห์") for t in texts) == 400          # nothing truncated
     assert any("TRADE SCENARIOS" in t for t in texts)
-    assert [bool(k.get("files")) for k in sent] == [False] * (len(sent) - 4) + [True, True, True, True]
-    assert all(set(k["files"]) == {"files[0]"} for k in sent[-4:])
-    assert [json.loads(k["data"]["payload_json"])["content"] for k in sent[-4:]] == [
-        "📈 1/4 — 01_gamma",
-        "📈 2/4 — 02_gamma_full",
-        "📈 3/4 — 03_oi_source",
-        "📈 4/4 — 04_market_story_m15",
+    assert [bool(k.get("files")) for k in sent] == [False] * (len(sent) - 5) + [True, True, True, True, True]
+    assert all(set(k["files"]) == {"files[0]"} for k in sent[-5:])
+    assert [json.loads(k["data"]["payload_json"])["content"] for k in sent[-5:]] == [
+        "📈 1/5 — 01_gamma",
+        "📈 2/5 — 02_gamma_full",
+        "📈 3/5 — 03_oi_source",
+        "📈 4/5 — 04_market_story_m15",
+        "📈 5/5 — 05_chart_h1",
     ]
     assert "session:ASIA:2026-12-08" in state["sent"]
 
@@ -221,6 +223,7 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
         images=[
             ("01_gamma.png", b"1"), ("02_gamma_full.png", b"2"),
             ("03_oi_source.png", b"3"), ("04_market_story_m15.png", b"4"),
+            ("05_chart_h1.png", b"5"),
         ],
         state=tmp_state,
     )
