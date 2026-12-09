@@ -890,10 +890,13 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
         fontweight="bold",
         va="top",
     )
+    sd = implied_sd(current, iv, dte)
+    down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
+    oi_label = f"OI 1SD {_fmt(down_1sd, 1)} / {_fmt(up_1sd, 1)}" if down_1sd is not None and up_1sd is not None else f"OI 1SD {_fmt(sd)}"
     fig.text(
         0.015,
         0.929,
-        f"CFD {_fmt(current)}  ·  FUT {_fmt(future)}  ·  BASIS {_fmt(basis)}  ·  OI 1SD {_fmt(implied_sd(current, iv, dte))}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}",
+        f"CFD {_fmt(current)}  ·  FUT {_fmt(future)}  ·  BASIS {_fmt(basis)}  ·  {oi_label}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}",
         color=TEXT,
         fontsize=11.5,
         fontweight="bold",
@@ -965,9 +968,10 @@ def render_tv_chart(
     _draw_gamma_blocks(ax, state, low, high)
     _draw_structure_lines(ax, state, low, high, current)
 
-    # SD is an expected-move magnitude; it is not a direction forecast.
+    # SD is an expected-move magnitude; OI 1SD uses directional bounds.
     for k, (minus, plus) in sd_levels(current, sd).items():
-        for value, sign in ((minus, "-"), (plus, "+")):
+        pairs = ((down_1sd, "-"), (up_1sd, "+")) if k == 1 and down_1sd is not None and up_1sd is not None else ((minus, "-"), (plus, "+"))
+        for value, sign in pairs:
             if not low <= value <= high:
                 continue
             ax.axhline(
