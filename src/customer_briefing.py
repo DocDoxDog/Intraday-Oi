@@ -111,22 +111,22 @@ def _market_condition_label(
     regime = str(thesis.get("regime") or "").upper()
 
     if "SQUEEZE" in squeeze_status or "SQUEEZE" in psych_state:
-        return "VOLATILITY_SQUEEZE"
+        return "ผันผวนเร่งตัว"
     if gate == "SWEEP_DETECTED" or "SWEEP" in psych_state or "SWEEP" in regime:
-        return "LIQUIDITY_SWEEP"
+        return "กวาดสภาพคล่องแล้วรอดูแรงดึงกลับ"
     if cfd is not None and range_low is not None and range_high is not None and range_low < cfd < range_high:
         if net_gex is not None and net_gex > 0:
-            return "RANGE_PINNING"
+            return "แกว่งในกรอบ"
     if (
         cfd is not None
         and range_low is not None
         and range_high is not None
         and ((cfd > range_high) or (cfd < range_low))
     ):
-        return "BREAKOUT_ACCEPTANCE"
+        return "รอการยอมรับนอกกรอบ"
     if gamma_flip is not None and cfd is not None and net_gex is not None and net_gex < 0 and cfd < gamma_flip:
-        return "VOLATILITY_SQUEEZE"
-    return "RANGE_PINNING" if net_gex is not None and net_gex > 0 else "BREAKOUT_ACCEPTANCE"
+        return "ผันผวนเร่งตัว"
+    return "แกว่งในกรอบ" if net_gex is not None and net_gex > 0 else "รอการยอมรับนอกกรอบ"
 
 
 def _customer_copy_filter(text: str) -> str:
@@ -222,7 +222,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         structure_read = (
             f"ราคาทองคำขึ้นมาทดสอบขอบบนของกรอบ {_f(range_low)} – {_f(range_high)} "
             f"ที่ {_f(cfd)} โดย H1 {trends['h1']} / M5 {trends['m5']} ขณะที่ H4 {trends['h4']} "
-            f"จุดตัดสินคือการยอมรับเหนือกรอบ หรือการแหย่กวาดสภาพคล่องแล้วดึงกลับเข้าในกรอบ.{sweep_clause} "
+            f"จุดตัดสินคือการยอมรับเหนือกรอบ (Range Acceptance) หรือการแหย่กวาดสภาพคล่อง (Liquidity Sweep) แล้วดึงกลับเข้าในกรอบ."{sweep_clause} "
             "จึงรอแท่ง M15 ปิดยืนเหนือขอบบนก่อนตามฝั่งซื้อ"
         )
     elif lower_test:
@@ -336,12 +336,12 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             + (f" · Basis {_f(basis)}" if basis is not None else "")
             + (f" · IV {_f(iv)}%" if iv is not None else "")
             + (f" · DTE {_f(dte)}d" if dte is not None else ""),
-            "<b>โครงสร้างตลาดและพฤติกรรมสภาพคล่อง (Market Structure & Liquidity)</b>\n"
+            "<b>โครงสร้างราคาและสภาพคล่อง</b>\n"
             + structure_read
             + f" สถานะตลาด: {condition}.",
-            "<b>กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)</b>\n"
+            "<b>มุมมองออปชันและภาวะ Gamma</b>\n"
             + options_read,
-            "<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง (Execution Playbook)</b>\n"
+            "<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง</b>\n"
             + f"<b>กลยุทธ์:</b> {confirmation}. {invalidation}. {risk_clause}",
         ]
     )
