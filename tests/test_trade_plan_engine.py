@@ -306,7 +306,27 @@ def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
     plan = build_trade_execution_plan(state)
 
     assert plan["structural_bias"] == "MIXED"
-    assert plan["publication_reason"] == "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE"
+    assert plan["publication_reason"] == "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE", repr({
+        "reason": plan.get("publication_reason"),
+        "primary": {
+            "route": (plan.get("primary_setup") or {}).get("route"),
+            "ready": (plan.get("primary_setup") or {}).get("pending_order_ready"),
+            "risk": (plan.get("primary_setup") or {}).get("risk_plan_status"),
+            "rr": (plan.get("primary_setup") or {}).get("rr"),
+            "trigger": (plan.get("primary_setup") or {}).get("trigger"),
+            "stop": (plan.get("primary_setup") or {}).get("stop"),
+            "targets": (plan.get("primary_setup") or {}).get("targets"),
+        },
+        "alternative": {
+            "route": (plan.get("alternative_setup") or {}).get("route"),
+            "ready": (plan.get("alternative_setup") or {}).get("pending_order_ready"),
+            "risk": (plan.get("alternative_setup") or {}).get("risk_plan_status"),
+            "rr": (plan.get("alternative_setup") or {}).get("rr"),
+            "trigger": (plan.get("alternative_setup") or {}).get("trigger"),
+            "stop": (plan.get("alternative_setup") or {}).get("stop"),
+            "targets": (plan.get("alternative_setup") or {}).get("targets"),
+        },
+    })
     assert plan["primary_setup"]["route"] == "SELL_REJECTION"
     assert len(plan["pending_orders"]) == 1
     order = plan["pending_orders"][0]
