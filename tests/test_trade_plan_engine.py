@@ -420,8 +420,10 @@ def test_pending_publication_contract_allows_range_oco():
 
 def test_rr_qualified_tp1_skips_nearest_sub_one_r_strike():
     state = _state(price=4190.0)
-    state["market_map"]["long_reclaim_trade_targets"] = [4205.0, 4210.0, 4220.0]
-    state["market_map"]["long_reclaim_stop"] = 4198.0
+    state["market_map"]["long_reclaim_tp1"] = 4205.0
+    state["market_map"]["long_reclaim_tp2"] = 4210.0
+    state["market_map"]["long_reclaim_tp3"] = 4220.0
+    state["market_map"]["long_reclaim_stop"] = 4194.5
     plan = build_trade_execution_plan(state)
     setup = plan["long_reclaim"]
     assert setup["source_targets"][:3] == [4205.0, 4210.0, 4220.0]
