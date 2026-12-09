@@ -160,13 +160,13 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
     if not columns or not all_rows:
         raise ValueError("GAMMA_MATRIX_EMPTY")
 
+    context = gamma_matrix.get("display_context") or {}
     rows = all_rows if full else _compact_rows(gamma_matrix)
     if full:
         rows = _trim_full_rows(rows, columns, context)
     if not rows:
         raise ValueError("GAMMA_MATRIX_EMPTY")
 
-    context = gamma_matrix.get("display_context") or {}
     display_in_cfd = (
         _num(context.get("future_price")) is not None
         and _num(context.get("cfd_price")) is not None
