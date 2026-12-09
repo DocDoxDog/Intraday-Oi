@@ -80,6 +80,8 @@ from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics
 from src.github_trade_ledger import sync_trade_ledger
+from intelligence.news.ff_breaking import collect_new_ff_breaking
+from src.ohlcv_store import upsert_market_ohlcv
 
 
 def _render_market_story_with_fallback(
@@ -708,12 +710,29 @@ def run():
         detected_at = datetime.fromisoformat(parsed["observed_at"].replace("Z", "+00:00"))
         governed_items = collect_news(detected_at=detected_at)
         free_items, _free_clusters = collect_free_news(detected_at=detected_at)
+        ff_breaking_rows = collect_new_ff_breaking(now=detected_at)
 
         # Keep the governed feeds plus free calendar/geopolitical discovery.
         # News delivery is intentionally decided from the live ranked payload
         # BEFORE persistence, so Supabase 402/5xx cannot silence news alerts.
         combined = [item.as_dict() for item in governed_items]
         combined.extend(item.as_legacy_dict() for item in free_items)
+        combined.extend(
+            {
+                "source": item.get("source") or "Forex Factory",
+                "external_id": item.get("news_id"),
+                "headline": item.get("headline"),
+                "summary": item.get("summary_snippet"),
+                "url": item.get("url"),
+                "published_at": item.get("published_at_utc"),
+                "detected_at": item.get("detected_at_utc"),
+                "category": "BREAKING",
+                "severity": "HIGH",
+                "relevance": "HIGH",
+                "gold_bias": "POTENTIALLY_VOLATILE",
+            }
+            for item in ff_breaking_rows
+        )
         deduped = {}
         for item in combined:
             key = (
@@ -762,6 +781,22 @@ def run():
         # Event clock is the new delivery authority for scheduled high-impact
         # events and genuinely new breaking headlines.
         news_event_actions = select_event_actions(news_dicts, now=detected_at, limit=5)
+        news_event_actions.extend(
+            {
+                "event_phase": "BREAKING",
+                "event_key": f"ff:{item.get('news_id')}",
+                "external_id": item.get("news_id"),
+                "headline": item.get("headline"),
+                "source": item.get("source") or "Forex Factory",
+                "event_priority": "HIGH",
+                "news_score": 100,
+                "novelty": "NEW",
+                "gold_bias": "POTENTIALLY_VOLATILE",
+                "why_it_matters": "ข่าวด่วนที่เกี่ยวข้องกับ Gold/USD/Macro; ให้ price reaction ยืนยันก่อนเปลี่ยนแผน",
+                "event_time": item.get("published_at_utc"),
+            }
+            for item in ff_breaking_rows
+        )
         news_event_alert_actions = filter_unsent_actions(news_event_actions, sent_news_event_keys)
         news_event_state = build_event_state(news_event_actions, now=detected_at)
         news_event_state["alert_actions"] = news_event_alert_actions
@@ -1389,6 +1424,17 @@ def run():
         print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
 
     _sync_live_candles(parsed)
+    try:
+        upsert_market_ohlcv(
+            get_client(),
+            parsed.get("technical_context") or {},
+            symbol="XAUUSD",
+            futures_symbol="GC",
+            basis=parsed.get("basis_diff"),
+        )
+    except Exception as e:
+        print(f"⚠️  Persistent OHLCV warehouse update unavailable: {e}", file=sys.stderr)
+
     market_story_bytes, m15_renderer = _render_market_story_with_fallback(
         parsed, "m15", ai_result=ai_result
     )
