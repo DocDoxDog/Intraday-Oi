@@ -245,19 +245,8 @@ def filter_market_news_actions(
     for action in actions:
         if not isinstance(action, dict):
             continue
-        source = action.get("source")
-        title = action.get("headline") or action.get("title")
-        external_id = action.get("external_id") or action.get("news_id")
-        seed_time = action.get("event_time") or action.get("published_at")
-        seed = "|".join(
-            (
-                _canonical_source(action),
-                str(title or "").casefold(),
-                str(seed_time or ""),
-                str(external_id or ""),
-            )
-        )
-        uid = sha256(seed.encode("utf-8")).hexdigest()
+        persisted = build_market_news_row(action)
+        uid = persisted.get("news_uid") if persisted else None
         desired = _desired_stage(action)
         if not desired:
             output.append(action)
