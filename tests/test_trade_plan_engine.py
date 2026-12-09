@@ -372,3 +372,40 @@ def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency(
     assert len(plan["pending_orders"]) == 1
     assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
     assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+
+
+
+def test_pending_publication_contract_keeps_one_direction_outside_range():
+    from src.trade_plan_engine import _enforce_pending_publication_contract
+
+    orders = [
+        {"route": "BUY_BREAKOUT", "side": "LONG", "role": "PRIMARY"},
+        {"route": "SELL_REJECTION", "side": "SHORT", "role": "ALTERNATIVE"},
+    ]
+
+    kept, rejected = _enforce_pending_publication_contract(
+        orders,
+        wait_range=False,
+        primary_route="BUY_BREAKOUT",
+    )
+
+    assert kept == [orders[0]]
+    assert rejected[0]["reason"] == "MULTIPLE_DIRECTIONAL_PENDING_ORDERS"
+
+
+def test_pending_publication_contract_allows_range_oco():
+    from src.trade_plan_engine import _enforce_pending_publication_contract
+
+    orders = [
+        {"route": "BUY_BREAKOUT", "side": "LONG"},
+        {"route": "SELL_BREAKDOWN", "side": "SHORT"},
+    ]
+
+    kept, rejected = _enforce_pending_publication_contract(
+        orders,
+        wait_range=True,
+        primary_route="WAIT_RANGE",
+    )
+
+    assert kept == orders
+    assert rejected == []
