@@ -109,7 +109,7 @@ def _pivots(rows: list[dict[str, Any]], radius: int = 2) -> tuple[list[tuple[int
         low = rows[i]["low"]
         left = rows[i - radius:i]
         right = rows[i + 1:i + radius + 1]
-        if high >= max(x["high"] for x in left + right) and high > max(x["high"] for x in left + right if x["high"] != high or True):
+        if high >= max(x["high"] for x in left + right):
             highs.append((i, high))
         if low <= min(x["low"] for x in left + right):
             lows.append((i, low))
