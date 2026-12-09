@@ -82,6 +82,7 @@ from intelligence.quant_fe import build_fe_metrics, build_conviction_score
 from src.github_trade_ledger import sync_trade_ledger
 from src.github_quant_archive import archive_trade_plan, archive_fe_snapshot, archive_news_rows
 from intelligence.news.ff_breaking import collect_new_ff_breaking
+from intelligence.news.reconcile import reconcile_news_evidence
 from intelligence.news.news_store import (
     build_market_news_row,
     upsert_market_news,
@@ -747,7 +748,13 @@ def run():
             }
             for item in ff_breaking_rows
         )
-        deduped = {}
+        # Reconcile roles before ranking: the calendar contributes consensus/timing,
+        # official feeds contribute fact provenance, and discovery feeds contribute
+        # global-risk context. This keeps one event from being counted as several
+        # unrelated stories.
+        combined = reconcile_news_evidence(combined)
+
+                deduped = {}
         for item in combined:
             key = (
                 str(item.get("source") or "").strip().lower(),
