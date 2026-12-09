@@ -321,7 +321,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         rollover_note = " พบสัญญาณ OI front-to-next migration; ใช้เป็นข้อมูลประกอบ ไม่ใช่สัญญาณทิศทาง."
     elif parsed.get("expiration_rollover"):
         rollover_note = (
-            f" สัญญาหลักถูกสลับไป {_f(parsed.get('primary_expiration_code'))} "
+            f" สัญญาหลักถูกสลับไป {str(parsed.get('primary_expiration_code') or 'สัญญาถัดไป')} "
             f"หลัง front DTE ต่ำกว่าหรือเท่ากับ 0.15."
             if parsed.get("primary_expiration_code") else
             " ระบบสลับน้ำหนักไปสัญญาถัดไปเพราะ front DTE ต่ำกว่าหรือเท่ากับ 0.15."
