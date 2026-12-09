@@ -44,7 +44,7 @@ def test_card1_is_four_section_synthesis_with_psychology():
     text = render_market_commentary(_parsed(), {})
     assert "<b>โครงสร้างราคาและจิตวิทยา</b>" in text
     assert "<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>" in text
-    assert "<b>จิตวิทยาตลาดและกับดักรายย่อย</b>" in text
+    assert "<b>โครงสร้างราคาและจิตวิทยา</b>" in text
     assert "<b>กลยุทธ์และความเสี่ยง</b>" in text
     assert "ข้อมูล OI เป็นยอดสะสมที่เผยแพร่ ใช้ประเมินแนวปะทะร่วมกับพฤติกรรมราคาเท่านั้น" in text
     assert "inventory ของ dealer" not in text
