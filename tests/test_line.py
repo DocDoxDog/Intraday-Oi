@@ -47,4 +47,4 @@ def test_line_analysis_is_analysis_first_and_plain_language():
     assert "โครงสร้างราคาและโมเมนตัม" in message
     assert "Current OI" not in message
     assert "OI Change" not in message
-    assert "รอบนี้ OI เปลี่ยน" in message
+    assert "OI รอบนี้" in message
