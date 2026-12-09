@@ -331,7 +331,10 @@ def run():
 
     print("[3.2/9] Fetching recent history for basis stabilization...")
     try:
-        hist_context = history.get_context(contract=parsed.get("contract"))
+        hist_context = history.get_context(
+            contract=parsed.get("contract"),
+            reference_time=parsed.get("observed_at"),
+        )
         print("    history loaded for basis: recent_option_series={}".format(
             len(hist_context.get("option_series") or [])
         ))
