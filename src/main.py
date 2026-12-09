@@ -706,6 +706,7 @@ def run():
     news_event_actions = []
     customer_news_alert_actions: list[dict] = []
     daily_news_brief = None
+    ff_breaking_rows: list[dict] = []
     try:
         detected_at = datetime.fromisoformat(parsed["observed_at"].replace("Z", "+00:00"))
         governed_items = collect_news(detected_at=detected_at)
