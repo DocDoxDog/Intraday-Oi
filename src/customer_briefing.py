@@ -77,7 +77,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     technical = state.get("technical") or (parsed.get("technical_context") or {}).get("timeframes") or {}
     gamma = state.get("gamma") or {}
     volatility = state.get("volatility") or {}
-    flow = state.get("flow") or {}
+    flow = state.get("flow") or state.get("order_flow") or {}
     execution = _execution(parsed, ai_result)
 
     cfd = _n(parsed.get("cfd_price"))
@@ -164,12 +164,14 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
 
 
 def _valid_until(parsed: dict[str, Any]) -> str:
-    raw = parsed.get("observed_at") or parsed.get("retrieved_at")
     try:
-        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00")).astimezone(timezone.utc)
-        from datetime import timedelta
-        return (dt + timedelta(minutes=45, hours=7)).strftime("%d %b %Y %H:%M")
-    except (TypeError, ValueError):
+        from src.market_state import desk_note_schedule
+        return str(
+            desk_note_schedule(parsed.get("observed_at") or parsed.get("retrieved_at"))
+            .get("valid_until_label")
+            or "-"
+        )
+    except Exception:
         return "-"
 
 
