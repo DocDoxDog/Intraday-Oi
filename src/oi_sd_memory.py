@@ -164,11 +164,12 @@ class OISDLockStore:
         )
         previous = self.load()
 
+        preview_levels = _compute_levels(parsed)
+        current_direction = str((preview_levels or {}).get("direction") or "").upper()
         if previous and not force_refresh and str(previous.get("contract") or "").strip() == contract:
             locked_at = _parse_ts(previous.get("locked_at"))
             levels = previous.get("levels")
-            previous_direction = str(previous.get("direction") or "").upper()
-            current_direction = str((levels or {}).get("direction") or "").upper()
+            previous_direction = str(previous.get("direction") or (levels or {}).get("direction") or "").upper()
             anchor = _n(previous.get("anchor_price"))
             live = _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("future_price"))
             same_anchor = anchor is not None and live is not None and abs(anchor - live) <= 0.25
@@ -182,7 +183,7 @@ class OISDLockStore:
             ):
                 return previous
 
-        levels = _compute_levels(parsed)
+        levels = preview_levels
         if not levels:
             return previous
 
