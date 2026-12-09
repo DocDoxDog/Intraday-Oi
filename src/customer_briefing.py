@@ -174,6 +174,11 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     if walls:
         lines.append("ระดับที่ต้องดู: " + " · ".join(walls) + ".")
     lines.append("ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม ไม่สามารถระบุฝั่งซื้อหรือขายสุทธิ จึงใช้ประกอบการดูพฤติกรรมราคาเท่านั้น.")
+    if net_gex is not None:
+        if net_gex < 0:
+            lines.append("Gamma เป็นลบ จึงควรระวังแรงเร่งเมื่อราคาหลุดระดับสำคัญ.")
+        elif net_gex > 0:
+            lines.append("Gamma เป็นบวก จึงควรระวังแรงชะลอใกล้ระดับสำคัญ.")
 
     liquidity = state.get("liquidity") or {}
     preferred_event = str(liquidity.get("preferred_event") or "").upper()
