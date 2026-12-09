@@ -554,18 +554,30 @@ def sync_active_trade_plan(
     *,
     snapshot_id: int | None = None,
 ) -> dict[str, Any] | None:
-    """Persist/advance one canonical live plan and return its renderer state.
-
-    The function is fail-closed for state mutation but fail-open for delivery:
-    callers should catch DB failures and continue with the normal pending plan.
-    """
+    """Advance one canonical plan; replay historical M5/M15 path before new setup."""
     instrument = _instrument(parsed)
     current = _num(parsed.get("cfd_price"))
     now = _now(parsed)
     active = load_active_trade_plan(client, instrument)
+    closed_trade_state: dict[str, Any] | None = None
+
+    def _finalize_state(plan: dict[str, Any], path: dict[str, Any]) -> dict[str, Any]:
+        state = evaluate_active_trade_state(
+            plan,
+            current_price=current,
+            raw_series=parsed.get("raw_series") or {},
+            now=now,
+            path_summary=path,
+            entry_touched=bool(path.get("entry_touched")),
+        )
+        state["origin_as_of"] = plan.get("as_of")
+        state["stats"] = load_trade_statistics(client, instrument)
+        _update_plan(client, str(plan["plan_id"]), state)
+        return state
 
     if active:
         status = str(active.get("status") or "PENDING").upper()
+
         if status in {"OPEN", "PENDING"}:
             pending = [
                 x for x in (execution_plan.get("pending_orders") or [])
@@ -576,111 +588,91 @@ def sync_active_trade_plan(
             active_type = _infer_order_type(active)
             current_side = str((current_order or {}).get("side") or "").upper()
             current_type = str((current_order or {}).get("order_type") or "").upper() or active_type
+            path = _build_path_summary(client, parsed, active)
+            entry_touched = bool(path.get("entry_touched"))
 
-            # A pending plan may be refreshed only while unfilled. A route/side
-            # flip is a new thesis, so close the old pending plan and allow a new one.
-            path_summary = _build_path_summary(client, parsed, active)
-            entry_touched = bool(path_summary.get("entry_touched"))
-            if (
-                status == "PENDING"
-                and entry_touched
-            ):
-                active_state = evaluate_active_trade_state(
-                    active,
-                    current_price=current,
-                    raw_series=parsed.get("raw_series") or {},
-                    now=now,
-                    entry_touched=entry_touched,
-                    path_summary=path_summary,
-                )
-                active_state["origin_as_of"] = active.get("as_of")
-                active_state["stats"] = load_trade_statistics(client, instrument)
-                _update_plan(client, str(active["plan_id"]), active_state)
-                return active_state
-            if (
-                status == "PENDING"
-                and current_order
-                and active_side == current_side
-                and active_type == current_type
-            ):
-                updated = dict(active)
-                updated["entry"] = _num(current_order.get("entry"))
-                updated["stop"] = _num(current_order.get("stop"))
-                updated["targets"] = [x for x in (_num(v) for v in (current_order.get("targets") or [])) if x is not None][:4]
-                updated["route"] = current_order.get("route")
-                snap = dict(active.get("outcome_snapshot") or {})
-                snap.update({
-                    "active_order_state": "PENDING",
-                    "order_type": current_type,
-                    "original_stop": updated["stop"],
-                    "active_stop": updated["stop"],
-                    "targets": updated["targets"],
-                    "hit_tps": [],
-                    "updated_at": now.isoformat(),
-                })
-                updated["outcome_snapshot"] = snap
-                active = updated
-                client.table("trade_plan_journal").update({
-                    "route": updated["route"],
-                    "side": updated["side"],
-                    "entry": updated["entry"],
-                    "stop": updated["stop"],
-                    "targets": updated["targets"],
-                    "outcome_snapshot": snap,
-                }).eq("plan_id", active["plan_id"]).execute()
-            elif status in {"OPEN", "PENDING"} and current_order and (
-                active_side != current_side or active_type != current_type
-            ):
-                invalid = {
-                    "status": "INVALIDATED",
-                    "lifecycle_state": "INVALIDATED",
-                    "updated_at": now.isoformat(),
-                    "early_exit_reason": "new execution thesis replaced the pending plan",
-                    "exit_price": current,
-                }
-                _update_plan(client, str(active["plan_id"]), invalid)
-                active = None
+            if status == "PENDING" and not entry_touched and current_order:
+                if active_side == current_side and active_type == current_type:
+                    updated = dict(active)
+                    updated["entry"] = _num(current_order.get("entry"))
+                    updated["stop"] = _num(current_order.get("stop"))
+                    updated["targets"] = [
+                        x for x in (_num(v) for v in (current_order.get("targets") or []))
+                        if x is not None
+                    ][:4]
+                    updated["route"] = current_order.get("route")
+                    snap = dict(active.get("outcome_snapshot") or {})
+                    snap.update({
+                        "active_order_state": "PENDING",
+                        "order_type": current_type,
+                        "original_stop": updated["stop"],
+                        "active_stop": updated["stop"],
+                        "targets": updated["targets"],
+                        "hit_tps": [],
+                        "updated_at": now.isoformat(),
+                    })
+                    updated["outcome_snapshot"] = snap
+                    active = updated
+                    client.table("trade_plan_journal").update({
+                        "route": updated["route"],
+                        "side": updated["side"],
+                        "entry": updated["entry"],
+                        "stop": updated["stop"],
+                        "targets": updated["targets"],
+                        "outcome_snapshot": snap,
+                    }).eq("plan_id", active["plan_id"]).execute()
+                    path = _build_path_summary(client, parsed, active)
+                else:
+                    invalid = {
+                        "status": "INVALIDATED",
+                        "lifecycle_state": "INVALIDATED",
+                        "updated_at": now.isoformat(),
+                        "early_exit_reason": "new execution thesis replaced the pending plan",
+                        "exit_price": current,
+                    }
+                    _update_plan(client, str(active["plan_id"]), invalid)
+                    closed_trade_state = invalid | {
+                        "plan_id": active.get("plan_id"),
+                        "entry": active.get("entry"),
+                        "stop": active.get("stop"),
+                        "targets": active.get("targets") or [],
+                        "side": active.get("side"),
+                        "order_type": active.get("order_type") or active.get("outcome_snapshot", {}).get("order_type"),
+                        "origin_as_of": active.get("as_of"),
+                        "r_multiple": 0.0,
+                    }
+                    active = None
+
             if active is not None:
-                active_state = evaluate_active_trade_state(
-                    active,
-                    current_price=current,
-                    raw_series=parsed.get("raw_series") or {},
-                    now=now,
-                    path_summary=path_summary,
-                    entry_touched=entry_touched,
-                )
-                active_state["origin_as_of"] = active.get("as_of")
-                active_state["stats"] = load_trade_statistics(client, instrument)
-                _update_plan(client, str(active["plan_id"]), active_state)
+                active_state = _finalize_state(active, path)
+                if active_state.get("status") in ACTIVE_STATUSES:
+                    return active_state
+                closed_trade_state = active_state
+
+        else:
+            path = _build_path_summary(client, parsed, active)
+            active_state = _finalize_state(active, path)
+            if active_state.get("status") in ACTIVE_STATUSES:
                 return active_state
+            closed_trade_state = active_state
 
-        path_summary = _build_path_summary(client, parsed, active)
-        active_state = evaluate_active_trade_state(
-            active,
-            current_price=current,
-            raw_series=parsed.get("raw_series") or {},
-            now=now,
-            path_summary=path_summary,
-            entry_touched=bool(path_summary.get("entry_touched")),
-        )
-        active_state["origin_as_of"] = active.get("as_of")
-        _update_plan(client, str(active["plan_id"]), active_state)
-        if active_state.get("status") in ACTIVE_STATUSES:
-            return active_state
-        # A trade is now final. Allow this heartbeat to create the next plan.
-        active = None
-
-    if inserted := _insert_pending_plan(client, parsed, execution_plan, snapshot_id=snapshot_id):
-        state = evaluate_active_trade_state(
+    if inserted := _insert_pending_plan(
+        client,
+        parsed,
+        execution_plan,
+        snapshot_id=snapshot_id,
+    ):
+        next_state = evaluate_active_trade_state(
             inserted,
             current_price=current,
             raw_series=parsed.get("raw_series") or {},
             now=now,
         )
-        state["stats"] = load_trade_statistics(client, instrument)
-        return state
-    return None
-
+        next_state["stats"] = load_trade_statistics(client, instrument)
+        if closed_trade_state:
+            next_state["closed_trade"] = closed_trade_state
+        return next_state
+    return closed_trade_state
 
 def mark_plan_outcome(client: Any, plan_id: str, outcome: dict[str, Any]) -> None:
     payload = {
