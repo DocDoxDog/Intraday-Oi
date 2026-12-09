@@ -296,14 +296,17 @@ def run():
         candidates.sort(key=lambda item: float(item.get("dte")))
         if candidates:
             rollover = candidates[0]
+            previous_code = str(parsed.get("expiration_code") or "")
+            previous_dte = front_dte
             for key in ("contract", "expiration_code", "dte", "dte_low_confidence", "vol", "future_price", "future_chg"):
                 if rollover.get(key) is not None:
                     parsed[key] = rollover.get(key)
             parsed["raw_series"] = dict(rollover.get("raw_series") or parsed.get("raw_series") or {})
             parsed["raw_series"]["expiration_rollover"] = {
                 "active": True,
-                "from": str(parsed.get("expiration_code") or ""),
+                "from": previous_code,
                 "to": str(rollover.get("expiration_code") or ""),
+                "from_dte": previous_dte,
                 "threshold_dte": 0.15,
                 "reason": "front expiry <= 0.15 DTE",
             }
