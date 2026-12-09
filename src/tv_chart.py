@@ -933,6 +933,7 @@ def render_tv_chart(
     iv = _n(parsed.get("vol"))
     dte = _n(parsed.get("dte"))
     sd = implied_sd(current, iv, dte)
+    down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
     setups = extract_setups(parsed, ai_result=ai_result, min_rr=None)
     low, high = _price_window(candles, current, sd, setups)
 
