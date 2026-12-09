@@ -118,8 +118,8 @@ def _range_breakout_stop(
     """Return an in-box breakout invalidation, never the opposite boundary.
 
     The stop sits inside the range. By default it uses the box midpoint; when
-    ATR is available, the distance is capped at 1.25 ATR. A floor of roughly
-    one-third of the box prevents an unrealistically tight stop in noisy ranges.
+    ATR is available, the distance is capped at 1.50 ATR. A floor of roughly
+      one-third of the box prevents an unrealistically tight stop in noisy ranges.
     """
     if None in (trigger, support, resistance):
         return None
@@ -129,7 +129,7 @@ def _range_breakout_stop(
     half_box = width * 0.50
     min_distance = width * 0.33
     if atr is not None and atr > 0:
-        distance = min(half_box, max(min_distance, float(atr) * 1.25))
+        distance = min(half_box, max(min_distance, float(atr) * 1.50))
     else:
         distance = half_box
     distance = min(half_box, max(min_distance, distance))
@@ -897,7 +897,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     # If price is already working a boundary, prepare that boundary order
     # immediately. Do not wait for the next scrape merely to populate Entry/SL/TP.
     if (str(primary.get("route") or "").upper() != "WAIT_RANGE"
-            and not bool(primary.get("pending_order_ready"))):
+            and not bool(primary.get("pending_plan_ready"))):
         primary_route = str(primary.get("route") or "").upper()
         boundary_trigger = None
         boundary_stop = None
