@@ -1040,9 +1040,9 @@ def render_tv_chart(
     profile = _extract_oi_profile(parsed, basis or 0.0)
 
     fig = plt.figure(figsize=(18.0, 10.0), dpi=CHART_DPI, facecolor=BG)
-    ax = fig.add_axes([0.012, 0.085, 0.79, 0.80], facecolor=BG)
-    px = fig.add_axes([0.805, 0.085, 0.135, 0.80], sharey=ax, facecolor=BG)
-    price_scale = fig.add_axes([0.945, 0.085, 0.044, 0.80], sharey=ax, facecolor=BG)
+    ax = fig.add_axes([0.012, 0.085, 0.765, 0.80], facecolor=BG)
+    px = fig.add_axes([0.790, 0.085, 0.160, 0.80], sharey=ax, facecolor=BG)
+    price_scale = fig.add_axes([0.955, 0.085, 0.035, 0.80], sharey=ax, facecolor=BG)
 
     for axis in (ax, px):
         for spine in axis.spines.values():
