@@ -546,32 +546,73 @@ def _draw_oi_profile(
     strikes = sorted(float(row["strike"]) for row in rows)
     gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b - a > 0]
     step = min(gaps) if gaps else 5.0
-    height = step * 0.40
+    height = max(step * 0.34, 1.0)
     max_oi = max(
-        max(float(row.get("call") or 0.0), float(row.get("put") or 0.0)) for row in rows
+        max(float(row.get("call") or 0.0), float(row.get("put") or 0.0))
+        for row in rows
     ) or 1.0
-    # Butterfly profile: PUT on the left, STRIKE at x=0, CALL on the right.
-    px.set_xlim(-max_oi * 1.45, max_oi * 1.45)
-    px.axvline(0, color=GRID, linewidth=1.0, zorder=2)
+
+    # Reference-image layout: both profiles are anchored to the right spine
+    # and extend left, stacked around each strike.
+    px.set_xlim(-max_oi * 2.10, 0.0)
+    px.axvline(0, color=TEXT, linewidth=0.85, alpha=0.45, zorder=2)
 
     for row in rows:
         y = float(row["strike"])
         call_oi = float(row.get("call") or 0.0)
         put_oi = float(row.get("put") or 0.0)
-        if put_oi > 0:
-            px.barh(y - height * 0.5, -put_oi, height=height, left=0, color=PUT, alpha=0.88, zorder=3)
         if call_oi > 0:
-            px.barh(y + height * 0.5, call_oi, height=height, left=0, color=CALL, alpha=0.88, zorder=3)
+            px.barh(
+                y + height * 0.48,
+                -call_oi,
+                height=height,
+                left=0,
+                color=CALL,
+                alpha=0.90,
+                zorder=3,
+            )
+        if put_oi > 0:
+            px.barh(
+                y - height * 0.48,
+                -put_oi,
+                height=height,
+                left=0,
+                color=PUT,
+                alpha=0.90,
+                zorder=3,
+            )
 
-    # Highest-density rows get labels. Their opaque background masks horizontal
-    # price/wall lines so OI numbers remain legible.
+    # Strike labels live directly on the right price spine.
+    display_strikes = strikes
+    if len(display_strikes) > 32:
+        stride = max(1, math.ceil(len(display_strikes) / 32))
+        display_strikes = display_strikes[::stride]
+        if strikes[-1] not in display_strikes:
+            display_strikes.append(strikes[-1])
+
+    px.set_yticks(display_strikes)
+    px.set_yticklabels(
+        [f"{strike:,.2f}" for strike in display_strikes],
+        color=TEXT,
+        fontsize=6.8,
+    )
+    px.tick_params(
+        axis="y",
+        right=True,
+        labelright=True,
+        left=False,
+        labelleft=False,
+        pad=4,
+        length=0,
+    )
+
+    # Combined OI/ΔOI label sits immediately left of the longer bar.
     ranked = sorted(
         rows,
         key=lambda row: (float(row.get("call") or 0.0) + float(row.get("put") or 0.0)),
         reverse=True,
     )[:18]
     label_gap = max((high - low) * 0.036, step * 1.2)
-
     chosen: list[float] = []
     for row in ranked:
         strike = float(row["strike"])
@@ -584,57 +625,30 @@ def _draw_oi_profile(
         put_value = int(round(float(row.get("put") or 0.0)))
         call_change = _n(row.get("call_change"))
         put_change = _n(row.get("put_change"))
-        longest = max(call_value, put_value)
-
-        children: list[Any] = [
-            TextArea("C", textprops={"color": CALL, "fontsize": 6.8, "fontweight": "bold"}),
-            TextArea(str(call_value), textprops={"color": TEXT, "fontsize": 6.8}),
-        ]
-        if call_change is not None:
-            children.append(
-                TextArea(
-                    f"{call_change:+.0f}",
-                    textprops={
-                        "color": "#4ade80" if call_change >= 0 else "#f87171",
-                        "fontsize": 6.4,
-                        "fontweight": "bold",
-                    },
-                )
-            )
-        children.extend(
-            [
-                TextArea("P", textprops={"color": PUT, "fontsize": 6.8, "fontweight": "bold"}),
-                TextArea(str(put_value), textprops={"color": TEXT, "fontsize": 6.8}),
-            ]
+        longest = max(call_value, put_value, 1)
+        call_delta = f"{call_change:+.0f}" if call_change is not None else "—"
+        put_delta = f"{put_change:+.0f}" if put_change is not None else "—"
+        px.annotate(
+            f"C {call_value} {call_delta}   P {put_value} {put_delta}",
+            (-longest * 1.04, strike),
+            xytext=(0, 0),
+            textcoords="offset points",
+            color=TEXT,
+            fontsize=6.2,
+            fontweight="bold",
+            ha="right",
+            va="center",
+            zorder=12,
+            annotation_clip=False,
+            bbox=dict(
+                boxstyle="round,pad=0.14",
+                facecolor=BG,
+                edgecolor=GRID,
+                linewidth=0.45,
+                alpha=0.94,
+            ),
         )
-        if put_change is not None:
-            children.append(
-                TextArea(
-                    f"{put_change:+.0f}",
-                    textprops={
-                        "color": "#4ade80" if put_change >= 0 else "#f87171",
-                        "fontsize": 6.4,
-                        "fontweight": "bold",
-                    },
-                )
-            )
 
-        box = HPacker(children=children, align="center", pad=0, sep=2.4)
-        px.add_artist(
-            AnnotationBbox(
-                box,
-                (0.0, strike),
-                xycoords="data",
-                box_alignment=(1.0, 0.5),
-                frameon=True,
-                bboxprops={
-                    "facecolor": BG,
-                    "edgecolor": "none",
-                    "alpha": 0.93,
-                },
-                zorder=12,
-            )
-        )
 
 
 def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) -> None:
@@ -671,25 +685,41 @@ def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) 
                 max(low, strike - 3.0),
                 min(high, strike + 3.0),
                 color=fill,
-                alpha=0.08,
+                alpha=0.24,
                 zorder=1,
+            )
+            band_low = max(low, strike - 3.0)
+            band_high = min(high, strike + 3.0)
+            ax.axhline(
+                band_low,
+                color=text_color,
+                linewidth=0.9,
+                alpha=0.70,
+                zorder=2,
+            )
+            ax.axhline(
+                band_high,
+                color=text_color,
+                linewidth=0.9,
+                alpha=0.70,
+                zorder=2,
             )
             ax.text(
                 0.02 if label == "+GAMMA" else 0.18,
                 _label_y(strike, low, high),
                 f"{label} {_fmt(strike)}",
                 transform=ax.get_yaxis_transform(),
-                color=text_color,
-                fontsize=5.8,
+                color=TEXT,
+                fontsize=7.8,
                 fontweight="bold",
                 ha="left",
                 va="center",
                 bbox=dict(
-                    boxstyle="round,pad=0.10",
-                    facecolor=BG,
+                    boxstyle="round,pad=0.13",
+                    facecolor=text_color,
                     edgecolor=text_color,
-                    linewidth=0.45,
-                    alpha=0.92,
+                    linewidth=0.55,
+                    alpha=0.95,
                 ),
                 zorder=13,
             )
@@ -762,7 +792,7 @@ def _draw_structure_lines(
             textcoords="offset points",
             transform=ax.get_yaxis_transform(),
             color=color,
-            fontsize=6.4,
+            fontsize=7.8,
             fontweight="bold",
             ha="left",
             va="bottom" if label != "LIVE" else "top",
@@ -771,7 +801,7 @@ def _draw_structure_lines(
                 "facecolor": BG,
                 "edgecolor": color,
                 "linewidth": 0.55,
-                "alpha": 0.92,
+                "alpha": 0.95,
             },
             zorder=16,
         )
@@ -836,7 +866,7 @@ def render_tv_chart(
     iv = _n(parsed.get("vol"))
     dte = _n(parsed.get("dte"))
     sd = implied_sd(current, iv, dte)
-    setups = extract_setups(parsed, ai_result=ai_result, min_rr=1.0)
+    setups = extract_setups(parsed, ai_result=ai_result, min_rr=None)
     low, high = _price_window(candles, current, sd, setups)
 
     raw = parsed.get("raw_series") or {}
@@ -969,15 +999,14 @@ def render_tv_chart(
     ax.set_xticks(ticks)
     ax.set_xticklabels(labels)
 
-    # Right OI profile is a butterfly around x=0:
-    # PUT extends left, STRIKE is centered, CALL extends right.
+    # Right OI profile: both Put and Call are right-anchored at x=0.
     _draw_oi_profile(px, profile, low, high)
 
     # Compact profile caption follows the same left/center/right geometry.
     fig.text(
         0.855,
         0.905,
-        "PUT OI / ΔOI        STRIKE        CALL OI / ΔOI",
+        "PUT / CALL OI (ΔOI)  |  STRIKE",
         color=MUTED,
         fontsize=6.5,
         ha="center",
