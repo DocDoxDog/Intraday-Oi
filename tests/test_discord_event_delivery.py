@@ -130,6 +130,21 @@ def test_post_webhook_gives_up_after_max_attempts(monkeypatch):
         raise AssertionError("expected failure")
 
 
+def test_discord_image_quality_pass_preserves_dimensions(monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+
+    source = Image.new("RGB", (3200, 1800), (7, 16, 12))
+    buf = BytesIO()
+    source.save(buf, format="PNG")
+
+    prepared = discord._prepare_discord_attachment("market.png", buf.getvalue())
+    image = Image.open(BytesIO(prepared))
+    assert image.size == (3200, 1800)
+    assert prepared[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+
+
+
 def test_post_webhook_sends_images_as_multipart(monkeypatch):
     _enable(monkeypatch, "/tmp/unused-discord-state.json")
     seen = {}
