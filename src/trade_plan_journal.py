@@ -21,7 +21,12 @@ def _route_rows(ai: dict[str, Any]) -> list[dict[str, Any]]:
     ex = ((ai.get("trade_plan") or {}).get("execution_plan") or {})
     if not isinstance(ex, dict):
         return []
-    routes = ex.get("routes")
+    # Journal only the routes actually published by the canonical execution
+    # contract. This prevents the old four-route research surface from creating
+    # multiple live PENDING plans when the execution engine publishes one.
+    routes = ex.get("pending_orders")
+    if not isinstance(routes, list) or not routes:
+        routes = ex.get("routes")
     if not isinstance(routes, list):
         routes = [
             ex.get(k)
