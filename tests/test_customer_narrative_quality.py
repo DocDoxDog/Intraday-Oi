@@ -262,6 +262,7 @@ def test_telegram_article_removes_raw_telemetry_and_keeps_distinct_analysis():
     assert "TODAY:" not in message
     assert "ภาพหลักยังเป็นขาลง" in message
     assert "Gamma เป็นลบ" in message
+    assert "ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม" in message
 
 
 def test_customer_evidence_reads_canonical_flow_schema():
