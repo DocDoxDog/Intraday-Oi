@@ -319,6 +319,6 @@ def test_desk_note_schedule_has_45_minute_validity_horizon():
     out = desk_note_schedule("2026-10-02T13:07:00+00:00")
     observed = datetime.fromisoformat(out["observed_at"])
     valid_until = datetime.fromisoformat(out["valid_until"])
-    assert (valid_until - observed).total_seconds() == 33 * 60
+    assert (valid_until - observed).total_seconds() == 45 * 60
     assert out["valid_until_label"].endswith("20:45")
 
