@@ -101,6 +101,14 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         "",
         "<b>โครงสร้างราคาและโมเมนตัม</b>",
     ]
+    legacy_overview = str(
+        ai_result.get("market_overview")
+        or ai_result.get("what")
+        or ai_result.get("liquidity_story")
+        or ""
+    ).strip()
+    if legacy_overview:
+        lines.append(legacy_overview)
 
     if support is not None and resistance is not None and cfd is not None:
         if support < cfd < resistance:
@@ -147,6 +155,18 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         lines.append("ระดับที่ต้องดู: " + " · ".join(walls) + ".")
     lines.append("ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม ไม่สามารถระบุฝั่งซื้อหรือขายสุทธิ จึงใช้ประกอบการดูพฤติกรรมราคาเท่านั้น.")
 
+    liquidity = state.get("liquidity") or {}
+    preferred_event = str(liquidity.get("preferred_event") or "").upper()
+    liquidity_gate = str(liquidity.get("gate") or "").upper()
+    wait_event = {
+        "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
+        "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
+    }.get(preferred_event)
+    if wait_event and liquidity_gate in {"WAITING", "SWEEP_PENDING"}:
+        lines.append(f"ตอนนี้กำลังรอ{wait_event}ก่อนยืนยันทางเข้า.")
+    elif wait_event and liquidity_gate == "SWEEP_DETECTED":
+        lines.append(f"เกิด{wait_event}แล้ว ให้ดูการตอบสนองของราคาต่อระดับสำคัญก่อน.")
+
     lines.extend(["", "<b>กลยุทธ์:</b>"])
     action = str(execution.get("preferred_action") or "").strip()
     if action:
@@ -159,7 +179,29 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         if entry is not None:
             lines.append(f"แผนหลักรอ {order_type} ที่ {_f(entry)} และให้ใช้ Risk Gate เป็นเงื่อนไขก่อนส่งคำสั่งจริง.")
     else:
-        lines.append("รอให้ราคาเบรกและยืนเหนือ/ใต้ระดับตัดสินก่อนเปิดสถานะ; หากยังไม่ยืนยัน ให้รอ.")
+        primary = execution.get("primary_setup") or {}
+        primary_trigger = _n(primary.get("trigger") or primary.get("entry_reference") or primary.get("entry"))
+        primary_state = str(primary.get("state") or "").upper()
+        if primary_trigger is not None and primary_state not in {"WAIT", "NO_TRADE", "DATA_INSUFFICIENT"}:
+            route = str(primary.get("route") or "").upper()
+            action_text = {
+                "SELL_REJECTION": "รอราคาทดสอบแนวต้านแล้วไม่ผ่าน",
+                "SELL_BREAKDOWN": "รอราคาหลุดแนวรับและยืนยันการลงต่อ",
+                "BUY_BREAKOUT": "รอราคาทะลุแนวต้านและยืนได้",
+                "LONG_RECLAIM": "รอราคาทะลุแนวต้านและรีเทสต์ยืนได้",
+                "LONG_SUPPORT": "รอราคาแตะแนวรับแล้วมีแรงตอบสนอง",
+            }.get(route, "")
+            if action_text:
+                lines.append(action_text + " ก่อนพิจารณาเปิดสถานะ.")
+            else:
+                lines.append(f"แผนหลักรอระดับ {_f(primary_trigger)} ก่อนยืนยันทางเข้า.")
+        else:
+            action = str(execution.get("preferred_action") or ai_result.get("preferred_action") or "").strip()
+            lines.append(
+                action.rstrip(".") + "."
+                if action
+                else "รอให้ราคาเบรกและยืนเหนือ/ใต้ระดับตัดสินก่อนเปิดสถานะ; หากยังไม่ยืนยัน ให้รอ."
+            )
     return "\n".join(lines)
 
 
@@ -178,7 +220,29 @@ def _valid_until(parsed: dict[str, Any]) -> str:
 def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     execution = _execution(parsed, ai_result)
     pending = [x for x in (execution.get("pending_orders") or []) if isinstance(x, dict)]
-    state = str(execution.get("state") or "WAIT").upper()
+    primary = execution.get("primary_setup")
+    if not isinstance(primary, dict):
+        routes = [x for x in (execution.get("routes") or []) if isinstance(x, dict)]
+        primary = routes[0] if routes else {}
+    state = str(
+        execution.get("state")
+        or primary.get("state")
+        or "WAIT"
+    ).upper()
+    if not pending and primary.get("trigger") is not None and primary.get("stop") is not None:
+        primary_targets = [x for x in (primary.get("targets") or []) if x is not None][:4]
+        if primary_targets:
+            pending = [{
+                "role": "PRIMARY",
+                "side": primary.get("side"),
+                "order_type": primary.get("order_type"),
+                "entry": primary.get("trigger") or primary.get("entry_reference") or primary.get("entry"),
+                "stop": primary.get("stop"),
+                "targets": primary_targets,
+                "rr": list(primary.get("rr") or [])[:4],
+                "risk_status": primary.get("risk_plan_status"),
+                "risk_warning": primary.get("risk_plan_warning"),
+            }]
     state_label = {
         "WAIT": "รอยืนยันกรอบ",
         "ARMED": "รอเงื่อนไขเข้า",
