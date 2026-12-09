@@ -683,7 +683,7 @@ def _draw_oi_profile(
 
     # Tight OI panel: both profiles stay anchored at the right spine and
     # extend left without creating a large empty black gutter.
-    px.set_xlim(-max_oi * 1.35, max_oi * 0.08)
+    px.set_xlim(-max_oi * 1.35, 0.0)
     _draw_net_gex_spline(px, rows, max_oi)
     px.axvline(0, color=TEXT, linewidth=1.05, alpha=0.70, zorder=2)
 
@@ -1122,7 +1122,7 @@ def render_tv_chart(
     state = raw.get("market_state") or {}
     profile = _extract_oi_profile(parsed, basis or 0.0)
 
-    fig = plt.figure(figsize=(18.0, 10.0), dpi=CHART_DPI, facecolor=BG)
+    fig = plt.figure(figsize=(18.0, 11.5), dpi=CHART_DPI, facecolor=BG)
     ax = fig.add_axes([0.012, 0.085, 0.790, 0.80], facecolor=BG)
     px = fig.add_axes([0.805, 0.085, 0.150, 0.80], sharey=ax, facecolor=BG)
     price_scale = fig.add_axes([0.958, 0.085, 0.030, 0.80], sharey=ax, facecolor=BG)
