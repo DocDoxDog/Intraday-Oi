@@ -195,3 +195,99 @@ def test_runtime_quality_stale_issue_fails_closed_even_when_status_is_pass():
 
     assert decision.data_truth == "STALE"
     assert decision.action == "NO TRADE"
+
+
+def test_runtime_stale_overrides_explicit_fresh_truth():
+    parsed = _parsed()
+    parsed["data_truth"] = "FRESH"
+    parsed["raw_series"]["runtime_quality"] = {
+        "status": "PASS",
+        "issues": ["MARKET_STATE_STALE"],
+        "critical_fields": {"future_price": True, "cfd_price": True, "observed_at": True},
+    }
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "STALE"
+    assert decision.action == "NO TRADE"
+
+
+def test_canonical_execution_wins_over_conflicting_ai_execution():
+    parsed = _parsed()
+    ai = {
+        "trade_plan": {
+            "execution_plan": {
+                "state": "CONFIRMED",
+                "trade_permission": "EXECUTE_ALLOWED",
+                "primary_setup": {
+                    "side": "SHORT",
+                    "trigger": 3770.0,
+                    "stop": 3780.0,
+                    "targets": [3760.0],
+                    "execution_ready": True,
+                },
+            }
+        }
+    }
+    decision = build_decision_object(parsed, ai)
+
+    assert decision.action == "WAIT"
+    assert decision.primary_scenario["direction"] == "BUY"
+    assert decision.primary_scenario["entry_price"] == 3791.33
+
+
+def test_wall_values_do_not_create_a_fake_price_range():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state.pop("range")
+    state.pop("range_low", None)
+    state.pop("range_high", None)
+    state["levels"].pop("support_current")
+    state["levels"].pop("resistance_current")
+    state["gamma"]["call_wall"] = 3776.33
+    state["gamma"]["put_wall"] = 3776.33
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.price_structure["range_low"] is None
+    assert decision.price_structure["range_high"] is None
+    analysis = render_market_analysis_card(decision)
+    assert "ยังระบุกรอบหลักไม่ได้" in analysis
+
+
+def test_limit_order_gets_touch_and_hold_conditions_not_breakout_conditions():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "ARMED",
+        "primary_setup": {
+            "side": "LONG",
+            "order_type": "BUY_LIMIT",
+            "entry": 3782.0,
+            "stop": 3776.0,
+            "targets": [3790.0, 3800.0],
+        },
+    }
+    decision = build_decision_object(parsed, {})
+
+    conditions = list(decision.primary_scenario["conditions"])
+    assert "ราคาลงมาถึง 3,782.00" in conditions
+    assert "M15 ยังยืนเหนือ 3,782.00" in conditions
+    assert all("ราคาผ่าน" not in item for item in conditions)
+
+
+def test_active_trade_is_preserved_when_new_entry_is_blocked():
+    parsed = _parsed(truth="STALE")
+    parsed["raw_series"]["active_trade_state"] = {
+        "status": "RUNNING",
+        "side": "LONG",
+        "entry": 3788.0,
+        "active_stop": 3789.0,
+        "targets": [3800.0],
+        "hit_tps": [],
+    }
+    decision = build_decision_object(parsed, {})
+    text = render_trade_plan_card(decision)
+
+    assert decision.action == "NO TRADE"
+    assert "สถานะ: ACTIVE BUY" in text
+    assert "Entry: 3,788.00" in text
+    assert "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้" not in text
