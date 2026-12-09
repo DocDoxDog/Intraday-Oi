@@ -335,6 +335,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             range_high = _n(levels.get("resistance_current"))
             if (
                 trigger is not None
+                and str(conf.get("state") or "").upper() != "CONFIRMED"
                 and range_low is not None
                 and range_high is not None
                 and range_high > range_low
