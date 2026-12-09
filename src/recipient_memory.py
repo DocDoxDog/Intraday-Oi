@@ -209,13 +209,33 @@ def forget_cached_chat_id(
 ) -> bool:
     """Quarantine a stale chat and remove it from the degraded cache."""
     normalized = str(chat_id or "").strip()
-    quarantine_chat_id(normalized)
+    if not is_valid_chat_id(normalized):
+        return False
 
-    target = Path(path) if path else recipient_cache_path()
+    cache_target = Path(path) if path else recipient_cache_path()
+    quarantine_target = (
+        Path(os.environ["OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH"])
+        if os.environ.get("OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH")
+        else (cache_target.parent / "telegram_recipient_quarantine.json" if path else recipient_quarantine_path())
+    )
+    newly_quarantined = quarantine_chat_id(normalized, path=quarantine_target)
+
     try:
-        payload: dict[str, Any] = json.loads(target.read_text(encoding="utf-8"))
+        payload: dict[str, Any] = json.loads(cache_target.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        return True
+        return newly_quarantined
+
+    rows = payload.get("authorized_chat_ids")
+    if not isinstance(rows, list):
+        return newly_quarantined
+
+    original = clean_chat_ids([str(row) for row in rows])
+    kept = [cid for cid in original if cid != normalized]
+    if kept == original:
+        return newly_quarantined
+
+    save_authorized_chat_ids(kept, path=cache_target)
+    return True
 
     rows = payload.get("authorized_chat_ids")
     if not isinstance(rows, list):
