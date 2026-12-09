@@ -363,8 +363,14 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 if reward_risk is not None and reward_risk >= 1.0
             ]
             skipped_targets = [target for target in targets if target not in qualified]
-            targets = qualified
-            rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+            if qualified:
+                targets = qualified
+                rr = [_risk_reward(side, trigger, stop, x) for x in targets]
+            else:
+                # No source-derived target clears 1R. Keep the evidence as a
+                # Risk Gate warning rather than silently deleting the scenario.
+                targets = sorted(valid_targets, reverse=not is_long)
+                rr = [_risk_reward(side, trigger, stop, x) for x in targets]
 
             gamma = state.get("gamma") or {}
             barrier_candidates = [
