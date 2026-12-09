@@ -570,7 +570,6 @@ def _draw_oi_profile(
                     "facecolor": BG,
                     "edgecolor": "none",
                     "alpha": 0.93,
-                    "pad": 0.6,
                 },
                 zorder=12,
             )
