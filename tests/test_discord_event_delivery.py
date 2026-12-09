@@ -141,7 +141,7 @@ def test_discord_image_quality_pass_preserves_dimensions(monkeypatch):
     prepared = discord._prepare_discord_attachment("market.png", buf.getvalue())
     image = Image.open(BytesIO(prepared))
     assert image.size == (3200, 1800)
-    assert prepared[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+    assert prepared[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 
