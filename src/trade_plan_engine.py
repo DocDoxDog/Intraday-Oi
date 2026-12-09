@@ -1018,6 +1018,128 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     if str(primary.get("route") or "").upper() == "WAIT_RANGE":
         overall = "WAIT"
 
+    def _named_levels(obj: Any, names: set[str]) -> list[float]:
+        found: list[float] = []
+        def walk(value: Any, key: str = "") -> None:
+            if isinstance(value, dict):
+                for k, v in value.items():
+                    key_name = str(k).lower()
+                    if key_name in names:
+                        number = _n(v)
+                        if number is not None:
+                            found.append(number)
+                    walk(v, key_name)
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item, key)
+        walk(obj)
+        return found
+
+    def _build_pullback_limit() -> dict[str, Any] | None:
+        """Create a source-derived pullback limit when price is near support/resistance."""
+        if current is None or htf not in {"bullish", "bearish"}:
+            return None
+        source = {
+            "levels": levels,
+            "market_map": market_map,
+            "microstructure": state.get("microstructure") or {},
+            "psychology": state.get("psychology") or {},
+            "multi_domain": state.get("multi_domain") or {},
+        }
+        if htf == "bullish":
+            candidates = [
+                _n(levels.get("support_current")),
+                _n(levels.get("gamma_wall_down_next")),
+                *_named_levels(source, {"put_wall", "combined_wall", "fvg_bull", "cisd_bull", "crt_low"}),
+            ]
+            supports = sorted({x for x in candidates if x is not None and x < current}, reverse=True)
+            support = next((x for x in supports if 3.5 <= current - x <= 14.0), None)
+            if support is None:
+                return None
+            entry = support + min(1.0, max(0.5, (current - support) * 0.15))
+            if current - entry < 3.5:
+                entry = current - 3.5
+            if entry <= support:
+                return None
+            stop = support - min(9.0, max(6.0, 7.0))
+            targets = [
+                _n(levels.get("resistance_current")),
+                _n(levels.get("resistance_far")),
+                _n(levels.get("gamma_wall_up_next")),
+                *[_n(x) for x in (levels.get("gamma_wall_up_chain") or levels.get("structure_up_chain") or [])],
+                *_named_levels(source, {"call_wall", "crt_high", "fvg_bear", "cisd_bear"}),
+            ]
+            targets = sorted({x for x in targets if x is not None and x > entry})
+            side = "LONG"
+            order_type = "BUY_LIMIT"
+            route = "BUY_SUPPORT_LIMIT"
+            action = "ย่อเข้าโซนรับ → BUY LIMIT; รอราคากลับมายืนเหนือโซน"
+        else:
+            candidates = [
+                _n(levels.get("resistance_current")),
+                _n(levels.get("gamma_wall_up_next")),
+                *_named_levels(source, {"call_wall", "combined_wall", "fvg_bear", "cisd_bear", "crt_high"}),
+            ]
+            resistances = sorted({x for x in candidates if x is not None and x > current})
+            resistance = next((x for x in resistances if 3.5 <= x - current <= 14.0), None)
+            if resistance is None:
+                return None
+            entry = resistance - min(1.0, max(0.5, (resistance - current) * 0.15))
+            if entry - current < 3.5:
+                entry = current + 3.5
+            if entry >= resistance:
+                return None
+            stop = resistance + min(9.0, max(6.0, 7.0))
+            targets = [
+                _n(levels.get("support_current")),
+                _n(levels.get("support_deep")),
+                _n(levels.get("gamma_wall_down_next")),
+                *[_n(x) for x in (levels.get("gamma_wall_down_chain") or levels.get("structure_down_chain") or [])],
+                *_named_levels(source, {"put_wall", "crt_low", "fvg_bull", "cisd_bull"}),
+            ]
+            targets = sorted({x for x in targets if x is not None and x < entry}, reverse=True)
+            side = "SHORT"
+            order_type = "SELL_LIMIT"
+            route = "SELL_RESISTANCE_LIMIT"
+            action = "เด้งเข้าโซนต้าน → SELL LIMIT; รอราคาปฏิเสธโซน"
+
+        if not targets:
+            return None
+        targets = targets[:5]
+        risk = evaluate_setup_risk(side, entry, stop, targets, atr=atr, spread=spread, slippage=None)
+        rr = [_risk_reward(side, entry, stop, target) for target in targets]
+        if not rr or rr[0] is None or rr[0] < 1.0:
+            return None
+        return {
+            "role": "PRIMARY",
+            "side": side,
+            "route": route,
+            "strategy": "PULLBACK_LIMIT",
+            "entry_mode": "PENDING_ORDER",
+            "entry_reference_role": "STRUCTURAL_PULLBACK_ZONE",
+            "order_type": order_type,
+            "trigger": round(entry, 5),
+            "entry_reference": round(entry, 5),
+            "stop": round(stop, 5),
+            "targets": targets,
+            "rr": rr,
+            "risk": risk,
+            "risk_plan_status": "PASS" if risk.get("status") == "PASS" else "WARNING",
+            "risk_plan_warning": None if risk.get("status") == "PASS" else str(risk.get("reason") or risk.get("message") or "Risk Gate warning"),
+            "risk_status": "PASS" if risk.get("status") == "PASS" else "WARNING",
+            "risk_blocked": risk.get("status") != "PASS",
+            "pending_order_ready": True,
+            "pending_plan_ready": True,
+            "execution_ready": False,
+            "state": "ARMED",
+            "action": action,
+            "confirmation": ["price returns to the structural zone", "M15/M5 reaction confirms the zone is holding"],
+            "event_required": "PRICE_RETESTS_STRUCTURAL_ZONE",
+            "zone_state": "PULLBACK_PENDING",
+            "cancel_if": "structural support/resistance is invalidated before fill",
+            "execution_authority": "NONE",
+        }
+
     pending_orders = []
 
     def _prepare_boundary_pending(
@@ -1286,8 +1408,20 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     # - Every other state = exactly one executable pending direction.
     # - Alternative stays available as contingency/research context, never as a
     #   simultaneous executable pending order outside WAIT_RANGE.
+    pullback_limit = _build_pullback_limit()
     publication_primary = primary
     publication_reason = "PRIMARY_ROUTE"
+
+    # Prefer a pullback LIMIT when the structural regime offers a clean
+    # 3.5–14pt retracement zone. Breakout STOP remains the fallback when price
+    # is already pressing the boundary (<=7pt) or no valid pullback geometry exists.
+    if pullback_limit is not None:
+        primary_distance = abs((_n(primary.get("trigger")) or current) - current) if current is not None else 999.0
+        primary_type = str(primary.get("order_type") or "").upper()
+        if primary_type not in {"BUY_STOP", "SELL_STOP"} or primary_distance > 7.0:
+            publication_primary = pullback_limit
+            primary = pullback_limit
+            publication_reason = "PULLBACK_LIMIT_STRUCTURAL_LOCATION"
 
     if str(primary.get("route") or "").upper() != "WAIT_RANGE":
         if (
