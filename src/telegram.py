@@ -144,19 +144,29 @@ def _note_levels(parsed: dict, ai_result: dict) -> tuple[list[float], list[float
     return sorted(resist)[:2], sorted(support, reverse=True)[:2]
 
 
+def _desk_status_label(execution: dict) -> str:
+    primary = execution.get("primary_setup") or {}
+    route = str(primary.get("route") or "").upper()
+    state = str(primary.get("state") or "").upper()
+    permission = str(execution.get("trade_permission") or "").upper()
+    if route == "WAIT_RANGE" or state == "WAIT":
+        return "รอยืนยันกรอบ (WAIT)"
+    if permission == "ENTER_CONDITION_SATISFIED":
+        return "พร้อมเข้า"
+    if state in {"ARMED", "TRIGGERED_WAIT_CONFIRMATION", "PENDING_LIQUIDITY_SWEEP", "WAIT_LIQUIDITY_SWEEP"}:
+        return "รอยืนยันเงื่อนไข (WAIT)"
+    return "รอยืนยัน (WAIT)"
+
+
 def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
-    """Render the canonical customer narrative with deterministic execution context."""  # [run-live] full contract verification
+    """Render the canonical institutional market commentary."""
     observed = parsed.get("observed_at") or parsed.get("retrieved_at")
     schedule = ai_result.get("desk_note_context") or desk_note_schedule(observed)
     slot = str(schedule.get("slot") or "-")
-    valid_until = str(ai_result.get("valid_until_label") or schedule.get("valid_until_label") or "-")
 
     raw = parsed.get("raw_series") or {}
-    state = raw.get("market_state") or {}
-    gamma = state.get("gamma") or {}
-    liquidity = state.get("liquidity") or {}
-    decision = state.get("decision") or {}
-    levels = state.get("levels") or {}
+    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
+    status = _desk_status_label(execution)
 
     def n(v):
         try:
@@ -174,19 +184,6 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     iv = n(parsed.get("vol"))
     dte = n(parsed.get("dte"))
 
-    # Execution uses nearest structural boundaries; true option walls stay in
-    # the evidence layer and must not silently replace a collision-safe map.
-    put_wall = n(levels.get("support_current"))
-    call_wall = n(levels.get("resistance_current"))
-
-    structural = str(
-        decision.get("structural_bias")
-        or ai_result.get("structural_bias")
-        or ai_result.get("bias")
-        or "MIXED"
-    ).upper()
-    b = "BEARISH" if structural in {"SELL", "BEARISH"} else "BULLISH" if structural in {"BUY", "BULLISH"} else "MIXED"
-
     narrative = build_customer_narrative(parsed, ai_result)
     story = build_human_article(parsed, narrative, ai_result).strip()
     if not story:
@@ -199,104 +196,20 @@ def _format_analysis_message(parsed: dict, ai_result: dict) -> str:
     if not story:
         story = f"ราคาปัจจุบันอยู่แถว {s(cfd)} และยังรอการตอบสนองที่ระดับสำคัญ"
 
-    # Preserve explicitly supplied analyst fields when deterministic canonical
-    # evidence is sparse, and keep the liquidity event visible in the customer note.
-    legacy_parts = []
-    if not (raw.get("market_state") or {}):
-        for key in ("what", "why"):
-            value = _single_line(ai_result.get(key))
-            if value:
-                legacy_parts.append(value)
-    if legacy_parts:
-        story = "\n\n".join(legacy_parts)
-    liquidity_gate = str(liquidity.get("gate") or "").upper()
-    preferred_event = str(liquidity.get("preferred_event") or "").upper()
-    wait_event = {
-        "BUY_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งซื้อ",
-        "SELL_SIDE_SWEEP": "การกวาดสภาพคล่องฝั่งขาย",
-    }.get(preferred_event)
-    if wait_event:
-        if liquidity_gate in {"WAITING", "SWEEP_PENDING"} and f"กำลังรอ{wait_event}" not in story:
-            story = f"{story}\n\nตอนนี้กำลังรอ{wait_event}"
-        elif liquidity_gate == "SWEEP_DETECTED" and wait_event not in story:
-            story = f"{story}\n\nเกิด{wait_event}แล้ว ให้ดูการตอบสนองของราคาต่อระดับสำคัญต่อ";
-
-
-    in_range = (
-        cfd is not None
-        and put_wall is not None
-        and call_wall is not None
-        and put_wall < cfd < call_wall
+    return "\n".join(
+        [
+            f"<b>GOLD MARKET COMMENTARY — {slot} น.</b>",
+            _escape(
+                f"สถานะ: {status} | ราคา: CFD {s(cfd)} · FUT {s(fut)} "
+                f"(Basis {basis:+.2f})"
+                if basis is not None
+                else f"สถานะ: {status} | ราคา: CFD {s(cfd)} · FUT {s(fut)}"
+            ),
+            _escape(f"IV {s(iv)}% · DTE {s(dte)} วัน"),
+            "",
+            _escape(story),
+        ]
     )
-    next_up = n(levels.get("gamma_wall_up_next"))
-    next_down = n(levels.get("gamma_wall_down_next"))
-
-    # Trade wording comes only from the canonical execution plan.
-    # Presentation must never invent a route from walls/in-range state.
-    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
-    primary_setup = execution.get("primary_setup") or {}
-    primary_state = str(primary_setup.get("state") or "").upper()
-    primary_side = str(primary_setup.get("side") or "").upper()
-    permission = str(execution.get("trade_permission") or "").upper()
-    primary_execution_ready = bool(primary_setup.get("execution_ready"))
-    primary_ready = primary_execution_ready and permission == "ENTER_CONDITION_SATISFIED"
-
-    def _plan_numbers():
-        trigger = n(primary_setup.get("trigger") or primary_setup.get("entry_reference") or primary_setup.get("entry"))
-        stop = n(primary_setup.get("stop"))
-        targets = [n(x) for x in (primary_setup.get("targets") or []) if n(x) is not None]
-        return trigger, stop, targets
-
-    trigger, stop, targets = _plan_numbers()
-    pending_orders = [
-        x for x in (execution.get("pending_orders") or [])
-        if isinstance(x, dict) and x.get("entry") is not None and x.get("stop") is not None
-    ]
-    if pending_orders:
-        parts = []
-        for order in pending_orders[:2]:
-            order_type = str(order.get("order_type") or "").upper()
-            entry = n(order.get("entry"))
-            sl = n(order.get("stop"))
-            tps = [n(x) for x in (order.get("targets") or [])[:4] if n(x) is not None]
-            if entry is None or sl is None:
-                continue
-            text = f"{order_type} {s(entry)} | SL {s(sl)}"
-            if tps:
-                text += " | " + " | ".join(f"TP{i} {s(tp)}" for i, tp in enumerate(tps, 1))
-            parts.append(text)
-        plan = "แผน: " + " • ".join(parts) if parts else "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
-    elif primary_setup and primary_side in {"LONG", "SHORT"}:
-        action = "BUY" if primary_side == "LONG" else "SELL"
-        if permission == "ENTER_CONDITION_SATISFIED" and primary_execution_ready and trigger is not None and stop is not None and targets:
-            plan = f"แผน: {action} {s(trigger)} | SL {s(stop)} | TP {s(targets[0])}"
-        elif trigger is not None:
-            pending_parts = [f"Pending {action} {s(trigger)}"]
-            if stop is not None:
-                pending_parts.append(f"SL {s(stop)}")
-            if targets:
-                pending_parts.append(f"TP {s(targets[0])}")
-            plan = "แผน: " + " | ".join(pending_parts) + " — รอเงื่อนไขตามแผน"
-        else:
-            plan = "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
-    else:
-        plan = "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง"
-
-    lines = [
-        f"<b>GOLD MARKET — {slot}</b>",
-        _escape(f"CFD {s(cfd)} | FUT. {s(fut)} | BASIS {s(basis)} | IV {s(iv)}%"),
-        _escape(f"DTE. {s(dte)}"),
-    ]
-    # Preserve blank lines so the desk note reads as a compact article:
-    # thesis -> evidence -> mechanism -> action, rather than a telemetry list.
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", story) if p.strip()]
-    for paragraph in paragraphs:
-        lines.append(_escape(paragraph))
-        lines.append("")
-    
-    lines.append(_escape(plan))
-    lines.append(_escape(f"ใช้ได้ถึง: {valid_until}"))
-    return "\n".join(lines)
 
 def _friendly_regime(state: dict, ai_result: dict) -> str:
     from src.customer_narrative import _friendly_regime as _map_regime
