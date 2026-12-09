@@ -754,7 +754,7 @@ def run():
         # unrelated stories.
         combined = reconcile_news_evidence(combined)
 
-                deduped = {}
+        deduped = {}
         for item in combined:
             key = (
                 str(item.get("source") or "").strip().lower(),
