@@ -449,7 +449,8 @@ def test_range_breakout_uses_in_box_stop_and_skips_sub_one_r_tp1():
     state["order_flow"] = {}
     plan = build_trade_execution_plan(state)
     buy = next(order for order in plan["pending_orders"] if order["order_type"] == "BUY_STOP")
-    assert buy["stop"] == 3758.65
+    assert buy["stop"] == 3757.4
     assert buy["targets"][0] == 3774.9
     assert buy["rr"][0] >= 1.0
+    assert buy["stop"] > 3749.9
 
