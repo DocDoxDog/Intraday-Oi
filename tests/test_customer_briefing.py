@@ -1,0 +1,130 @@
+from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
+from src.market_state import desk_note_schedule
+from src.trade_plan_engine import build_trade_execution_plan
+
+
+def _parsed():
+    return {
+        "observed_at": "2026-12-09T06:30:00+00:00",
+        "cfd_price": 3754.40,
+        "future_price": 3779.50,
+        "basis_diff": 25.10,
+        "vol": 37.03,
+        "dte": 0.43,
+        "news_context": [],
+        "raw_series": {
+            "market_state": {
+                "levels": {
+                    "support_current": 3749.90,
+                    "resistance_current": 3764.90,
+                },
+                "gamma": {
+                    "net_gex": 98530000,
+                    "gamma_flip": 3760.00,
+                    "call_wall": 3764.90,
+                    "put_wall": 3749.90,
+                },
+                "volatility": {"iv": 37.03},
+                "flow": {"oi_change_put": 762, "oi_change_call": 452},
+                "technical": {
+                    "h4": {"trend": "neutral"},
+                    "h1": {"trend": "bullish"},
+                    "m15": {"trend": "bearish"},
+                    "m5": {"trend": "neutral"},
+                },
+            }
+        },
+    }
+
+
+def test_commentary_uses_institutional_three_section_language():
+    parsed = _parsed()
+    parsed["raw_series"]["market_state"]["decision"] = {"structural_bias": "MIXED"}
+    article = render_market_commentary(
+        parsed,
+        {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
+    )
+    assert "GOLD MARKET COMMENTARY" in article
+    assert "โครงสร้างราคาและโมเมนตัม" in article
+    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
+    assert "กลยุทธ์:" in article
+    assert "ข้อมูล OI บอกเพียงการเปลี่ยนแปลงสถานะรวม" in article
+
+
+def test_trade_plan_is_deterministic_and_reads_canonical_pending_order():
+    parsed = _parsed()
+    ai = {
+        "trade_plan": {
+            "execution_plan": {
+                "state": "WAIT",
+                "trade_permission": "PLACE_PENDING_ORDERS",
+                "pending_orders": [{
+                    "side": "LONG",
+                    "order_type": "BUY_STOP",
+                    "entry": 3764.90,
+                    "stop": 3757.40,
+                    "targets": [3774.90, 3784.90],
+                    "rr": [1.33, 2.67],
+                    "risk_status": "PASS",
+                }],
+            }
+        }
+    }
+    text = render_trade_plan(parsed, ai)
+    assert "BUY STOP : 3,764.90" in text
+    assert "SL : 3,757.40 (7.5 จุด)" in text
+    assert "TP : 3,774.90 (1.33R)" in text
+    assert "ใช้ได้ถึง: 09 Dec 2026 13:15" not in text
+    assert "ใช้ได้ถึง: 09 Dec 2026 13:15" not in text
+
+
+def test_macro_news_only_emits_fresh_high_medium_items():
+    parsed = _parsed()
+    parsed["news_context"] = [
+        {
+            "headline": "US CPI",
+            "impact_tier": "HIGH",
+            "freshness": "FRESH",
+            "gold_bias": "POTENTIALLY_NEGATIVE",
+        },
+        {
+            "headline": "Old story",
+            "impact_tier": "MEDIUM",
+            "freshness": "STALE",
+        },
+    ]
+    text = render_macro_news(parsed, {})
+    assert "US CPI" in text
+    assert "ผลกระทบ:" in text
+    assert "แนวทาง:" in text
+    assert "Old story" not in text
+
+
+def test_desk_note_validity_matches_confirmation_window():
+    schedule = desk_note_schedule("2026-12-09T06:30:00+00:00")
+    assert schedule["slot"] == "13:30"
+    assert schedule["valid_until_label"] == "09 Dec 2026 14:15"
+
+
+def test_breakout_pending_uses_midpoint_stop_and_skips_sub_one_r_tp():
+    state = {
+        "price": {"cfd": 3758.0},
+        "levels": {"support_current": 3749.90, "resistance_current": 3764.90},
+        "decision": {"structural_bias": "MIXED"},
+        "technical": {"m5": {"trend": "neutral", "atr14": 8.0}},
+        "market_map": {
+            "long_reclaim_trigger": 3764.90,
+            "long_reclaim_stop": 3749.90,
+            "long_reclaim_trade_targets": [3769.90, 3774.90, 3784.90],
+            "short_breakdown_trigger": 3749.90,
+            "short_breakdown_stop": 3764.90,
+            "short_breakdown_trade_targets": [3744.90, 3734.90],
+        },
+        "action_zones": {"setups": {}},
+        "order_flow": {},
+    }
+    plan = build_trade_execution_plan(state)
+    buy = next(x for x in plan["pending_orders"] if x["order_type"] == "BUY_STOP")
+    assert buy["stop"] == 3757.40
+    assert buy["targets"][0] == 3774.90
+    assert buy["rr"][0] >= 1.0
