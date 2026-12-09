@@ -694,7 +694,14 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             and stop is not None
             and targets
         )
-        pending_order_ready = pending_plan_ready
+        stop_distance = abs(trigger - current) if trigger is not None and current is not None else None
+        stop_order_too_far = (
+            order_type in {"BUY_STOP", "SELL_STOP"}
+            and stop_distance is not None
+            and stop_distance > 7.0
+            and str(key).upper() in {"BUY_BREAKOUT", "LONG_RECLAIM", "SELL_BREAKDOWN", "SHORT_BREAKDOWN"}
+        )
+        pending_order_ready = pending_plan_ready and not stop_order_too_far
         return {
             "side": side,
             "route": key,
@@ -702,6 +709,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "entry_reference_role": "TRIGGER_ZONE_NOT_FILL",
             "order_type": order_type,
             "pending_order_ready": pending_order_ready,
+            "pending_order_block_reason": "STOP_TOO_FAR" if stop_order_too_far else None,
+            "stop_distance_points": round(stop_distance, 4) if stop_distance is not None else None,
             "execution_ready": bool(
                 effective_state in {"CONFIRMED", "COUNTERTREND_CONFIRMED"}
                 and risk.get("status") == "PASS"
@@ -723,7 +732,12 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "risk_blocked": risk_blocked,
             "pending_plan_ready": pending_plan_ready,
             "risk_plan_status": "PASS" if not risk_blocked else "WARNING",
-            "risk_plan_warning": None if not risk_blocked else str(risk.get("reason") or risk.get("message") or risk.get("status") or "Risk Gate ยังไม่ผ่าน; แผนนี้เป็น pending scenario เท่านั้น"),
+            "risk_plan_warning": (
+                "STOP_TOO_FAR: breakout stop is more than 7 points from current price"
+                if stop_order_too_far
+                else None if not risk_blocked
+                else str(risk.get("reason") or risk.get("message") or risk.get("status") or "Risk Gate ยังไม่ผ่าน; แผนนี้เป็น pending scenario เท่านั้น")
+            ),
             "action": action,
             "confirmation": conf.get("conditions") or conf.get("checks") or [],
             "event_required": conf.get("event_required"),
@@ -827,6 +841,19 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     primary_long = long_reclaim if htf == "bullish" else long_support
 
     routes = [long_reclaim, long_support, short_rejection, short_breakdown]
+    def _pullback_limit_available(route: dict[str, Any], side: str) -> bool:
+        """Use a structural pullback LIMIT when support/resistance is 3.5–14 pts away."""
+        if current is None or not isinstance(route, dict):
+            return False
+        entry = _n(route.get("trigger"))
+        order_type = str(route.get("order_type") or "").upper()
+        if entry is None or order_type not in {"BUY_LIMIT", "SELL_LIMIT"}:
+            return False
+        if not bool(route.get("pending_order_ready")):
+            return False
+        distance = (current - entry) if side == "LONG" else (entry - current)
+        return 3.5 <= distance <= 14.0
+
     states = [str(x.get("state") or "WAIT").upper() for x in routes]
 
     # Squeeze is a conditional execution overlay. It never creates a market
@@ -979,11 +1006,21 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         primary = _pick_active([long_reclaim, long_support])
         alternative = _pick_active([short_rejection, short_breakdown])
     elif htf == "bearish":
-        primary = _pick_active([short_rejection, short_breakdown])
-        alternative = _pick_active([long_reclaim, long_support])
+        if _pullback_limit_available(short_rejection, "SHORT"):
+            primary = short_rejection
+            primary["selection_reason"] = "PULLBACK_LIMIT_NEAR_RESISTANCE"
+            alternative = _pick_active([short_breakdown, long_reclaim])
+        else:
+            primary = _pick_active([short_rejection, short_breakdown])
+            alternative = _pick_active([long_reclaim, long_support])
     elif htf == "bullish":
-        primary = _pick_active([long_reclaim, long_support])
-        alternative = _pick_active([short_rejection, short_breakdown])
+        if _pullback_limit_available(long_support, "LONG"):
+            primary = long_support
+            primary["selection_reason"] = "PULLBACK_LIMIT_NEAR_SUPPORT"
+            alternative = _pick_active([long_reclaim, short_rejection])
+        else:
+            primary = _pick_active([long_reclaim, long_support])
+            alternative = _pick_active([short_rejection, short_breakdown])
     else:
         # Mixed/transition: choose by live location first, short-term price
         # behavior second. Otherwise stay WAIT instead of manufacturing a side.
@@ -1404,5 +1441,6 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "Counter-trend confirmation never promotes the global directional state.",
             "Valid source-derived pending orders may be prepared before the next scrape; live execution remains downstream.",
             "Pending-plan readiness requires only source-derived Entry/SL/TP geometry; a Risk Gate warning must be shown instead of deleting the scenario.",
+            "Breakout STOP orders are published only when Entry is within 7.0 points of current price; farther setups must use a qualifying pullback LIMIT or remain WAIT.",
         ],
     }
