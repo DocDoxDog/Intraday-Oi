@@ -81,6 +81,14 @@ from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics
 from src.github_trade_ledger import sync_trade_ledger
 from intelligence.news.ff_breaking import collect_new_ff_breaking
+from intelligence.news.news_store import (
+    build_market_news_row,
+    upsert_market_news,
+    backfill_market_news_m15_ranges,
+    load_market_news_stages,
+    filter_market_news_actions,
+    mark_market_news_stage,
+)
 from src.ohlcv_store import upsert_market_ohlcv
 
 
@@ -779,6 +787,24 @@ def run():
         ranked_news = list(news_intelligence.get("all_ranked") or [])
         news_dicts = ranked_news[:30]
 
+        # Durable news warehouse: calendar + breaking metadata survives
+        # ephemeral GitHub Actions runners and is independent from the
+        # legacy news_announcements ledger.
+        try:
+            market_news_items = list(news_dicts)
+            market_news_items.extend(ff_breaking_rows)
+            stored_market_news = upsert_market_news(
+                market_news_items,
+                detected_at=detected_at,
+            )
+            print(f"    market_news upserted={stored_market_news}")
+        except Exception as news_store_error:
+            print(
+                f"⚠️  market_news warehouse unavailable; live news continues: "
+                f"{type(news_store_error).__name__}: {news_store_error}",
+                file=sys.stderr,
+            )
+
         # Event clock is the new delivery authority for scheduled high-impact
         # events and genuinely new breaking headlines.
         news_event_actions = select_event_actions(news_dicts, now=detected_at, limit=5)
@@ -798,7 +824,10 @@ def run():
             }
             for item in ff_breaking_rows
         )
-        news_event_alert_actions = filter_unsent_actions(news_event_actions, sent_news_event_keys)
+        news_event_alert_candidates = filter_unsent_actions(
+            news_event_actions,
+            sent_news_event_keys,
+        )
         news_event_state = build_event_state(news_event_actions, now=detected_at)
         news_event_state["alert_actions"] = news_event_alert_actions
         news_event_state["alert_suppressed_count"] = max(
@@ -810,9 +839,56 @@ def run():
         customer_news_actions = select_customer_news_card_actions(
             news_dicts, now=detected_at, limit=5
         )
-        customer_news_alert_actions = filter_unsent_actions(
-            customer_news_actions, sent_news_event_keys
+        customer_news_alert_candidates = filter_unsent_actions(
+            customer_news_actions,
+            sent_news_event_keys,
         )
+
+        # Supabase is the authoritative cross-run stage ledger. The local
+        # JSON memory remains a fast advisory dedupe for the current runner.
+        stage_actions = list(news_event_actions) + list(customer_news_actions)
+        stage_uids = []
+        for stage_action in stage_actions:
+            try:
+                row = build_market_news_row(stage_action, detected_at=detected_at)
+                if row and row.get("news_uid"):
+                    stage_uids.append(row["news_uid"])
+            except Exception:
+                continue
+
+        try:
+            market_news_stages = load_market_news_stages(stage_uids)
+        except Exception as stage_error:
+            market_news_stages = {}
+            print(
+                f"⚠️  market_news stage read unavailable; local dedupe remains active: "
+                f"{type(stage_error).__name__}: {stage_error}",
+                file=sys.stderr,
+            )
+
+        news_event_alert_actions = filter_market_news_actions(
+            news_event_alert_candidates,
+            stages=market_news_stages,
+        )
+        customer_news_alert_actions = filter_market_news_actions(
+            customer_news_alert_candidates,
+            stages=market_news_stages,
+        )
+
+        try:
+            backfilled = backfill_market_news_m15_ranges(
+                now=detected_at,
+                max_rows=100,
+            )
+            if backfilled:
+                print(f"    market_news m15_range backfilled={backfilled}")
+        except Exception as backfill_error:
+            print(
+                f"⚠️  market_news m15 impact backfill skipped: "
+                f"{type(backfill_error).__name__}: {backfill_error}",
+                file=sys.stderr,
+            )
+
         news_event_state["customer_card_actions"] = customer_news_actions
         news_event_state["customer_card_alert_actions"] = customer_news_alert_actions
         news_event_state["customer_card_suppressed_count"] = max(
@@ -1712,6 +1788,19 @@ def run():
             if customer_news_card_recipients:
                 for action in customer_news_alert_actions:
                     remember_sent_event(action, sent_news_event_keys, when=detected_at)
+                    try:
+                        if not mark_market_news_stage(action):
+                            print(
+                                f"⚠️  market_news stage claim returned false for "
+                                f"{action.get('headline') or action.get('external_id')}",
+                                file=sys.stderr,
+                            )
+                    except Exception as stage_error:
+                        print(
+                            f"⚠️  market_news stage mark failed after customer-news delivery: "
+                            f"{stage_error}",
+                            file=sys.stderr,
+                        )
             print(
                 f"✅ Sent MACRO & NEWS ANALYSIS card ({len(customer_news_alert_actions)} trigger(s)); "
                 f"recipients={len(customer_news_card_recipients)}"
@@ -1807,6 +1896,19 @@ def run():
 
             if delivered_any:
                 remember_sent_event(action, sent_news_event_keys)
+                try:
+                    if not mark_market_news_stage(action):
+                        print(
+                            f"⚠️  market_news stage claim returned false for "
+                            f"{action.get('headline') or action.get('external_id')}",
+                            file=sys.stderr,
+                        )
+                except Exception as stage_error:
+                    print(
+                        f"⚠️  market_news stage mark failed after NEWS EVENT delivery: "
+                        f"{stage_error}",
+                        file=sys.stderr,
+                    )
 
     # Discord intentionally uses the same 15-minute workflow and the same
     # customer narrative as Telegram, but only emits session/news/structure
