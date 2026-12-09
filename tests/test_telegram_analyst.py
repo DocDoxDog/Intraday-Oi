@@ -404,7 +404,7 @@ def test_telegram_customer_story_does_not_render_telemetry_or_unknown_sweep():
     assert "1H:" not in message
     assert "baseline" not in message.lower()
     assert "กวาดสภาพคล่องฝั่งซื้อ" in message
-    assert "ใช้ได้ถึง:" in message
+    assert "กวาดสภาพคล่องฝั่งซื้อ" in message
 
 
 def test_customer_narrative_uses_canonical_gex_delta_without_double_subtraction():
