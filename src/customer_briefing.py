@@ -165,6 +165,12 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     psychology_players = psychology.get("players") or {}
     strongest_hypothesis = psychology_players.get("strongest") or {}
     market_game = psychology_players.get("market_game") or {}
+    squeeze = psychology.get("squeeze") or {}
+    auction = state.get("auction") or raw_series.get("auction") or {}
+    market_flow = state.get("market_flow") or state.get("flow_engine") or raw_series.get("market_flow") or {}
+    expiry = raw_series.get("expiry_intelligence") or {}
+    ai_thesis = ai_result.get("thesis") or {}
+    ai_psychology = ai_result.get("psychology") or ai_result.get("crowd_trap") or {}
 
     cfd = _n(parsed.get("cfd_price"))
     fut = _n(parsed.get("future_price"))
@@ -319,7 +325,23 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             "จึงไม่ควรตีความการ breakout จากราคาอย่างเดียว"
         )
 
-    options_read = f"{gamma_read}.{flip_read}.{wall_read}.{vol_read}.{oi_read}{macro_clause}".replace("..", ".").strip()
+    flow_read = ""
+    flow_state = market_flow.get("state") or market_flow.get("bias") or auction.get("state") or auction.get("phase")
+    if flow_state:
+        flow_read = f" ภาพแรงซื้อขายระยะสั้นอยู่ในภาวะ {str(flow_state).replace('_', ' ')}."
+    squeeze_status = str(squeeze.get("status") or "").upper()
+    if squeeze_status and squeeze_status not in {"UNKNOWN", "NOT_CONFIRMED"}:
+        squeeze_read = f" สัญญาณการเร่งตัวตอนนี้คือ {squeeze_status.replace('_', ' ').lower()}."
+    else:
+        squeeze_read = ""
+    expiry_roll = ((expiry.get("comparison") or {}).get("front_to_next") or {})
+    if expiry_roll.get("roll_candidate"):
+        expiry_read = " มีหลักฐานการย้าย OI จากสัญญาหน้าไปสัญญาถัดไป จึงให้น้ำหนักกับสัญญาถัดไปมากขึ้นเมื่อสัญญาหน้าใกล้หมดอายุ."
+    elif str((raw_series.get("expiration_rollover") or {}).get("active")).lower() == "true":
+        expiry_read = " สัญญาหลักใกล้หมดอายุแล้ว จึงใช้สัญญาถัดไปเป็นตัวอ้างอิงหลักเพื่อไม่ให้ Gamma ช่วงท้ายสัญญาบิดเบือน."
+    else:
+        expiry_read = ""
+    options_read = f"{gamma_read}.{flip_read}.{wall_read}.{vol_read}.{oi_read}{flow_read}{squeeze_read}{expiry_read}{macro_clause}".replace("..", ".").strip()
 
     psychology_state = str(psychology.get("state") or "").upper()
     if upper_test and net_gex is not None and net_gex > 0:
@@ -346,10 +368,16 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             f"{str(market_game.get('read'))}. "
             f"วิธีเล่นของระบบคือ {str(market_game.get('our_action') or 'รอ price reaction ก่อนเลือกฝั่ง')}"
         )
+    elif ai_psychology:
+        psychology_read = str(ai_psychology.get("read") or ai_psychology.get("summary") or ai_psychology).strip()
     elif psychology_state:
         psychology_read = f"สถานะ crowd/market psychology ตอนนี้คือ {psychology_state.replace('_', ' ')}; ใช้ price reaction เป็นตัวตัดสิน ไม่ไล่ตามอารมณ์ตลาด"
     else:
         psychology_read = "ยังไม่มีหลักฐานด้าน crowd psychology ที่แข็งแรงพอ จึงไม่เดา FOMO หรือ pain trade จาก OI อย่างเดียว"
+    if ai_thesis:
+        thesis_text = ai_thesis.get("summary") or ai_thesis.get("read") or ai_thesis.get("thesis")
+        if thesis_text and not psychology_read.startswith(str(thesis_text).strip()):
+            psychology_read = f"{str(thesis_text).strip()} {psychology_read}"
 
     condition = _market_condition_label(state, cfd, range_low, range_high, net_gex, gamma_flip)
 
