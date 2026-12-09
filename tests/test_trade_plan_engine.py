@@ -296,37 +296,22 @@ def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
     state["decision"] = {"structural_bias": "MIXED"}
     state["technical"]["m15"] = {"trend": "bullish", "bos": "none", "momentum_5": 0}
     state["technical"]["m5"] = {"trend": "bullish", "bos": "none", "momentum_5": 0}
-    # Primary long route has poor R:R; opposite short route is materially better.
+
+    # Override both canonical arrays and legacy scalar TP fields because the
+    # engine intentionally accepts either source format.
     state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_tp1"] = 4205.0
     state["market_map"]["long_reclaim_stop"] = 4175.0
+
     state["market_map"]["short_rejection_trade_targets"] = [4140.0]
+    state["market_map"]["short_rejection_tp1"] = 4140.0
     state["market_map"]["short_rejection_stop"] = 4205.0
     state["order_flow"] = {}
 
     plan = build_trade_execution_plan(state)
 
     assert plan["structural_bias"] == "MIXED"
-    assert plan["publication_reason"] == "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE", repr({
-        "reason": plan.get("publication_reason"),
-        "primary": {
-            "route": (plan.get("primary_setup") or {}).get("route"),
-            "ready": (plan.get("primary_setup") or {}).get("pending_order_ready"),
-            "risk": (plan.get("primary_setup") or {}).get("risk_plan_status"),
-            "rr": (plan.get("primary_setup") or {}).get("rr"),
-            "trigger": (plan.get("primary_setup") or {}).get("trigger"),
-            "stop": (plan.get("primary_setup") or {}).get("stop"),
-            "targets": (plan.get("primary_setup") or {}).get("targets"),
-        },
-        "alternative": {
-            "route": (plan.get("alternative_setup") or {}).get("route"),
-            "ready": (plan.get("alternative_setup") or {}).get("pending_order_ready"),
-            "risk": (plan.get("alternative_setup") or {}).get("risk_plan_status"),
-            "rr": (plan.get("alternative_setup") or {}).get("rr"),
-            "trigger": (plan.get("alternative_setup") or {}).get("trigger"),
-            "stop": (plan.get("alternative_setup") or {}).get("stop"),
-            "targets": (plan.get("alternative_setup") or {}).get("targets"),
-        },
-    })
+    assert plan["publication_reason"] == "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE"
     assert plan["primary_setup"]["route"] == "SELL_REJECTION"
     assert len(plan["pending_orders"]) == 1
     order = plan["pending_orders"][0]
