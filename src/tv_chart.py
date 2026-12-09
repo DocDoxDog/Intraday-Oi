@@ -38,7 +38,7 @@ ICT = timezone(timedelta(hours=7))
 BARS = {"m15": 72, "h1": 72}
 TF_LABEL = {"m15": "M15", "h1": "H1"}
 MIN_BARS = 30
-FUTURE_SLOTS = 44
+FUTURE_SLOTS = 28
 LEFT_MARGIN = 17
 CHART_DPI = 260
 
@@ -281,8 +281,10 @@ def _price_window(
     for setup in setups:
         for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
             low, high = min(low, level), max(high, level)
-    pad = (high - low) * 0.06 or 1.0
-    return low - pad, high + pad
+    span = high - low
+    low -= span * 0.10
+    high += span * 0.08
+    return low, high
 
 
 def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
@@ -445,23 +447,19 @@ def _draw_setup(
             ),
         )
 
-    # Anchor role label to the highest/lowest visible target, not TP1.
-    visible_for_anchor = [targets[0], *visible_tps] if is_long else [stop, *visible_tps]
-    anchor = max(visible_for_anchor) if is_long else min(visible_for_anchor)
-    delta = 16 if is_long else -16
-    if not is_long and visible_tps:
-        anchor = min([stop, *visible_tps])
-        delta = -16
+    # Role chip is always above the trade-box top edge. The box itself is
+    # anchored in the future area, so this label never lands on historical candles.
+    top_edge = max(entry, stop, *targets[:1])
     ax.annotate(
         f"{setup['role']} {setup['side']}",
-        (x0 + 0.25, anchor),
-        xytext=(0, delta),
+        (x0 + 0.25, top_edge),
+        xytext=(0, 6),
         textcoords="offset points",
         color=UP if is_long else DOWN,
         fontsize=7.0,
         fontweight="bold",
         ha="left",
-        va="bottom" if is_long else "top",
+        va="bottom",
         zorder=17,
         annotation_clip=False,
         bbox=dict(
@@ -491,16 +489,18 @@ def _draw_oi_profile(
     max_oi = max(
         max(float(row.get("call") or 0.0), float(row.get("put") or 0.0)) for row in rows
     ) or 1.0
-    px.set_xlim(-max_oi * 2.15, 0)
+    # Butterfly profile: PUT on the left, STRIKE at x=0, CALL on the right.
+    px.set_xlim(-max_oi * 1.45, max_oi * 1.45)
+    px.axvline(0, color=GRID, linewidth=1.0, zorder=2)
 
     for row in rows:
         y = float(row["strike"])
         call_oi = float(row.get("call") or 0.0)
         put_oi = float(row.get("put") or 0.0)
-        if call_oi > 0:
-            px.barh(y + height * 0.5, -call_oi, height=height, color=CALL, alpha=0.88, zorder=3)
         if put_oi > 0:
-            px.barh(y - height * 0.5, -put_oi, height=height, color=PUT, alpha=0.88, zorder=3)
+            px.barh(y - height * 0.5, -put_oi, height=height, left=0, color=PUT, alpha=0.88, zorder=3)
+        if call_oi > 0:
+            px.barh(y + height * 0.5, call_oi, height=height, left=0, color=CALL, alpha=0.88, zorder=3)
 
     # Highest-density rows get labels. Their opaque background masks horizontal
     # price/wall lines so OI numbers remain legible.
@@ -562,7 +562,7 @@ def _draw_oi_profile(
         px.add_artist(
             AnnotationBbox(
                 box,
-                (-longest - max_oi * 0.05, strike),
+                (0.0, strike),
                 xycoords="data",
                 box_alignment=(1.0, 0.5),
                 frameon=True,
@@ -742,9 +742,10 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
     fig.text(
         0.015,
         0.929,
-        f"CFD {_fmt(current)}  ·  FUT {_fmt(future)}  ·  BASIS {_fmt(basis)}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}",
-        color=MUTED,
-        fontsize=7.6,
+        f"CFD {_fmt(current)}  ·  FUT {_fmt(future)}  ·  BASIS {_fmt(basis)}  ·  OI 1SD {_fmt(implied_sd(current, iv, dte))}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}",
+        color=TEXT,
+        fontsize=11.5,
+        fontweight="bold",
         va="top",
     )
     fig.text(0.985, 0.965, f"{date_label}  ·  {TF_LABEL[timeframe]}", color=MUTED, fontsize=7.2, ha="right", va="top")
@@ -794,6 +795,8 @@ def render_tv_chart(
     _draw_header(fig, parsed, timeframe)
 
     count = len(candles)
+    # Reserve a dedicated future lane for the execution plan. Historical candles
+    # always end before this lane begins.
     ax.set_xlim(-LEFT_MARGIN, count + FUTURE_SLOTS)
     ax.set_ylim(low, high)
     ax.tick_params(axis="x", colors=MUTED, labelsize=7.2, length=0)
@@ -842,24 +845,50 @@ def render_tv_chart(
                 zorder=14,
             )
 
-    # Keep setup boxes in the left price journey area; future slots remain free
-    # for annotations and prevent the boxes from colliding with the OI profile.
-    setup_x0 = max(0.0, count - 34)
-    setup_width = 18.0
-    lane_width = 7.0
-    for lane, setup in enumerate(setups[:2]):
+    # Trade plans live only in the future area, immediately after the latest candle.
+    # This is intentionally independent of historical candle x-coordinates.
+    box_x0 = count + 1.5
+    box_width = FUTURE_SLOTS - 3.0
+    for setup in setups[:2]:
         _draw_setup(
             ax,
             setup,
-            setup_x0 - lane * lane_width,
-            setup_width,
+            box_x0,
+            box_width,
             low,
             high,
         )
 
     # Current price marker in the main chart.
     if current is not None and low <= current <= high:
-        ax.axhline(current, color=LIVE, linewidth=0.95, alpha=0.95, zorder=9)
+        ax.axhline(current, color=LIVE, linewidth=1.1, alpha=0.95, zorder=9)
+        ax.text(
+            count + FUTURE_SLOTS - 0.5,
+            current,
+            " LIVE ",
+            color="#0b0e11",
+            fontsize=7.5,
+            fontweight="bold",
+            ha="right",
+            va="center",
+            zorder=12,
+            bbox=dict(boxstyle="round,pad=0.22", facecolor=LIVE, edgecolor=LIVE),
+        )
+        px.axhline(current, color=LIVE, linewidth=1.1, alpha=0.95, zorder=9)
+        px.text(
+            1.01,
+            current,
+            f" {_fmt(current)} ",
+            transform=px.get_yaxis_transform(),
+            color="#0b0e11",
+            fontsize=8.5,
+            fontweight="bold",
+            ha="left",
+            va="center",
+            clip_on=False,
+            zorder=12,
+            bbox=dict(boxstyle="square,pad=0.25", facecolor=LIVE, edgecolor=LIVE),
+        )
 
     # Time axis.
     ticks = list(range(0, count, max(1, count // 8)))
@@ -879,12 +908,19 @@ def render_tv_chart(
     ax.set_xticks(ticks)
     ax.set_xticklabels(labels)
 
-    # Right OI profile is a truly separate x-axis. Horizontal bars face left;
-    # price/y coordinates remain shared with the main candle axis.
+    # Right OI profile is a butterfly around x=0:
+    # PUT extends left, STRIKE is centered, CALL extends right.
     _draw_oi_profile(px, profile, low, high)
 
-    # Compact profile caption.
-    fig.text(0.855, 0.905, "CALL OI / ΔOI        STRIKE        PUT OI / ΔOI", color=MUTED, fontsize=6.5, ha="center")
+    # Compact profile caption follows the same left/center/right geometry.
+    fig.text(
+        0.855,
+        0.905,
+        "PUT OI / ΔOI        STRIKE        CALL OI / ΔOI",
+        color=MUTED,
+        fontsize=6.5,
+        ha="center",
+    )
 
     # Footer with the same coordinate context used by the text cards.
     fig.text(
