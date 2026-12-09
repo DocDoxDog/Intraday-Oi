@@ -822,13 +822,13 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     ax.spines["right"].set_color(BORDER)
 
     ax.tick_params(
-        axis="y", right=True, labelright=True, left=False, labelleft=False,
-        colors="#e8eee9", labelsize=8.8, length=3, pad=5
+        axis="y", left=True, labelleft=True, right=False, labelright=False,
+        colors="#94a3b8", labelsize=8.2, length=3, pad=4
     )
     try:
-        from matplotlib.ticker import MultipleLocator, FormatStrFormatter
-        ax.yaxis.set_major_locator(MultipleLocator(5.0))
-        ax.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
+        from matplotlib.ticker import MultipleLocator, FuncFormatter
+        ax.yaxis.set_major_locator(MultipleLocator(10.0))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
     except Exception:
         pass
     ax.tick_params(axis="x", bottom=False, labelbottom=False)
