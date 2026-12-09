@@ -273,23 +273,31 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
 
     if upper_test:
         structure_read = (
-            f"ราคาอยู่ใกล้ขอบบน {_f(range_high)} ของกรอบ {_f(range_low)}–{_f(range_high)} ที่ {_f(cfd)}; "
-            f"H4 {trends['h4']} / H1 {trends['h1']} / M15 {trends['m15']} / M5 {trends['m5']}. "
-            "ต้องยืนเหนือขอบบนให้ได้ ไม่เช่นนั้นมีโอกาสถูกตบกลับเข้ากรอบ."
+            f"ราคาทองคำกำลังทดสอบกรอบ {_f(range_low)}–{_f(range_high)} ที่ {_f(cfd)} "
+            f"ใกล้ขอบบน {_f(range_high)}; H4 {trends['h4']} / H1 {trends['h1']} / M15 {trends['m15']} / M5 {trends['m5']}. "
+            "ต้องปิดยืนเหนือขอบบนแล้ว retest ยืนได้ จึงตามฝั่งขึ้น."
         )
     elif lower_test:
         structure_read = (
-            f"ราคาอยู่ใกล้ขอบล่าง {_f(range_low)} ของกรอบ {_f(range_low)}–{_f(range_high)} ที่ {_f(cfd)}; "
-            f"H4 {trends['h4']} / H1 {trends['h1']} / M15 {trends['m15']} / M5 {trends['m5']}. "
-            "ต้องยืนต่ำกว่าขอบล่างให้ได้ ไม่เช่นนั้นมีโอกาสเด้งกลับเข้ากรอบ."
+            f"ราคาทองคำกำลังทดสอบกรอบ {_f(range_low)}–{_f(range_high)} ที่ {_f(cfd)} "
+            f"ใกล้ขอบล่าง {_f(range_low)}; H4 {trends['h4']} / H1 {trends['h1']} / M15 {trends['m15']} / M5 {trends['m5']}. "
+            "ต้องปิดยืนต่ำกว่าขอบล่างแล้ว retest ไม่ผ่าน จึงตามฝั่งลง."
         )
     else:
         structure_read = (
-            f"ราคา {_f(cfd)} อยู่ในช่วง {_f(range_low)}–{_f(range_high)} "
+            f"ราคาทองคำยังอยู่ในกรอบ {_f(range_low)} – {_f(range_high)} ที่ {_f(cfd)} "
             f"โดย H4 {trends['h4']} / H1 {trends['h1']} / M15 {trends['m15']} / M5 {trends['m5']}. "
             "กลางกรอบยังไม่มีจุดได้เปรียบ จึงรอการตอบสนองที่ขอบหรือระดับสำคัญ."
         )
 
+    liquidity = state.get("liquidity") or {}
+    sweep_event = str(liquidity.get("preferred_event") or "").upper()
+    sweep_label = {
+        "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+        "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+    }.get(sweep_event)
+    if sweep_label and str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED":
+        structure_read += f" ล่าสุดเกิด{ sweep_label} ที่ระดับสำคัญ จึงรอการยืนยันของราคาก่อนเพิ่มความเสี่ยง."
     if cfd is not None and put_wall is not None and call_wall is not None:
         if abs(call_wall - put_wall) <= 0.25:
             structure_read += f" Call/Put Wall ซ้อนที่ {_f(call_wall)} เป็นโซนแม่เหล็กของราคา."
@@ -365,12 +373,26 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     fe_metrics = raw_series.get("fe_metrics") or state.get("fe_metrics") or {}
     fe_surface = fe_metrics.get("volatility_surface") or {}
     fe_basis = fe_metrics.get("basis") or {}
+    fe_regimes = fe_metrics.get("regimes") or {}
     basis_z = _n(fe_basis.get("basis_zscore"))
     fe_bits = []
     if str(fe_surface.get("term_regime") or "").upper() == "BACKWARDATION":
         fe_bits.append("IV ระยะสั้นตึงกว่าสัญญาถัดไป")
     elif str(fe_surface.get("term_regime") or "").upper() == "CONTANGO":
         fe_bits.append("IV ระยะสั้นผ่อนลงเมื่อเทียบสัญญาถัดไป")
+    skew = str(fe_surface.get("skew_regime") or "").upper()
+    if skew == "CALL_SKEW_DEMAND":
+        fe_bits.append("25Δ Call skew เด่น")
+    elif skew == "PUT_SKEW_DEMAND":
+        fe_bits.append("25Δ Put skew เด่น")
+    vanna = str(fe_regimes.get("vanna") or "").upper()
+    if vanna == "VANNA_TAILWIND":
+        fe_bits.append("Vanna เป็นแรงส่งเมื่อ IV ลด")
+    elif vanna == "VANNA_HEADWIND":
+        fe_bits.append("Vanna เป็นแรงต้านเมื่อ IV เปลี่ยน")
+    charm = str(fe_regimes.get("charm") or "").upper()
+    if charm == "CHARM_PINNING":
+        fe_bits.append("Charm มีโอกาสหน่วงราคาเมื่อ DTE ต่ำ")
     if basis_z is not None and abs(basis_z) >= 2.0:
         fe_bits.append(f"Basis Z {basis_z:+.2f}")
     fe_read = (" " + " · ".join(fe_bits) + ".") if fe_bits else ""
