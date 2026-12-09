@@ -221,7 +221,7 @@ def test_mid_range_prepares_pending_breakout_orders_without_waiting_for_liquidit
 
 
 def test_breakout_skips_sub_one_r_tp1_and_keeps_next_structural_target():
-    state = _state(price=4190.0)
+    state = _state(price=4196.0)
     state["market_map"]["long_reclaim_trade_targets"] = [4205.0, 4230.0]
     state["market_map"]["long_reclaim_tp1"] = 4205.0
     state["market_map"]["long_reclaim_stop"] = 4175.0
@@ -234,7 +234,7 @@ def test_breakout_skips_sub_one_r_tp1_and_keeps_next_structural_target():
     assert 4205.0 not in route["targets"]
 
 def test_pending_order_types_map_to_route_intent():
-    state = _state(price=4190.0)
+    state = _state(price=4196.0)
     plan = build_trade_execution_plan(state)
     assert len(plan["pending_orders"]) == 1
     order = plan["pending_orders"][0]
@@ -275,7 +275,7 @@ def test_validate_pending_orders_short_side_orders_targets_nearest_first():
 
 
 def test_non_range_does_not_publish_opposite_pending_contingency():
-    state = _state(price=4190.0)
+    state = _state(price=4196.0)
     plan = build_trade_execution_plan(state)
 
     assert plan["preferred_setup"] == "BUY_BREAKOUT"
@@ -358,7 +358,7 @@ def test_wait_range_keeps_two_opposite_boundaries_as_oco():
 
 
 def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency():
-    state = _state(price=4190.0)
+    state = _state(price=4196.0)
     state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
     state["market_map"]["long_reclaim_tp1"] = 4205.0
     state["market_map"]["long_reclaim_stop"] = 4175.0
@@ -411,3 +411,43 @@ def test_pending_publication_contract_allows_range_oco():
 
     assert kept == orders
     assert rejected == []
+
+
+def test_bullish_prefers_buy_limit_for_structural_support_pullback():
+    state = _state(price=4184.0)
+    state["market_map"]["long_support_trigger"] = 4175.0
+    state["market_map"]["long_support_invalidation"] = 4167.0
+    state["market_map"]["long_support_trade_targets"] = [4195.0, 4210.0]
+    state["market_map"]["long_reclaim_trigger"] = 4200.0
+    state["market_map"]["long_reclaim_trade_targets"] = [4220.0, 4240.0]
+    plan = build_trade_execution_plan(state)
+    assert plan["primary_setup"]["route"] == "BUY_SUPPORT"
+    assert plan["primary_setup"]["order_type"] == "BUY_LIMIT"
+    assert plan["pending_orders"][0]["order_type"] == "BUY_LIMIT"
+    assert plan["pending_orders"][0]["entry"] == 4175.0
+    assert 8.5 <= 4184.0 - plan["pending_orders"][0]["entry"] <= 14.0
+
+
+def test_bearish_prefers_sell_limit_for_structural_resistance_pullback():
+    state = _state(price=4192.0)
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "bearish"
+    state["technical"]["m15"]["trend"] = "bearish"
+    state["technical"]["m5"]["trend"] = "bearish"
+    state["market_map"]["short_rejection_trigger"] = 4200.0
+    state["market_map"]["short_rejection_stop"] = 4208.0
+    state["market_map"]["short_rejection_trade_targets"] = [4188.0, 4175.0]
+    state["market_map"]["short_breakdown_trigger"] = 4175.0
+    state["market_map"]["short_breakdown_trade_targets"] = [4155.0, 4140.0]
+    plan = build_trade_execution_plan(state)
+    assert plan["primary_setup"]["route"] == "SELL_REJECTION"
+    assert plan["primary_setup"]["order_type"] == "SELL_LIMIT"
+    assert plan["pending_orders"][0]["order_type"] == "SELL_LIMIT"
+    assert plan["pending_orders"][0]["entry"] == 4200.0
+    assert 3.5 <= plan["pending_orders"][0]["entry"] - 4192.0 <= 14.0
+
+
+def test_breakout_stop_more_than_seven_points_is_not_publishable_from_route():
+    state = _state(price=4190.0)
+    plan = build_trade_execution_plan(state)
+    assert plan["long_reclaim"]["pending_order_ready"] is False
+    assert plan["long_reclaim"]["pending_order_block_reason"] == "STOP_TOO_FAR"
