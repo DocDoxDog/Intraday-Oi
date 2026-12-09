@@ -245,6 +245,25 @@ def _fallback_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     return "<b>🎯 TRADE PLAN</b>\nยังไม่มี execution plan ที่ยืนยันได้ — รอข้อมูลรอบถัดไป"
 
 
+def _format_levels_message(parsed: dict, ai_result: dict) -> str:
+    """Backward-compatible key-level card for legacy callers."""
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    levels = state.get("levels") or {}
+    gamma = state.get("gamma") or {}
+    rows = (raw.get("multi_expiry_gamma") or {}).get("columns") or []
+    lines = ["<b>KEY LEVELS</b>"]
+    if levels.get("support_current") is not None:
+        lines.append(f"SUP {_show(levels.get('support_current'))}")
+    if levels.get("resistance_current") is not None:
+        lines.append(f"RES {_show(levels.get('resistance_current'))}")
+    if gamma.get("gamma_flip") is not None:
+        lines.append(f"FLIP {_show(gamma.get('gamma_flip'))}")
+    if rows:
+        lines.append(f"Multi-expiry Gamma: {len(rows)} expiries")
+    return "\n".join(lines)
+
+
 def format_message(parsed: dict, ai_result: dict) -> str:
     return _format_analysis_message(parsed, ai_result)
 
