@@ -186,87 +186,39 @@ def _format_trade_plan_message(
 
 
 def _fallback_analysis_message(parsed: dict, ai_result: dict) -> str:
-    """Render a minimal deterministic customer message when narrative rendering fails."""
-    observed = parsed.get("observed_at") or parsed.get("retrieved_at")
-    schedule = ai_result.get("desk_note_context") or desk_note_schedule(observed)
-    slot = str(schedule.get("slot") or "-")
-    valid_until = str(ai_result.get("valid_until_label") or schedule.get("valid_until_label") or "-")
-    raw = parsed.get("raw_series") or {}
-    state = raw.get("market_state") or {}
-    decision = state.get("decision") or {}
-    levels = state.get("levels") or {}
-    cfd = _show(parsed.get("cfd_price"))
-    fut = _show(parsed.get("future_price"))
-    basis = _show(parsed.get("basis_diff"))
-    iv = _show(parsed.get("vol"))
-    dte = _show(parsed.get("dte"))
-    bias = str(
-        decision.get("structural_bias")
-        or ai_result.get("structural_bias")
-        or ai_result.get("bias")
-        or "MIXED"
-    ).upper()
-    overview = _single_line(
-        ai_result.get("market_overview")
-        or ai_result.get("liquidity_story")
-        or ai_result.get("what")
-        or "ข้อมูลตลาดพร้อมแล้ว แต่บทวิเคราะห์ฉบับเต็มมีปัญหาชั่วคราว"
-    )
-    support = levels.get("support_current")
-    resistance = levels.get("resistance_current")
-    location = []
-    if support is not None:
-        location.append(f"Support {_show(support)}")
-    if resistance is not None:
-        location.append(f"Resistance {_show(resistance)}")
-    context = " | ".join(x for x in location if x)
-    lines = [
-        f"<b>GOLD MARKET — {slot}</b>",
-        _escape(f"CFD {cfd} | FUT. {fut} | BASIS {basis} | IV {iv}% | DTE {dte}"),
-        _escape(f"Bias: {bias}"),
-        _escape(overview),
-    ]
-    if context:
-        lines.append(_escape(context))
-    lines.append("⚠️ บทวิเคราะห์ฉบับเต็มขัดข้องชั่วคราว จึงใช้ deterministic fallback และยังไม่สรุปทิศทางจาก OI เพียงอย่างเดียว")
-    lines.append(_escape(f"ใช้ได้ถึง: {valid_until}"))
-    return "\n".join(lines)
-
+    """Render a safe unified analysis card when the primary wrapper fails."""
+    try:
+        decision = ai_result.get("_decision_object_internal") or build_decision_object(parsed, ai_result)
+        return render_market_analysis_card(decision)
+    except Exception:
+        observed = parsed.get("observed_at") or parsed.get("retrieved_at")
+        schedule = ai_result.get("desk_note_context") or desk_note_schedule(observed)
+        slot = str(schedule.get("slot") or "-")
+        valid_until = str(ai_result.get("valid_until_label") or schedule.get("valid_until_label") or "-")
+        cfd = _show(parsed.get("cfd_price"))
+        fut = _show(parsed.get("future_price"))
+        basis = _show(parsed.get("basis_diff"))
+        iv = _show(parsed.get("vol"))
+        dte = _show(parsed.get("dte"))
+        return "\n".join([
+            f"<b>📊 XAUUSD MARKET ANALYSIS — {slot}</b>",
+            _escape(f"CFD {cfd} · FUT {fut} · Basis {basis} · IV {iv}% · DTE {dte}d"),
+            "สถานะ: WAIT",
+            "ข้อมูลพร้อมบางส่วน แต่ระบบไม่สามารถสร้างบทสรุปที่ตรวจสอบแล้วได้ จึงงดเปิดสถานะใหม่",
+            _escape(f"แผนหมดอายุ: {valid_until}"),
+        ])
 
 def _fallback_trade_plan_message(parsed: dict, ai_result: dict) -> str:
-    """Render a deterministic trade-plan fallback without invoking narrative code."""
-    execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
-    pending = [
-        x for x in (execution.get("pending_orders") or [])
-        if isinstance(x, dict) and x.get("entry") is not None
-    ]
-    if pending:
-        lines = ["<b>🎯 TRADE PLAN</b>", "แผน Pending จาก execution engine:"]
-        for order in pending[:4]:
-            order_type = str(order.get("order_type") or "PENDING").upper()
-            entry = _show(order.get("entry"))
-            stop = _show(order.get("stop"))
-            targets = [x for x in (order.get("targets") or []) if x is not None][:4]
-            line = f"{order_type} {entry}"
-            if order.get("stop") is not None:
-                line += f" | SL {_escape(stop)}"
-            for i, target in enumerate(targets, 1):
-                line += f" | TP{i} {_escape(_show(target))}"
-            lines.append(line)
-        lines.append("ใช้เฉพาะเมื่อ trigger และ Risk Gate ของ execution plan ผ่าน")
-        return "\n".join(lines)
-    primary = execution.get("primary_setup") or {}
-    if isinstance(primary, dict) and (primary.get("trigger") is not None or primary.get("entry_reference") is not None):
-        entry = primary.get("trigger") or primary.get("entry_reference")
-        lines = ["<b>🎯 TRADE PLAN</b>", f"รอเงื่อนไขที่ {_escape(_show(entry))}"]
-        if primary.get("stop") is not None:
-            lines.append(f"SL {_escape(_show(primary.get('stop')))}")
-        targets = [x for x in (primary.get("targets") or []) if x is not None][:4]
-        for i, target in enumerate(targets, 1):
-            lines.append(f"TP{i} {_escape(_show(target))}")
-        lines.append("ยังไม่ส่งคำสั่งจนกว่า execution gate จะผ่าน")
-        return "\n".join(lines)
-    return "<b>🎯 TRADE PLAN</b>\nยังไม่มี execution plan ที่ยืนยันได้ — รอข้อมูลรอบถัดไป"
+    """Render a safe unified trade-plan card when the primary wrapper fails."""
+    try:
+        decision = ai_result.get("_decision_object_internal") or build_decision_object(parsed, ai_result)
+        return render_trade_plan_card(decision)
+    except Exception:
+        return (
+            "<b>🎯 XAUUSD TRADE PLAN</b>\n"
+            "สถานะ: NO TRADE\n"
+            "ยังไม่เปิดสถานะใหม่จนกว่าระบบจะสร้างแผนที่ตรวจสอบได้"
+        )
 
 
 def _format_levels_message(parsed: dict, ai_result: dict) -> str:
@@ -352,11 +304,7 @@ def send_news(
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
     errors: list[str] = []
-    for cid in [
-        str(x).strip()
-        for x in chat_ids
-        if str(x).strip() and str(x).strip() not in already_sent
-    ]:
+    for cid in [str(x).strip() for x in chat_ids if str(x).strip()]:
         sent_messages = 0
         try:
             for chunk in _chunk(news_text):
@@ -365,8 +313,6 @@ def send_news(
                     {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
                 )
                 sent_messages += 1
-            already_sent.add(cid)
-            delivery_state["customer_news_card_sent_for"] = sorted(already_sent)
             if audit_callback:
                 audit_callback("SENT", cid, sent_messages, None)
             print(f"✅ Telegram NEWS ANNOUNCEMENT sent to {cid}")
@@ -411,7 +357,7 @@ def send_customer_news_card(
         return
 
     errors: list[str] = []
-    for cid in [str(x).strip() for x in chat_ids if str(x).strip()]:
+    for cid in [str(x).strip() for x in chat_ids if str(x).strip() and str(x).strip() not in already_sent]:
         sent_messages = 0
         try:
             for chunk in _chunk(message):
@@ -421,6 +367,10 @@ def send_customer_news_card(
                 )
                 sent_messages += 1
                 time.sleep(0.25)
+
+            already_sent.add(cid)
+            delivery_state["customer_news_card_sent_for"] = sorted(already_sent)
+
             if audit_callback:
                 audit_callback("SENT", cid, sent_messages, None)
             if recipient_success_callback:
@@ -512,6 +462,40 @@ def _send_photo_with_fallback(token: str, chat_id: str, photo_url: str, caption:
         ) from exc
 
 
+def _render_unified_customer_messages(
+    parsed: dict,
+    ai_result: dict,
+    decision: DecisionObject,
+) -> tuple[str, str, str]:
+    """Render all customer text while exposing one canonical object temporarily."""
+    ai_result["_decision_object_internal"] = decision
+    try:
+        try:
+            analysis_message = _format_analysis_message(parsed, ai_result)
+        except Exception as exc:
+            print(
+                f"⚠️ Telegram analysis card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
+                flush=True,
+            )
+            analysis_message = _fallback_analysis_message(parsed, ai_result)
+
+        try:
+            trade_plan_message = _format_trade_plan_message(parsed, ai_result)
+        except Exception as exc:
+            print(
+                f"⚠️ Telegram trade-plan card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
+                flush=True,
+            )
+            trade_plan_message = _fallback_trade_plan_message(parsed, ai_result)
+
+        event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
+        card3_due = bool(event_state.get("customer_card_alert_actions"))
+        news_message = render_macro_news(parsed, ai_result) if card3_due else ""
+        return analysis_message, trade_plan_message, news_message
+    finally:
+        ai_result.pop("_decision_object_internal", None)
+
+
 def send(
     parsed: dict,
     ai_result: dict,
@@ -550,30 +534,9 @@ def send(
         raise RuntimeError("ไม่มี authorized chat_ids ให้ส่ง")
 
     decision = build_decision_object(parsed, ai_result)
-    ai_result["_decision_object_internal"] = decision
-    try:
-        analysis_message = _format_analysis_message(parsed, ai_result)
-    except Exception as exc:
-        print(
-            f"⚠️ Telegram analysis card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
-            flush=True,
-        )
-        analysis_message = _fallback_analysis_message(parsed, ai_result)
-    try:
-        trade_plan_message = _format_trade_plan_message(parsed, ai_result)
-    except Exception as exc:
-        print(
-            f"⚠️ Telegram trade-plan card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
-            flush=True,
-        )
-        trade_plan_message = _fallback_trade_plan_message(parsed, ai_result)
-
-    event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
-    card3_due = bool(event_state.get("customer_card_alert_actions"))
-    news_message = render_macro_news(parsed, ai_result) if card3_due else ""
-
-    # Keep the canonical object available only while renderers are called.
-    # It is removed before returning so it cannot leak into persistence payloads.
+    analysis_message, trade_plan_message, news_message = _render_unified_customer_messages(
+        parsed, ai_result, decision
+    )
     errors: list[str] = []
     for cid in chat_ids:
         sent_messages = 0
@@ -627,7 +590,7 @@ def send(
                     (market_story_h1_bytes, None, "GOLD MARKET STORY H1 — Context & Positioning")
                 )
             photo_jobs.append(
-                (smc_chart_bytes, None, "GOLD PRICE ACTION — SMC / CISD / ORB / MSNR / WYCKOFF")
+                (smc_chart_bytes, None, "GOLD PRICE ACTION — MARKET STRUCTURE")
             )
 
             photo_requested = any(image_bytes or image_url for image_bytes, image_url, _ in photo_jobs)
@@ -682,6 +645,5 @@ def send(
             errors.append(f"{cid}: {exc}")
             print(f"⚠️ Telegram analyst bundle failed for {cid}: {exc}", flush=True)
 
-    ai_result.pop("_decision_object_internal", None)
     if errors:
         raise RuntimeError("Telegram delivery failed for one or more recipients: " + " | ".join(errors))
