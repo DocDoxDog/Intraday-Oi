@@ -271,7 +271,7 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
     # Force the table layout before reading cell geometry; without this draw
     # pass Matplotlib can expose stale y-coordinates and place CURRENT on TOTAL.
     fig.canvas.draw()
-    _draw_current_price_marker(ax, table, rows, context)
+    live_current = _draw_current_price_marker(ax, table, rows, context)
 
     title = (
         "GOLD GAMMA TABLE — FULL DATA"
