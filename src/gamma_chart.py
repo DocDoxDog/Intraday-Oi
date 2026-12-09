@@ -120,49 +120,54 @@ def _draw_current_price_marker(
     table: Any,
     rows: list[dict[str, Any]],
     context: dict[str, Any],
-) -> None:
-    """Draw a gold divider between the two strike rows around current CFD."""
+) -> float | None:
+    """Highlight the strike row nearest current CFD without covering its text."""
     current = _num(context.get("cfd_price"))
-    if current is None or len(rows) < 2:
-        return
-    displayed = [
-        _display_strike(row.get("strike"), context)
-        for row in rows
+    if current is None or not rows:
+        return None
+
+    displayed = [_display_strike(row.get("strike"), context) for row in rows]
+    candidates = [
+        (idx, value) for idx, value in enumerate(displayed) if value is not None
     ]
-    pairs = [
-        (idx, value)
-        for idx, value in enumerate(displayed)
-        if value is not None
-    ]
-    if len(pairs) < 2:
-        return
-    for (idx_a, a), (idx_b, b) in zip(pairs, pairs[1:]):
-        if a >= current >= b or b >= current >= a:
-            lower_idx = idx_b if b <= a else idx_a
-            cell = table[(lower_idx + 1, 0)]  # +1 for the header row
-            y = cell.get_y() + cell.get_height()
-            ax.plot(
-                [0.01, 0.99],
-                [y, y],
-                transform=ax.transAxes,
-                color="#facc15",
-                linewidth=2.0,
-                solid_capstyle="butt",
-                zorder=50,
-            )
-            ax.text(
-                0.012,
-                y + 0.004,
-                f"CURRENT {current:,.2f}",
-                transform=ax.transAxes,
-                color="#facc15",
-                fontsize=7.8,
-                weight="bold",
-                ha="left",
-                va="bottom",
-                zorder=51,
-            )
-            return
+    if not candidates:
+        return None
+
+    nearest_idx, _ = min(candidates, key=lambda item: abs(item[1] - current))
+    table_row = nearest_idx + 1  # +1 for header row
+
+    # Highlight the entire active-strike row in gold. The strike/value text
+    # remains untouched, so the PRICE (CFD) number can never be overwritten.
+    for col_index in range(len(table.get_celld()) and max(k[1] for k in table.get_celld().keys()) + 1):
+        cell = table.get_celld().get((table_row, col_index))
+        if cell is None:
+            continue
+        cell.set_edgecolor("#facc15")
+        cell.set_linewidth(1.6)
+
+    cell = table.get_celld().get((table_row, 0))
+    if cell is not None:
+        y = cell.get_y()
+        h = cell.get_height()
+        ax.plot(
+            [0.01, 0.99],
+            [y, y],
+            transform=ax.transAxes,
+            color="#facc15",
+            linewidth=1.2,
+            solid_capstyle="butt",
+            zorder=50,
+        )
+        ax.plot(
+            [0.01, 0.99],
+            [y + h, y + h],
+            transform=ax.transAxes,
+            color="#facc15",
+            linewidth=1.2,
+            solid_capstyle="butt",
+            zorder=50,
+        )
+    return current
 
 
 def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
@@ -295,7 +300,7 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
     # Force the table layout before reading cell geometry; without this draw
     # pass Matplotlib can expose stale y-coordinates and place CURRENT on TOTAL.
     fig.canvas.draw()
-    _draw_current_price_marker(ax, table, rows, context)
+    live_current = _draw_current_price_marker(ax, table, rows, context)
 
     title = (
         "GOLD GAMMA TABLE — FULL DATA"
@@ -317,11 +322,13 @@ def _render(gamma_matrix: dict[str, Any], *, full: bool) -> bytes:
             f"{len(rows)} source strikes around current Futures"
             + (f" • ~{source_span:.0f} source span" if source_span is not None else "")
             + " • PRICE converted to CFD • DTE in header • USD M per 1% move"
+            + (f" • ◀ LIVE {live_current:,.2f}" if live_current is not None else "")
         )
     else:
         subtitle = (
             f"All available observed strikes and series ({len(all_columns)}) "
             "• USD M per 1% move • blank = no source observation"
+            + (f" • ◀ LIVE {live_current:,.2f}" if live_current is not None else "")
         )
 
     fig.suptitle(
