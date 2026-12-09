@@ -760,7 +760,11 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
 
     entry_note = s.get("entry_note") or "ยังไม่มีจุดเข้า"
     entry_price = s.get("entry_price")
-    entry_text = f"{entry_note}" + (f" ({_fmt(entry_price)})" if entry_price is not None else "")
+    entry_text = (
+        f"{_fmt(entry_price)} ({entry_note})"
+        if entry_price is not None
+        else entry_note
+    )
     max_chase = s.get("max_chase")
     sl = s.get("sl")
     tp_values = [s.get("tp1"), s.get("tp2"), s.get("tp3"), s.get("tp4")]
