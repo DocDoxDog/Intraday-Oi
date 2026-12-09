@@ -1238,6 +1238,10 @@ def run():
     canonical_execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
     if not canonical_execution and "execution_for_context" in locals():
         canonical_execution = execution_for_context
+    parsed.setdefault("raw_series", {})["canonical_execution_plan"] = canonical_execution
+    if canonical_execution:
+        ai_result.setdefault("trade_plan", {})["execution_plan"] = canonical_execution
+
     # Stateful active-order gate: once a pending plan is filled, lock its
     # original Entry/SL/TP geometry and publish management updates instead of
     # replacing it with a fresh PENDING scenario every 15 minutes.
