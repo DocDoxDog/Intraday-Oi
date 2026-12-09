@@ -198,10 +198,17 @@ def _orb(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
             and start_min <= dt.hour * 60 + dt.minute < end_min
         ]
         if session_rows:
+            start_index = next(
+                i for i, r in enumerate(rows)
+                if (dt := _time(r["datetime"])) is not None
+                and dt.date() == latest.date()
+                and start_min <= dt.hour * 60 + dt.minute < end_min
+            )
             return {
                 "name": name,
                 "low": min(r["low"] for r in session_rows),
                 "high": max(r["high"] for r in session_rows),
+                "start_index": start_index,
             }
     return None
 
@@ -319,9 +326,10 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
 
     if orb:
         y0, y1 = orb["low"], orb["high"]
+        orb_start = int(orb.get("start_index") or max(0, len(rows) - 4))
         ax.add_patch(Rectangle(
-            (max(0, len(rows) - 48), y0),
-            48, max(y1 - y0, 0.25),
+            (orb_start, y0),
+            max(len(rows) - orb_start, 1), max(y1 - y0, 0.25),
             facecolor=BLUE if orb["name"] == "LONDON" else PURPLE,
             edgecolor=BLUE if orb["name"] == "LONDON" else PURPLE,
             linewidth=1.0,
