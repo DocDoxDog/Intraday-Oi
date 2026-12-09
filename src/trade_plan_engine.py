@@ -97,6 +97,7 @@ def evaluate_active_trade_state(
     current_price: float | None,
     raw_series: dict[str, Any] | None = None,
     now: datetime | None = None,
+    entry_touched: bool = False,
 ) -> dict[str, Any]:
     """Advance a persisted plan through PENDING/RUNNING/secured/trailing states.
 
@@ -166,7 +167,7 @@ def evaluate_active_trade_state(
         return result
 
     if status == "PENDING":
-        if not _pending_triggered(order_type, side, current_price, entry):
+        if not entry_touched and not _pending_triggered(order_type, side, current_price, entry):
             return result
         result["status"] = "RUNNING"
         result["lifecycle_state"] = "RUNNING"
