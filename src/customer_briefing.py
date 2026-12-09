@@ -129,8 +129,22 @@ def _market_condition_label(
     return "แกว่งในกรอบ" if net_gex is not None and net_gex > 0 else "รอการยอมรับนอกกรอบ"
 
 
+def _safe_customer_text(value: Any) -> str:
+    """Accept only plain customer prose; never stringify nested state dictionaries."""
+    if isinstance(value, dict):
+        for key in ("read", "summary", "text", "message", "market_read"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        return ""
+    if isinstance(value, (list, tuple, set)):
+        parts = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
+        return " · ".join(parts)
+    return str(value or "").strip()
+
+
 def _customer_copy_filter(text: str) -> str:
-    """Last-mile guard against internal implementation vocabulary leaking to customers."""
+    """Last-mile hard guard against internal state/debug text leaking to customers."""
     replacements = (
         (r"\bcanonical execution plan\b", "แผนการเข้าทำ"),
         (r"\bcanonical\b", "แผนหลัก"),
@@ -143,10 +157,18 @@ def _customer_copy_filter(text: str) -> str:
     out = str(text or "")
     for pattern, replacement in replacements:
         out = re.sub(pattern, replacement, out, flags=re.IGNORECASE)
+    # Never expose Python/container representations or internal rollover/debug logs.
+    out = re.sub(r"\{[^{}]*\}", "", out)
+    out = re.sub(r"(?im)^.*(?:Wyckoff:|ยังไม่มีหลักฐานพอระบุ phase|ตอนนี้ยังไม่มีหลักฐานพอชี้ว่าฝั่งใดกำลังติดกับดัก|สัญญาหลักถูกสลับไป|ระบบสลับน้ำหนักไปสัญญาถัดไป).*?$", "", out)
+    out = re.sub(r"\bWyckoff\b[^.。]*[.。]?", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"\b[A-Za-z_]+_v\d+\b", "", out)
+    out = re.sub(r"\bflow_state\b|\bregime_state\b|\braw_series\b", "", out, flags=re.IGNORECASE)
     out = re.sub(r"\bไม่ไล่ราคาในกลางกรอบ\.\s*ไม่ไล่ราคาในกลางกรอบ\.", "ไม่ไล่ราคาในกลางกรอบ.", out)
     out = re.sub(r"\s*สถานะตลาด:\s*[^.。]+[.。]", "", out)
     out = re.sub(r"\s*ส่วนต่าง\s+Futures-CFD\s+[+\-\d,\.]+\s*(?:ใช้เทียบระดับราคาสองตลาด)?[.。]?", "", out)
-    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\s+", " ", out)
+    # Braces are a hard regression invariant for Card 1.
+    out = out.replace("{", "").replace("}", "").strip()
     return out
 
 
@@ -256,28 +278,22 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         smc_liquidity = {}
     bsl = _n(smc_liquidity.get("bsl") or smc_liquidity.get("buy_side_liquidity"))
     ssl = _n(smc_liquidity.get("ssl") or smc_liquidity.get("sell_side_liquidity"))
-    wyckoff = str(
-        micro.get("wyckoff")
-        or (multi_domain.get("price_action") or {}).get("wyckoff")
-        or "ยังไม่มีหลักฐานพอระบุ phase"
-    )
-
     if upper_test:
         structure_read = (
             f"ราคาทองคำกำลังทดสอบขอบบนของกรอบ {_f(range_low)} – {_f(range_high)} ที่ {_f(cfd)} "
             f"โดย H4 {trends['h4']} / H1 {trends['h1']} / M15 {trends['m15']} / M5 {trends['m5']}. "
-            f"Wyckoff: {wyckoff}; จุดตัดสินคือ Range Acceptance เหนือกรอบ หรือ Liquidity Sweep แล้วกลับเข้าในกรอบ."
+            "จุดตัดสินคือการยอมรับเหนือขอบบน หรือการกวาดสภาพคล่องแล้วกลับเข้ากรอบ."
         )
     elif lower_test:
         structure_read = (
             f"ราคาทองคำกำลังทดสอบขอบล่างของกรอบ {_f(range_low)} – {_f(range_high)} ที่ {_f(cfd)} "
             f"โดย H4 {trends['h4']} / H1 {trends['h1']} / M15 {trends['m15']} / M5 {trends['m5']}. "
-            f"Wyckoff: {wyckoff}; จุดตัดสินคือการยอมรับใต้กรอบ หรือกวาดสภาพคล่องแล้ว reclaim กลับ."
+            "จุดตัดสินคือการยอมรับใต้ขอบล่าง หรือการกวาดสภาพคล่องแล้ว reclaim กลับ."
         )
     elif inside_range:
         structure_read = (
             f"ราคาทองคำยังอยู่ในกรอบ {_f(range_low)} – {_f(range_high)} ที่ {_f(cfd)}. "
-            f"โครงสร้างหลายกรอบอยู่ในช่วงรอ reaction ที่ขอบกรอบและระดับสำคัญ; Wyckoff: {wyckoff}."
+            "หลายกรอบกำลังรอ reaction ที่ขอบกรอบและระดับสำคัญ."
         )
     else:
         structure_read = (
@@ -350,9 +366,9 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         + rollover_note
     )
 
-    strongest_label = str(strongest.get("hypothesis") or "").replace("_", " ")
-    strongest_read = str(strongest.get("read") or "").strip()
-    game_read = str(market_game.get("read") or "").strip()
+    strongest_label = _safe_customer_text(strongest.get("hypothesis")).replace("_", " ")
+    strongest_read = _safe_customer_text(strongest.get("read"))
+    game_read = _safe_customer_text(market_game.get("read"))
     trap = str(players.get("trapped_side") or "")
     if upper_test and net_gex is not None and net_gex > 0:
         psychology_read = (
@@ -365,7 +381,10 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             "ถ้ากวาด SSL แล้ว reclaim กลับเร็ว จะกลายเป็น trap."
         )
     else:
-        psychology_read = "ตอนนี้ยังไม่มีหลักฐานพอชี้ว่าฝั่งใดกำลังติดกับดัก จึงให้น้ำหนักกับ price reaction มากกว่าการเดา participant intent."
+        psychology_read = (
+            f"ราคาปัจจุบัน {_f(cfd)} ยังไม่อยู่ในจุดที่บอกกับดักชัดเจน "
+            "จึงโฟกัสพฤติกรรมที่ขอบกรอบและระดับรับต้านมากกว่าการเดาเจตนาของผู้เล่น."
+        )
     pain_trade = ""
     primary = execution.get("primary_setup") or {}
     trigger = _n(primary.get("trigger") if primary.get("trigger") is not None else primary.get("entry"))
@@ -382,12 +401,15 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     elif bear_case and "BEAR" in route_bias:
         psychology_read += f" Bear case: {bear_case}"
     if isinstance(risks, list) and risks:
-        risk_text = " · ".join(str(x).strip() for x in risks[:2] if str(x).strip())
+        risk_text = " · ".join(
+            _safe_customer_text(x) for x in risks[:2]
+            if _safe_customer_text(x) and "{" not in _safe_customer_text(x) and "}" not in _safe_customer_text(x)
+        )
         if risk_text:
             psychology_read += f" จุดเสี่ยง: {risk_text}"
-    if strongest_read:
+    if strongest_read and "ยังไม่มีหลักฐาน" not in strongest_read:
         psychology_read += f" {strongest_read}"
-    if game_read:
+    if game_read and "ยังไม่มีหลักฐาน" not in game_read:
         psychology_read += f" {game_read}"
     if trap not in {"", "UNKNOWN"}:
         trap_text = trap.replace("_", " ").lower()
@@ -424,8 +446,9 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         flow_read = str(flow_ctx.get("market_read") or "").strip()
         if flow_read:
             confirmation += f" Flow ล่าสุด: {flow_read}"
-    if thesis_text:
-        confirmation += f" มุมมองหลัก: {thesis_text}"
+    thesis_safe = _safe_customer_text(thesis_text)
+    if thesis_safe and "{" not in thesis_safe and "}" not in thesis_safe:
+        confirmation += f" มุมมองหลัก: {thesis_safe}"
 
     result = "\n\n".join(
         [
