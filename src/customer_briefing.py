@@ -195,8 +195,8 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     micro = multi_domain.get("microstructure") or {}
     auction = raw_series.get("auction") or state.get("auction") or {}
     thesis = ai_result.get("thesis") or ai_result.get("market_thesis") or {}
-    bull_case = str(ai_result.get("bull_case") or "").strip()
-    bear_case = str(ai_result.get("bear_case") or "").strip()
+    bull_case = _safe_customer_text(ai_result.get("bull_case"))
+    bear_case = _safe_customer_text(ai_result.get("bear_case"))
     risks = ai_result.get("risks") or []
     if isinstance(thesis, str):
         thesis_text = thesis
@@ -269,7 +269,9 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     }.get(sweep_event)
 
     journey = psychology.get("price_journey") or {}
-    auction_read = str(auction.get("read") or auction.get("market_read") or "").strip() if isinstance(auction, dict) else ""
+    auction_read = _safe_customer_text(
+        auction.get("read") or auction.get("market_read")
+    ) if isinstance(auction, dict) else ""
     journey_m15 = (journey.get("timeframes") or {}).get("m15") or {}
     structure_events = psychology.get("structure_events") or []
     latest_structure = structure_events[-1] if structure_events else {}
@@ -341,16 +343,10 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     elif call_wall is not None:
         wall_read = f" Call Wall {_f(call_wall)} เป็นเพดานสำคัญ."
     expiry_roll = bool((expiry.get("comparison") or {}).get("front_to_next", {}).get("roll_candidate"))
-    rollover_note = ""
-    if expiry_roll:
-        rollover_note = " พบสัญญาณ OI front-to-next migration; ใช้เป็นข้อมูลประกอบ ไม่ใช่สัญญาณทิศทาง."
-    elif parsed.get("expiration_rollover"):
-        rollover_note = (
-            f" สัญญาหลักถูกสลับไป {str(parsed.get('primary_expiration_code') or 'สัญญาถัดไป')} "
-            f"หลัง front DTE ต่ำกว่าหรือเท่ากับ 0.15."
-            if parsed.get("primary_expiration_code") else
-            " ระบบสลับน้ำหนักไปสัญญาถัดไปเพราะ front DTE ต่ำกว่าหรือเท่ากับ 0.15."
-        )
+    rollover_note = (
+        " มีการเปลี่ยนน้ำหนักไปสัญญาถัดไป; ตัวเลข OI รอบนี้จึงควรอ่านเป็นภาพต่อเนื่อง ไม่ใช่สัญญาณทิศทางเดี่ยว."
+        if expiry_roll or parsed.get("expiration_rollover") else ""
+    )
 
     oi_parts = []
     if oi_put is not None:
