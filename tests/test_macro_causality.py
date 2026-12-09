@@ -71,3 +71,30 @@ def test_event_engine_does_not_create_trade_signal():
     result = build_macro_event_causality(_action())
     assert "entry" not in result
     assert "trade_plan" not in result
+
+
+
+def test_jobless_claims_use_unemployment_direction_semantics():
+    result = build_macro_event_causality(
+        _action(
+            headline="USD — Initial Jobless Claims",
+            actual="240K",
+            forecast="220K",
+        )
+    )
+    assert result["event_kind"] == "UNEMPLOYMENT"
+    assert result["policy"]["bias"] == "DOVISH_PRESSURE"
+    assert result["gold"]["fundamental_bias"] == "BULLISH"
+
+
+def test_ppi_is_treated_as_inflation_not_generic():
+    result = build_macro_event_causality(
+        _action(
+            headline="USD — Producer Price Index",
+            actual="3.2%",
+            forecast="3.0%",
+        )
+    )
+    assert result["event_kind"] == "CPI"
+    assert result["policy"]["bias"] == "HAWKISH_PRESSURE"
+    assert result["gold"]["fundamental_bias"] == "BEARISH"

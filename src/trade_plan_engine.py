@@ -156,6 +156,34 @@ def validate_pending_orders(
     return valid, rejected
 
 
+def _enforce_pending_publication_contract(
+    orders: list[dict[str, Any]],
+    *,
+    wait_range: bool,
+    primary_route: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Defense-in-depth: outside WAIT_RANGE exactly one pending order may escape."""
+    if wait_range or len(orders) <= 1:
+        return orders, []
+
+    preferred = next(
+        (order for order in orders if str(order.get("route") or "").upper() == str(primary_route or "").upper()),
+        orders[0],
+    )
+    rejected: list[dict[str, Any]] = []
+    kept = [preferred]
+    for order in orders:
+        if order is preferred:
+            continue
+        rejected.append({
+            "role": order.get("role"),
+            "side": order.get("side"),
+            "route": order.get("route"),
+            "reason": "MULTIPLE_DIRECTIONAL_PENDING_ORDERS",
+        })
+    return kept, rejected
+
+
 def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     """Build a deterministic conditional trade map.
 
@@ -846,59 +874,121 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
                 ),
             )
 
-    # In the middle of a range we can prepare both breakout orders now.
-    # This is deliberately independent of the live liquidity sweep gate:
-    # the pending order itself becomes the trigger mechanism.
-    if str(primary.get("route") or "").upper() == "WAIT_RANGE":
+    def _pending_record(route: dict[str, Any], *, role: str) -> dict[str, Any]:
+        """Canonical published pending-order payload; research routes stay separate."""
+        return {
+            "role": role,
+            "side": route.get("side"),
+            "route": route.get("route"),
+            "order_type": route.get("order_type"),
+            "entry": route.get("trigger"),
+            "stop": route.get("stop"),
+            "targets": list(route.get("targets") or [])[:4],
+            "rr": list(route.get("rr") or [])[:4],
+            "state": route.get("state"),
+            "cancel_if": route.get("cancel_if"),
+            "risk_status": route.get("risk_plan_status"),
+            "risk_warning": route.get("risk_plan_warning"),
+        }
+
+    def _pending_quality(route: dict[str, Any]) -> tuple[int, float]:
+        """Rank source-derived pending routes without creating new geometry."""
+        risk_pass = str(route.get("risk_plan_status") or "").upper() == "PASS"
+        rr = route.get("rr") or []
+        rr1 = _n(rr[0]) if isinstance(rr, list) and rr else None
+        rr_ok = bool(route.get("rr1_eligible")) or (rr1 is not None and rr1 >= 1.0)
+        execution_ready = bool(route.get("execution_ready"))
+        state_score = 1 if str(route.get("state") or "").upper() in {
+            "CONFIRMED", "TRIGGERED_WAIT_CONFIRMATION", "TRIGGERED",
+            "IN_ZONE", "APPROACHING", "ARMED",
+        } else 0
+        score = (4 if risk_pass else 0) + (3 if rr_ok else 0) + (2 if execution_ready else 0) + state_score
+        return score, rr1 if rr1 is not None else -1.0
+
+    def _opposite_routes_share_boundary(left: dict[str, Any], right: dict[str, Any]) -> bool:
+        left_side = str(left.get("side") or "").upper()
+        right_side = str(right.get("side") or "").upper()
+        if {left_side, right_side} != {"LONG", "SHORT"}:
+            return False
+        left_trigger = _n(left.get("trigger"))
+        right_trigger = _n(right.get("trigger"))
+        if left_trigger is None or right_trigger is None:
+            return False
+        tolerance = max(0.25, (atr or 0.0) * 0.10)
+        return abs(left_trigger - right_trigger) <= tolerance
+
+    # PUBLICATION GATE:
+    # - WAIT_RANGE = genuine OCO: two opposite boundary breakouts are allowed.
+    # - Every other state = exactly one executable pending direction.
+    # - Alternative stays available as contingency/research context, never as a
+    #   simultaneous executable pending order outside WAIT_RANGE.
+    publication_primary = primary
+    publication_reason = "PRIMARY_ROUTE"
+
+    if str(primary.get("route") or "").upper() != "WAIT_RANGE":
+        if (
+            isinstance(alternative, dict)
+            and bool(primary.get("pending_order_ready"))
+            and bool(alternative.get("pending_order_ready"))
+        ):
+            primary_quality = _pending_quality(primary)
+            alternative_quality = _pending_quality(alternative)
+            primary_risk_pass = str(primary.get("risk_plan_status") or "").upper() == "PASS"
+            alternative_risk_pass = str(alternative.get("risk_plan_status") or "").upper() == "PASS"
+
+            # Only MIXED/transition structure may switch to the contingency for
+            # risk quality. The alternative may live at a different source-derived
+            # boundary; requiring identical triggers would block valid contingency
+            # routes. Clear BULLISH/BEARISH structure keeps its direction.
+            transition_state = structural_bias == "MIXED" or route_bias == "MIXED"
+            if (
+                transition_state
+                and not primary_risk_pass
+                and alternative_risk_pass
+                and alternative_quality >= primary_quality
+            ):
+                publication_primary = alternative
+                alternative = primary
+                primary = publication_primary
+                primary["selection_reason"] = "PRIMARY_RISK_BLOCKED_ALTERNATIVE_BETTER_QUALIFIED"
+                publication_reason = "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE"
+            else:
+                primary["selection_reason"] = "PRIMARY_SELECTED_SINGLE_DIRECTION"
+                publication_reason = "PRIMARY_SELECTED_SINGLE_DIRECTION"
+        elif (
+            not bool(primary.get("pending_order_ready"))
+            and isinstance(alternative, dict)
+            and bool(alternative.get("pending_order_ready"))
+        ):
+            publication_primary = alternative
+            alternative = primary
+            primary = publication_primary
+            primary["selection_reason"] = "PRIMARY_GEOMETRY_MISSING_ALTERNATIVE_READY"
+            publication_reason = "ALTERNATIVE_SELECTED_PRIMARY_GEOMETRY_MISSING"
+
+        if bool(publication_primary.get("pending_order_ready")):
+            pending_orders.append(_pending_record(publication_primary, role="PRIMARY"))
+    else:
+        # Genuine mid-range OCO: the two triggers are opposite boundaries, so
+        # publishing both does not represent simultaneous directional conviction.
         for candidate in (long_reclaim, short_breakdown):
             if bool(candidate.get("pending_order_ready")):
-                pending_orders.append({
-                    "role": "PRIMARY" if not pending_orders else "ALTERNATIVE",
-                    "side": candidate.get("side"),
-                    "route": candidate.get("route"),
-                    "order_type": candidate.get("order_type"),
-                    "entry": candidate.get("trigger"),
-                    "stop": candidate.get("stop"),
-                    "targets": list(candidate.get("targets") or [])[:4],
-                    "rr": list(candidate.get("rr") or [])[:4],
-                    "state": candidate.get("state"),
-                    "cancel_if": candidate.get("cancel_if"),
-                    "risk_status": candidate.get("risk_plan_status"),
-                    "risk_warning": candidate.get("risk_plan_warning"),
-                })
-
-    if str(primary.get("route") or "").upper() != "WAIT_RANGE" and bool(primary.get("pending_order_ready")):
-        pending_orders.append({
-            "role": "PRIMARY",
-            "side": primary.get("side"),
-            "route": primary.get("route"),
-            "order_type": primary.get("order_type"),
-            "entry": primary.get("trigger"),
-            "stop": primary.get("stop"),
-            "targets": list(primary.get("targets") or [])[:4],
-            "rr": list(primary.get("rr") or [])[:4],
-            "state": primary.get("state"),
-            "cancel_if": primary.get("cancel_if"),
-            "risk_status": primary.get("risk_plan_status"),
-            "risk_warning": primary.get("risk_plan_warning"),
-        })
-        if isinstance(alternative, dict) and bool(alternative.get("pending_order_ready")):
-            pending_orders.append({
-                "role": "ALTERNATIVE",
-                "side": alternative.get("side"),
-                "route": alternative.get("route"),
-                "order_type": alternative.get("order_type"),
-                "entry": alternative.get("trigger"),
-                "stop": alternative.get("stop"),
-                "targets": list(alternative.get("targets") or [])[:4],
-                "rr": list(alternative.get("rr") or [])[:4],
-                "state": alternative.get("state"),
-                "cancel_if": alternative.get("cancel_if"),
-                "risk_status": alternative.get("risk_plan_status"),
-                "risk_warning": alternative.get("risk_plan_warning"),
-            })
+                pending_orders.append(
+                    _pending_record(
+                        candidate,
+                        role="PRIMARY" if not pending_orders else "ALTERNATIVE",
+                    )
+                )
+        publication_reason = "RANGE_OCO_TWO_BOUNDARIES"
 
     pending_orders, coherence_rejections = validate_pending_orders(pending_orders)
+    pending_orders, publication_rejections = _enforce_pending_publication_contract(
+        pending_orders,
+        wait_range=str(primary.get("route") or "").upper() == "WAIT_RANGE",
+        primary_route=primary.get("route"),
+    )
+    if publication_rejections:
+        coherence_rejections.extend(publication_rejections)
 
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
@@ -930,6 +1020,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "alternative_setup": alternative,
         "trade_permission": permission,
         "execution_ready": executable_primary,
+        "publication_reason": publication_reason,
         "pending_orders": pending_orders,
         "coherence_rejections": coherence_rejections,
         "long": primary_long,
@@ -942,7 +1033,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         "rules": [
             "A structural zone is not an entry price.",
             "Entry becomes actionable only after route confirmation and risk gate pass.",
-            "Primary follows the shared direction gate (structural bias unless a tactical breach changes execution side); alternative is the contingency route.",
+            "Primary follows the shared direction gate; outside WAIT_RANGE the alternative remains contingency context and is not published as a simultaneous pending order.",
             "TP1-TP5 must come from source-derived structural nodes; missing levels stay UNKNOWN.",
             "No structural target means NO_TRADE rather than a fabricated price ladder.",
             "Risk failure blocks execution and renders WAIT/NO_TRADE.",

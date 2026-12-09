@@ -26,16 +26,84 @@ def normalize_release(event: dict[str,Any], *, as_of: str | None=None) -> dict[s
         out["surprise_raw"]=None; out["surprise_direction"]="UNKNOWN"
     return out
 
+def _economic_event_kind(name: str) -> str:
+    """Classify the release before applying surprise direction.
+
+    The sign of an economic surprise is indicator-specific:
+    stronger payrolls can be hawkish, while higher unemployment/jobless claims
+    are generally dovish. Never collapse both into one generic labor rule.
+    """
+    text = str(name or "").strip().lower()
+    if any(k in text for k in ("nonfarm", "non-farm", "nfp", "payroll", "average hourly earnings", "hourly earnings")):
+        return "LABOR_STRENGTH"
+    if any(k in text for k in ("jobless claims", "initial claims", "continuing claims", "unemployment rate", "unemployment")):
+        return "LABOR_WEAKNESS"
+    if any(k in text for k in ("cpi", "consumer price", "ppi", "producer price", "pce", "inflation", "core price")):
+        return "INFLATION"
+    if any(k in text for k in ("fomc", "federal reserve", "rate decision", "interest rate decision")):
+        return "FED"
+    if any(k in text for k in ("retail sales", "consumer spending", "gdp", "ism", "pmi")):
+        return "GROWTH"
+    return "GENERIC"
+
+
 def gold_transmission(release: dict[str,Any]) -> dict[str,Any]:
-    """Map only broad validated economic direction; never invent market response."""
-    name=str(release.get("name") or "").lower()
-    surprise=release.get("surprise_direction")
-    if surprise=="UNKNOWN": return {"stance":"UNKNOWN","chain":[],"market_response":"UNKNOWN"}
-    # Directional mapping is a hypothesis, not an observed response.
-    inflation=any(k in name for k in ("cpi","pce","inflation","core price"))
-    labor=any(k in name for k in ("nfp","payroll","employment","jobless","unemployment"))
-    rates=any(k in name for k in ("fed","fomc","rate","interest"))
-    if inflation or labor or rates:
-        stance="GOLD_NEGATIVE_IF_ABOVE_FORECAST" if surprise=="ABOVE_FORECAST" else "GOLD_POSITIVE_IF_BELOW_FORECAST" if surprise=="BELOW_FORECAST" else "NEUTRAL"
-        return {"stance":stance,"chain":["macro surprise","Fed expectations","US yields / USD","Gold"],"market_response":"OBSERVE_PRICE_RESPONSE"}
-    return {"stance":"UNKNOWN","chain":["macro release","cross-asset response","Gold"],"market_response":"OBSERVE_PRICE_RESPONSE"}
+    """Map a verified surprise to a *hypothesized* gold channel.
+
+    This function never asserts that gold actually moved because of the release;
+    the observed market response must come from the price/IV/reaction layer.
+    """
+    name = str(release.get("name") or "")
+    surprise = str(release.get("surprise_direction") or "UNKNOWN").upper()
+    if surprise == "UNKNOWN":
+        return {
+            "stance": "UNKNOWN",
+            "event_kind": _economic_event_kind(name),
+            "chain": [],
+            "market_response": "UNKNOWN",
+        }
+
+    kind = _economic_event_kind(name)
+    positive = {
+        "LABOR_STRENGTH": "GOLD_NEGATIVE_IF_ABOVE_FORECAST",
+        "LABOR_WEAKNESS": "GOLD_POSITIVE_IF_ABOVE_FORECAST",
+        "INFLATION": "GOLD_NEGATIVE_IF_ABOVE_FORECAST",
+        "GROWTH": "GOLD_NEGATIVE_IF_ABOVE_FORECAST",
+    }.get(kind)
+
+    if positive is not None:
+        if surprise == "AT_FORECAST":
+            stance = "NEUTRAL"
+        elif surprise == "ABOVE_FORECAST":
+            stance = positive
+        elif surprise == "BELOW_FORECAST":
+            stance = (
+                "GOLD_POSITIVE_IF_BELOW_FORECAST"
+                if positive == "GOLD_NEGATIVE_IF_ABOVE_FORECAST"
+                else "GOLD_NEGATIVE_IF_BELOW_FORECAST"
+            )
+        else:
+            stance = "UNKNOWN"
+        return {
+            "stance": stance,
+            "event_kind": kind,
+            "chain": ["macro surprise", "Fed expectations", "US yields / USD", "Gold"],
+            "market_response": "OBSERVE_PRICE_RESPONSE",
+        }
+
+    # A policy decision is not safely reducible to actual-vs-forecast alone:
+    # the statement/dot plot/guidance can dominate the numeric rate.
+    if kind == "FED":
+        return {
+            "stance": "UNKNOWN",
+            "event_kind": kind,
+            "chain": ["Fed decision/guidance", "US yields / USD", "Gold"],
+            "market_response": "OBSERVE_POLICY_AND_PRICE_RESPONSE",
+        }
+
+    return {
+        "stance": "UNKNOWN",
+        "event_kind": kind,
+        "chain": ["macro release", "cross-asset response", "Gold"],
+        "market_response": "OBSERVE_PRICE_RESPONSE",
+    }

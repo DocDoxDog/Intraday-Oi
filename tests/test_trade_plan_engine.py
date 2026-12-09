@@ -240,9 +240,10 @@ def test_pending_plan_survives_risk_gate_warning():
 def test_pending_order_types_map_to_route_intent():
     state = _state(price=4190.0)
     plan = build_trade_execution_plan(state)
-    by_route = {x["route"]: x["order_type"] for x in plan["pending_orders"]}
-    assert by_route["BUY_BREAKOUT"] == "BUY_STOP"
-    assert by_route["SELL_REJECTION"] == "SELL_LIMIT"
+    assert len(plan["pending_orders"]) == 1
+    order = plan["pending_orders"][0]
+    assert order["route"] == "BUY_BREAKOUT"
+    assert order["order_type"] == "BUY_STOP"
 
 
 def test_validate_pending_orders_rejects_incoherent_geometry_and_orders_targets():
@@ -275,3 +276,142 @@ def test_validate_pending_orders_short_side_orders_targets_nearest_first():
     assert not rejected
     assert valid[0]["targets"] == [96.0, 90.0, 80.0]
     assert valid[0]["rr"] == [1.0, 2.5, 5.0]
+
+
+def test_non_range_does_not_publish_opposite_pending_contingency():
+    state = _state(price=4190.0)
+    plan = build_trade_execution_plan(state)
+
+    assert plan["preferred_setup"] == "BUY_BREAKOUT"
+    assert len(plan["pending_orders"]) == 1
+    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["role"] == "PRIMARY"
+    assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
+
+
+def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
+    state = _state(price=4200.0)
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
+    state["decision"] = {"structural_bias": "MIXED"}
+    state["technical"]["m15"] = {"trend": "bullish", "bos": "none", "momentum_5": 0}
+    state["technical"]["m5"] = {"trend": "bullish", "bos": "none", "momentum_5": 0}
+
+    # Override both canonical arrays and legacy scalar TP fields because the
+    # engine intentionally accepts either source format.
+    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_tp1"] = 4205.0
+    state["market_map"]["long_reclaim_stop"] = 4175.0
+
+    state["market_map"]["short_rejection_trade_targets"] = [4140.0]
+    state["market_map"]["short_rejection_tp1"] = 4140.0
+    state["market_map"]["short_rejection_stop"] = 4205.0
+    state["order_flow"] = {}
+
+    plan = build_trade_execution_plan(state)
+
+    assert plan["structural_bias"] == "MIXED"
+    assert plan["publication_reason"] == "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE"
+    assert plan["primary_setup"]["route"] == "SELL_REJECTION"
+    assert len(plan["pending_orders"]) == 1
+    order = plan["pending_orders"][0]
+    assert order["route"] == "SELL_REJECTION"
+    assert order["order_type"] == "SELL_LIMIT"
+    assert order["role"] == "PRIMARY"
+    assert order["risk_status"] == "PASS"
+    assert plan["alternative_setup"]["route"] == "BUY_BREAKOUT"
+    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+
+
+def test_clear_structure_never_flips_direction_for_risk_only():
+    state = _state(price=4200.0)
+    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_stop"] = 4175.0
+    state["market_map"]["short_rejection_trade_targets"] = [4190.0]
+    state["market_map"]["short_rejection_stop"] = 4205.0
+
+    plan = build_trade_execution_plan(state)
+
+    assert plan["structural_bias"] == "BULLISH"
+    assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
+
+
+def test_wait_range_keeps_two_opposite_boundaries_as_oco():
+    state = _state(price=4187.0)
+    state["decision_framework"]["steps"]["1_market_state"]["htf_structure"] = "mixed"
+    state["decision"] = {"structural_bias": "MIXED"}
+    state["levels"] = {"resistance_current": 4200.0, "support_current": 4175.0}
+    state["market_map"] = {
+        "long_reclaim_trigger": 4200.0,
+        "long_reclaim_stop": 4190.0,
+        "long_reclaim_trade_targets": [4230.0, 4250.0, 4270.0],
+        "short_breakdown_trigger": 4175.0,
+        "short_breakdown_stop": 4185.0,
+        "short_breakdown_trade_targets": [4145.0, 4120.0, 4100.0],
+    }
+    state["action_zones"] = {"setups": {}}
+    state["order_flow"] = {}
+
+    plan = build_trade_execution_plan(state)
+
+    assert plan["publication_reason"] == "RANGE_OCO_TWO_BOUNDARIES"
+    assert len(plan["pending_orders"]) == 2
+    assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
+
+
+def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency():
+    state = _state(price=4190.0)
+    state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
+    state["market_map"]["long_reclaim_tp1"] = 4205.0
+    state["market_map"]["long_reclaim_stop"] = 4175.0
+    state["market_map"]["short_rejection_trade_targets"] = [4199.0]
+    state["market_map"]["short_rejection_stop"] = 4205.0
+    state["order_flow"] = {}
+
+    plan = build_trade_execution_plan(state)
+
+    assert plan["long_reclaim"]["pending_order_ready"] is True
+    assert plan["long_reclaim"]["pending_plan_ready"] is True
+    assert plan["long_reclaim"]["risk_plan_status"] == "WARNING"
+    assert len(plan["pending_orders"]) == 1
+    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+
+
+
+def test_pending_publication_contract_keeps_one_direction_outside_range():
+    from src.trade_plan_engine import _enforce_pending_publication_contract
+
+    orders = [
+        {"route": "BUY_BREAKOUT", "side": "LONG", "role": "PRIMARY"},
+        {"route": "SELL_REJECTION", "side": "SHORT", "role": "ALTERNATIVE"},
+    ]
+
+    kept, rejected = _enforce_pending_publication_contract(
+        orders,
+        wait_range=False,
+        primary_route="BUY_BREAKOUT",
+    )
+
+    assert kept == [orders[0]]
+    assert rejected[0]["reason"] == "MULTIPLE_DIRECTIONAL_PENDING_ORDERS"
+
+
+def test_pending_publication_contract_allows_range_oco():
+    from src.trade_plan_engine import _enforce_pending_publication_contract
+
+    orders = [
+        {"route": "BUY_BREAKOUT", "side": "LONG"},
+        {"route": "SELL_BREAKDOWN", "side": "SHORT"},
+    ]
+
+    kept, rejected = _enforce_pending_publication_contract(
+        orders,
+        wait_range=True,
+        primary_route="WAIT_RANGE",
+    )
+
+    assert kept == orders
+    assert rejected == []

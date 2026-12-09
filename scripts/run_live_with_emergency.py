@@ -24,7 +24,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import src.main as main
-from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
+from src.recipient_memory import (
+    clean_chat_ids,
+    filter_quarantined_chat_ids,
+    load_cached_chat_ids,
+    save_authorized_chat_ids,
+)
 
 
 def _enabled() -> bool:
@@ -63,7 +68,7 @@ def _merge_recipient_sources(*sources: list[str] | tuple[str, ...]) -> list[str]
     merged: list[str] = []
     for source in sources:
         merged.extend(source or [])
-    return _clean_chat_ids(merged)
+    return filter_quarantined_chat_ids(_clean_chat_ids(merged))
 
 
 def _emergency_ids() -> list[str]:
@@ -77,7 +82,7 @@ def _emergency_ids() -> list[str]:
     # workflow explicitly enables emergency delivery. This keeps the fallback
     # bounded to one configured destination without weakening normal delivery.
     fallback = os.environ.get("OI_EMERGENCY_FALLBACK_CHAT_ID", "").strip()
-    return [fallback] if fallback else []
+    return filter_quarantined_chat_ids([fallback] if fallback else [])
 
 
 _original_get_active_chat_ids = main.get_active_chat_ids
@@ -89,7 +94,7 @@ def _get_active_chat_ids_with_emergency() -> list[str]:
         # Supabase is authoritative when it returns authorized recipients.
         # An empty result during emergency mode is treated as a degraded
         # registry state, not as a silent "send to nobody" decision.
-        recipients = _clean_chat_ids(registry_recipients)
+        recipients = filter_quarantined_chat_ids(_clean_chat_ids(registry_recipients))
         if recipients:
             try:
                 save_authorized_chat_ids(recipients)

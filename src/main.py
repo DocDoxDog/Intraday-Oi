@@ -67,6 +67,7 @@ from src.time_series_engine import build_time_series_context
 from src.macro_causality import build_macro_event_causality
 from src.market_psychology import build_market_psychology
 from src.market_story_chart import render_market_story_chart
+from src.volatility_profile_chart import render_volatility_profile
 from src.squeeze_engine import build_squeeze_playbook
 from src.oi_sd_memory import build_oi_sd_lock
 from src.utility_layer import build_utility_layer
@@ -76,6 +77,39 @@ from src.json_safety import to_json_safe
 from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_failure
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 from src.news_daily_brief import maybe_daily_board, mark_sent
+
+
+def _render_market_story_with_fallback(
+    parsed: dict,
+    timeframe: str,
+) -> tuple[bytes | None, str | None]:
+    """Render the canonical chart, then a deterministic visual fallback.
+
+    M15 is isolated from H1: one renderer failure never suppresses an image
+    that can still be delivered. The fallback is presentation-only and does
+    not alter trade logic or source values.
+    """
+    tf = str(timeframe or "m15").lower()
+    try:
+        return render_market_story_chart(parsed, tf), "canonical"
+    except Exception as primary_error:
+        print(
+            f"⚠️ {tf.upper()} canonical chart failed: "
+            f"{type(primary_error).__name__}: {primary_error}; trying fallback",
+            file=sys.stderr,
+        )
+        try:
+            return (
+                render_volatility_profile(parsed, timeframe=tf),
+                "volatility_profile_fallback",
+            )
+        except Exception as fallback_error:
+            print(
+                f"⚠️ {tf.upper()} chart fallback failed: "
+                f"{type(fallback_error).__name__}: {fallback_error}",
+                file=sys.stderr,
+            )
+            return None, None
 
 
 
@@ -1091,18 +1125,16 @@ def run():
     except Exception as e:
         print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
 
-    market_story_bytes = None
-    market_story_h1_bytes = None
-    try:
-        market_story_bytes = render_market_story_chart(parsed, "m15")
-        print("    ✅ Image #4 rendered: M15 Price Journey + OI Positioning")
-    except Exception as e:
-        print(f"⚠️  Image #4 render failed; no legacy chart fallback is allowed: {e}", file=sys.stderr)
-    try:
-        market_story_h1_bytes = render_market_story_chart(parsed, "h1")
-        print("    ✅ Image #5 rendered: H1 Context + OI Positioning")
-    except Exception as e:
-        print(f"ℹ️  Image #5 (H1) skipped; M15 image is unaffected: {e}", file=sys.stderr)
+    market_story_bytes, m15_renderer = _render_market_story_with_fallback(parsed, "m15")
+    market_story_h1_bytes, h1_renderer = _render_market_story_with_fallback(parsed, "h1")
+    if market_story_bytes:
+        print(f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]")
+    else:
+        print("    ⚠️ Image #4 unavailable after canonical + fallback renderers", file=sys.stderr)
+    if market_story_h1_bytes:
+        print(f"    ✅ Image #5 rendered: H1 Context + OI Positioning [{h1_renderer}]")
+    else:
+        print("    ℹ️ Image #5 unavailable; M15 image is unaffected", file=sys.stderr)
 
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:

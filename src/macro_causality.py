@@ -45,7 +45,10 @@ def _event_kind(action: dict[str, Any]) -> str:
     )
     if any(x in blob for x in ("nonfarm", "non-farm", "non farm", "nfp", "payroll")):
         return "NFP"
-    if "unemployment" in blob or "jobless rate" in blob:
+    if any(x in blob for x in (
+        "unemployment", "jobless rate", "jobless claims",
+        "initial claims", "continuing claims",
+    )):
         return "UNEMPLOYMENT"
     if any(x in blob for x in ("average hourly", "hourly earnings", "wage", "pay growth")):
         return "WAGES"
@@ -53,7 +56,7 @@ def _event_kind(action: dict[str, Any]) -> str:
         return "CORE_PCE"
     if "pce" in blob:
         return "PCE"
-    if "cpi" in blob or "consumer price" in blob:
+    if any(x in blob for x in ("cpi", "consumer price", "ppi", "producer price")):
         return "CPI"
     if any(x in blob for x in ("fomc", "fed decision", "federal reserve", "interest rate decision")):
         return "FED"

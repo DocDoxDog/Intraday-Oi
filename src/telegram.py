@@ -15,6 +15,7 @@ from src.customer_narrative import build_customer_narrative
 from src.customer_narrative_writer import build_human_article
 from src.market_state import desk_note_schedule
 from src.telegram_delivery import post_json_with_retry
+from src.recipient_memory import forget_cached_chat_id
 
 
 TELEGRAM_API = "https://api.telegram.org/bot{token}/sendMessage"
@@ -658,6 +659,40 @@ def _post_with_retry(url: str, payload: dict, timeout: int = 20) -> None:
     post_json_with_retry(url, plain_payload, timeout=timeout)
 
 
+def _is_permanent_recipient_error(exc: Exception) -> bool:
+    """Return True for Telegram errors that make a cached recipient unusable."""
+    text = str(exc or "").lower()
+    permanent_markers = (
+        "chat not found",
+        "user is deactivated",
+        "bot was blocked by the user",
+        "forbidden: bot was kicked",
+        "forbidden: the group",
+        "peer_id_invalid",
+    )
+    return any(marker in text for marker in permanent_markers)
+
+
+def _quarantine_recipient(chat_id: str, exc: Exception) -> bool:
+    """Remove only stale cached IDs; active authorization remains untouched."""
+    if not _is_permanent_recipient_error(exc):
+        return False
+    try:
+        changed = forget_cached_chat_id(chat_id)
+        print(
+            f"🧹 Telegram recipient quarantined: {chat_id} "
+            f"(cache_removed={changed}) reason={type(exc).__name__}",
+            flush=True,
+        )
+    except Exception as cleanup_error:
+        print(
+            f"⚠️ Telegram recipient quarantine cleanup failed for {chat_id}: "
+            f"{cleanup_error}",
+            flush=True,
+        )
+    return True
+
+
 def send_news(
     news_text: str,
     *,
@@ -681,6 +716,10 @@ def send_news(
                 audit_callback("SENT", cid, sent_messages, None)
             print(f"✅ Telegram NEWS ANNOUNCEMENT sent to {cid}")
         except Exception as exc:
+            if _quarantine_recipient(cid, exc):
+                if audit_callback:
+                    audit_callback("QUARANTINED", cid, sent_messages, str(exc))
+                continue
             if audit_callback:
                 audit_callback(
                     "PARTIAL" if sent_messages > 0 else "FAILED",
@@ -873,6 +912,10 @@ def send(
             else:
                 print(f"✅ Telegram analyst bundle sent to {cid}")
         except Exception as exc:
+            if _quarantine_recipient(cid, exc):
+                if audit_callback:
+                    audit_callback("QUARANTINED", cid, sent_messages, str(exc))
+                continue
             if audit_callback:
                 audit_callback(
                     "PARTIAL" if sent_messages > 0 else "FAILED",
