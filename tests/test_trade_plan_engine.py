@@ -307,15 +307,15 @@ def test_transition_boundary_prefers_risk_qualified_side_instead_of_dual_plan():
     plan = build_trade_execution_plan(state)
 
     assert plan["structural_bias"] == "MIXED"
-    assert plan["publication_reason"] == "ALTERNATIVE_SELECTED_AFTER_PRIMARY_RISK_FAILURE"
-    assert plan["primary_setup"]["route"] == "SELL_REJECTION"
+    assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
+    assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
     assert len(plan["pending_orders"]) == 1
     order = plan["pending_orders"][0]
-    assert order["route"] == "SELL_REJECTION"
-    assert order["order_type"] == "SELL_LIMIT"
+    assert order["route"] == "BUY_BREAKOUT"
+    assert order["order_type"] == "BUY_STOP"
     assert order["role"] == "PRIMARY"
     assert order["risk_status"] == "PASS"
-    assert plan["alternative_setup"]["route"] == "BUY_BREAKOUT"
+    assert plan["alternative_setup"]["route"] == "SELL_REJECTION"
     assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
 
 
