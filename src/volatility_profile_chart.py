@@ -936,6 +936,7 @@ def render_volatility_profile(
                         facecolor=GOLD,
                         edgecolor="none",
                         alpha=0.92 if is_live_row else 0.82,
+                        transform=profile_transform,
                         zorder=4,
                     )
                 )
