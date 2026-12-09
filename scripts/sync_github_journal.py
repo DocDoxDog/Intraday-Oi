@@ -3,6 +3,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 
 from src.github_trade_ledger import _read_history, _write_report
 from src.ohlcv_store import export_monthly_csv_gz, load_market_ohlcv
