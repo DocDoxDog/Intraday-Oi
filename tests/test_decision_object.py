@@ -161,7 +161,7 @@ def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
     monkeypatch.setattr(telegram, "render_market_analysis_card", lambda decision: "ANALYSIS")
     monkeypatch.setattr(telegram, "render_trade_plan_card", lambda decision: "TRADE")
     monkeypatch.setattr(telegram, "render_macro_news", lambda parsed, ai: "NEWS")
-    monkeypatch.setattr(telegram, "_post_with_retry", lambda *args, **kwargs: order.append(kwargs["payload"]["text"]))
+    monkeypatch.setattr(telegram, "_post_with_retry", lambda url, payload, **kwargs: order.append(payload["text"]))
     monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: order.append("CHART"))
     monkeypatch.setattr(telegram, "_prepare_telegram_photo", lambda value: (value, "x.png", "image/png"))
 
