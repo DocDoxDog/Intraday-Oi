@@ -914,7 +914,15 @@ def _draw_structure_lines(
     ):
         specs.append(("RES", resistance, CALL, "dashed"))
 
-    used_label_levels: list[float] = []
+    # ACTIVE RANGE has a visible pill at its upper boundary and its text
+    # includes the lower boundary. Reserve both levels so SUP/RES labels do
+    # not sit directly on top of that annotation.
+    range_low, range_high = _active_range_bounds(state)
+    used_label_levels: list[float] = [
+        level
+        for level in (range_low, range_high)
+        if level is not None and low <= level <= high
+    ]
     min_gap = max((high - low) * 0.038, 0.75)
     for label, level, color, style in specs:
         if level is None or not low <= level <= high:
