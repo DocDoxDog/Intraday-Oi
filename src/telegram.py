@@ -364,6 +364,7 @@ def send_customer_news_card(
     *,
     chat_ids: list[str],
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
+    recipient_success_callback: Callable[[str], None] | None = None,
 ) -> None:
     """Send Card 3 independently from the analyst cooldown path."""
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
@@ -386,6 +387,14 @@ def send_customer_news_card(
                 time.sleep(0.25)
             if audit_callback:
                 audit_callback("SENT", cid, sent_messages, None)
+            if recipient_success_callback:
+                try:
+                    recipient_success_callback(cid)
+                except Exception as callback_error:
+                    print(
+                        f"⚠️ Telegram macro news recipient callback failed for {cid}: {callback_error}",
+                        flush=True,
+                    )
             print(f"✅ Telegram MACRO NEWS CARD sent to {cid}")
         except Exception as exc:
             if _quarantine_recipient(cid, exc):
