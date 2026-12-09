@@ -999,6 +999,10 @@ def _draw_structure_lines(
         if level is not None and low <= level <= high
     ]
     min_gap = max((high - low) * 0.038, 0.75)
+    # ACTIVE RANGE text contains both boundaries, so reserve a wider vertical
+    # footprint than the line itself; this prevents SUP/RES pills from touching
+    # the range label when support sits on the lower boundary.
+    range_text_gap = max((high - low) * 0.065, 1.5)
     for label, level, color, style in specs:
         if level is None or not low <= level <= high:
             continue
@@ -1007,8 +1011,12 @@ def _draw_structure_lines(
         seen.add(label)
         label_level = _label_y(level, low, high, margin_ratio=0.02)
         for existing in used_label_levels:
-            if abs(label_level - existing) < min_gap:
-                label_level = min(high - min_gap, existing + min_gap)
+            gap = range_text_gap if existing in {range_low, range_high} else min_gap
+            if abs(label_level - existing) < gap:
+                candidate = min(high - min_gap, existing + gap)
+                if abs(candidate - label_level) < 1e-9:
+                    candidate = max(low + min_gap, existing - gap)
+                label_level = candidate
         used_label_levels.append(label_level)
         ax.axhline(
             level,
