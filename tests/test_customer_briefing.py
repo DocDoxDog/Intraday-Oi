@@ -329,3 +329,36 @@ def test_macro_news_dedupes_same_currency_and_headline():
     text = render_macro_news(parsed, {})
     assert text.count("ADP Weekly Employment Change") == 1
     assert text.count("ก่อนหน้า:") == 1
+
+def test_trade_plan_active_order_uses_tracker_and_performance_stats():
+    parsed = _parsed()
+    parsed["raw_series"]["active_trade_state"] = {
+        "status": "RUNNING",
+        "side": "LONG",
+        "entry": 3750.0,
+        "current_price": 3756.0,
+        "original_stop": 3742.0,
+        "active_stop": 3742.0,
+        "targets": [3760.0, 3770.0],
+        "rr": [1.25, 2.5],
+        "hit_tps": [],
+        "performance": {
+            "total": 10,
+            "win_rate": 60.0,
+            "net_r": 8.0,
+            "expectancy_r": 0.8,
+        },
+    }
+    ai = {
+        "trade_plan": {
+            "execution_plan": {
+                "active_trade_state": parsed["raw_series"]["active_trade_state"],
+                "performance": parsed["raw_series"]["active_trade_state"]["performance"],
+            }
+        }
+    }
+    text = render_trade_plan(parsed, ai)
+    assert "🔄 ACTIVE ORDER TRACKER — XAUUSD" in text
+    assert "Win Rate 60.0%" in text
+    assert "Net +8.0R (10 เทรด)" in text
+    assert "Expectancy +0.80R" in text
