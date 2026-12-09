@@ -17,6 +17,7 @@ import requests
 from zoneinfo import ZoneInfo
 
 from src.customer_narrative import build_customer_narrative  # compatibility surface for tests/patching
+from src.customer_narrative_writer import build_human_article  # compatibility surface for tests/patching
 from src.customer_briefing import render_market_commentary
 
 UTC = timezone.utc
