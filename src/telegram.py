@@ -537,8 +537,22 @@ def send(
         raise RuntimeError("ไม่มี authorized chat_ids ให้ส่ง")
 
     decision = build_decision_object(parsed, ai_result)
-    analysis_message = _format_analysis_message(parsed, ai_result, decision=decision)
-    trade_plan_message = _format_trade_plan_message(parsed, ai_result, decision=decision)
+    try:
+        analysis_message = _format_analysis_message(parsed, ai_result, decision=decision)
+    except Exception as exc:
+        print(
+            f"⚠️ Telegram analysis card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
+            flush=True,
+        )
+        analysis_message = _fallback_analysis_message(parsed, ai_result)
+    try:
+        trade_plan_message = _format_trade_plan_message(parsed, ai_result, decision=decision)
+    except Exception as exc:
+        print(
+            f"⚠️ Telegram trade-plan card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
+            flush=True,
+        )
+        trade_plan_message = _fallback_trade_plan_message(parsed, ai_result)
 
     event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
     card3_due = bool(event_state.get("customer_card_alert_actions"))
