@@ -7,3 +7,4 @@ venv/
 *.html
 quikstrike_data.json
 output/
+.runtime/
