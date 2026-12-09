@@ -238,7 +238,12 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
     # This is a magnitude/range estimate, not a directional forecast.
     expected_range = None
     if futures is not None and iv is not None and dte is not None and futures > 0 and iv >= 0 and dte >= 0:
-        one_sigma = futures * (iv / 100.0) * sqrt(dte / 365.0)
+        # The mathematical DTE can approach zero near expiry, which would
+        # collapse the expected-move bands even though the live snapshot is
+        # still an intraday risk estimate. Keep the raw DTE untouched and
+        # floor only the variance horizon used for the displayed range.
+        effective_dte = max(dte, 1.0 / 24.0)
+        one_sigma = futures * (iv / 100.0) * sqrt(effective_dte / 365.0)
         expected_range = {
             "one_sigma": one_sigma,
             "two_sigma": one_sigma * 2.0,
@@ -246,7 +251,10 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
             "one_sigma_high": futures + one_sigma,
             "two_sigma_low": futures - 2.0 * one_sigma,
             "two_sigma_high": futures + 2.0 * one_sigma,
-            "method": "ATM_IV_BLACK76_MAGNITUDE_APPROX",
+            "raw_dte_days": dte,
+            "effective_dte_days": effective_dte,
+            "dte_floor_days": 1.0 / 24.0,
+            "method": "ATM_IV_BLACK76_MAGNITUDE_APPROX_INTRADAY_DTE_FLOOR",
             "direction": "UNKNOWN",
         }
 
