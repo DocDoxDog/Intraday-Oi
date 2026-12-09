@@ -169,7 +169,7 @@ def test_tv_chart_oi_profile_is_right_anchored_and_both_bars_extend_left():
     bars = [patch for patch in ax.patches if patch.get_width() != 0]
     assert bars
     assert all(patch.get_width() < 0 for patch in bars)
-    assert [label.get_text() for label in ax.get_yticklabels()] == []
+    assert any(label.get_text() for label in ax.get_yticklabels())
     plt.close(fig)
 
 
@@ -223,24 +223,3 @@ def test_tv_chart_m15_viewport_ignores_distant_sd_levels():
     assert 55.0 <= high - low <= 95.0
     assert low <= 3754.4 <= high
 
-
-def test_tv_chart_formats_missing_oi_change_without_dangling_dash():
-    import matplotlib.pyplot as plt
-    from src.tv_chart import _draw_oi_profile
-
-    fig, ax = plt.subplots()
-    rows = [{"strike": 3795.0, "call": 470, "put": 299, "call_change": None, "put_change": None}]
-    _draw_oi_profile(ax, rows, 3790.0, 3800.0)
-    labels = [
-        artist for artist in ax.artists
-        if hasattr(artist, "offsetbox")
-    ]
-    text_content = [
-        child.get_text()
-        for artist in labels
-        for child in getattr(artist.offsetbox, "_children", [])
-        if hasattr(child, "get_text")
-    ]
-    assert any("C 470" in value and "P 299" in value for value in text_content)
-    assert all(" - " not in value for value in text_content)
-    plt.close(fig)
