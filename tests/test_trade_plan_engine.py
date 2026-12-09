@@ -186,7 +186,8 @@ def test_mixed_market_does_not_force_a_direction_in_the_middle_of_range():
     plan = build_trade_execution_plan(state)
     assert plan["preferred_setup"] == "WAIT_RANGE"
     assert plan["primary_setup"]["side"] == "WAIT"
-    assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
+    assert plan["trade_permission"] == "WAIT_NO_ZONE"
+    assert plan["pending_orders"] == []
 
 
 def test_routes_expose_broker_order_type_for_pending_execution():
