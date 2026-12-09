@@ -423,6 +423,29 @@ def _tag(
     )
 
 
+def _oi_1sd_bounds(parsed: dict[str, Any], current: float | None, sd: float | None) -> tuple[float | None, float | None]:
+    if current is None or sd is None or sd <= 0:
+        return None, None
+    raw = parsed.get("raw_series") or {}
+    cfg = raw.get("market_story_chart") or {}
+    locked = cfg.get("oi_sd_lock") or cfg.get("oi_3sd_lock") or {}
+    levels = locked.get("levels") if isinstance(locked.get("levels"), dict) else locked
+    lower = _n(locked.get("expected_range_lower") or levels.get("expected_range_lower") or levels.get("-1SD"))
+    upper = _n(locked.get("expected_range_upper") or levels.get("expected_range_upper") or levels.get("+1SD"))
+    if lower is not None and upper is not None and lower < upper:
+        return lower, upper
+    state = raw.get("market_state") or {}
+    decision = state.get("decision") or state.get("decision_framework") or {}
+    bias = str(decision.get("structural_bias") or decision.get("bias") or "").upper()
+    technical = parsed.get("technical_context") or {}
+    h1 = str(((technical.get("timeframes") or {}).get("h1") or {}).get("trend") or "").upper()
+    h4 = str(((technical.get("timeframes") or {}).get("h4") or {}).get("trend") or "").upper()
+    bias = bias if bias in {"BULLISH", "BEARISH"} else (h1 if h1 in {"BULLISH", "BEARISH"} else h4)
+    if bias == "BULLISH": return current - 0.80 * sd, current + 1.20 * sd
+    if bias == "BEARISH": return current - 1.20 * sd, current + 0.80 * sd
+    return current - sd, current + sd
+
+
 def _draw_setup(
     ax: Any,
     setup: dict[str, Any],
@@ -543,13 +566,15 @@ def _draw_setup(
             ),
         )
 
-    top_edge = max(entry, stop, *targets[:1])
+    top_edge = max(entry, stop, *targets)
+    chip_y = min(high, top_edge)
+    chip_dy = 6 if chip_y < high else -6
     chip_color = UP if is_long else DOWN
     chip_text = f"{setup['role']} {setup['side']}" + ("" if confirmed else " · PENDING")
     ax.annotate(
         chip_text,
-        (x0 + 0.25, top_edge),
-        xytext=(0, 6),
+        (x0 + 0.25, chip_y),
+        xytext=(0, chip_dy),
         textcoords="offset points",
         color=chip_color,
         fontsize=7.8,
@@ -589,7 +614,7 @@ def _draw_oi_profile(
 
     # Reference-image layout: both profiles are anchored to the right spine
     # and extend left, stacked around each strike.
-    px.set_xlim(-max_oi * 1.18, 0.0)
+    px.set_xlim(-max_oi * 2.35, 0.0)
     px.axvline(0, color=TEXT, linewidth=0.85, alpha=0.45, zorder=2)
 
     for row in rows:
@@ -795,7 +820,7 @@ def _draw_structure_lines(
             ]
         )
     specs.append(("FLIP", gamma_flip, ORANGE, "solid"))
-    specs.append(("LIVE", current, LIVE, "solid"))
+    # Main LIVE badge is drawn on the right price spine; keep the left gutter marker only.
 
     if support is not None and not (
         put_wall is not None and abs(support - put_wall) <= 0.25
@@ -988,18 +1013,7 @@ def render_tv_chart(
     # Current price marker in the main chart.
     if current is not None and low <= current <= high:
         ax.axhline(current, color=LIVE, linewidth=1.1, alpha=0.95, zorder=9)
-        ax.text(
-            count + FUTURE_SLOTS - 0.5,
-            current,
-            " LIVE ",
-            color="#0b0e11",
-            fontsize=7.5,
-            fontweight="bold",
-            ha="right",
-            va="center",
-            zorder=12,
-            bbox=dict(boxstyle="round,pad=0.22", facecolor=LIVE, edgecolor=LIVE),
-        )
+        # Right-spine price tag is sufficient to identify LIVE price.
         px.axhline(current, color=LIVE, linewidth=1.1, alpha=0.95, zorder=9)
         px.text(
             1.01,
@@ -1017,9 +1031,11 @@ def render_tv_chart(
         )
 
     # Time axis.
-    ticks = list(range(0, count, max(1, count // 8)))
-    if count - 1 not in ticks:
-        ticks.append(count - 1)
+    final_tick = count - 1
+    interval = max(1, count // 8)
+    collision_gap = max(6, count // 14)
+    ticks = [i for i in range(0, count, interval) if abs(i - final_tick) >= collision_gap]
+    if final_tick not in ticks: ticks.append(final_tick)
     labels: list[str] = []
     previous_date: str | None = None
     for index in ticks:
@@ -1051,7 +1067,7 @@ def render_tv_chart(
     fig.text(
         0.015,
         0.032,
-        f"M15/H1 PRICE JOURNEY  ·  {count} bars  ·  IV SD ±{_fmt(sd)}  ·  CFD {_fmt(current)}",
+        f"{TF_LABEL[timeframe]} PRICE JOURNEY  ·  {count} bars  ·  IV SD ±{_fmt(sd)}  ·  CFD {_fmt(current)}",
         color=MUTED,
         fontsize=6.3,
         va="bottom",
