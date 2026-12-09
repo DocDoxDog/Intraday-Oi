@@ -70,3 +70,61 @@ def test_official_event_without_calendar_is_preserved():
     ])
     assert len(rows) == 1
     assert rows[0]["fact_status"] == "OFFICIAL_ONLY"
+
+
+def test_official_actual_overrides_stale_calendar_value():
+    rows = reconcile_news_evidence([
+        {
+            "source": "Forex Factory",
+            "headline": "USD — Nonfarm Payrolls",
+            "event_time": _dt(13),
+            "published_at": _dt(13),
+            "category": "MACRO",
+            "entities": ("USD",),
+            "calendar": {"forecast": "100K", "actual": "90K", "previous": "80K"},
+        },
+        {
+            "source": "BLS_EMPLOYMENT",
+            "headline": "Employment Situation — November 2026",
+            "published_at": _dt(13),
+            "category": "LABOR",
+            "actual": "95K",
+            "previous": "82K",
+            "url": "https://www.bls.gov/",
+        },
+    ])
+    assert len(rows) == 1
+    assert rows[0]["forecast"] == "100K"
+    assert rows[0]["actual"] == "95K"
+    assert rows[0]["previous"] == "82K"
+
+
+def test_duplicate_identical_official_rows_do_not_create_index_collision():
+    rows = reconcile_news_evidence([
+        {
+            "source": "Forex Factory",
+            "headline": "USD — CPI",
+            "event_time": _dt(13),
+            "published_at": _dt(13),
+            "category": "MACRO",
+            "entities": ("USD",),
+            "calendar": {"forecast": "3.0"},
+        },
+        {
+            "source": "BLS_CPI",
+            "headline": "Consumer Price Index",
+            "published_at": _dt(13),
+            "category": "INFLATION",
+            "actual": "3.1",
+        },
+        {
+            "source": "BLS_CPI",
+            "headline": "Consumer Price Index",
+            "published_at": _dt(13),
+            "category": "INFLATION",
+            "actual": "3.1",
+        },
+    ])
+    assert len(rows) == 2
+    assert sum(row.get("fact_status") == "OFFICIAL_CONFIRMED" for row in rows) == 1
+    assert sum(row.get("fact_status") == "OFFICIAL_ONLY" for row in rows) == 1
