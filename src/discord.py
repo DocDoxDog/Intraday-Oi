@@ -522,8 +522,8 @@ def send_event_updates(
         "02_gamma_full.png",
         "03_oi_source.png",
         "04_market_story_m15.png",
-        "05_chart_h1.png",
     )
+    optional_h1 = supplied_images.get("05_chart_h1.png")
     require_bundle = os.environ.get("DISCORD_REQUIRE_FOUR_IMAGES", "1").strip().lower() not in {
         "0", "false", "no", "off"
     }
@@ -533,6 +533,8 @@ def send_event_updates(
         if attach and not missing_images
         else []
     )
+    if attach and optional_h1:
+        image_files.append(("05_chart_h1.png", optional_h1))
     scenarios = _scenario_block(parsed, ai_result) if any(str(i["key"]) not in state["sent"] for i in plan) else ""
 
     if attach and require_bundle and missing_images:
