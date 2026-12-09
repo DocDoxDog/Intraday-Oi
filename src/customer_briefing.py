@@ -184,68 +184,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     elif wait_event and liquidity_gate == "SWEEP_DETECTED":
         lines.append(f"เกิด{wait_event}แล้ว ให้ดูการตอบสนองของราคาต่อระดับสำคัญก่อน.")
 
-    lines.extend(["", "<b>กลยุทธ์:</b>"])
-    action = str(execution.get("preferred_action") or "").strip()
-    if action:
-        lines.append(action.rstrip(".") + ".")
-    pending = execution.get("pending_orders") or []
-    if pending:
-        order = pending[0] if isinstance(pending[0], dict) else {}
-        entry = _n(order.get("entry"))
-        stop = _n(order.get("stop"))
-        targets = [x for x in (order.get("targets") or []) if _n(x) is not None]
-        order_type = str(order.get("order_type") or "").replace("_", " ")
-        side = "BUY" if str(order.get("side") or "").upper().startswith("LONG") else "SELL"
-        if entry is not None:
-            line = f"แผนหลัก: Pending {side} {_f(entry)}"
-            if stop is not None:
-                line += f" | SL {_f(stop)}"
-            if targets:
-                line += f" | TP {_f(targets[0])}"
-            lines.append(line)
-        event = str(order.get("preferred_liquidity_event") or "").upper()
-        event_label = {
-            "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
-            "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
-        }.get(event)
-        if event_label:
-            lines.append(f"ก่อนเข้าให้เห็น{event_label}ตามเงื่อนไขของแผน.")
-        if str(order.get("risk_status") or "").upper() == "WARNING":
-            lines.append("Risk Gate ยังไม่ผ่าน จึงใช้เป็นแผนรอและยังไม่ควรส่งคำสั่งจริง.")
-    else:
-        primary = execution.get("primary_setup") or {}
-        primary_trigger = _n(primary.get("trigger") or primary.get("entry_reference") or primary.get("entry"))
-        primary_state = str(primary.get("state") or "").upper()
-        if primary_trigger is not None and primary_state not in {"WAIT", "NO_TRADE", "DATA_INSUFFICIENT"}:
-            route = str(primary.get("route") or "").upper()
-            action_text = {
-                "SELL_REJECTION": "รอราคาทดสอบแนวต้านแล้วไม่ผ่าน",
-                "SELL_BREAKDOWN": "รอราคาหลุดแนวรับและยืนยันการลงต่อ",
-                "BUY_BREAKOUT": "รอราคาทะลุแนวต้านและยืนได้",
-                "LONG_RECLAIM": "รอราคาทะลุแนวต้านและรีเทสต์ยืนได้",
-                "LONG_SUPPORT": "รอราคาแตะแนวรับแล้วมีแรงตอบสนอง",
-            }.get(route, "")
-            primary_side = "BUY" if str(primary.get("side") or "").upper().startswith("LONG") else "SELL"
-            primary_stop = _n(primary.get("stop"))
-            primary_targets = [x for x in (primary.get("targets") or []) if _n(x) is not None]
-            line = f"แผนหลัก: Pending {primary_side} {_f(primary_trigger)}"
-            if primary_stop is not None:
-                line += f" | SL {_f(primary_stop)}"
-            if primary_targets:
-                line += f" | TP {_f(primary_targets[0])}"
-            lines.append(line)
-            if action_text:
-                lines.append(action_text + " ก่อนพิจารณาเปิดสถานะ.")
-        else:
-            action = str(execution.get("preferred_action") or ai_result.get("preferred_action") or "").strip()
-            lines.append(
-                action.rstrip(".") + "."
-                if action
-                else "แผน: รอเงื่อนไขจาก execution plan ก่อนเลือกฝั่ง; ไม่ไล่ราคากลางกรอบ."
-            )
-    return "\n".join(lines)
-
-
+    return "\n".join(lines)\n
 def _valid_until(parsed: dict[str, Any]) -> str:
     try:
         from src.market_state import desk_note_schedule
