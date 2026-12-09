@@ -50,9 +50,9 @@ from src.macro_state import build_macro_state
 from src.quant_metrics import enrich_quant_metrics
 from src.market_flow_engine import build_flow_context
 from src.multi_domain_engine import build_multi_domain_context
-from src.trade_plan_engine import build_trade_execution_plan
+from src.trade_plan_engine import build_trade_execution_plan, apply_active_trade_state
 from src.historical_memory import load_multi_timeframe_memory
-from src.trade_plan_journal import persist_trade_plan_journal
+from src.trade_plan_journal import persist_trade_plan_journal, sync_active_trade_plan
 from src.expiry_intelligence import build_expiry_intelligence
 from src.plan_outcome_engine import evaluate_open_trade_plans
 from intelligence.news.free_feed import collect_free_news
@@ -1241,6 +1241,35 @@ def run():
     parsed.setdefault("raw_series", {})["canonical_execution_plan"] = canonical_execution
     if canonical_execution:
         ai_result.setdefault("trade_plan", {})["execution_plan"] = canonical_execution
+
+    # Stateful active-order gate: once a pending plan is filled, lock its
+    # original Entry/SL/TP geometry and publish management updates instead of
+    # replacing it with a fresh PENDING scenario every 15 minutes.
+    try:
+        active_trade_state = sync_active_trade_plan(
+            get_client(),
+            parsed,
+            canonical_execution,
+        )
+    except Exception as e:
+        active_trade_state = None
+        print(f"⚠️  Active trade state sync unavailable; live path continues: {e}", file=sys.stderr)
+
+    if active_trade_state:
+        parsed.setdefault("raw_series", {})["active_trade_state"] = active_trade_state
+        canonical_execution = apply_active_trade_state(
+            canonical_execution,
+            active_trade_state,
+        )
+        parsed["raw_series"]["canonical_execution_plan"] = canonical_execution
+        ai_result.setdefault("trade_plan", {})["execution_plan"] = canonical_execution
+        print(
+            "    active trade: state={} plan={} R={}".format(
+                active_trade_state.get("status"),
+                active_trade_state.get("plan_id"),
+                active_trade_state.get("unrealized_r"),
+            )
+        )
 
     # Customer charts are rendered only after normalization/audit so they read
     # exactly the same execution plan that Telegram and Discord will publish.

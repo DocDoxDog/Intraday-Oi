@@ -339,8 +339,17 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         ))
         ax.axhline(y0, color=BLUE if orb["name"] == "LONDON" else PURPLE, linewidth=0.9, linestyle=(0, (5, 4)), alpha=0.85)
         ax.axhline(y1, color=BLUE if orb["name"] == "LONDON" else PURPLE, linewidth=0.9, linestyle=(0, (5, 4)), alpha=0.85)
-        ax.text(0.01, y1, f"ORB {orb['name']} HIGH {_fmt(y1)}", transform=ax.get_yaxis_transform(), color=BLUE if orb["name"] == "LONDON" else PURPLE, fontsize=6.5, fontweight="bold", va="bottom")
-        ax.text(0.01, y0, f"ORB {orb['name']} LOW {_fmt(y0)}", transform=ax.get_yaxis_transform(), color=BLUE if orb["name"] == "LONDON" else PURPLE, fontsize=6.5, fontweight="bold", va="top")
+        orb_color = BLUE if orb["name"] == "LONDON" else PURPLE
+        ax.text(
+            2, y1, f"ORB {orb['name']} HIGH {_fmt(y1)}",
+            color=orb_color, fontsize=6.5, fontweight="bold",
+            ha="left", va="bottom", clip_on=True,
+        )
+        ax.text(
+            2, y0, f"ORB {orb['name']} LOW {_fmt(y0)}",
+            color=orb_color, fontsize=6.5, fontweight="bold",
+            ha="left", va="top", clip_on=True,
+        )
 
     for idx, low_fvg, high_fvg, side in fvg:
         color = GREEN if side == "BULL" else RED
@@ -371,20 +380,68 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
             va="bottom" if direction == "UP" else "top",
         )
 
+    # Right-side structure labels are stacked in data space so CISD/BSL/SSL/MSNR
+    # remain readable even when several nodes cluster within a few points.
+    right_label_specs: list[tuple[str, float, float, str, float, str]] = []
+    if cisd is not None:
+        right_label_specs.append(("CISD", cisd, cisd, ORANGE, 6.7, "bottom"))
+    for level in bsl:
+        right_label_specs.append(("BSL", level, level, GOLD, 6.2, "bottom"))
+    for level in ssl:
+        right_label_specs.append(("SSL", level, level, CYAN, 6.2, "top"))
+    for level in msnr:
+        right_label_specs.append(("MSNR", level, level, PURPLE, 6.2, "bottom"))
+
+    min_gap = max((high - low) * 0.032, 1.0)
+    ordered = sorted(right_label_specs, key=lambda item: item[1])
+    placed: list[tuple[str, float, float, str, float, str]] = []
+    occupied = [current] if current is not None and low <= current <= high else []
+
+    for item in ordered:
+        name, level, source_level, color, size, va = item
+        y = min(max(level, low + min_gap), high - min_gap)
+        for _ in range(12):
+            conflicts = [other for other in occupied if other is not None and abs(y - other) < min_gap]
+            if not conflicts:
+                break
+            conflict = min(conflicts, key=lambda other: abs(y - other))
+            direction = 1.0 if y >= conflict else -1.0
+            candidate = min(max(y + direction * min_gap, low + min_gap), high - min_gap)
+            if abs(candidate - y) < 1e-9:
+                candidate = min(max(y - direction * min_gap, low + min_gap), high - min_gap)
+            if abs(candidate - y) < 1e-9:
+                break
+            y = candidate
+        placed.append((name, y, source_level, color, size, va))
+        occupied.append(y)
+
+    if placed and placed[-1][1] > high - min_gap:
+        shift = placed[-1][1] - (high - min_gap)
+        placed = [(name, y - shift, source_level, color, size, va) for name, y, source_level, color, size, va in placed]
+    if placed and placed[0][1] < low + min_gap:
+        shift = (low + min_gap) - placed[0][1]
+        placed = [(name, y + shift, source_level, color, size, va) for name, y, source_level, color, size, va in placed]
+
+    # Draw the lines at their real levels, but place labels at the collision-free
+    # y positions. This keeps the evidence accurate while improving readability.
     if cisd is not None:
         ax.axhline(cisd, color=ORANGE, linewidth=1.25, linestyle=(0, (3, 4)), alpha=0.92)
-        ax.text(0.99, cisd, f"CISD {cisd_bias} {_fmt(cisd)}", transform=ax.get_yaxis_transform(), color=ORANGE, fontsize=6.7, fontweight="bold", ha="right", va="bottom")
-
     for level in bsl:
         ax.axhline(level, color=GOLD, linewidth=0.9, linestyle=(0, (2, 4)), alpha=0.85)
-        ax.text(0.99, level, f"BSL {_fmt(level)}", transform=ax.get_yaxis_transform(), color=GOLD, fontsize=6.2, fontweight="bold", ha="right", va="bottom")
     for level in ssl:
         ax.axhline(level, color=CYAN, linewidth=0.9, linestyle=(0, (2, 4)), alpha=0.85)
-        ax.text(0.99, level, f"SSL {_fmt(level)}", transform=ax.get_yaxis_transform(), color=CYAN, fontsize=6.2, fontweight="bold", ha="right", va="top")
-
     for level in msnr:
         ax.axhline(level, color=PURPLE, linewidth=1.0, linestyle="-", alpha=0.72)
-        ax.text(0.74, level, f"MSNR {_fmt(level)}", transform=ax.get_yaxis_transform(), color=PURPLE, fontsize=6.2, fontweight="bold", ha="right", va="bottom")
+
+    for name, y, source_level, color, size, va in placed:
+        ax.text(
+            0.985, y, f"{name} {_fmt(source_level)}",
+            transform=ax.get_yaxis_transform(),
+            color=color, fontsize=size, fontweight="bold",
+            ha="right", va=va, clip_on=True,
+            bbox=dict(boxstyle="round,pad=0.08", facecolor=PANEL, edgecolor=color,
+                      linewidth=0.35, alpha=0.88),
+        )
 
     for number, (idx, level) in enumerate(wave, start=1):
         ax.annotate(
@@ -442,7 +499,12 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     ax.set_xticks(ticks)
     ax.set_xticklabels(labels, color=MUTED, fontsize=7.2)
     ax.tick_params(axis="x", length=0, pad=4)
-    ax.tick_params(axis="y", left=False, labelleft=False)
+    ax.tick_params(
+        axis="y", left=True, labelleft=True, right=False, labelright=False,
+        colors="#94a3b8", labelsize=8.0, length=3, pad=4,
+    )
+    ax.yaxis.set_major_locator(MultipleLocator(10.0))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
 
     out = BytesIO()
     fig.savefig(out, format="png", dpi=260, facecolor=BG, bbox_inches="tight", pad_inches=0.03, pil_kwargs={"compress_level": 9})

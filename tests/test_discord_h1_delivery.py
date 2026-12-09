@@ -31,6 +31,7 @@ def test_discord_required_bundle_includes_h1_chart(monkeypatch):
         ("03_oi_source.png", b"3"),
         ("04_market_story_m15.png", b"4"),
         ("05_chart_h1.png", b"5"),
+        ("06_smc_structure.png", b"6"),
     ]
     discord.send_event_updates(
         _parsed(),
@@ -45,3 +46,4 @@ def test_discord_required_bundle_includes_h1_chart(monkeypatch):
     ]
     assert "04_market_story_m15.png" in attached_names
     assert "05_chart_h1.png" in attached_names
+    assert "06_smc_structure.png" in attached_names
