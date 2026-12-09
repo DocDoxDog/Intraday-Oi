@@ -122,12 +122,11 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         "",
         "<b>โครงสร้างราคาและโมเมนตัม</b>",
     ]
-    legacy_overview = _clean_legacy(
-        ai_result.get("market_overview")
-        or ai_result.get("what")
-        or ai_result.get("liquidity_story")
-        or ""
-    )
+    legacy_parts = [
+        _clean_legacy(ai_result.get("market_overview") or ai_result.get("what") or ""),
+        _clean_legacy(ai_result.get("why") or ""),
+    ]
+    legacy_overview = " ".join(part for part in legacy_parts if part).strip()
     if legacy_overview:
         lines.append(legacy_overview)
 
