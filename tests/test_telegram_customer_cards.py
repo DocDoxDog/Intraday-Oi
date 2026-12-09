@@ -168,4 +168,4 @@ def test_telegram_customer_news_card_deduplicates_only_already_sent_recipients(m
         chat_ids=["123", "456"],
     )
 
-    assert sent == ["123", "456", "123", "456"] or sent == ["123", "456", "456"]
+    assert sent == ["123", "456"]
