@@ -372,7 +372,7 @@ def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency(
     assert plan["long_reclaim"]["pending_plan_ready"] is True
     assert plan["long_reclaim"]["risk_plan_status"] == "PASS"
     assert len(plan["pending_orders"]) == 1
-    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["route"] == "BUY_SUPPORT_LIMIT"
     assert plan["trade_permission"] == "PLACE_PENDING_ORDERS"
 
 
