@@ -358,7 +358,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         # Breakout TP1 must clear at least 1R. A nearby strike is still useful
         # evidence, but it should not become the first execution target when it
         # cannot pay for the structural risk of the breakout.
-        if str(key).upper() in {"BUY_BREAKOUT", "SELL_BREAKDOWN"}:
+        if str(key).upper() in {"BUY_BREAKOUT", "LONG_RECLAIM", "SELL_BREAKDOWN", "SHORT_BREAKDOWN"}:
             qualified = [
                 target for target, reward_risk in zip(targets, rr)
                 if reward_risk is not None and reward_risk >= 1.0
