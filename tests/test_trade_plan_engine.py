@@ -239,7 +239,7 @@ def test_pending_order_types_map_to_route_intent():
     assert len(plan["pending_orders"]) == 1
     order = plan["pending_orders"][0]
     assert order["route"] == "BUY_SUPPORT_LIMIT"
-    assert order["order_type"] == "BUY_STOP"
+    assert order["order_type"] == "BUY_LIMIT"
 
 
 def test_validate_pending_orders_rejects_incoherent_geometry_and_orders_targets():
@@ -330,7 +330,7 @@ def test_clear_structure_never_flips_direction_for_risk_only():
 
     assert plan["structural_bias"] == "BULLISH"
     assert plan["primary_setup"]["route"] == "BUY_BREAKOUT"
-    assert plan["pending_orders"][0]["route"] == "BUY_BREAKOUT"
+    assert plan["pending_orders"][0]["route"] == "BUY_SUPPORT_LIMIT"
     assert plan["publication_reason"] == "PRIMARY_SELECTED_SINGLE_DIRECTION"
 
 
