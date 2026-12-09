@@ -411,6 +411,7 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
                 "rr": list(primary.get("rr") or [])[:4],
                 "risk_status": primary.get("risk_plan_status"),
                 "risk_warning": primary.get("risk_plan_warning"),
+                "preferred_liquidity_event": primary.get("preferred_liquidity_event"),
             }]
 
     state_label = {
@@ -461,7 +462,7 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         entry_display = _display(order.get("entry"))
         stop_display = _display(order.get("stop"))
         header.append(f"{emoji} <b>{order_type or f'{title} STOP'} : <code>{entry_display}</code></b>")
-        header.append(f"• <b>SL</b> : <code>{stop_display}</code>" + (f" ({risk:.1f} จุด)" if risk is not None else ""))
+        header.append(f"• SL : <code>{stop_display}</code>" + (f" ({risk:.1f} จุด)" if risk is not None else ""))
         targets = list(order.get("targets") or [])[:4]
         rr = list(order.get("rr") or [])
         for i, target in enumerate(targets, 1):
@@ -472,7 +473,7 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
             if reward is None:
                 reward_text = _wall_tag(value, gamma)
             header.append(
-                f"• <b>TP{i}</b> : <code>{_display(value)}</code>"
+                f"• TP{i} : <code>{_display(value)}</code>"
                 + (reward_text if reward_text.strip(" ()") else "")
             )
         event = str(order.get("preferred_liquidity_event") or "").upper()
