@@ -28,7 +28,7 @@ RED = "#f87171"
 BLUE = "#60a5fa"
 GOLD = "#facc15"
 ORANGE = "#fb923c"
-PURPLE = "#c4b5fd"
+PURPLE = "#c084fc"
 CYAN = "#67e8f9"
 ICT = timezone(timedelta(hours=7))
 
@@ -271,6 +271,30 @@ def _wave_points(rows: list[dict[str, Any]]) -> list[tuple[int, float]]:
     return merged[-5:]
 
 
+def _crt_range(parsed: dict[str, Any]) -> dict[str, Any] | None:
+    """Detect the latest H1/H4 candle that swept a prior range and reclaimed it."""
+    candidates: list[dict[str, Any]] = []
+    for tf in ("h4", "h1"):
+        source = _rows(parsed, tf, 20)
+        if len(source) < 3:
+            continue
+        for idx in range(1, len(source)):
+            prev, row = source[idx - 1], source[idx]
+            swept_high = row["high"] > prev["high"] and row["close"] < prev["high"]
+            swept_low = row["low"] < prev["low"] and row["close"] > prev["low"]
+            if swept_high or swept_low:
+                candidates.append({
+                    "timeframe": tf.upper(),
+                    "high": row["high"],
+                    "low": row["low"],
+                    "eq": (row["high"] + row["low"]) / 2.0,
+                    "direction": "HIGH_SWEEP" if swept_high else "LOW_SWEEP",
+                    "index": idx,
+                    "datetime": row["datetime"],
+                })
+    return candidates[-1] if candidates else None
+
+
 def _price_window(rows: list[dict[str, Any]], current: float | None) -> tuple[float, float]:
     low = min(r["low"] for r in rows)
     high = max(r["high"] for r in rows)
@@ -300,6 +324,7 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     cisd, cisd_bias = _cisd_level(rows, events)
     wyckoff = _wyckoff_state(rows, current)
     wave = _wave_points(rows)
+    crt = _crt_range(parsed)
 
     h1_rows = _rows(parsed, "h1", 115)
     msnr = _msnr_levels(h1_rows, current) if len(h1_rows) >= 20 else []
@@ -351,12 +376,12 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
         ax.axhline(y1, color=BLUE if orb["name"] == "LONDON" else PURPLE, linewidth=0.9, linestyle=(0, (5, 4)), alpha=0.85)
         orb_color = BLUE if orb["name"] == "LONDON" else PURPLE
         ax.text(
-            2, y1, f"ORB {orb['name']} HIGH {_fmt(y1)}",
+            3, y1, f"ORB {orb['name']} HIGH {_fmt(y1)}",
             color=orb_color, fontsize=6.5, fontweight="bold",
             ha="left", va="bottom", clip_on=False,
         )
         ax.text(
-            2, y0, f"ORB {orb['name']} LOW {_fmt(y0)}",
+            3, y0, f"ORB {orb['name']} LOW {_fmt(y0)}",
             color=orb_color, fontsize=6.5, fontweight="bold",
             ha="left", va="top", clip_on=False,
         )
@@ -389,10 +414,27 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
             ha="center",
             va="bottom" if direction == "UP" else "top",
         )
+    if crt:
+        ax.axhline(crt["high"], color=PURPLE, linewidth=1.0, linestyle=(0, (5, 4)), alpha=0.86, zorder=2)
+        ax.axhline(crt["low"], color=PURPLE, linewidth=1.0, linestyle=(0, (5, 4)), alpha=0.86, zorder=2)
+        ax.axhline(crt["eq"], color=PURPLE, linewidth=0.8, linestyle=(0, (2, 5)), alpha=0.65, zorder=2)
+        ax.text(0.03, crt["high"], f"CRT HIGH {_fmt(crt['high'])}", transform=ax.get_yaxis_transform(),
+                color=PURPLE, fontsize=6.4, fontweight="bold", ha="left", va="bottom",
+                bbox=dict(boxstyle="round,pad=0.08", facecolor=PANEL, edgecolor=PURPLE, linewidth=0.35, alpha=0.88))
+        ax.text(0.03, crt["low"], f"CRT LOW {_fmt(crt['low'])}", transform=ax.get_yaxis_transform(),
+                color=PURPLE, fontsize=6.4, fontweight="bold", ha="left", va="top",
+                bbox=dict(boxstyle="round,pad=0.08", facecolor=PANEL, edgecolor=PURPLE, linewidth=0.35, alpha=0.88))
+        ax.text(0.50, crt["eq"], f"50% EQ {_fmt(crt['eq'])}", transform=ax.get_yaxis_transform(),
+                color=PURPLE, fontsize=6.0, fontweight="bold", ha="center", va="center")
 
     # Right-side structure labels are stacked in data space so CISD/BSL/SSL/MSNR
     # remain readable even when several nodes cluster within a few points.
     right_label_specs: list[tuple[str, float, float, str, float, str]] = []
+    if crt:
+        right_label_specs.extend([
+            ("CRT HIGH", crt["high"], crt["high"], PURPLE, 6.1, "bottom"),
+            ("CRT LOW", crt["low"], crt["low"], PURPLE, 6.1, "top"),
+        ])
     if cisd is not None:
         right_label_specs.append(("CISD", cisd, cisd, ORANGE, 6.7, "bottom"))
     for level in bsl:
@@ -453,18 +495,30 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
                       linewidth=0.35, alpha=0.88),
         )
 
+    if len(wave) >= 2:
+        ax.plot(
+            [point[0] for point in wave],
+            [point[1] for point in wave],
+            color="#94a3b8",
+            linewidth=0.85,
+            linestyle=(0, (4, 4)),
+            alpha=0.70,
+            zorder=3,
+        )
     for number, (idx, level) in enumerate(wave, start=1):
+        row = rows[min(max(idx, 0), len(rows) - 1)]
+        is_high = abs(level - row["high"]) < abs(level - row["low"])
         ax.annotate(
-            str(number),
+            f"({number})",
             (idx, level),
-            xytext=(0, 12 if number % 2 else -12),
+            xytext=(0, -10 if is_high else 10),
             textcoords="offset points",
             color=TEXT,
-            fontsize=7.8,
+            fontsize=7.2,
             fontweight="bold",
             ha="center",
-            va="bottom" if number % 2 else "top",
-            bbox=dict(boxstyle="circle,pad=0.16", facecolor=BG, edgecolor=CYAN, linewidth=0.8, alpha=0.92),
+            va="top" if is_high else "bottom",
+            bbox=dict(boxstyle="round,pad=0.12", facecolor=BG, edgecolor="#94a3b8", linewidth=0.6, alpha=0.92),
         )
 
     if current is not None and low <= current <= high:
