@@ -278,7 +278,12 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         or primary.get("state")
         or "WAIT"
     ).upper()
-    if not pending and primary.get("trigger") is not None and primary.get("stop") is not None:
+    if (
+        not pending
+        and str(primary.get("state") or "").upper() not in {"NO_TRADE", "DATA_INSUFFICIENT"}
+        and primary.get("trigger") is not None
+        and primary.get("stop") is not None
+    ):
         primary_targets = [x for x in (primary.get("targets") or []) if x is not None][:4]
         if primary_targets:
             primary_side = str(primary.get("side") or "").upper()
