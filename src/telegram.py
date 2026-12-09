@@ -303,9 +303,11 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         side = str(order.get("side") or "").upper()
         title = "BUY" if side.startswith("LONG") else "SELL"
         order_type = str(order.get("order_type") or "").upper() or f"{title}_STOP"
-        entry = _show(order.get("entry"))
+        entry_raw = order.get("entry")
+        entry = _show(entry_raw)
         stop = n(order.get("stop"))
-        risk_points = abs(float(order.get("entry")) - stop) if stop is not None else None
+        entry_num = n(entry_raw)
+        risk_points = abs(entry_num - stop) if entry_num is not None and stop is not None else None
         targets = [x for x in (order.get("targets") or []) if x is not None][:4]
         rr_values = [x for x in (order.get("rr") or []) if x is not None][:4]
 
@@ -375,7 +377,16 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         )
         return "\n".join(lines)
 
-    primary = execution.get("primary_setup") or {}
+    primary = execution.get("primary_setup")
+    if not isinstance(primary, dict):
+        routes = [x for x in (execution.get("routes") or []) if isinstance(x, dict)]
+        bias = str(ai_result.get("structural_bias") or ai_result.get("bias") or "").upper()
+        preferred = "SHORT" if bias in {"BEARISH", "SELL"} else "LONG" if bias in {"BULLISH", "BUY"} else ""
+        primary = next(
+            (x for x in routes if str(x.get("side") or "").upper().startswith(preferred)),
+            routes[0] if routes else {},
+        )
+
     side = str(primary.get("side") or "").upper()
     title = "BUY" if side.startswith("LONG") else "SELL" if side.startswith("SHORT") else ""
     trigger = primary.get("trigger") or primary.get("entry_reference") or primary.get("entry")
@@ -391,6 +402,20 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
         lines.append(
             f"{'🟢' if title == 'BUY' else '🔴'} <b>{title} : {_escape(_show(trigger))}</b>"
         )
+        if not execution_ready:
+            event_raw = str(
+                primary.get("preferred_liquidity_event")
+                or primary.get("event_required")
+                or ""
+            ).upper()
+            event_label = {
+                "BUY_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งซื้อ",
+                "SELL_SIDE_SWEEP": "กวาดสภาพคล่องฝั่งขาย",
+                "BUY_SIDE_LIQUIDITY": "ทดสอบสภาพคล่องฝั่งซื้อ",
+                "SELL_SIDE_LIQUIDITY": "ทดสอบสภาพคล่องฝั่งขาย",
+            }.get(event_raw)
+            if event_label:
+                lines.append(f"• เงื่อนไข: {_escape(event_label)} แล้วดู price reaction")
         if stop is not None:
             risk_points = abs(float(trigger) - float(stop))
             lines.append(f"• SL : <b>{_escape(_show(stop))} ({risk_points:.1f} จุด)</b>")
@@ -410,6 +435,8 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
             if risk_warning or str(execution.get("trade_permission") or "").upper() != "ENTER_CONDITION_SATISFIED"
             else "Risk Gate: <b>ผ่าน</b>"
         )
+        if not execution_ready:
+            lines.append("ยังไม่เข้าออเดอร์ — รอ execution gate ผ่านครบก่อน")
     else:
         lines.append("ยังไม่มี Entry/SL/TP ที่ยืนยันได้จาก execution plan")
         lines.append("รอ M15 ยืนยันเงื่อนไขก่อนเลือกฝั่ง")
