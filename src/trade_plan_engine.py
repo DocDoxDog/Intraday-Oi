@@ -156,6 +156,34 @@ def validate_pending_orders(
     return valid, rejected
 
 
+def _enforce_pending_publication_contract(
+    orders: list[dict[str, Any]],
+    *,
+    wait_range: bool,
+    primary_route: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Defense-in-depth: outside WAIT_RANGE exactly one pending order may escape."""
+    if wait_range or len(orders) <= 1:
+        return orders, []
+
+    preferred = next(
+        (order for order in orders if str(order.get("route") or "").upper() == str(primary_route or "").upper()),
+        orders[0],
+    )
+    rejected: list[dict[str, Any]] = []
+    kept = [preferred]
+    for order in orders:
+        if order is preferred:
+            continue
+        rejected.append({
+            "role": order.get("role"),
+            "side": order.get("side"),
+            "route": order.get("route"),
+            "reason": "MULTIPLE_DIRECTIONAL_PENDING_ORDERS",
+        })
+    return kept, rejected
+
+
 def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     """Build a deterministic conditional trade map.
 
@@ -953,6 +981,13 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         publication_reason = "RANGE_OCO_TWO_BOUNDARIES"
 
     pending_orders, coherence_rejections = validate_pending_orders(pending_orders)
+    pending_orders, publication_rejections = _enforce_pending_publication_contract(
+        pending_orders,
+        wait_range=str(primary.get("route") or "").upper() == "WAIT_RANGE",
+        primary_route=primary.get("route"),
+    )
+    if publication_rejections:
+        coherence_rejections.extend(publication_rejections)
 
     executable_primary = bool(primary.get("execution_ready"))
     executable_alternative = bool(alternative.get("execution_ready"))
