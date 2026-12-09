@@ -95,5 +95,5 @@ def test_expected_range_near_expiry_uses_two_hour_floor():
     }
     out = enrich_quant_metrics(parsed, {})
     er = out["raw_series"]["market_state"]["quant_metrics"]["volatility"]["expected_range"]
-    assert er["effective_dte_days"] == 1.0 / 24.0
+    assert er["effective_dte_days"] == 2.0 / 24.0
     assert er["one_sigma"] > 0
