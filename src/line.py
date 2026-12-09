@@ -55,9 +55,14 @@ def _show(value, digits=2) -> str:
         return text
 
 
-def format_message(parsed: dict, ai_result: dict) -> str:
-    """Render LINE Card 1 from the same canonical DecisionObject as Telegram."""
-    decision = build_decision_object(parsed, ai_result)
+def format_message(
+    parsed: dict,
+    ai_result: dict,
+    *,
+    decision: object | None = None,
+) -> str:
+    """Render LINE Card 1 from the canonical DecisionObject."""
+    decision = decision or build_decision_object(parsed, ai_result)
     return render_market_analysis_card(decision)
 
 
@@ -69,9 +74,14 @@ def narrative_bias(value: object) -> str:
     return _friendly_bias(value)
 
 
-def _levels_message(parsed: dict, ai_result: dict) -> str:
+def _levels_message(
+    parsed: dict,
+    ai_result: dict,
+    *,
+    decision: object | None = None,
+) -> str:
     """Render only the canonical customer level map; no legacy scenario dump."""
-    decision = build_decision_object(parsed, ai_result)
+    decision = decision or build_decision_object(parsed, ai_result)
     lines = ["📍 ระดับสำคัญ"]
     for item in list(decision.key_levels)[:5]:
         price = item.get("price")
@@ -86,9 +96,14 @@ def _levels_message(parsed: dict, ai_result: dict) -> str:
     return "\n".join(lines)
 
 
-def _trade_plan_message(parsed: dict, ai_result: dict) -> str:
-    """Render LINE Card 2 from the same canonical DecisionObject as Telegram."""
-    decision = build_decision_object(parsed, ai_result)
+def _trade_plan_message(
+    parsed: dict,
+    ai_result: dict,
+    *,
+    decision: object | None = None,
+) -> str:
+    """Render LINE Card 2 from the canonical DecisionObject."""
+    decision = decision or build_decision_object(parsed, ai_result)
     return render_trade_plan_card(decision)
 
 def _post_broadcast(token: str, messages: list[dict]) -> None:
@@ -178,10 +193,11 @@ def send(
         messages.append(_image_message(gamma_table_full_url))
     if screenshot_url:
         messages.append(_image_message(screenshot_url))
+    decision = build_decision_object(parsed, ai_result)
     messages.extend([
-        _text_message(format_message(parsed, ai_result)),
-        _text_message(_levels_message(parsed, ai_result)),
-        _text_message(_trade_plan_message(parsed, ai_result)),
+        _text_message(format_message(parsed, ai_result, decision=decision)),
+        _text_message(_levels_message(parsed, ai_result, decision=decision)),
+        _text_message(_trade_plan_message(parsed, ai_result, decision=decision)),
     ])
 
     errors: list[str] = []
