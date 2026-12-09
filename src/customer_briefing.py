@@ -650,8 +650,8 @@ def _news_fresh(item: dict[str, Any]) -> bool:
 
 def _normalize_news_number(value: Any, headline: str) -> str:
     text = str(value).strip()
-    if re.search(r"existing\\s+home\\s+sales|home\\s+sales", headline, re.I):
-        text = re.sub(r"(?<=\\d)B\\b", "M", text, flags=re.I)
+    if re.search(r"existing\s+home\s+sales|home\s+sales", headline, re.I):
+        text = re.sub(r"(?<=\d)B\b", "M", text, flags=re.I)
     return text
 
 
