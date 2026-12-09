@@ -372,10 +372,13 @@ def _build_path_summary(
                     tp_hit_times[str(index)] = ts.isoformat()
                     if index == 1 and abs(active_stop - entry) > 1e-9:
                         active_stop = entry
-                        if _touch(seg_a, seg_b, entry):
-                            # Continue the same segment; a reversal through entry
-                            # can therefore correctly produce a BE exit after TP1.
-                            pass
+                        # A single M5 segment may hit TP1 and then reverse through
+                        # entry. Re-check the remaining path so BE is not missed.
+                        if _touch(level, seg_b, entry):
+                            closed_status = "BREAKEVEN"
+                            exit_price = entry
+                            closed_at = ts.isoformat()
+                            break
                     if targets and index == len(targets):
                         closed_status = f"TP{index}"
                         exit_price = level
