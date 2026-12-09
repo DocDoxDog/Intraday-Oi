@@ -39,7 +39,7 @@ def test_telegram_renders_three_text_message_sections():
     assert "GOLD MARKET" in m3
     assert "WHAT text" not in m3
     assert "🎯 TRADE PLAN — XAUUSD" in m5
-    assert "BUY STOP" in m5 and "SL" in m5 and "TP :" in m5
+    assert "BUY STOP" in m5 and "SL" in m5 and "TP1" in m5
     assert "Trigger" not in m5 and "Confirmation" not in m5
 def test_line_renders_canonical_analysis_without_local_trade_plan():
     parsed = {
@@ -83,7 +83,7 @@ def test_telegram_escapes_dynamic_trade_level_text():
         "primary_setup":{"side":"LONG","state":"CONFIRMED","execution_ready":True,"entry":"<4180","trigger":"<4180","stop":4100,"targets":[4200]}
     }}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "&lt;4180" in message
+    assert "<code>&lt;4180</code>" in message
     assert "TRADE PLAN" in message
 
 def test_trade_plan_ladders_are_directionally_monotonic():
@@ -213,9 +213,9 @@ def test_telegram_renders_support_reaction_long_setup():
         "primary_setup":{"side":"LONG","state":"CONFIRMED","execution_ready":True,"entry":4072.88,"trigger":4072.88,"stop":4067.88,"targets":[4082.88]}
     }}}
     message=telegram._format_trade_plan_message({},ai)
-    assert "BUY STOP : 4,072.88" in message
-    assert "SL : 4,067.88" in message
-    assert "TP : 4,082.88" in message
+    assert "BUY STOP : <code>4,072.88</code>" in message
+    assert "<code>4,067.88</code>" in message
+    assert "TP1 : <code>4,082.88</code>" in message
 def test_trade_execution_plan_exposes_primary_alternative_and_non_fill_trigger():
     from src.trade_plan_engine import build_trade_execution_plan
 
@@ -322,9 +322,9 @@ def test_telegram_renders_canonical_pending_trade_levels():
     message=telegram._format_trade_plan_message({},ai)
     assert "สถานะ: รอการกวาดสภาพคล่อง" in message
     assert "กวาดสภาพคล่องฝั่งซื้อ" in message
-    assert "SELL LIMIT : 3,900.00" in message
-    assert "SL : 3,910.00" in message
-    assert "TP : 3,850.00" in message
+    assert "SELL LIMIT : <code>3,900.00</code>" in message
+    assert "SL : <code>3,910.00</code>" in message
+    assert "TP1 : <code>3,850.00</code>" in message
     assert "ก่อนเข้า: ต้องเห็นกวาดสภาพคล่องฝั่งซื้อ" in message
     assert "ยังไม่เข้าออเดอร์" not in message
 
@@ -353,7 +353,7 @@ def test_telegram_legacy_routes_render_one_primary_only():
         },
     }
     message = telegram._format_trade_plan_message({}, ai)
-    assert "SELL LIMIT : 105.00" in message
+    assert "SELL LIMIT : <code>105.00</code>" in message
     assert "รอยืนยันกรอบ" in message
     assert "BUY STOP" not in message
     assert "ICT FVG" not in message
@@ -559,7 +559,7 @@ def test_telegram_renders_actionable_pending_orders():
     message = telegram._format_trade_plan_message({}, ai)
     assert "BUY STOP" in message
     assert "SELL STOP" in message
-    assert "3,808.34 (4.00R)" in message
+    assert "TP4" in message and "<code>3,808.34</code>" in message and "4.00R" in message
 
 
 def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):

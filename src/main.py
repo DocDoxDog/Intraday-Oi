@@ -1634,6 +1634,7 @@ def run():
                     ("02_gamma_full.png", gamma_table_full_bytes),
                     ("03_oi_source.png", screenshot_bytes),
                     ("04_market_story_m15.png", market_story_bytes),
+                    ("05_chart_h1.png", market_story_h1_bytes),
                 ],
             )
         except Exception as e:

@@ -38,7 +38,7 @@ ICT = timezone(timedelta(hours=7))
 BARS = {"m15": 115, "h1": 115}
 TF_LABEL = {"m15": "M15", "h1": "H1"}
 MIN_BARS = 30
-FUTURE_SLOTS = 26
+FUTURE_SLOTS = 18
 LEFT_MARGIN = 17
 CHART_DPI = 260
 
@@ -88,6 +88,11 @@ def _extract_candles(
             continue
         o, h, l, c = (_n(row.get(key)) for key in ("open", "high", "low", "close"))
         if None in (o, h, l, c):
+            continue
+        # Closed/holiday snapshots with zero range add no price information and
+        # visually compress the live journey. Filter them before taking the
+        # latest N bars so the chart keeps the most recent moving candles.
+        if h == l and o == c:
             continue
         out.append(
             {
@@ -554,7 +559,7 @@ def _draw_oi_profile(
 
     # Reference-image layout: both profiles are anchored to the right spine
     # and extend left, stacked around each strike.
-    px.set_xlim(-max_oi * 2.10, 0.0)
+    px.set_xlim(-max_oi * 1.18, 0.0)
     px.axvline(0, color=TEXT, linewidth=0.85, alpha=0.45, zorder=2)
 
     for row in rows:
@@ -874,8 +879,8 @@ def render_tv_chart(
     profile = _extract_oi_profile(parsed, basis or 0.0)
 
     fig = plt.figure(figsize=(18.0, 10.0), dpi=CHART_DPI, facecolor=BG)
-    ax = fig.add_axes([0.045, 0.09, 0.68, 0.80], facecolor=BG)
-    px = fig.add_axes([0.745, 0.09, 0.22, 0.80], sharey=ax, facecolor=BG)
+    ax = fig.add_axes([0.012, 0.085, 0.79, 0.80], facecolor=BG)
+    px = fig.add_axes([0.805, 0.085, 0.135, 0.80], sharey=ax, facecolor=BG)
 
     for axis in (ax, px):
         for spine in axis.spines.values():
