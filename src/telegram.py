@@ -407,7 +407,7 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
     # Never reconstruct Entry/SL/TP from legacy market-map values here.
     if primary_state == "NO_TRADE" and not targets:
         lines.append("ยังไม่มี Entry/SL/TP ที่ยืนยันได้จาก execution plan")
-        lines.append("รอ M15 ยืนยันเงื่อนไขเข้า before เลือกฝั่ง")
+        lines.append("รอ M15 ยืนยันเงื่อนไขเข้าก่อนเลือกฝั่ง")
     elif title and trigger is not None:
         lines.append(
             f"{'🟢' if title == 'BUY' else '🔴'} <b>{title}</b> : {_escape(_show(trigger))}"
