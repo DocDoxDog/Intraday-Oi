@@ -1109,33 +1109,6 @@ def run():
         }
         print(f"⚠️  Agentic research harness failed (analysis continues): {e}", file=sys.stderr)
 
-    # Customer image #4: one M15 reference chart + right-side OI profile.
-    # Lock OI 3SD upstream so the evidence window does not jump every scrape.
-    try:
-        sd_lock = build_oi_sd_lock(parsed)
-        if sd_lock:
-            parsed.setdefault("raw_series", {}).setdefault("market_story_chart", {})["oi_sd_lock"] = sd_lock
-            print(
-                "    OI SD lock: {} contract={} locked_at={}".format(
-                    sd_lock.get("status", "UNKNOWN"),
-                    sd_lock.get("contract", "UNKNOWN"),
-                    sd_lock.get("locked_at", "UNKNOWN"),
-                )
-            )
-    except Exception as e:
-        print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
-
-    market_story_bytes, m15_renderer = _render_market_story_with_fallback(parsed, "m15")
-    market_story_h1_bytes, h1_renderer = _render_market_story_with_fallback(parsed, "h1")
-    if market_story_bytes:
-        print(f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]")
-    else:
-        print("    ⚠️ Image #4 unavailable after canonical + fallback renderers", file=sys.stderr)
-    if market_story_h1_bytes:
-        print(f"    ✅ Image #5 rendered: H1 Context + OI Positioning [{h1_renderer}]")
-    else:
-        print("    ℹ️ Image #5 unavailable; M15 image is unaffected", file=sys.stderr)
-
     print("[6/9] Running local supaBOT-compatible analyst core → Gemini...")
     try:
         ai_result = analyze(parsed, history=hist_context)
@@ -1155,6 +1128,26 @@ def run():
     # Expose the deterministic point-in-time time series to every downstream
     # renderer/validator without letting the LLM mutate its source values.
     ai_result["time_series"] = (parsed.get("raw_series") or {}).get("time_series") or {}
+
+    # Chart bytes are rendered only after normalization so M15/H1 consume the
+    # exact canonical execution plan delivered to Telegram/Discord.
+    try:
+        sd_lock = build_oi_sd_lock(parsed)
+        if sd_lock:
+            parsed.setdefault("raw_series", {}).setdefault("market_story_chart", {})["oi_sd_lock"] = sd_lock
+    except Exception as e:
+        print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
+
+    market_story_bytes, m15_renderer = _render_market_story_with_fallback(parsed, "m15")
+    market_story_h1_bytes, h1_renderer = _render_market_story_with_fallback(parsed, "h1")
+    if market_story_bytes:
+        print(f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]")
+    else:
+        print("    ⚠️ Image #4 unavailable after canonical + fallback renderers", file=sys.stderr)
+    if market_story_h1_bytes:
+        print(f"    ✅ Image #5 rendered: H1 Context + OI Positioning [{h1_renderer}]")
+    else:
+        print("    ℹ️ Image #5 unavailable; M15 image is unaffected", file=sys.stderr)
 
     ai_failed = "error" in ai_result
     if ai_failed:
