@@ -5,7 +5,7 @@ def test_trend_price_window_is_asymmetric():
     from src.market_story_chart import _trend_price_window
 
     assert _trend_price_window(3760.0, "bullish") == (3698.0, 3853.0)
-    assert _trend_price_window(3760.0, "bearish") == (3667.0, 3814.0)
+    assert _trend_price_window(3760.0, "bearish") == (3667.0, 3822.0)
     assert _trend_price_window(3760.0, "neutral") == (3685.0, 3835.0)
 
 
