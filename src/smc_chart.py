@@ -477,7 +477,10 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     # Final LIVE guard. The first resolver already reserves LIVE, but the
     # boundary normalization above can move labels back toward the live line.
     # Re-check after normalization and enforce a >=2.5% viewport gap.
-    live_gap = max((high - low) * 0.025, 0.75)
+    # 2.5% is the minimum mathematical gap; add a small absolute floor
+    # because the pill's glyph/bbox height can still visually touch LIVE on
+    # tight gold-price windows.
+    live_gap = max((high - low) * 0.025, 1.5)
     if current is not None and low <= current <= high and placed:
         adjusted = []
         for name, y, source_level, color, size, va in placed:
