@@ -276,12 +276,12 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         primary_targets = [x for x in (primary.get("targets") or []) if x is not None][:4]
         if primary_targets:
             primary_side = str(primary.get("side") or "").upper()
-        inferred_order_type = (
-            "BUY_STOP" if primary_side.startswith("LONG")
-            else "SELL_STOP" if primary_side.startswith("SHORT")
-            else ""
-        )
-        pending = [{
+            inferred_order_type = (
+                "BUY_STOP" if primary_side.startswith("LONG")
+                else "SELL_STOP" if primary_side.startswith("SHORT")
+                else ""
+            )
+            pending = [{
                 "role": "PRIMARY",
                 "side": primary.get("side"),
                 "order_type": primary.get("order_type") or inferred_order_type,
