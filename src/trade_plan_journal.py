@@ -480,16 +480,16 @@ def sync_active_trade_plan(
             return active_state
         return None
 
-    return (
-        evaluate_active_trade_state(
+    if inserted := _insert_pending_plan(client, parsed, execution_plan, snapshot_id=snapshot_id):
+        state = evaluate_active_trade_state(
             inserted,
             current_price=current,
             raw_series=parsed.get("raw_series") or {},
             now=now,
         )
-        if (inserted := _insert_pending_plan(client, parsed, execution_plan, snapshot_id=snapshot_id))
-        else None
-    )
+        state["stats"] = load_trade_statistics(client, instrument)
+        return state
+    return None
 
 
 def mark_plan_outcome(client: Any, plan_id: str, outcome: dict[str, Any]) -> None:
