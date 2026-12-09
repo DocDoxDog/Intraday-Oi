@@ -151,7 +151,7 @@ def test_tv_chart_oi_profile_is_right_anchored_and_both_bars_extend_left():
     bars = [patch for patch in ax.patches if patch.get_width() != 0]
     assert bars
     assert all(patch.get_width() < 0 for patch in bars)
-    assert ax.yaxis.get_label_position() == "right"
+    assert [label.get_text() for label in ax.get_yticklabels()] == ["3,795.00", "3,800.00"]
     plt.close(fig)
 
 
