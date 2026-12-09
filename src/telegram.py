@@ -428,8 +428,18 @@ def _format_trade_plan_message(parsed: dict, ai_result: dict) -> str:
                 )
             )
         rr_values = [x for x in (primary.get("rr") or []) if x is not None]
-        if rr_values:
-            lines.append(f"R:R1 <b>{_escape(_show(rr_values[0]))}</b>")
+        rr1 = n(rr_values[0]) if rr_values else None
+        if rr1 is None:
+            entry_num = n(entry)
+            stop_num = n(stop)
+            tp_num = n(targets[0]) if targets else None
+            if entry_num is not None and stop_num is not None and tp_num is not None:
+                risk = entry_num - stop_num if title == "BUY" else stop_num - entry_num
+                reward = tp_num - entry_num if title == "BUY" else entry_num - tp_num
+                if risk > 0 and reward > 0:
+                    rr1 = reward / risk
+        if rr1 is not None:
+            lines.append(f"R:R1 <b>{rr1:.2f}</b>")
         lines.append(
             f"⚠️ Risk Gate: <b>{_escape(risk_warning or 'ยังไม่ผ่าน execution gate')}</b>"
             if risk_warning or str(execution.get("trade_permission") or "").upper() != "ENTER_CONDITION_SATISFIED"
