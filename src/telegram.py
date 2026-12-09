@@ -489,6 +489,7 @@ def send(
     volatility_profile_bytes: bytes | None = None,
     market_story_bytes: bytes | None = None,
     market_story_h1_bytes: bytes | None = None,
+    smc_chart_bytes: bytes | None = None,
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
     recipient_success_callback: Callable[[str], None] | None = None,
 ) -> None:
@@ -513,6 +514,8 @@ def send(
             ]
             if market_story_h1_bytes:  # optional extra page: never counted as a missing source
                 photo_jobs.append((market_story_h1_bytes, None, "GOLD MARKET STORY H1 — Context & Positioning"))
+            if smc_chart_bytes:  # dedicated price-action chart, isolated from OI/Gamma renderer failures
+                photo_jobs.append((smc_chart_bytes, None, "GOLD PRICE ACTION — SMC / CISD / ORB / MSNR / WYCKOFF"))
             photo_failures = []
             photo_requested = any(image_bytes or image_url for image_bytes, image_url, _ in photo_jobs)
             for image_bytes, image_url, caption in photo_jobs:
