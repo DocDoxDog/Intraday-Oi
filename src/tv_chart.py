@@ -1,0 +1,924 @@
+"""Standalone TradingView-style XAUUSD chart for Telegram/Discord.
+
+This renderer is intentionally self-contained. It reads only parsed market
+evidence plus the canonical execution plan and does not import legacy chart
+helpers or recompute trade logic.
+"""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from typing import Any
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.offsetbox import AnnotationBbox, HPacker, TextArea
+from matplotlib.patches import Rectangle
+from matplotlib.ticker import FuncFormatter, MaxNLocator
+
+BG = "#131722"
+GRID = "#1e222d"
+TEXT = "#d1d4dc"
+MUTED = "#787b86"
+UP = "#26a69a"
+DOWN = "#ef5350"
+CALL = "#3b82f6"
+PUT = "#f59e0b"
+LIVE = "#a3e635"
+ORANGE = "#fb923c"
+GOLD = "#facc15"
+GREEN_Z = "#22c55e"
+RED_Z = "#ef4444"
+SD_COLORS = {1: "#38bdf8", 2: "#a78bfa", 3: "#f472b6"}
+ICT = timezone(timedelta(hours=7))
+
+BARS = {"m15": 72, "h1": 72}
+TF_LABEL = {"m15": "M15", "h1": "H1"}
+MIN_BARS = 30
+FUTURE_SLOTS = 44
+LEFT_MARGIN = 17
+CHART_DPI = 260
+
+
+def _n(value: Any) -> float | None:
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _fmt(value: Any, digits: int = 2) -> str:
+    number = _n(value)
+    return "n/a" if number is None else f"{number:,.{digits}f}"
+
+
+def implied_sd(
+    spot: float | None, iv_pct: float | None, dte_days: float | None
+) -> float | None:
+    """ATM IV implied 1-sigma move with the same 2-hour 0DTE floor as quant_metrics."""
+    if spot is None or iv_pct is None or dte_days is None:
+        return None
+    if spot <= 0 or iv_pct <= 0 or dte_days <= 0:
+        return None
+    eff_dte = max(dte_days, 2.0 / 24.0)
+    return spot * (iv_pct / 100.0) * math.sqrt(eff_dte / 365.0)
+
+
+def sd_levels(spot: float | None, sd: float | None) -> dict[int, tuple[float, float]]:
+    if spot is None or sd is None or sd <= 0:
+        return {}
+    return {k: (spot - k * sd, spot + k * sd) for k in (1, 2, 3)}
+
+
+def _extract_candles(
+    parsed: dict[str, Any], timeframe: str, limit: int
+) -> list[dict[str, Any]]:
+    tech = parsed.get("technical_context") or {}
+    ohlcv = tech.get("ohlcv") or (parsed.get("raw_series") or {}).get("ohlcv") or {}
+    rows = ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        o, h, l, c = (_n(row.get(key)) for key in ("open", "high", "low", "close"))
+        if None in (o, h, l, c):
+            continue
+        out.append(
+            {
+                "datetime": row.get("datetime") or row.get("time") or "",
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": c,
+            }
+        )
+    return out[-limit:]
+
+
+def _extract_oi_profile(parsed: dict[str, Any], basis: float) -> list[dict[str, Any]]:
+    raw = parsed.get("raw_series") or {}
+    rows = raw.get("strike_rows") or raw.get("oi_profile") or []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        strike_cfd = _n(row.get("strike_cfd"))
+        if strike_cfd is None:
+            strike = _n(row.get("strike"))
+            if strike is None:
+                continue
+            strike_cfd = strike - basis
+        call_oi = (
+            _n(row.get("oiCall"))
+            if row.get("oiCall") is not None
+            else _n(row.get("call"))
+        )
+        put_oi = (
+            _n(row.get("oiPut"))
+            if row.get("oiPut") is not None
+            else _n(row.get("put"))
+        )
+        out.append(
+            {
+                "strike": strike_cfd,
+                "call": call_oi or 0.0,
+                "put": put_oi or 0.0,
+                "call_change": (
+                    _n(row.get("call_change"))
+                    if row.get("call_change") is not None
+                    else _n(row.get("oiCallChange"))
+                ),
+                "put_change": (
+                    _n(row.get("put_change"))
+                    if row.get("put_change") is not None
+                    else _n(row.get("oiPutChange"))
+                ),
+            }
+        )
+    return sorted(out, key=lambda item: item["strike"])
+
+
+def _normalise_setup(
+    setup: dict[str, Any] | None, role: str, min_rr: float = 1.0
+) -> dict[str, Any] | None:
+    if not isinstance(setup, dict):
+        return None
+    if str(setup.get("status") or "").upper() in {"SKIP", "INVALID", "CANCELLED"}:
+        return None
+
+    entry = _n(
+        setup.get("entry")
+        if setup.get("entry") is not None
+        else setup.get("trigger")
+        if setup.get("trigger") is not None
+        else setup.get("entry_reference")
+    )
+    stop = _n(setup.get("stop") if setup.get("stop") is not None else setup.get("sl"))
+    raw_targets = list(setup.get("targets") or [])
+    if not raw_targets:
+        raw_targets = [
+            setup.get(key)
+            for key in ("tp1", "tp2", "tp3", "tp4")
+            if setup.get(key) is not None
+        ]
+    targets = [_n(item) for item in raw_targets[:4]]
+    targets = [item for item in targets if item is not None]
+
+    if entry is None or stop is None or not targets:
+        return None
+
+    side = str(setup.get("side") or setup.get("direction") or "").upper()
+    is_long = side.startswith(("LONG", "BUY"))
+    is_short = side.startswith(("SHORT", "SELL"))
+    if is_long == is_short:
+        return None
+
+    risk = abs(entry - stop)
+    if risk <= 0:
+        return None
+    if is_long and not (stop < entry and all(target > entry for target in targets)):
+        return None
+    if is_short and not (stop > entry and all(target < entry for target in targets)):
+        return None
+
+    targets = sorted(targets, reverse=is_short)
+    rr_in = [_n(value) for value in (setup.get("rr") or [])]
+    rr = [
+        rr_in[index]
+        if index < len(rr_in) and rr_in[index] is not None
+        else abs(target - entry) / risk
+        for index, target in enumerate(targets)
+    ]
+    if not rr or rr[0] < min_rr:
+        return None
+
+    order_type = str(
+        setup.get("order_type") or ("BUY_STOP" if is_long else "SELL_STOP")
+    ).replace("_", " ")
+    return {
+        "role": role,
+        "side": "LONG" if is_long else "SHORT",
+        "order_type": order_type,
+        "entry": entry,
+        "stop": stop,
+        "targets": targets,
+        "rr": rr,
+    }
+
+
+def extract_setups(
+    parsed: dict[str, Any],
+    ai_result: dict[str, Any] | None = None,
+    min_rr: float = 1.0,
+) -> list[dict[str, Any]]:
+    """Read only the canonical execution plan; never rebuild a plan for the chart."""
+    ai_result = ai_result or {}
+    plan = (
+        (ai_result.get("trade_plan") or {}).get("execution_plan")
+        or ai_result.get("execution_plan")
+        or ((parsed.get("raw_series") or {}).get("canonical_execution_plan") or {})
+    )
+    out: list[dict[str, Any]] = []
+
+    for index, order in enumerate(plan.get("pending_orders") or []):
+        item = _normalise_setup(
+            order,
+            "PRIMARY" if str(order.get("role") or "").upper().startswith("PRIMARY") else "ALT",
+            min_rr=min_rr,
+        )
+        if item is not None:
+            out.append(item)
+
+    if out:
+        return out[:2]
+
+    for key, role in (("primary_setup", "PRIMARY"), ("alternative_setup", "ALT")):
+        item = _normalise_setup(plan.get(key), role, min_rr=min_rr)
+        if item is not None:
+            out.append(item)
+    return out[:2]
+
+
+def _ict_label(raw: Any, with_date: bool) -> str:
+    text = str(raw or "").strip().replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            dt = datetime.strptime(text[:19], fmt).replace(tzinfo=timezone.utc)
+            dt = dt.astimezone(ICT)
+            return dt.strftime("%d %b") if with_date else dt.strftime("%H:%M")
+        except ValueError:
+            continue
+    return text[:10]
+
+
+def _ict_date(raw: Any) -> str:
+    text = str(raw or "").strip().replace("T", " ")
+    try:
+        dt = datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        return dt.astimezone(ICT).strftime("%Y-%m-%d")
+    except ValueError:
+        return text[:10]
+
+
+def _price_window(
+    candles: list[dict[str, Any]],
+    current: float | None,
+    sd: float | None,
+    setups: list[dict[str, Any]],
+) -> tuple[float, float]:
+    low = min(row["low"] for row in candles)
+    high = max(row["high"] for row in candles)
+    if current is not None:
+        low, high = min(low, current), max(high, current)
+    if sd is not None:
+        low, high = min(low, (current or low) - sd), max(high, (current or high) + sd)
+    for setup in setups:
+        for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
+            low, high = min(low, level), max(high, level)
+    pad = (high - low) * 0.06 or 1.0
+    return low - pad, high + pad
+
+
+def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
+    span = max(high - low, 1.0)
+    margin = span * margin_ratio
+    return min(max(level, low + margin), high - margin)
+
+
+def _draw_candles(ax: Any, candles: list[dict[str, Any]]) -> None:
+    for index, row in enumerate(candles):
+        color = UP if row["close"] >= row["open"] else DOWN
+        ax.plot(
+            [index, index],
+            [row["low"], row["high"]],
+            color=color,
+            linewidth=0.9,
+            zorder=4,
+            solid_capstyle="butt",
+        )
+        body_low, body_high = sorted((row["open"], row["close"]))
+        ax.add_patch(
+            Rectangle(
+                (index - 0.32, body_low),
+                0.64,
+                max(body_high - body_low, 1e-9),
+                facecolor=color,
+                edgecolor=color,
+                linewidth=0.5,
+                zorder=5,
+            )
+        )
+
+
+def _tag(
+    ax: Any,
+    x: float,
+    y: float,
+    text: str,
+    color: str,
+    *,
+    fg: str = "white",
+    ha: str = "center",
+    va: str = "center",
+    fs: float = 7.2,
+    alpha: float = 1.0,
+    edge: str | None = None,
+    dy: float = 0.0,
+) -> None:
+    ax.annotate(
+        text,
+        (x, y),
+        xytext=(0, dy),
+        textcoords="offset points",
+        color=fg,
+        fontsize=fs,
+        fontweight="bold",
+        ha=ha,
+        va=va,
+        zorder=15,
+        annotation_clip=False,
+        bbox=dict(
+            boxstyle="round,pad=0.22,rounding_size=0.25",
+            facecolor=color,
+            edgecolor=edge or color,
+            linewidth=0.6,
+            alpha=alpha,
+        ),
+    )
+
+
+def _draw_setup(
+    ax: Any,
+    setup: dict[str, Any],
+    x0: float,
+    width: float,
+    low: float,
+    high: float,
+) -> None:
+    is_long = setup["side"] == "LONG"
+    primary = setup["role"] == "PRIMARY"
+    scale = 1.0 if primary else 0.55
+    entry = setup["entry"]
+    stop = setup["stop"]
+    targets = setup["targets"]
+    rr = setup["rr"]
+
+    def zone(y0: float, y1: float, color: str, alpha: float) -> None:
+        ax.add_patch(
+            Rectangle(
+                (x0, min(y0, y1)),
+                width,
+                abs(y1 - y0),
+                facecolor=color,
+                edgecolor="none",
+                alpha=alpha * scale,
+                zorder=2,
+            )
+        )
+
+    zone(entry, targets[0], UP, 0.25)
+    zone(entry, stop, DOWN, 0.25)
+
+    for previous, target in zip(targets[:-1], targets[1:3]):
+        if low <= target <= high:
+            zone(previous, target, UP, 0.10)
+
+    ax.plot([x0, x0 + width], [entry, entry], color="#b2b5be", linewidth=1.25, alpha=scale, zorder=7)
+    ax.plot([x0, x0 + width], [targets[0], targets[0]], color=UP, linewidth=1.0, alpha=scale, zorder=7)
+    ax.plot([x0, x0 + width], [stop, stop], color=DOWN, linewidth=1.0, alpha=scale, zorder=7)
+
+    cx = x0 + width / 2.0
+    tp_text = f"TP1 {_fmt(targets[0])}  {rr[0]:.2f}R"
+    sl_text = f"SL {_fmt(stop)}  ({abs(entry - stop):.1f})"
+
+    _tag(ax, cx, targets[0], tp_text, UP, va="bottom" if not is_long else "top", dy=4 if not is_long else -4, alpha=0.95)
+    _tag(ax, cx, stop, sl_text, DOWN, va="top" if not is_long else "bottom", dy=-4 if not is_long else 4, alpha=0.95)
+    _tag(
+        ax,
+        cx,
+        entry,
+        f"{setup['order_type']} {_fmt(entry)}",
+        "#2a2e39",
+        fg=TEXT,
+        edge="#b2b5be",
+        fs=7.0,
+        alpha=0.95,
+    )
+
+    visible_tps: list[float] = []
+    for index, (target, reward_risk) in enumerate(zip(targets[1:4], rr[1:4]), start=2):
+        if not low <= target <= high:
+            continue
+        visible_tps.append(target)
+        ax.plot(
+            [x0, x0 + width],
+            [target, target],
+            color=UP,
+            linewidth=0.8,
+            linestyle=(0, (3, 3)),
+            alpha=0.9,
+            zorder=7,
+        )
+        ax.annotate(
+            f"TP{index} {_fmt(target)}  {reward_risk:.2f}R",
+            (x0 + width - 0.3, target),
+            xytext=(0, 3 if is_long else -3),
+            textcoords="offset points",
+            color=UP,
+            fontsize=6.5,
+            ha="right",
+            va="bottom" if is_long else "top",
+            zorder=16,
+            annotation_clip=False,
+            bbox=dict(
+                boxstyle="round,pad=0.10",
+                facecolor=BG,
+                edgecolor=UP,
+                linewidth=0.4,
+                alpha=0.90,
+            ),
+        )
+
+    # Anchor role label to the highest/lowest visible target, not TP1.
+    visible_for_anchor = [targets[0], *visible_tps] if is_long else [stop, *visible_tps]
+    anchor = max(visible_for_anchor) if is_long else min(visible_for_anchor)
+    delta = 16 if is_long else -16
+    if not is_long and visible_tps:
+        anchor = min([stop, *visible_tps])
+        delta = -16
+    ax.annotate(
+        f"{setup['role']} {setup['side']}",
+        (x0 + 0.25, anchor),
+        xytext=(0, delta),
+        textcoords="offset points",
+        color=UP if is_long else DOWN,
+        fontsize=7.0,
+        fontweight="bold",
+        ha="left",
+        va="bottom" if is_long else "top",
+        zorder=17,
+        annotation_clip=False,
+        bbox=dict(
+            boxstyle="round,pad=0.12",
+            facecolor=BG,
+            edgecolor=UP if is_long else DOWN,
+            linewidth=0.45,
+            alpha=0.92,
+        ),
+    )
+
+
+def _draw_oi_profile(
+    px: Any,
+    rows: list[dict[str, Any]],
+    low: float,
+    high: float,
+) -> None:
+    rows = [row for row in rows if low <= float(row["strike"]) <= high]
+    if not rows:
+        return
+
+    strikes = sorted(float(row["strike"]) for row in rows)
+    gaps = [b - a for a, b in zip(strikes, strikes[1:]) if b - a > 0]
+    step = min(gaps) if gaps else 5.0
+    height = step * 0.40
+    max_oi = max(
+        max(float(row.get("call") or 0.0), float(row.get("put") or 0.0)) for row in rows
+    ) or 1.0
+    px.set_xlim(-max_oi * 2.15, 0)
+
+    for row in rows:
+        y = float(row["strike"])
+        call_oi = float(row.get("call") or 0.0)
+        put_oi = float(row.get("put") or 0.0)
+        if call_oi > 0:
+            px.barh(y + height * 0.5, -call_oi, height=height, color=CALL, alpha=0.88, zorder=3)
+        if put_oi > 0:
+            px.barh(y - height * 0.5, -put_oi, height=height, color=PUT, alpha=0.88, zorder=3)
+
+    # Highest-density rows get labels. Their opaque background masks horizontal
+    # price/wall lines so OI numbers remain legible.
+    ranked = sorted(
+        rows,
+        key=lambda row: (float(row.get("call") or 0.0) + float(row.get("put") or 0.0)),
+        reverse=True,
+    )[:18]
+    label_gap = max((high - low) * 0.036, step * 1.2)
+
+    chosen: list[float] = []
+    for row in ranked:
+        strike = float(row["strike"])
+        if all(abs(strike - existing) >= label_gap for existing in chosen):
+            chosen.append(strike)
+
+    renderer = px.figure.canvas.get_renderer()
+    for strike in sorted(chosen):
+        row = min(rows, key=lambda item: abs(float(item["strike"]) - strike))
+        call_value = int(round(float(row.get("call") or 0.0)))
+        put_value = int(round(float(row.get("put") or 0.0)))
+        call_change = _n(row.get("call_change"))
+        put_change = _n(row.get("put_change"))
+        longest = max(call_value, put_value)
+
+        children: list[Any] = [
+            TextArea("C", textprops={"color": CALL, "fontsize": 6.8, "fontweight": "bold"}),
+            TextArea(str(call_value), textprops={"color": TEXT, "fontsize": 6.8}),
+        ]
+        if call_change is not None:
+            children.append(
+                TextArea(
+                    f"{call_change:+.0f}",
+                    textprops={
+                        "color": "#4ade80" if call_change >= 0 else "#f87171",
+                        "fontsize": 6.4,
+                        "fontweight": "bold",
+                    },
+                )
+            )
+        children.extend(
+            [
+                TextArea("P", textprops={"color": PUT, "fontsize": 6.8, "fontweight": "bold"}),
+                TextArea(str(put_value), textprops={"color": TEXT, "fontsize": 6.8}),
+            ]
+        )
+        if put_change is not None:
+            children.append(
+                TextArea(
+                    f"{put_change:+.0f}",
+                    textprops={
+                        "color": "#4ade80" if put_change >= 0 else "#f87171",
+                        "fontsize": 6.4,
+                        "fontweight": "bold",
+                    },
+                )
+            )
+
+        box = HPacker(children=children, align="center", pad=0, sep=2.4)
+        px.add_artist(
+            AnnotationBbox(
+                box,
+                (-longest - max_oi * 0.05, strike),
+                xycoords="data",
+                box_alignment=(1.0, 0.5),
+                frameon=True,
+                bboxprops={
+                    "facecolor": BG,
+                    "edgecolor": "none",
+                    "alpha": 0.93,
+                    "pad": 0.6,
+                },
+                zorder=12,
+            )
+        )
+
+
+def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) -> None:
+    gamma = state.get("gamma") or {}
+    positive = list(gamma.get("positive_concentrations") or [])
+    negative = list(gamma.get("negative_concentrations") or [])
+
+    if not positive and not negative:
+        for row in gamma.get("rows") or []:
+            strike = _n(row.get("strike_cfd") or row.get("strike"))
+            gex = _n(row.get("net_gex"))
+            if strike is None or gex is None or not low <= strike <= high:
+                continue
+            target = positive if gex > 0 else negative
+            target.append({"strike_cfd": strike, "aggregate_gex": gex})
+
+    for label, rows, fill, text_color in (
+        ("+GAMMA", positive, GREEN_Z, GREEN_Z),
+        ("-GAMMA", negative, RED_Z, RED_Z),
+    ):
+        rows = sorted(
+            (
+                (_n(row.get("strike_cfd") or row.get("strike")), abs(_n(row.get("aggregate_gex") or row.get("net_gex")) or 0.0))
+                for row in rows
+                if isinstance(row, dict)
+            ),
+            key=lambda item: item[1],
+            reverse=True,
+        )
+        for strike, _ in rows[:4]:
+            if strike is None or not low <= strike <= high:
+                continue
+            ax.axhspan(
+                max(low, strike - 3.0),
+                min(high, strike + 3.0),
+                color=fill,
+                alpha=0.08,
+                zorder=1,
+            )
+            ax.text(
+                0.02 if label == "+GAMMA" else 0.18,
+                _label_y(strike, low, high),
+                f"{label} {_fmt(strike)}",
+                transform=ax.get_yaxis_transform(),
+                color=text_color,
+                fontsize=5.8,
+                fontweight="bold",
+                ha="left",
+                va="center",
+                bbox=dict(
+                    boxstyle="round,pad=0.10",
+                    facecolor=BG,
+                    edgecolor=text_color,
+                    linewidth=0.45,
+                    alpha=0.92,
+                ),
+                zorder=13,
+            )
+
+
+def _draw_structure_lines(
+    ax: Any,
+    state: dict[str, Any],
+    low: float,
+    high: float,
+    current: float | None,
+) -> None:
+    levels = state.get("levels") or {}
+    gamma = state.get("gamma") or {}
+
+    call_wall = _n(gamma.get("call_wall"))
+    put_wall = _n(gamma.get("put_wall"))
+    gamma_flip = _n(gamma.get("gamma_flip"))
+    resistance = _n(levels.get("resistance_current"))
+    support = _n(levels.get("support_current"))
+
+    # Fix #3: one line when RES/WALL are the exact same structural price.
+    call_put_cluster = (
+        call_wall is not None
+        and put_wall is not None
+        and abs(call_wall - put_wall) <= 0.25
+    )
+
+    seen: set[str] = set()
+    specs: list[tuple[str, float | None, str, str]] = []
+    if call_put_cluster:
+        specs.append(("WALL", call_wall, GOLD, "solid"))
+    else:
+        specs.extend(
+            [
+                ("C-WALL", call_wall, CALL, "solid"),
+                ("P-WALL", put_wall, PUT, "solid"),
+            ]
+        )
+    specs.append(("FLIP", gamma_flip, ORANGE, "solid"))
+    specs.append(("LIVE", current, LIVE, "solid"))
+
+    if support is not None and not (
+        put_wall is not None and abs(support - put_wall) <= 0.25
+    ):
+        specs.append(("SUP", support, PUT, "dashed"))
+    if resistance is not None and not (
+        call_wall is not None and abs(resistance - call_wall) <= 0.25
+    ):
+        specs.append(("RES", resistance, CALL, "dashed"))
+
+    for label, level, color, style in specs:
+        if level is None or not low <= level <= high:
+            continue
+        if label in seen:
+            continue
+        seen.add(label)
+        ax.axhline(
+            level,
+            color=color,
+            linewidth=1.15 if label in {"LIVE", "FLIP", "WALL"} else 0.85,
+            linestyle="--" if style == "dashed" else "-",
+            alpha=0.90,
+            zorder=6 if label != "LIVE" else 8,
+        )
+        ax.annotate(
+            f"{label} {_fmt(level)}",
+            (0.015, level),
+            xytext=(0, 0),
+            textcoords="offset points",
+            transform=ax.get_yaxis_transform(),
+            color=color,
+            fontsize=6.4,
+            fontweight="bold",
+            ha="left",
+            va="bottom" if label != "LIVE" else "top",
+            bbox={
+                "boxstyle": "round,pad=0.12",
+                "facecolor": BG,
+                "edgecolor": color,
+                "linewidth": 0.55,
+                "alpha": 0.92,
+            },
+            zorder=16,
+        )
+
+
+def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
+    current = _n(parsed.get("cfd_price"))
+    future = _n(parsed.get("future_price"))
+    basis = _n(parsed.get("basis_diff"))
+    iv = _n(parsed.get("vol"))
+    dte = _n(parsed.get("dte"))
+    observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "")
+    try:
+        dt = datetime.fromisoformat(observed.replace("Z", "+00:00")).astimezone(ICT)
+        time_label = dt.strftime("%H:%M")
+        date_label = dt.strftime("%d %b %Y")
+    except (TypeError, ValueError):
+        time_label, date_label = "--:--", "--"
+
+    fig.text(
+        0.015,
+        0.965,
+        f"GOLD MARKET — {time_label} ICT",
+        color=TEXT,
+        fontsize=15,
+        fontweight="bold",
+        va="top",
+    )
+    fig.text(
+        0.015,
+        0.929,
+        f"CFD {_fmt(current)}  ·  FUT {_fmt(future)}  ·  BASIS {_fmt(basis)}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}",
+        color=MUTED,
+        fontsize=7.6,
+        va="top",
+    )
+    fig.text(0.985, 0.965, f"{date_label}  ·  {TF_LABEL[timeframe]}", color=MUTED, fontsize=7.2, ha="right", va="top")
+
+
+def render_tv_chart(
+    parsed: dict[str, Any],
+    timeframe: str = "m15",
+    ai_result: dict[str, Any] | None = None,
+) -> bytes:
+    timeframe = str(timeframe or "m15").lower()
+    if timeframe not in BARS:
+        raise ValueError(f"TV_CHART_UNSUPPORTED_TIMEFRAME:{timeframe}")
+
+    candles = _extract_candles(parsed, timeframe, BARS[timeframe])
+    if len(candles) < MIN_BARS:
+        raise ValueError(f"TV_CHART_{timeframe.upper()}_NOT_ENOUGH_CANDLES:{len(candles)}")
+
+    current = _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or candles[-1]["close"]
+    futures = _n(parsed.get("future_price"))
+    basis = _n((parsed.get("price_conversion") or {}).get("used_diff"))
+    if basis is None:
+        basis = _n(parsed.get("basis_diff"))
+    if basis is None and futures is not None:
+        basis = futures - current
+
+    iv = _n(parsed.get("vol"))
+    dte = _n(parsed.get("dte"))
+    sd = implied_sd(current, iv, dte)
+    setups = extract_setups(parsed, ai_result=ai_result, min_rr=1.0)
+    low, high = _price_window(candles, current, sd, setups)
+
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    profile = _extract_oi_profile(parsed, basis or 0.0)
+
+    fig = plt.figure(figsize=(18.0, 10.0), dpi=CHART_DPI, facecolor=BG)
+    ax = fig.add_axes([0.045, 0.09, 0.68, 0.80], facecolor=BG)
+    px = fig.add_axes([0.745, 0.09, 0.22, 0.80], sharey=ax, facecolor=BG)
+
+    for axis in (ax, px):
+        for spine in axis.spines.values():
+            spine.set_visible(False)
+        axis.set_axisbelow(True)
+        axis.grid(axis="y", color=GRID, linewidth=0.55, alpha=0.9)
+
+    _draw_header(fig, parsed, timeframe)
+
+    count = len(candles)
+    ax.set_xlim(-LEFT_MARGIN, count + FUTURE_SLOTS)
+    ax.set_ylim(low, high)
+    ax.tick_params(axis="x", colors=MUTED, labelsize=7.2, length=0)
+    ax.tick_params(axis="y", left=False, labelleft=False)
+    ax.grid(axis="x", color=GRID, linewidth=0.55, alpha=0.75)
+
+    px.tick_params(axis="x", bottom=False, labelbottom=False)
+    px.yaxis.tick_right()
+    px.tick_params(axis="y", colors=MUTED, labelsize=7.0, length=0)
+    px.yaxis.set_major_locator(MaxNLocator(nbins=12, steps=[1, 2, 5, 10]))
+    px.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
+    px.axvline(0, color=GRID, linewidth=0.8)
+
+    _draw_candles(ax, candles)
+    _draw_gamma_blocks(ax, state, low, high)
+    _draw_structure_lines(ax, state, low, high, current)
+
+    # SD is an expected-move magnitude; it is not a direction forecast.
+    for k, (minus, plus) in sd_levels(current, sd).items():
+        for value, sign in ((minus, "-"), (plus, "+")):
+            if not low <= value <= high:
+                continue
+            ax.axhline(
+                value,
+                color=SD_COLORS[k],
+                linewidth=0.8,
+                linestyle=(0, (4, 4)),
+                alpha=0.72,
+                zorder=1,
+            )
+            ax.annotate(
+                f"{sign}{k}SD {_fmt(value)}",
+                (0.40, value),
+                transform=ax.get_yaxis_transform(),
+                color=SD_COLORS[k],
+                fontsize=5.8,
+                fontweight="bold",
+                ha="left",
+                va="bottom",
+                bbox=dict(
+                    boxstyle="round,pad=0.08",
+                    facecolor=BG,
+                    edgecolor="none",
+                    alpha=0.84,
+                ),
+                zorder=14,
+            )
+
+    # Keep setup boxes in the left price journey area; future slots remain free
+    # for annotations and prevent the boxes from colliding with the OI profile.
+    setup_x0 = max(0.0, count - 34)
+    setup_width = 18.0
+    lane_width = 7.0
+    for lane, setup in enumerate(setups[:2]):
+        _draw_setup(
+            ax,
+            setup,
+            setup_x0 - lane * lane_width,
+            setup_width,
+            low,
+            high,
+        )
+
+    # Current price marker in the main chart.
+    if current is not None and low <= current <= high:
+        ax.axhline(current, color=LIVE, linewidth=0.95, alpha=0.95, zorder=9)
+
+    # Time axis.
+    ticks = list(range(0, count, max(1, count // 8)))
+    if count - 1 not in ticks:
+        ticks.append(count - 1)
+    labels: list[str] = []
+    previous_date: str | None = None
+    for index in ticks:
+        date = _ict_date(candles[index]["datetime"])
+        labels.append(
+            _ict_label(
+                candles[index]["datetime"],
+                with_date=(previous_date is not None and date != previous_date),
+            )
+        )
+        previous_date = date
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(labels)
+
+    # Right OI profile is a truly separate x-axis. Horizontal bars face left;
+    # price/y coordinates remain shared with the main candle axis.
+    _draw_oi_profile(px, profile, low, high)
+
+    # Compact profile caption.
+    fig.text(0.855, 0.905, "CALL OI / ΔOI        STRIKE        PUT OI / ΔOI", color=MUTED, fontsize=6.5, ha="center")
+
+    # Footer with the same coordinate context used by the text cards.
+    fig.text(
+        0.015,
+        0.032,
+        f"M15/H1 PRICE JOURNEY  ·  {count} bars  ·  IV SD ±{_fmt(sd)}  ·  CFD {_fmt(current)}",
+        color=MUTED,
+        fontsize=6.3,
+        va="bottom",
+    )
+    fig.text(
+        0.985,
+        0.032,
+        "OI = structure / ΔOI = position-change evidence / SD = expected move magnitude",
+        color=MUTED,
+        fontsize=6.1,
+        ha="right",
+        va="bottom",
+    )
+
+    out = BytesIO()
+    fig.savefig(
+        out,
+        format="png",
+        dpi=CHART_DPI,
+        facecolor=BG,
+        bbox_inches="tight",
+        pad_inches=0.035,
+        pil_kwargs={"compress_level": 9},
+    )
+    plt.close(fig)
+    return out.getvalue()
+
+
+__all__ = ["render_tv_chart", "extract_setups", "_normalise_setup"]
