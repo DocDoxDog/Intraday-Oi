@@ -41,8 +41,8 @@ def test_market_story_falls_back_when_canonical_renderer_fails(monkeypatch):
 
     monkeypatch.setattr(
         main,
-        "render_market_story_chart",
-        lambda parsed, timeframe: (_ for _ in ()).throw(RuntimeError("renderer boom")),
+        "render_tv_chart",
+        lambda parsed, timeframe, ai_result=None: (_ for _ in ()).throw(RuntimeError("renderer boom")),
     )
     monkeypatch.setattr(
         main,
@@ -50,7 +50,7 @@ def test_market_story_falls_back_when_canonical_renderer_fails(monkeypatch):
         lambda parsed, timeframe="h1": b"fallback-" + timeframe.encode(),
     )
 
-    image, renderer = main._render_market_story_with_fallback({}, "m15")
+    image, renderer = main._render_market_story_with_fallback({}, "m15", ai_result={})
 
     assert image == b"fallback-m15"
     assert renderer == "volatility_profile_fallback"
@@ -61,8 +61,8 @@ def test_h1_chart_failure_does_not_affect_m15_call_path(monkeypatch):
 
     calls = []
 
-    def canonical(parsed, timeframe):
-        calls.append(("canonical", timeframe))
+    def canonical(parsed, timeframe, ai_result=None):
+        calls.append(("tv", timeframe, bool(ai_result)))
         if timeframe == "h1":
             raise RuntimeError("h1 boom")
         return b"m15"
@@ -74,9 +74,9 @@ def test_h1_chart_failure_does_not_affect_m15_call_path(monkeypatch):
     monkeypatch.setattr(main, "render_market_story_chart", canonical)
     monkeypatch.setattr(main, "render_volatility_profile", fallback)
 
-    m15, m15_renderer = main._render_market_story_with_fallback({}, "m15")
-    h1, h1_renderer = main._render_market_story_with_fallback({}, "h1")
+    m15, m15_renderer = main._render_market_story_with_fallback({}, "m15", ai_result={"x": 1})
+    h1, h1_renderer = main._render_market_story_with_fallback({}, "h1", ai_result={"x": 1})
 
     assert (m15, m15_renderer) == (b"m15", "canonical")
     assert (h1, h1_renderer) == (b"h1-fallback", "volatility_profile_fallback")
-    assert calls == [("canonical", "m15"), ("canonical", "h1"), ("fallback", "h1")]
+    assert calls == [("tv", "m15", True), ("tv", "h1", True), ("fallback", "h1")]
