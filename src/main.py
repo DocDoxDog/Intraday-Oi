@@ -713,6 +713,10 @@ def run():
     print("[5.8/9] Fetching governed macro/news announcements...")
     new_news_rows = []
     news_event_actions = []
+    # Keep delivery payloads initialized before the collection block so a
+    # degraded news source cannot turn a recoverable ingestion error into an
+    # UnboundLocalError while the rest of the live analysis continues.
+    news_event_alert_actions: list[dict] = []
     customer_news_alert_actions: list[dict] = []
     daily_news_brief = None
     ff_breaking_rows: list[dict] = []
