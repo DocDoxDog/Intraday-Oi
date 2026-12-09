@@ -582,9 +582,15 @@ def _human_article(
 
     option_open = " / ".join(x for x in (gamma_text, vol_text) if x)
     option_refs = " / ".join(ref_levels)
+    if gex is not None and gex > 0:
+        regime_open = "ตลาดอนุพันธ์อยู่ในภาวะหน่วงตัว"
+    elif gex is not None and gex < 0:
+        regime_open = "ตลาดอนุพันธ์อยู่ในภาวะที่การเคลื่อนไหวมีโอกาสเร่งตัว"
+    else:
+        regime_open = "ตลาดอนุพันธ์ยังไม่มี regime Gamma ที่ชัดเจน"
     oi_sentence = (
-        "ตลาดอนุพันธ์อยู่ในภาวะหน่วงตัว"
-        + (f"จาก {option_open}" if option_open else "")
+        regime_open
+        + (f" จาก {option_open}" if option_open else "")
         + (f" โดยมี {option_refs}" if option_refs else "")
         + "."
     )
