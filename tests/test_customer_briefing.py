@@ -51,7 +51,7 @@ def test_commentary_uses_institutional_three_section_language():
     assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
     assert "\n\n<b>โครงสร้างตลาดและพฤติกรรมสภาพคล่อง (Market Structure & Liquidity)</b>" in article
     assert "\n\n<b>กลไกตลาดออปชันและภาวะ Gamma (Options Microstructure & Dealer Regime)</b>" in article
-    assert "Net Gamma <b>+98.53M</b>" in article
+    assert "Positive Gamma regime" in article
     assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
     assert "inventory ของ dealer" not in article
     assert "แผนหลัก: Pending" not in article
