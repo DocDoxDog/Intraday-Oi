@@ -222,7 +222,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
         structure_read = (
             f"ราคาทองคำขึ้นมาทดสอบขอบบนของกรอบ {_f(range_low)} – {_f(range_high)} "
             f"ที่ {_f(cfd)} โดย H1 {trends['h1']} / M5 {trends['m5']} ขณะที่ H4 {trends['h4']} "
-            f"จุดตัดสินคือการยอมรับเหนือกรอบ (Range Acceptance) หรือการแหย่กวาดสภาพคล่อง (Liquidity Sweep) แล้วดึงกลับเข้าในกรอบ."{sweep_clause} "
+            f"จุดตัดสินคือการยอมรับเหนือกรอบ (Range Acceptance) หรือการแหย่กวาดสภาพคล่อง (Liquidity Sweep) แล้วดึงกลับเข้าในกรอบ.{sweep_clause} "
             "จึงรอแท่ง M15 ปิดยืนเหนือขอบบนก่อนตามฝั่งซื้อ"
         )
     elif lower_test:
