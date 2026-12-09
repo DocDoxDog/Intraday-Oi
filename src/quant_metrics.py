@@ -242,7 +242,7 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
         # displayed intraday risk band to an unusably narrow line. Keep a
         # one-hour floor for presentation/risk context; this is not a
         # directional forecast and does not alter the source IV.
-        effective_dte = max(dte, 1.0 / 24.0)
+        effective_dte = max(dte, 2.0 / 24.0)
         one_sigma = futures * (iv / 100.0) * sqrt(effective_dte / 365.0)
         expected_range = {
             "one_sigma": one_sigma,
