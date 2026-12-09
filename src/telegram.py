@@ -352,7 +352,11 @@ def send_news(
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
     errors: list[str] = []
-    for cid in [str(x).strip() for x in chat_ids if str(x).strip()]:
+    for cid in [
+        str(x).strip()
+        for x in chat_ids
+        if str(x).strip() and str(x).strip() not in already_sent
+    ]:
         sent_messages = 0
         try:
             for chunk in _chunk(news_text):
@@ -361,6 +365,8 @@ def send_news(
                     {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
                 )
                 sent_messages += 1
+            already_sent.add(cid)
+            delivery_state["customer_news_card_sent_for"] = sorted(already_sent)
             if audit_callback:
                 audit_callback("SENT", cid, sent_messages, None)
             print(f"✅ Telegram NEWS ANNOUNCEMENT sent to {cid}")
@@ -390,10 +396,13 @@ def send_customer_news_card(
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
     recipient_success_callback: Callable[[str], None] | None = None,
 ) -> None:
-    """Compatibility path for Card 3; suppress duplicate delivery if already sent."""
+    """Compatibility path for Card 3 with per-recipient deduplication."""
     delivery_state = parsed.setdefault("_delivery", {})
-    if delivery_state.get("customer_news_card_sent"):
-        return
+    already_sent = {
+        str(x).strip()
+        for x in (delivery_state.get("customer_news_card_sent_for") or [])
+        if str(x).strip()
+    }
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN ไม่ได้ตั้งค่า")
@@ -597,7 +606,14 @@ def send(
                     )
                     sent_messages += 1
                     time.sleep(0.25)
-                parsed.setdefault("_delivery", {})["customer_news_card_sent"] = True
+                delivery_state = parsed.setdefault("_delivery", {})
+                sent_for = {
+                    str(x).strip()
+                    for x in (delivery_state.get("customer_news_card_sent_for") or [])
+                    if str(x).strip()
+                }
+                sent_for.add(cid)
+                delivery_state["customer_news_card_sent_for"] = sorted(sent_for)
 
             # 4. Charts
             photo_jobs = [
