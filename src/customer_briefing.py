@@ -483,10 +483,9 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
             + (f" · Basis {_f(basis)}" if basis is not None else "")
             + (f" · IV {_f(iv)}%" if iv is not None else "")
             + (f" · DTE {_f(dte)}d" if dte is not None else ""),
-            "<b>โครงสร้างราคาและสภาพคล่อง</b>\n" + structure_read,
-            "<b>มุมมองออปชันและภาวะ Gamma</b>\n" + options_read,
-            "<b>จิตวิทยาตลาดและกับดักรายย่อย</b>\n" + psychology_read,
-            "<b>กลยุทธ์การเข้าทำและเงื่อนไขความเสี่ยง</b>\n" + f"<b>กลยุทธ์:</b> {confirmation}. {invalidation}. {risk_clause}",
+            "<b>โครงสร้างราคาและจิตวิทยา</b>\n" + structure_read + " " + psychology_read,
+            "<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>\n" + options_read,
+            "<b>กลยุทธ์และความเสี่ยง</b>\n" + f"<b>กลยุทธ์:</b> {confirmation}. {invalidation}. {risk_clause}",
         ]
     )
     return _customer_copy_filter(result)
