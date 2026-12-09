@@ -429,8 +429,9 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     for order in pending:
         rr = list(order.get("rr") or [])
         rr1 = _n(rr[0]) if rr else None
-        if str(order.get("risk_status") or "").upper() == "WARNING":
-            reason = str(order.get("risk_warning") or "").upper()
+        risk_state = str(order.get("risk_status") or "").upper()
+        if risk_state in {"WARNING", "RR_BELOW_MIN", "BLOCKED", "FAIL"}:
+            reason = str(order.get("risk_warning") or risk_state).upper()
             if "RR_BELOW_MIN" in reason and rr1 is not None:
                 risk_warning = f"R:R1 = {rr1:.2f} (ต่ำกว่าเกณฑ์)"
             elif rr1 is not None and rr1 < 1.0:
