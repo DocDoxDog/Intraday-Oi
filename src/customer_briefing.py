@@ -228,6 +228,16 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
             header.append("• TP : " + " · ".join(tp_text))
         if str(order.get("risk_status") or "").upper() == "WARNING":
             header.append("• ⚠️ Risk Gate ยังไม่ผ่าน แผนนี้เป็น Pending scenario เท่านั้น")
+        barriers = [
+            item for item in (order.get("intervening_levels") or [])
+            if isinstance(item, dict) and item.get("price") is not None
+        ]
+        if barriers:
+            barrier_text = " · ".join(
+                f"{str(item.get('role') or 'ระดับสำคัญ')} {_f(item.get('price'))}"
+                for item in barriers[:3]
+            )
+            header.append(f"• ระหว่างทาง: {barrier_text} — ให้เผื่อแรงชะลอก่อน TP1")
         if idx == 0 and len(pending) > 1:
             header.append("—")
     header.extend([
