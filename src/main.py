@@ -57,7 +57,7 @@ from src.expiry_intelligence import build_expiry_intelligence
 from src.plan_outcome_engine import evaluate_open_trade_plans
 from intelligence.news.free_feed import collect_free_news
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
-from intelligence.news.event_clock import select_event_actions, build_event_state
+from intelligence.news.event_clock import select_event_actions, build_event_state, select_customer_news_card_actions
 from src.news_event import format_news_event_alert
 from src.news_event_memory import filter_unsent_actions, load_sent_event_keys, remember_sent_event, save_sent_event_keys
 from src.run_policy import load_run_policy
@@ -698,6 +698,20 @@ def run():
             0, len(news_event_actions) - len(news_event_alert_actions)
         )
 
+        # Customer Card 3 has its own smaller delivery contract:
+        # NEW -> PRE_EVENT (<=30m) -> RELEASED. Each stage is sent once.
+        customer_news_actions = select_customer_news_card_actions(
+            news_dicts, now=detected_at, limit=5
+        )
+        customer_news_alert_actions = filter_unsent_actions(
+            customer_news_actions, sent_news_event_keys
+        )
+        news_event_state["customer_card_actions"] = customer_news_actions
+        news_event_state["customer_card_alert_actions"] = customer_news_alert_actions
+        news_event_state["customer_card_suppressed_count"] = max(
+            0, len(customer_news_actions) - len(customer_news_alert_actions)
+        )
+
         # Regular one-off news announcements are restricted to very recent
         # NEW/UPDATE stories so a 15m heartbeat cannot repeat an old headline.
         recent_cutoff = detected_at.timestamp() - 15 * 60
@@ -751,6 +765,7 @@ def run():
             f"(governed={len(governed_items)} free={len(free_items)}) "
             f"| regular alerts={len(new_news_rows)} | event actions={len(news_event_actions)} "
             f"| lifecycle alerts={len(news_event_alert_actions)} "
+            f"| customer-card alerts={len(customer_news_alert_actions)} "
             f"| suppressed={news_event_state.get('alert_suppressed_count', 0)} "
             f"| phases={','.join(news_event_state.get('phases') or []) or 'NONE'}"
         )
@@ -1481,6 +1496,11 @@ def run():
                     ),
                     recipient_success_callback=lambda cid: pending_notified["telegram"].add(cid),
                 )
+                # Card 3 is considered delivered only after the analyst bundle
+                # reaches Telegram without raising. Its stage keys then persist
+                # through the existing local news-event memory.
+                for action in customer_news_alert_actions:
+                    remember_sent_event(action, sent_news_event_keys, when=detected_at)
                 print("✅ Sent to Telegram (recipient-scoped cooldown)")
             except Exception as e:
                 print(f"⚠️  Telegram send failed (data still saved to Supabase): {e}", file=sys.stderr)
