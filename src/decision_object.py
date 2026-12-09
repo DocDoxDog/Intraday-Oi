@@ -251,7 +251,11 @@ def _action(execution: dict[str, Any], truth: str, active: dict[str, Any], state
         return "NO TRADE", "ข้อมูลสำคัญไม่พร้อมหรือเกณฑ์ความเสี่ยงยังไม่ผ่าน"
     active_side = str(active.get("side") or "").upper()
     if active.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}:
-        return ("BUY" if active_side.startswith("LONG") else "SELL"), ""
+        if active_side.startswith("LONG"):
+            return "BUY", ""
+        if active_side.startswith("SHORT"):
+            return "SELL", ""
+        return "NO TRADE", "สถานะออเดอร์เดิมไม่ระบุฝั่งอย่างชัดเจน"
     primary = execution.get("primary_setup") or {}
     side = str(primary.get("side") or "").upper()
     if state_name in {"CONFIRMED", "TRIGGERED"} and (
@@ -283,6 +287,12 @@ def _scenario(execution: dict[str, Any], state: dict[str, Any], spot: float | No
     if not isinstance(order, dict):
         order = {}
     side = str(order.get("side") or primary.get("side") or "").upper()
+    order_type = str(order.get("order_type") or primary.get("order_type") or "").upper()
+    if not side:
+        if order_type.startswith("BUY"):
+            side = "LONG"
+        elif order_type.startswith("SELL"):
+            side = "SHORT"
     direction = "BUY" if side.startswith("LONG") else "SELL" if side.startswith("SHORT") else "NONE"
     entry = _n(
         order.get("entry")
@@ -295,7 +305,6 @@ def _scenario(execution: dict[str, Any], state: dict[str, Any], spot: float | No
     )
     stop = _n(order.get("stop") if order.get("stop") is not None else primary.get("stop") or primary.get("invalidation") or primary.get("risk_stop"))
     targets = [n for n in (_n(x) for x in (order.get("targets") or primary.get("targets") or [])) if n is not None][:4]
-    order_type = str(order.get("order_type") or primary.get("order_type") or "").upper()
     max_chase = _n(order.get("max_chase") if order.get("max_chase") is not None else primary.get("max_chase"))
     conditions = [str(x).strip() for x in (primary.get("conditions") or order.get("conditions") or []) if str(x).strip()]
 
@@ -713,7 +722,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"1️⃣ สภาพตลาด\n{market_read}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"2️⃣ โครงสร้าง Options / OI / Volatility\n{options_read}\n\n"
+        f"2️⃣ ออปชันและความผันผวน\n{options_read}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"3️⃣ ข่าวและตลาดเกี่ยวเนื่อง\n{catalyst_read}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
