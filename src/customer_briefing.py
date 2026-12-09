@@ -390,7 +390,16 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     if game_read:
         psychology_read += f" {game_read}"
     if trap not in {"", "UNKNOWN"}:
-        psychology_read += f" สถานะกับดักที่ระบบพบ: {trap.replace('_', ' ').lower()}."
+        trap_text = trap.replace("_", " ").lower()
+        trap_prose = {
+            "failed breakdown": "เกิด Failed Breakdown: ฝั่งที่ขายตามการหลุดลงมีโอกาสติดอยู่เหนือจุดหลุด หากราคากลับมายืนได้จะเกิดแรงปิด Short และเร่งกลับขึ้น",
+            "failed breakout": "เกิด Failed Breakout: ฝั่งที่ไล่ซื้อเหนือกรอบมีโอกาสติดอยู่เมื่อราคากลับลงใต้จุดเบรก จึงต้องระวัง Stop Hunt ก่อนเลือกทิศทาง",
+            "bull trap": "มีความเสี่ยง Bull Trap: การไล่ซื้ออาจเกิดก่อนที่ราคาจะยอมรับเหนือกรอบจริง",
+            "bear trap": "มีความเสี่ยง Bear Trap: การไล่ขายอาจเกิดก่อนที่ราคาจะยอมรับใต้กรอบจริง",
+        }.get(trap_text, f"สถานะกับดักที่พบคือ {trap_text}; ต้องรอ reaction ของราคาก่อนเพิ่มความเสี่ยง")
+        psychology_read += " " + trap_prose + "."
+    if call_wall is not None and put_wall is not None and abs(call_wall - put_wall) <= 0.25:
+        psychology_read += f" Call Wall และ Put Wall อยู่ใกล้กันที่ {_f(call_wall)} จึงเป็น Combined Magnet/Pin ที่อาจหน่วงราคาไว้จนกว่าจะมี acceptance ออกจากระดับนี้."
     if pain_trade:
         psychology_read += f" {pain_trade}"
 
@@ -495,6 +504,12 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
             lines.append("• จัดการออเดอร์: TP1 ถูกแตะแล้ว — SL เลื่อนมาที่ Breakeven เพื่อถือลุ้น TP ต่อ")
         else:
             lines.append("• จัดการออเดอร์: ถือแผนเดิมต่อ ตราบใดที่ Active SL และโครงสร้างยังไม่ถูกทำลาย")
+        stats = active.get("stats") or {}
+        if stats.get("total"):
+            lines.append(
+                f"📊 สถิติระบบ: Win Rate {float(stats.get('win_rate') or 0):.1f}% · "
+                f"Net {float(stats.get('net_r') or 0):+.1f}R · {int(stats.get('total') or 0)} เทรด"
+            )
         return "\n".join(lines)
 
     pending = [x for x in (execution.get("pending_orders") or []) if isinstance(x, dict)]
@@ -633,6 +648,13 @@ def _news_fresh(item: dict[str, Any]) -> bool:
     return freshness not in {"STALE", "EXPIRED"}
 
 
+def _normalize_news_number(value: Any, headline: str) -> str:
+    text = str(value).strip()
+    if re.search(r"existing\s+home\s+sales|home\s+sales", headline, re.I):
+        text = re.sub(r"(?<=\d)B\b", "M", text, flags=re.I)
+    return text
+
+
 def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     event_state = ((parsed.get("raw_series") or {}).get("news_event") or {})
     action_rows = [
@@ -673,6 +695,9 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         actual = item.get("actual")
         forecast = item.get("forecast")
         previous = item.get("previous")
+        actual = _normalize_news_number(actual, headline) if actual not in (None, "") else actual
+        forecast = _normalize_news_number(forecast, headline) if forecast not in (None, "") else forecast
+        previous = _normalize_news_number(previous, headline) if previous not in (None, "") else previous
         bias = str(item.get("gold_bias") or item.get("direction") or "").upper()
         headline_l = headline.lower()
 
@@ -701,6 +726,18 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         elif re.search(r"adp|nonfarm|payroll|employment|unemployment|cpi|ppi|pce|inflation", headline_l):
             effect = "ตัวเลขสูงกว่าคาดมักหนุน USD และกดดันทองคำระยะสั้น; ตัวเลขต่ำกว่าคาดมักเป็นแรงหนุนให้ทองคำ."
             guidance = "เทียบตัวเลขจริงกับคาดการณ์ แล้วใช้การตอบสนองของราคาและ Treasury yields เป็นตัวกรอง."
+        elif re.search(r"existing home sales|home sales|housing|building permits|housing starts", headline_l):
+            effect = "สะท้อนความแข็งแรงของภาคที่อยู่อาศัยและกำลังซื้อในช่วงดอกเบี้ยสูง; ตัวเลขต่ำกว่าคาดมักกด USD และเป็นบวกต่อทองคำ ขณะที่ตัวเลขแข็งแรงกว่าคาดให้ผลตรงข้าม."
+            guidance = "เทียบ Actual กับ Forecast แล้วรอให้ราคาและ Treasury yields ยืนยัน ไม่ไล่ราคาในวินาทีแรก."
+        elif re.search(r"wholesale inventories|inventories|inventory", headline_l):
+            effect = "เป็นข้อมูลด้านสต็อกสินค้า ผลต่อทองคำโดยตรงมักต่ำกว่าข่าวเงินเฟ้อหรือตลาดแรงงาน และจะมีน้ำหนักเมื่อเบี่ยงจากคาดมาก."
+            guidance = "ใช้เป็นตัวประกอบกับ USD/yields; ถ้าตลาดไม่ตอบสนอง ให้ยึดโครงสร้างราคาเดิม."
+        elif re.search(r"gdp|gross domestic product", headline_l):
+            effect = "สะท้อนการเติบโตของเศรษฐกิจโดยตรง; GDP แข็งกว่าคาดอาจหนุน USD/yields และกดทองคำ ขณะที่อ่อนกว่าคาดมีโอกาสให้ผลกลับด้าน."
+            guidance = "รอการตอบสนองหลังตัวเลขและดูว่าราคายืนเหนือ/ใต้ระดับสำคัญได้หรือไม่."
+        elif re.search(r"manufacturing|ism|pmi", headline_l):
+            effect = "สะท้อนภาคการผลิตและกิจกรรมเศรษฐกิจ; surprise ที่แรงอาจทำให้ USD/yields ขยับและส่งผ่านมายังทองคำ."
+            guidance = "อย่าใช้ข่าวเป็นสัญญาณเดี่ยว ให้ใช้ Actual-vs-Forecast ร่วมกับ price reaction."
         elif re.search(r"api|crude|oil|inventory|statistical bulletin|energy", headline_l):
             effect = "สะท้อนอุปทานพลังงานและเงินเฟ้อทางอ้อม ผลต่อทองคำมักจำกัด เว้นแต่ข้อมูลจะเปลี่ยนมุมมองเงินเฟ้อหรือทิศทาง USD อย่างมีนัยสำคัญ."
             guidance = "ให้น้ำหนัก USD และ yields หลังตัวเลขมากกว่าข่าวน้ำมันโดยตรง."

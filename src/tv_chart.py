@@ -378,40 +378,45 @@ def _price_window(
     down_1sd: float | None = None,
     up_1sd: float | None = None,
 ) -> tuple[float, float]:
-    low = min(row["low"] for row in candles)
-    high = max(row["high"] for row in candles)
+    """Keep price action readable; distant IV/OI SD values stay in the header."""
+    candle_low = min(row["low"] for row in candles)
+    candle_high = max(row["high"] for row in candles)
     if current is not None:
-        low, high = min(low, current), max(high, current)
-    for level in (down_1sd, up_1sd):
-        if level is not None:
-            low, high = min(low, level), max(high, level)
-    for setup in setups:
-        for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
-            low, high = min(low, level), max(high, level)
-
-    minimum = 155.0 if timeframe == "m15" else 210.0
-    if current is not None:
-        span = max(high - low, minimum)
-        direction = str(direction or "SIDEWAYS").upper()
-        if direction == "BULLISH":
-            up_share, down_share = 0.60, 0.40
-        elif direction == "BEARISH":
-            up_share, down_share = 0.40, 0.60
-        else:
-            up_share = down_share = 0.50
-        low = min(low, current - span * down_share)
-        high = max(high, current + span * up_share)
-        # Re-check after asymmetric expansion so the viewport is always >= min.
-        if high - low < minimum:
-            deficit = minimum - (high - low)
-            low -= deficit * down_share
-            high += deficit * up_share
+        candle_low = min(candle_low, current)
+        candle_high = max(candle_high, current)
+    candle_span = max(candle_high - candle_low, 1.0)
+    direction = str(direction or "SIDEWAYS").upper()
+    if direction == "BULLISH":
+        up_share, down_share = 0.60, 0.40
+    elif direction == "BEARISH":
+        up_share, down_share = 0.40, 0.60
     else:
-        span = max(high - low, minimum)
-        low, high = current or (low - span * 0.10), high
+        up_share = down_share = 0.50
+    if timeframe == "m15":
+        span = max(candle_span * 1.45, 55.0)
+        if candle_span <= 85.0 / 1.45:
+            span = min(span, 85.0)
+    else:
+        span = max(candle_span * 1.35, 130.0)
+        if candle_span <= 170.0 / 1.35:
+            span = min(span, 170.0)
+    center = current if current is not None else (candle_low + candle_high) / 2.0
+    low = center - span * down_share
+    high = center + span * up_share
+    low = min(low, candle_low)
+    high = max(high, candle_high)
+    if high - low < span:
+        deficit = span - (high - low)
+        low -= deficit * down_share
+        high += deficit * up_share
+    if current is not None:
+        proximity = span * 0.20
+        for setup in setups:
+            for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
+                if abs(level - current) <= span + proximity:
+                    low = min(low, level)
+                    high = max(high, level)
     return low, high
-
-
 def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
     span = max(high - low, 1.0)
     margin = span * margin_ratio
@@ -676,7 +681,7 @@ def _draw_oi_profile(
 
     # Reference-image layout: both profiles are anchored to the right spine
     # and extend left, stacked around each strike.
-    px.set_xlim(-max_oi * 2.45, 0.0)
+    px.set_xlim(-max_oi * 1.45, 0.0)
     px.axvline(0, color=TEXT, linewidth=1.05, alpha=0.70, zorder=2)
 
     for row in rows:
@@ -712,27 +717,13 @@ def _draw_oi_profile(
         if strikes[-1] not in display_strikes:
             display_strikes.append(strikes[-1])
 
-    px.set_yticks([])
-    px.set_yticklabels([])
-    px.tick_params(axis="y", left=False, right=False, labelleft=False, labelright=False, length=0)
-
-    # Compact strike markers stay inside the OI panel; the actual TradingView
-    # price scale is rendered separately on the outer-right spine.
-    for strike in display_strikes:
-        px.text(
-            0.0,
-            strike,
-            f"{strike:,.2f}",
-            transform=px.get_yaxis_transform(),
-            color="#b8c3cf",
-            fontsize=5.7,
-            fontweight="bold",
-            ha="right",
-            va="center",
-            zorder=11,
-            clip_on=True,
-            bbox=dict(boxstyle="round,pad=0.06", facecolor=BG, edgecolor="none", alpha=0.82),
-        )
+    px.yaxis.tick_right()
+    px.tick_params(
+        axis="y", left=False, right=True, labelleft=False, labelright=True,
+        colors="#e2e8f0", labelsize=8.5, length=3, pad=3,
+    )
+    px.yaxis.set_major_locator(MultipleLocator(10.0))
+    px.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
 
     # Combined OI/ΔOI label sits immediately left of the longer bar.
     ranked = sorted(
@@ -761,29 +752,25 @@ def _draw_oi_profile(
                 return "#64748b"
             return "#4ade80" if value > 0 else "#f87171"
 
-        delta_box = HPacker(
-            children=[
-                TextArea(
-                    f"C {call_value}",
-                    textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
-                ),
-                TextArea(
-                    f" {call_delta}",
-                    textprops={"color": _delta_color(call_change), "fontsize": 6.8, "fontweight": "bold"},
-                ),
-                TextArea(
-                    f"   P {put_value}",
-                    textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
-                ),
-                TextArea(
-                    f" {put_delta}",
-                    textprops={"color": _delta_color(put_change), "fontsize": 6.8, "fontweight": "bold"},
-                ),
-            ],
-            align="center",
-            sep=1.5,
-            mode="fixed",
-        )
+        children = [TextArea(
+            f"C {call_value}",
+            textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
+        )]
+        if call_change is not None:
+            children.append(TextArea(
+                f" {call_change:+.0f}",
+                textprops={"color": _delta_color(call_change), "fontsize": 6.8, "fontweight": "bold"},
+            ))
+        children.append(TextArea(
+            f" · P {put_value}",
+            textprops={"color": "#eef2f7", "fontsize": 6.8, "fontweight": "bold"},
+        ))
+        if put_change is not None:
+            children.append(TextArea(
+                f" {put_change:+.0f}",
+                textprops={"color": _delta_color(put_change), "fontsize": 6.8, "fontweight": "bold"},
+            ))
+        delta_box = HPacker(children=children, align="center", sep=1.5, mode="fixed")
         label_box = AnnotationBbox(
             delta_box,
             (-longest * 1.04, strike),
@@ -1053,9 +1040,9 @@ def render_tv_chart(
     profile = _extract_oi_profile(parsed, basis or 0.0)
 
     fig = plt.figure(figsize=(18.0, 10.0), dpi=CHART_DPI, facecolor=BG)
-    ax = fig.add_axes([0.012, 0.085, 0.79, 0.80], facecolor=BG)
-    px = fig.add_axes([0.805, 0.085, 0.135, 0.80], sharey=ax, facecolor=BG)
-    price_scale = fig.add_axes([0.945, 0.085, 0.044, 0.80], sharey=ax, facecolor=BG)
+    ax = fig.add_axes([0.012, 0.085, 0.765, 0.80], facecolor=BG)
+    px = fig.add_axes([0.790, 0.085, 0.160, 0.80], sharey=ax, facecolor=BG)
+    price_scale = fig.add_axes([0.955, 0.085, 0.035, 0.80], sharey=ax, facecolor=BG)
 
     for axis in (ax, px):
         for spine in axis.spines.values():
