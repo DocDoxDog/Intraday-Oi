@@ -128,3 +128,30 @@ def test_breakout_pending_uses_midpoint_stop_and_skips_sub_one_r_tp():
     assert buy["stop"] == 3757.40
     assert buy["targets"][0] == 3774.90
     assert buy["rr"][0] >= 1.0
+
+
+def test_telegram_formatters_use_same_three_card_language_layer():
+    from src.telegram import _format_analysis_message, _format_trade_plan_message
+    parsed = _parsed()
+    ai = {
+        "trade_plan": {
+            "execution_plan": {
+                "state": "WAIT",
+                "trade_permission": "PLACE_PENDING_ORDERS",
+                "pending_orders": [{
+                    "side": "LONG",
+                    "order_type": "BUY_STOP",
+                    "entry": 3764.90,
+                    "stop": 3757.40,
+                    "targets": [3774.90],
+                    "rr": [1.33],
+                    "risk_status": "PASS",
+                }],
+            }
+        }
+    }
+    commentary = _format_analysis_message(parsed, ai)
+    plan = _format_trade_plan_message(parsed, ai)
+    assert "GOLD MARKET COMMENTARY" in commentary
+    assert "🎯 TRADE PLAN — XAUUSD" in plan
+    assert "ใช้ได้ถึง: 09 Dec 2026 14:15" in plan
