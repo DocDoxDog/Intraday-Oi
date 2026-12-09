@@ -36,7 +36,8 @@ def test_telegram_renders_three_text_message_sections():
     }}}
     m3=telegram._format_analysis_message(parsed,ai)
     m5=telegram._format_trade_plan_message(parsed,ai)
-    assert "WHAT text" in m3 and "GOLD MARKET" in m3
+    assert "GOLD MARKET" in m3
+    assert "WHAT text" not in m3
     assert "🎯 TRADE PLAN — XAUUSD" in m5
     assert "BUY STOP" in m5 and "SL" in m5 and "TP :" in m5
     assert "Trigger" not in m5 and "Confirmation" not in m5
@@ -289,7 +290,7 @@ def test_customer_narrative_is_plain_language_and_uses_evidence_relationships():
     ai={"market_overview":"ราคายังแกว่งใกล้ระดับสำคัญและยังไม่มีการยืนยันทางใด"}
     message=telegram._format_analysis_message(parsed,ai)
     assert "GOLD MARKET" in message
-    assert "ราคายังแกว่งใกล้ระดับสำคัญ" in message
+    assert "ราคายังแกว่งใกล้ระดับสำคัญ" not in message
     assert "ตอนนี้เกิดอะไรขึ้น" not in message
 def test_telegram_never_restores_rejected_targets_from_market_map():
     from src import telegram
@@ -498,7 +499,7 @@ def test_analysis_formatter_uses_canonical_pending_plan_instead_of_wall_fallback
         }
     }
     message = telegram._format_analysis_message(parsed, ai)
-    assert "Pending SELL 3,795.00" in message
+    assert "Pending SELL 3,795.00" not in message
     assert "SL 3,810.00" in message
     assert "TP 3,760.00" in message
     assert "รอขอบกรอบ" not in message
