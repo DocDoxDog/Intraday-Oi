@@ -168,7 +168,7 @@ def _run_event(monkeypatch, post, images=None, state=None):
     monkeypatch.setattr(discord.requests, "post", post)
     monkeypatch.setattr(discord, "build_customer_narrative", lambda p, a: {})
     monkeypatch.setattr(discord, "build_human_article", lambda p, n, a: "บทวิเคราะห์ " * 400)
-    monkeypatch.setattr(discord, "_scenario_block", lambda p: "**TRADE SCENARIOS**")
+    monkeypatch.setattr(discord, "_scenario_block", lambda p, a: "**TRADE SCENARIOS**")
     parsed = _parsed()
     parsed["observed_at"] = "2026-12-08T00:10:00+00:00"           # Asia open is due
     delivered = discord.send_event_updates(parsed, {}, images=images)
@@ -254,3 +254,15 @@ def test_format_trade_scenarios_is_deterministic_and_marks_conditional():
     assert "TP1 4,027.61 (3.0R)" in text and "TP2 4,022.61 (4.0R)" in text
     assert "ALT LONG" in text and "spread กว้าง" in text
     assert discord.format_trade_scenarios({}) == ""
+
+
+def test_discord_scenario_block_uses_canonical_execution_plan(monkeypatch):
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "pending_orders": [{
+            "role": "PRIMARY", "side": "LONG", "order_type": "BUY_STOP",
+            "entry": 3783.49, "stop": 3778.49, "targets": [3788.49], "rr": [1.0],
+        }]
+    }
+    monkeypatch.setattr(discord, "format_trade_scenarios", lambda plan: str(plan))
+    assert "3783.49" in discord._scenario_block(parsed, {})
