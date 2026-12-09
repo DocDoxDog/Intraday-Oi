@@ -203,3 +203,44 @@ def test_tv_chart_active_range_bounds_are_source_bound():
 
     state = {"range": {"low": 3749.9, "high": 3764.9}}
     assert tv_chart._active_range_bounds(state) == (3749.9, 3764.9)
+
+
+def test_tv_chart_m15_viewport_ignores_distant_sd_levels():
+    import src.tv_chart as tv_chart
+
+    parsed = _parsed()
+    candles = tv_chart._extract_candles(parsed, "m15", 115)
+    low, high = tv_chart._price_window(
+        candles,
+        3754.4,
+        120.0,
+        [],
+        timeframe="m15",
+        direction="BULLISH",
+        down_1sd=3600.0,
+        up_1sd=3900.0,
+    )
+    assert 55.0 <= high - low <= 95.0
+    assert low <= 3754.4 <= high
+
+
+def test_tv_chart_formats_missing_oi_change_without_dangling_dash():
+    import matplotlib.pyplot as plt
+    from src.tv_chart import _draw_oi_profile
+
+    fig, ax = plt.subplots()
+    rows = [{"strike": 3795.0, "call": 470, "put": 299, "call_change": None, "put_change": None}]
+    _draw_oi_profile(ax, rows, 3790.0, 3800.0)
+    labels = [
+        artist for artist in ax.artists
+        if hasattr(artist, "offsetbox")
+    ]
+    text_content = [
+        child.get_text()
+        for artist in labels
+        for child in getattr(artist.offsetbox, "_children", [])
+        if hasattr(child, "get_text")
+    ]
+    assert any("C 470" in value and "P 299" in value for value in text_content)
+    assert all(" - " not in value for value in text_content)
+    plt.close(fig)
