@@ -450,6 +450,16 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     if pain_trade:
         psychology_read += f" {pain_trade}"
 
+    conviction = raw_series.get("conviction") or state.get("conviction") or {}
+    conviction_score = _n(conviction.get("score"))
+    conviction_grade = str(conviction.get("grade") or "NO-TRADE").upper()
+    conviction_side = str(conviction.get("side") or "").upper()
+    if conviction_grade == "NO-TRADE":
+        conviction_line = f"งดเทรดกลางกรอบ (NO-TRADE · {_f(conviction_score, 0)}/100)"
+    else:
+        side_text = "ฝั่งซื้อ" if conviction_side == "BUY" else "ฝั่งขาย" if conviction_side == "SELL" else "ฝั่งที่ได้เปรียบ"
+        conviction_line = f"คำตัดสินระบบ: {side_text}ได้เปรียบ (CONVICTION: {conviction_grade} · {_f(conviction_score, 0)}/100)"
+
     risk_status = str(primary.get("risk_status") or primary.get("risk_gate") or execution.get("risk_status") or "").upper()
     if upper_test and range_high is not None:
         confirmation = f"รอ M15 ปิดเหนือ {_f(range_high)} แล้ว retest ยืนได้"
@@ -478,7 +488,7 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     result = "\n\n".join(
         [
             f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>\n"
-            f"สถานะ: {status_label}\n"
+            f"<b>{conviction_line}</b>\n"
             f"ราคา: CFD {_f(cfd)} · FUT {_f(fut)}"
             + (f" · Basis {_f(basis)}" if basis is not None else "")
             + (f" · IV {_f(iv)}%" if iv is not None else "")
