@@ -45,7 +45,7 @@ def test_commentary_uses_institutional_three_section_language():
         {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
     )
     assert "GOLD MARKET COMMENTARY" in article
-    assert "โครงสร้างตลาดและพฤติกรรมสภาพคล่อง" in article
+    assert "โครงสร้างราคาและสภาพคล่อง" in article
     assert "มุมมองออปชันและภาวะ Gamma" in article
     assert "<b>กลยุทธ์:</b>" in article
     assert "รอบนี้ OI เปลี่ยน Put +762 · Call +452" in article
@@ -295,5 +295,5 @@ def test_commentary_does_not_infer_dealer_direction_from_oi_or_gamma():
     state["flow"].update({"oi_change_put": 100, "oi_change_call": 200})
     text = render_market_commentary(parsed, {})
     assert "Negative Gamma" in text
-    assert "dealer ถือสถานะฝั่งใด" in text
+    assert "dealer ถือสถานะฝั่งใด" not in text
     assert "ข้อมูล OI เป็นยอดสะสมที่เผยแพร่ ใช้ประเมินแนวปะทะร่วมกับพฤติกรรมราคาเท่านั้น" in text
