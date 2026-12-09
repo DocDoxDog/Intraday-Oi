@@ -124,6 +124,24 @@ def build_plan_journal_rows(
     ]
 
 
+def persist_trade_plan_journal(
+    client: Any,
+    parsed: dict[str, Any],
+    ai: dict[str, Any],
+    snapshot_id: int | None = None,
+) -> int:
+    instrument = _instrument(parsed)
+    # Never duplicate the live plan after sync_active_trade_plan has already
+    # created/advanced it for the same heartbeat.
+    if load_active_trade_plan(client, instrument):
+        return 0
+    rows = build_plan_journal_rows(parsed, ai, snapshot_id)
+    if not rows:
+        return 0
+    result = client.table("trade_plan_journal").insert(rows).execute()
+    return len(result.data or rows)
+
+
 ACTIVE_STATUSES = ("OPEN", "PENDING", "RUNNING", "TP1_SECURED", "TRAILING")
 
 
@@ -273,6 +291,24 @@ def _update_plan(client: Any, plan_id: str, state: dict[str, Any]) -> None:
     client.table("trade_plan_journal").update(payload).eq("plan_id", plan_id).execute()
 
 
+def _infer_order_type(active: dict[str, Any]) -> str:
+    snapshot = active.get("outcome_snapshot") or {}
+    stored = str(snapshot.get("order_type") or "").upper()
+    if stored:
+        return stored
+    route = str(active.get("route") or "").upper()
+    side = str(active.get("side") or "").upper()
+    if route in {"BUY_BREAKOUT", "LONG_RECLAIM", "BUY_STOP"}:
+        return "BUY_STOP"
+    if route in {"BUY_SUPPORT", "LONG_SUPPORT", "BUY_LIMIT"}:
+        return "BUY_LIMIT"
+    if route in {"SELL_REJECTION", "SHORT_REJECTION", "SELL_LIMIT"}:
+        return "SELL_LIMIT"
+    if route in {"SELL_BREAKDOWN", "SHORT_BREAKDOWN", "SELL_STOP"}:
+        return "SELL_STOP"
+    return "BUY_STOP" if side.startswith("LONG") else "SELL_STOP"
+
+
 def sync_active_trade_plan(
     client: Any,
     parsed: dict[str, Any],
@@ -299,9 +335,9 @@ def sync_active_trade_plan(
             ]
             current_order = pending[0] if pending else None
             active_side = str(active.get("side") or "").upper()
-            active_type = str((active.get("outcome_snapshot") or {}).get("order_type") or "").upper()
+            active_type = _infer_order_type(active)
             current_side = str((current_order or {}).get("side") or "").upper()
-            current_type = str((current_order or {}).get("order_type") or "").upper()
+            current_type = str((current_order or {}).get("order_type") or "").upper() or active_type
 
             # A pending plan may be refreshed only while unfilled. A route/side
             # flip is a new thesis, so close the old pending plan and allow a new one.
