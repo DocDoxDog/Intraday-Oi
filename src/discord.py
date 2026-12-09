@@ -522,6 +522,7 @@ def send_event_updates(
         "02_gamma_full.png",
         "03_oi_source.png",
         "04_market_story_m15.png",
+        "05_chart_h1.png",
     )
     require_bundle = os.environ.get("DISCORD_REQUIRE_FOUR_IMAGES", "1").strip().lower() not in {
         "0", "false", "no", "off"
