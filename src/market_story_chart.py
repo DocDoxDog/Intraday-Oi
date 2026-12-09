@@ -67,7 +67,12 @@ def _fmt_delta(v: float | None) -> str:
 CANDLE_ZONE = 0.62      # candles + their labels live in the left 62%
 BAR_RIGHT = 0.992       # OI bars anchor to the right edge
 BAR_MAX_W = 0.46        # longest OI bar = 46% of chart width
-LABEL_GAP = 0.006
+LABEL_GAP = 0.008
+PROFILE_DIVIDER = "#3b4a42"
+CALL_COLOR = BLUE
+PUT_COLOR = GOLD
+WALL_CALL_COLOR = "#66aaff"
+WALL_PUT_COLOR = "#f6c04a"
 
 
 def _pill(ax: Any, x: float, y: float, text: str, color: str, *, size: float = 7.4, z: float = 12) -> None:
@@ -407,7 +412,44 @@ def _metric_profile_rows(parsed: dict[str, Any], anchor: dict[str, Any], profile
 
 REWARD = "#2bbfa4"
 
+
+def _trade_room(candle_count: int, lanes: int) -> float:
+    """Extra x-room (in candle units) to the right of the last candle for trade boxes."""
+    if lanes <= 0:
+        return 0.0
+    return candle_count * (0.05 + 0.19 * min(lanes, 2))
+
+
+def _trade_box_x(candle_count: int, lane: int) -> tuple[float, float]:
+    width = max(6.0, candle_count * 0.17)
+    x0 = candle_count + 0.9 + lane * (width + candle_count * 0.02)
+    return x0, x0 + width
+
+
+def _trade_lane_count(plan: dict[str, Any]) -> int:
+    """How many conditional scenarios the chart will draw (0 when there is no plan)."""
+    def valid(order: dict[str, Any]) -> bool:
+        return (
+            _n(order.get("entry")) is not None
+            and _n(order.get("stop")) is not None
+            and any(_n(x) is not None for x in (order.get("targets") or []))
+        )
+
+    pending = [o for o in (plan.get("pending_orders") or [])[:2] if isinstance(o, dict) and valid(o)]
+    if pending:
+        return len(pending)
+    setup = plan.get("primary_setup") or {}
+    if setup and valid({
+        "entry": setup.get("trigger") or setup.get("entry_reference"),
+        "stop": setup.get("stop"),
+        "targets": setup.get("targets"),
+    }):
+        return 1
+    return 0
+
+
 def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float, candle_count: int, lane: int = 0) -> dict[str, Any] | None:
+    """Conditional scenario box: risk band, reward box, entry, SL and TP ladder."""
     entry = _n(order.get("entry"))
     stop = _n(order.get("stop"))
     targets = [_n(x) for x in (order.get("targets") or [])[:4] if _n(x) is not None]
@@ -416,61 +458,65 @@ def _render_trade_order(ax: Any, order: dict[str, Any], low: float, high: float,
 
     side = str(order.get("side") or "").upper()
     is_long = side.startswith("LONG")
-    accent = GREEN if is_long else RED
     order_type = str(order.get("order_type") or ("BUY_STOP" if is_long else "SELL_STOP")).upper()
+    role = str(order.get("role") or ("PRIMARY" if lane == 0 else "ALTERNATIVE")).upper()
+    tag = f"{'ALT' if role.startswith('ALT') else 'PRIMARY'} {'LONG' if is_long else 'SHORT'}"
+    risk = abs(entry - stop)
+    accent = REWARD if is_long else RED
 
-    if low <= stop <= high:
-        ax.axhline(stop, color=RED, linewidth=1.15, linestyle=(0, (3, 3)), alpha=0.95, zorder=10)
-        risk_distance = abs(entry - stop)
-        ax.text(
-            0.02 + lane * 0.20, stop,
-            f"SL {_fmt(stop)} ({risk_distance:.1f})",
-            transform=ax.get_yaxis_transform(),
-            color=RED, fontsize=6.2, weight="bold", ha="left", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL, edgecolor=RED, linewidth=0.6, alpha=0.94),
-            zorder=18,
-        )
+    x0, x1 = _trade_box_x(candle_count, lane)
+    xc = (x0 + x1) / 2.0
+    pill_kw = dict(ha="center", va="center", clip_on=True)
 
-    if low <= entry <= high:
-        ax.axhline(entry, color=accent, linewidth=1.55, linestyle=(0, (7, 4)), alpha=1.0, zorder=11)
-        role = "PRIMARY" if str(order.get("role") or "").upper().startswith("PRIMARY") else "ALT" if str(order.get("role") or "").upper().startswith("ALT") else ""
-        side_label = "LONG" if is_long else "SHORT"
-        if role:
-            ax.text(
-                0.02 + lane * 0.20, _label_y(entry, low, high),
-                f"{role} {side_label}",
-                transform=ax.get_yaxis_transform(),
-                color=accent, fontsize=5.8, weight="bold", ha="left", va="bottom",
-                bbox=dict(boxstyle="round,pad=0.08", facecolor=PANEL, edgecolor=accent, linewidth=0.45, alpha=0.94),
-                zorder=19,
-            )
-        ax.text(
-            0.02 + lane * 0.20, _label_y(entry, low, high) - (0.018 if role else 0.0),
-            f"{order_type.replace('_', ' ')} {_fmt(entry)}",
-            transform=ax.get_yaxis_transform(),
-            color=accent, fontsize=6.8, weight="bold", ha="left", va="top",
-            bbox=dict(boxstyle="round,pad=0.11", facecolor=PANEL, edgecolor=accent, linewidth=0.8, alpha=0.96),
-            zorder=19,
-        )
+    def visible(y: float) -> bool:
+        return low <= y <= high
 
-    target_color = GREEN if is_long else RED
-    target_x = max(0.26, 0.70 - lane * 0.20)
+    # reward box: entry -> furthest target
+    far = max(targets) if is_long else min(targets)
+    ax.add_patch(Rectangle((x0, min(entry, far)), x1 - x0, abs(far - entry),
+                           facecolor=REWARD, edgecolor=REWARD, linewidth=0.5, alpha=0.11, zorder=3))
+    # risk band: entry -> stop
+    ax.add_patch(Rectangle((x0, min(entry, stop)), x1 - x0, risk,
+                           facecolor=RED, edgecolor=RED, linewidth=0.6, alpha=0.30, zorder=4))
+
+    # scenario tag above the box
+    top = max(entry, stop)
+    ax.text(x0, _label_y(top, low, high) + (high - low) * 0.004, tag, color=accent, fontsize=6.0,
+            weight="bold", ha="left", va="bottom", zorder=17)
+
+    if visible(stop):
+        ax.text(xc, _label_y(stop, low, high), f"SL {_fmt(stop)} ({risk:.1f})",
+                color="white", fontsize=6.3, weight="bold", zorder=18,
+                bbox=dict(boxstyle="round,pad=0.16", facecolor=RED, edgecolor=RED, alpha=0.92),
+                **pill_kw)
+
+    if visible(entry):
+        ax.plot([x0, x1], [entry, entry], color="#e8eee9", linewidth=1.3, alpha=0.95, zorder=11)
+        ax.text(xc, _label_y(entry, low, high), f"{order_type.replace('_', ' ')} {_fmt(entry)}",
+                color="#f1f5f2", fontsize=6.6, weight="bold", zorder=19,
+                bbox=dict(boxstyle="round,pad=0.16", facecolor=PANEL, edgecolor="#e8eee9", linewidth=0.8, alpha=0.96),
+                **pill_kw)
+
+    rr_values = order.get("rr") or []
     for idx, target in enumerate(targets, start=1):
-        if not (low <= target <= high):
+        if not visible(target):
             continue
-        rr_values = order.get("rr") or []
         rr = _n(rr_values[idx - 1]) if idx - 1 < len(rr_values) else None
-        rr_text = (f"  {rr:.1f}R" if rr is not None and rr >= 5 and float(rr).is_integer() else f"  {rr:.2f}R" if rr is not None else "")
-        ax.axhline(target, color=target_color, linewidth=0.82, linestyle=(0, (4, 4)), alpha=0.88, zorder=8)
-        ax.text(
-            target_x,
-            _label_y(target, low, high),
-            f"TP{idx} {_fmt(target)}{rr_text}",
-            transform=ax.get_yaxis_transform(),
-            color=target_color, fontsize=6.0, weight="bold", ha="left", va="bottom",
-            bbox=dict(boxstyle="round,pad=0.10", facecolor=PANEL, edgecolor=target_color, linewidth=0.5, alpha=0.93),
-            zorder=17,
-        )
+        if rr is None and risk > 0:
+            rr = abs(target - entry) / risk
+        if idx == 1:
+            rr_text = f"  {rr:.2f}R" if rr is not None else ""
+            ax.plot([x0, x1], [target, target], color=REWARD, linewidth=1.1, alpha=0.95, zorder=9)
+            ax.text(xc, _label_y(target, low, high), f"TP{idx} {_fmt(target)}{rr_text}",
+                    color="white", fontsize=6.4, weight="bold", zorder=18,
+                    bbox=dict(boxstyle="round,pad=0.16", facecolor=REWARD, edgecolor=REWARD, alpha=0.92),
+                    **pill_kw)
+        else:
+            rr_text = f"  {rr:.1f}R" if rr is not None else ""
+            ax.plot([x0, x1], [target, target], color=REWARD, linewidth=0.8,
+                    linestyle=(0, (3, 3)), alpha=0.75, zorder=8)
+            ax.text(x1 - 0.2, _label_y(target, low, high), f"TP{idx} {_fmt(target)}{rr_text}",
+                    color=REWARD, fontsize=5.8, alpha=0.9, ha="right", va="bottom", zorder=17)
 
     return {
         "side": "LONG" if is_long else "SHORT",
@@ -683,17 +729,20 @@ def _h1_price_window(candles: list[dict[str, Any]], current: float | None, trend
 
 
 def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
-    """Render one price journey with a reference-style OI map on the right."""
+    """Render one price journey (M15 default, or H1) with the OI ladder on the right.
+
+    One image = one timeframe. ``timeframe`` must be "m15" or "h1"."""
     timeframe = str(timeframe or "m15").lower()
-    if timeframe not in {"m15", "h1"}:
-        raise ValueError("UNSUPPORTED_TIMEFRAME")
+    if timeframe not in _TIMEFRAME_LIMITS:
+        raise ValueError(f"MARKET_STORY_UNSUPPORTED_TIMEFRAME:{timeframe}")
+    tf_label = timeframe.upper()
     _font_setup()
     options = _chart_options(parsed)
     anchor = build_cfd_price_anchor(parsed)
 
-    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=60)
+    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=_TIMEFRAME_LIMITS[timeframe])
     if len(candles) < 12:
-        raise ValueError("MARKET_STORY_H1_NO_OHLC" if timeframe == "h1" else "MARKET_STORY_M15_NO_OHLC")
+        raise ValueError(f"MARKET_STORY_{tf_label}_NO_OHLC")
 
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
     walls = _walls(parsed, anchor)
@@ -702,7 +751,10 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
 
     # Contractual range: uptrend +100/-50, downtrend -100/+50, neutral ±75.
     chart_trend = _chart_trend_direction(parsed)
-    low, high = (_h1_price_window(candles, current, chart_trend) if timeframe == "h1" else _trend_price_window(current, chart_trend, candles))
+    if timeframe == "h1":
+        low, high = _h1_price_window(candles, current, chart_trend)
+    else:
+        low, high = _trend_price_window(current, chart_trend, candles)
     profile = _profile_rows_for_chart(profile_all, low, high)
     if not profile:
         profile = sorted(
@@ -760,13 +812,18 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         facecolor=DARK,
     )
 
-    # Price journey + one integrated OI profile. The profile shares the exact
-    # CFD price axis with the candles; there is no separate OI table panel.
-    ax = fig.add_axes([0.035, 0.105, 0.610, 0.775], facecolor=PANEL)
-    bx = fig.add_axes([0.650, 0.105, 0.315, 0.775], sharey=ax, facecolor=PROFILE)
+    # Price is dominant. Call/Put bars are the main right-side visual.
+    # OI positioning is the narrowest panel on the far right.
+    zone = 0.55 if options["mobile"] else CANDLE_ZONE
+    full_w = 0.93
+    ax = fig.add_axes([0.035, 0.105, full_w * zone, 0.775], facecolor="none")      # candles + levels
+    bg = fig.add_axes([0.035, 0.105, full_w, 0.775], sharey=ax, facecolor=PANEL)   # panel + OI bars
+    ox = fig.add_axes([0.035, 0.105, full_w, 0.775], sharey=ax, facecolor="none")  # labels + price axis
+    bg.set_zorder(0); ax.set_zorder(1); ox.set_zorder(2)
 
     _draw_candles(ax, candles)
-    ax.set_xlim(-1, len(candles) - 0.1)
+    trade_lanes = _trade_lane_count(trade_plan) if options["show_trade"] else 0
+    ax.set_xlim(-1, len(candles) - 0.1 + _trade_room(len(candles), trade_lanes))
     ax.set_ylim(low, high)
     ax.set_axisbelow(True)
     ax.grid(axis="y", color=GRID, linewidth=0.50, alpha=0.58)
@@ -778,16 +835,9 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     ax.spines["left"].set_visible(False)
     ax.spines["right"].set_color(BORDER)
 
-    ax.tick_params(
-        axis="y", right=True, labelright=True, left=False, labelleft=False,
-        colors="#c4cec7", labelsize=8.0, length=3, pad=5
-    )
-    try:
-        from matplotlib.ticker import MultipleLocator, FormatStrFormatter
-        ax.yaxis.set_major_locator(MultipleLocator(5.0))
-        ax.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
-    except Exception:
-        pass
+    ax.spines["right"].set_visible(False)
+    ax.grid(axis="y", visible=False)          # y-grid is drawn once on the full-width panel
+    ax.tick_params(axis="y", right=False, labelright=False, left=False, labelleft=False)
     ax.tick_params(axis="x", bottom=False, labelbottom=False)
     tf = ax.get_yaxis_transform()
 
@@ -960,17 +1010,13 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
         except Exception:
             rendered_trades = []
 
-    # Integrated OI profile: bars + compact C/P/Δ labels share the same
-    # price geometry as the candles. This is the visual contract used by
-    # the supplied reference images; no separate OI positioning table exists.
+    # OI bars: every strike row stays visible; width supplies hierarchy.
     row_count = len(profile)
     table_size, strike_size = _oi_profile_font_sizes(row_count)
     strikes = [float(row["strike"]) for row in profile]
     min_step = min([b - a for a, b in zip(strikes, strikes[1:]) if b > a] or [5.0])
-    row_h = min(
-        max(min_step * 0.31, 0.38),
-        (high - low) / max(row_count, 1) * 0.66,
-    )
+    row_h = min(max(min_step * 0.31, 0.38),
+                 (high - low) / max(row_count, 1) * 0.66)
 
     max_put = max([float(row.get("put") or 0.0) for row in profile] or [1.0])
     max_call = max([float(row.get("call") or 0.0) for row in profile] or [1.0])
@@ -978,110 +1024,205 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     max_call = max(max_call, 1.0)
 
     delta_values = sorted([
-        max(
-            abs(_n(row.get("call_change")) or 0.0),
-            abs(_n(row.get("put_change")) or 0.0),
-        )
+        max(abs(_n(row.get("call_change")) or 0.0),
+            abs(_n(row.get("put_change")) or 0.0))
         for row in profile
     ])
     hot_threshold = (
-        delta_values[
-            max(0, min(len(delta_values) - 1, int(len(delta_values) * 0.85)))
-        ]
+        delta_values[max(0, min(len(delta_values) - 1, int(len(delta_values) * 0.85)))]
         if delta_values else float("inf")
     )
 
-    bx.set_xlim(-1.02, 1.02)
-    bx.set_ylim(low, high)
-    bx.set_axisbelow(True)
-    bx.grid(axis="y", color=GRID, linewidth=0.42, alpha=0.28)
-    bx.grid(axis="x", visible=False)
-    for spine in bx.spines.values():
+    # ── Reference-style OI ladder: panel + bars (bg), labels + price axis (ox) ──
+    bg.set_ylim(low, high)
+    bg.set_xlim(0, 1)
+    bg.set_axisbelow(True)
+    bg.patch.set_alpha(0.62)
+    bg.grid(axis="y", color=GRID, linewidth=0.50, alpha=0.58)
+    bg.grid(axis="x", visible=False)
+    for spine in bg.spines.values():
         spine.set_color(BORDER)
-        spine.set_linewidth(0.65)
-    bx.spines["left"].set_visible(False)
-    bx.spines["right"].set_visible(False)
-    bx.spines["top"].set_visible(False)
-    bx.spines["bottom"].set_visible(False)
-    bx.tick_params(axis="y", left=False, labelleft=False, right=False, labelright=False)
-    bx.tick_params(axis="x", bottom=False, top=True, labeltop=True,
-                   colors=MUTED, labelsize=5.8, length=0, pad=4)
-    bx.set_xticks([0.02, 0.50, 0.98])
-    bx.set_xticklabels(["PUT OI", "STRIKE", "CALL OI"])
-    bx.axvline(0.50, color=BORDER, linewidth=0.55, alpha=0.85)
+        spine.set_linewidth(0.7)
+    bg.spines["top"].set_visible(False)
+    bg.spines["left"].set_visible(False)
+    bg.tick_params(axis="both", left=False, labelleft=False, right=False, labelright=False,
+                   bottom=False, labelbottom=False)
 
-    if current is not None and low <= current <= high:
-        bx.axhline(current, color=GREEN, linewidth=1.05, alpha=0.90, zorder=6)
+    ox.set_xlim(0, 1)
+    ox.set_ylim(low, high)
+    for spine in ox.spines.values():
+        spine.set_visible(False)
+    ox.tick_params(axis="x", bottom=False, labelbottom=False)
+    ox.yaxis.tick_right()
+    ox.tick_params(axis="y", right=True, labelright=True, left=False, labelleft=False,
+                   colors="#c4cec7", labelsize=8.0, length=3, pad=5)
+    try:
+        from matplotlib.ticker import MultipleLocator, FormatStrFormatter
+        ox.yaxis.set_major_locator(MultipleLocator(5.0))
+        ox.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
+    except Exception:
+        pass
+    otf = ox.get_yaxis_transform()
+    btf = bg.get_yaxis_transform()
+
+    # Clear profile header and divider: the OI map is one shared price ladder,
+    # not a separate table.
+    bg.axvline(STRIKE_X, color=PROFILE_DIVIDER, linewidth=0.9, alpha=0.85, zorder=2)
+    bg.text(
+        BAR_RIGHT - BAR_MAX_W * 0.96,
+        high,
+        "PUT OI       STRIKE       CALL OI",
+        transform=btf,
+        color=MUTED,
+        fontsize=5.8,
+        weight="bold",
+        ha="center",
+        va="bottom",
+        clip_on=True,
+        zorder=8,
+    )
+    bg.text(
+        BAR_RIGHT,
+        high - max((high - low) * 0.018, 0.8),
+        "BAR = OI   •   LABEL = OI / ΔOI",
+        transform=btf,
+        color=MUTED,
+        fontsize=4.8,
+        ha="right",
+        va="top",
+        clip_on=True,
+        zorder=8,
+    )
+
+    # Extend the user's source-bound rails across the ladder so every bar reads
+    # against the same SD / wall / flip / live prices.
+    def _rail(level: float | None, color: str, lw: float, alpha: float, ls: Any = "-", z: float = 1) -> None:
+        if level is not None and low <= level <= high:
+            ox.axhline(level, xmin=zone, xmax=1.0, color=color, linewidth=lw, alpha=alpha,
+                       linestyle=ls, zorder=z)
+
+    if options["show_sd"] and oi_sd.get("status") in {"VALID", "LOCKED_3SD"}:
+        for label, level, color, _xl, alpha in sd_rows:
+            _rail(level, color, 0.78 if label == "MEAN" else 0.55, alpha, (0, (3, 5)))
+    _rail(gamma_flip, ORANGE, 1.1, 0.9)
+    for idx, lvl in enumerate(call_walls[:5]):
+        _rail(
+            lvl,
+            WALL_CALL_COLOR,
+            1.25 if call_wall is not None and abs(lvl - call_wall) <= 0.5 else 0.68,
+            0.82 if call_wall is not None and abs(lvl - call_wall) <= 0.5 else 0.38,
+            "-" if call_wall is not None and abs(lvl - call_wall) <= 0.5 else (0, (3, 4)),
+            4 if idx == 0 else 3,
+        )
+    for idx, lvl in enumerate(put_walls[:5]):
+        _rail(
+            lvl,
+            WALL_PUT_COLOR,
+            1.25 if put_wall is not None and abs(lvl - put_wall) <= 0.5 else 0.68,
+            0.82 if put_wall is not None and abs(lvl - put_wall) <= 0.5 else 0.38,
+            "-" if put_wall is not None and abs(lvl - put_wall) <= 0.5 else (0, (3, 4)),
+            4 if idx == 0 else 3,
+        )
+
+    min_step_pt = ((high - low) and (ox.bbox.height / (fig.dpi / 72.0)) * min_step / (high - low)) or 20.0
+    dense = min_step_pt < 9.5
+    label_size = max(5.2, min(8.2, min_step_pt * 0.62))
+    max_oi = max(max_put, max_call, 1.0)
+    top_rows: set[float] = set()
+    if options["mobile"]:
+        ranked = sorted(profile, key=lambda r: max(r.get("call") or 0, r.get("put") or 0), reverse=True)[:10]
+        top_rows = {round(float(r["strike"]), 4) for r in ranked}
+    half_h = min(min_step * 0.38, (high - low) / max(row_count, 1) * 0.42)
+    bar_gap = max(min_step * 0.035, 0.10)
 
     for row in profile:
         y = float(row["strike"])
-        call = float(row.get("call") or 0.0)
-        put = float(row.get("put") or 0.0)
-        cdelta = _n(row.get("call_change"))
-        pdelta = _n(row.get("put_change"))
-        is_live = current is not None and abs(y-current) <= min_step*0.52
-        is_wall = any(
-            w is not None and abs(y-w) <= min_step*0.52
-            for w in (call_wall, put_wall)
-        )
+        call, put = float(row.get("call") or 0.0), float(row.get("put") or 0.0)
+        cdelta, pdelta = _n(row.get("call_change")), _n(row.get("put_change"))
+        is_live = current is not None and abs(y - current) <= min_step * 0.52
+        is_wall = any(w is not None and abs(y - w) <= min_step * 0.52 for w in (call_wall, put_wall))
         delta_impact = max(abs(cdelta or 0.0), abs(pdelta or 0.0))
         is_delta_hot = delta_impact > 0 and delta_impact >= hot_threshold
 
-        if is_live:
-            bx.axhspan(y-row_h*0.95, y+row_h*0.95, color=GREEN, alpha=0.10, zorder=0)
-        elif is_wall:
-            bx.axhspan(y-row_h*0.95, y+row_h*0.95, color=GOLD, alpha=0.06, zorder=0)
-        elif is_delta_hot:
-            bx.axhspan(y-row_h*0.88, y+row_h*0.88, color=CYAN, alpha=0.03, zorder=0)
-
-        # Bars grow toward the strike center. Put = left, call = right.
-        put_width = 0.34 * (put / max_put)
-        call_width = 0.34 * (call / max_call)
-        if options["show_oi"] and put_width > 0:
-            bx.add_patch(Rectangle(
-                (0.50 - put_width, y-row_h*0.44),
-                put_width, row_h*0.88,
-                facecolor=GOLD, edgecolor="none", alpha=0.92, zorder=3,
-            ))
-        if options["show_oi"] and call_width > 0:
-            bx.add_patch(Rectangle(
-                (0.50, y-row_h*0.44),
-                call_width, row_h*0.88,
-                facecolor=BLUE, edgecolor="none", alpha=0.92, zorder=3,
-            ))
-
-        # Compact evidence label is anchored to the right edge of the
-        # integrated profile so the OI bars remain visible, matching the
-        # supplied reference style without creating a second table panel.
-        _row_label(
-            bx,
-            fig,
-            0.975,
-            y,
-            [
-                (f"C {call:,.0f}", BLUE),
-                (f" {_fmt_delta(cdelta)}", GREEN if (cdelta or 0) >= 0 else RED),
-                (f" P {put:,.0f}", GOLD),
-                (f" {_fmt_delta(pdelta)}", GREEN if (pdelta or 0) >= 0 else RED),
-            ],
-            size=max(4.2, table_size + (0.25 if is_live else 0.0)),
-        )
-    # Mirror the same SD rails on the integrated OI profile.
-    if options["show_sd"] and oi_sd.get("status") in {"VALID", "LOCKED_3SD"}:
-        for label, level, color, width, alpha in sd_rows:
-            if level is None or not (low <= level <= high):
-                continue
-            bx.axhline(
-                level,
-                color=color,
-                linewidth=max(0.30, width if label in {"MEAN", "-3SD", "+3SD"} else 0.38),
-                alpha=alpha * 0.76,
-                linestyle=(0, (3, 5)),
-                zorder=2,
+        if is_live or is_wall or is_delta_hot:
+            bg.axhspan(
+                y - half_h * 1.22,
+                y + half_h * 1.22,
+                xmin=zone * 0.62,
+                xmax=1.0,
+                color=GREEN if is_live else GOLD if is_wall else CYAN,
+                alpha=0.11 if is_live else 0.075 if is_wall else 0.035,
+                zorder=1,
             )
 
+        cw = BAR_MAX_W * call / max_oi
+        pw = BAR_MAX_W * put / max_oi
+        if options["show_oi"] and cw > 0:
+            bg.add_patch(
+                Rectangle(
+                    (CALL_BAR_LEFT, y + bar_gap),
+                    min(cw, BAR_RIGHT - CALL_BAR_LEFT),
+                    max(half_h - bar_gap, 0.05),
+                    transform=btf,
+                    facecolor=CALL_COLOR,
+                    edgecolor=CALL_COLOR if is_wall else "none",
+                    linewidth=0.55 if is_wall else 0.0,
+                    alpha=0.96 if is_wall else 0.90,
+                    zorder=4,
+                )
+            )
+        if options["show_oi"] and pw > 0:
+            bg.add_patch(
+                Rectangle(
+                    (PUT_BAR_RIGHT - min(pw, PUT_BAR_RIGHT - PUT_BAR_LEFT), y - half_h),
+                    min(pw, PUT_BAR_RIGHT - PUT_BAR_LEFT),
+                    max(half_h - bar_gap, 0.05),
+                    transform=btf,
+                    facecolor=PUT_COLOR,
+                    edgecolor=PUT_COLOR if is_wall else "none",
+                    linewidth=0.55 if is_wall else 0.0,
+                    alpha=0.96 if is_wall else 0.90,
+                    zorder=4,
+                )
+            )
+        if not options["show_oi"]:
+            continue
+        if options["mobile"] and not (is_live or is_wall) and round(y, 4) not in top_rows:
+            continue
+        if dense and not (is_live or is_wall or is_delta_hot) and max(call, put) < 0.12 * max_oi:
+            continue
+        # Reference-style compact data column, kept outside both OI bar lanes.
+        parts = [(f"C {call:,.0f}", CALL_COLOR)]
+        if cdelta:
+            parts.append((f" {cdelta:+.0f}", GREEN if cdelta > 0 else RED))
+        parts.append(("  P ", PUT_COLOR))
+        parts.append((f"{put:,.0f}", PUT_COLOR))
+        if pdelta:
+            parts.append((f" {pdelta:+.0f}", GREEN if pdelta > 0 else RED))
+        _row_label(ox, fig, LABEL_X, y, parts, size=label_size)
+
+        ox.text(
+            STRIKE_X,
+            y,
+            f"{y:,.2f}",
+            transform=otf,
+            color=TEXT if is_live else MUTED,
+            fontsize=max(4.4, label_size * 0.92),
+            weight="bold" if is_live or is_wall else "normal",
+            ha="center",
+            va="center",
+            zorder=11,
+            clip_on=False,
+            path_effects=[pe.withStroke(linewidth=1.6, foreground=DARK, alpha=0.95)],
+        )
+
     if current is not None and low <= current <= high:
-        bx.axhline(current, color=GREEN, linewidth=1.0, alpha=0.90, zorder=6)
+        ax.axhline(current, color=GREEN, linewidth=1.0, alpha=0.95, zorder=7)
+        _rail(current, GREEN, 1.0, 0.95, "-", 7)
+        _pill(ox, zone + 0.027, current, "LIVE", GREEN, size=7.6, z=15)
+        ox.text(1.004, current, f"{current:,.2f}", transform=otf, color=DARK, fontsize=10.0,
+                weight="bold", ha="left", va="center", zorder=16, clip_on=False,
+                bbox=dict(boxstyle="square,pad=0.22", facecolor=GREEN, edgecolor=GREEN))
 
     # Time labels for the full 60-candle journey.
     tick_idx = [
@@ -1098,7 +1239,7 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     fig.text(0.035, 0.963, "XAUUSD MARKET STORY", color=TEXT,
              fontsize=17 if not options["mobile"] else 14, weight="bold", va="top")
     fig.text(0.035, 0.941,
-             f"{timeframe.upper()} • {chart_trend.upper()} RANGE • {len(candles)} BARS",
+             f"{tf_label} • {chart_trend.upper()} RANGE • {len(candles)} BARS",
              color=GREEN, fontsize=6.9, weight="bold", va="top")
 
     metrics = (
@@ -1125,14 +1266,34 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
              color=MUTED, fontsize=6.1, weight="bold", ha="right", va="top")
 
     if rendered_trades:
-        plan_text = " | ".join(
-            f"{item['order_type']} {_fmt(item['entry'])} • SL {_fmt(item['stop'])}"
-            for item in rendered_trades[:2]
+        plan_text_parts = []
+        for item in rendered_trades[:2]:
+            rr = None
+            if item.get("targets"):
+                risk = abs(float(item["entry"]) - float(item["stop"]))
+                if risk > 0:
+                    rr = abs(float(item["targets"][0]) - float(item["entry"])) / risk
+            rr_text = f" • R1 {rr:.2f}" if rr is not None else ""
+            plan_text_parts.append(
+                f"{'LONG' if item['side'] == 'LONG' else 'SHORT'} "
+                f"{item['order_type']} {_fmt(item['entry'])} • SL {_fmt(item['stop'])}{rr_text}"
+            )
+        fig.text(
+            0.965,
+            0.920,
+            " | ".join(plan_text_parts),
+            color=TEXT,
+            fontsize=6.3,
+            weight="bold",
+            ha="right",
+            va="top",
+            bbox=dict(
+                boxstyle="round,pad=0.18",
+                facecolor=PANEL,
+                edgecolor=REWARD if rendered_trades[0]["side"] == "LONG" else RED,
+                linewidth=0.85,
+            ),
         )
-        fig.text(0.965, 0.920, plan_text, color=TEXT, fontsize=6.3,
-                 weight="bold", ha="right", va="top",
-                 bbox=dict(boxstyle="round,pad=0.18", facecolor=PANEL,
-                           edgecolor=BORDER, linewidth=0.65))
 
     observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "")        .replace("T"," ").replace("Z","")
     if "+" in observed:
@@ -1141,10 +1302,11 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
              color=MUTED, fontsize=6.0, ha="right", va="top")
 
     fig.text(0.035, 0.035,
-             f"CFD {_fmt(current)} • RANGE {_fmt(high-low,0)}$ • {timeframe.upper()} {len(candles)}",
+             f"CFD {_fmt(current)} • RANGE {_fmt(high-low,0)}$ • {tf_label} {len(candles)}"
+             + (" • Trade boxes are conditional scenarios, not orders" if rendered_trades else ""),
              color=MUTED, fontsize=6.2, va="bottom")
     fig.text(0.965, 0.035,
-             "OI PROFILE • CALL / ΔCALL / PUT / ΔPUT • CFD-ALIGNED",
+             "CALL OI / ΔOI / PUT OI • CFD-NORMALIZED • BARS ANCHORED RIGHT",
              color=MUTED, fontsize=6.0, ha="right", va="bottom")
 
     out = BytesIO()
@@ -1156,23 +1318,16 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     return out.getvalue()
 
 def render_market_story_charts(parsed: dict[str, Any]) -> dict[str, bytes]:
-    """Render M15 and optional H1 pages independently."""
+    """Render the M15 page and, when H1 data exists, the H1 page.
+
+    M15 is required (raises like render_market_story_chart). H1 is additive:
+    if it cannot be rendered it is simply absent from the result."""
     out = {"m15": render_market_story_chart(parsed, "m15")}
     try:
         out["h1"] = render_market_story_chart(parsed, "h1")
-    except ValueError:
+    except Exception:
         pass
     return out
-
-
-def _trade_lane_count(plan: dict[str, Any]) -> int:
-    return min(2, len(plan.get("pending_orders") or []))
-
-
-def _trade_room(candle_count: int, lane_count: int) -> float:
-    if lane_count <= 0 or candle_count <= 0:
-        return 0.0
-    return min(0.4, max(0.0, 0.20 * lane_count))
 
 
 __all__ = ["render_market_story_chart", "render_market_story_charts"]

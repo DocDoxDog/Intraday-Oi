@@ -656,3 +656,73 @@ def test_market_story_chart_uses_one_integrated_oi_profile_not_a_separate_positi
 
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(created) == 2
+
+
+def test_reference_style_oi_ladder_uses_overlaid_axes_and_right_anchored_labels(monkeypatch):
+    from matplotlib.figure import Figure
+
+    original_add_axes = Figure.add_axes
+    created = []
+
+    def tracked_add_axes(self, *args, **kwargs):
+        ax = original_add_axes(self, *args, **kwargs)
+        created.append(ax)
+        return ax
+
+    monkeypatch.setattr(Figure, "add_axes", tracked_add_axes)
+
+    parsed = {
+        "cfd_price": 3778.92,
+        "future_price": 3805.50,
+        "basis_diff": 26.58,
+        "vol": 36.15,
+        "dte": 0.30,
+        "technical_context": {
+            "ohlcv": {
+                "m15": [
+                    {
+                        "datetime": f"2026-12-08T{i // 4:02d}:{(i % 4) * 15:02d}:00Z",
+                        "open": 3770 + i * 0.12,
+                        "high": 3772 + i * 0.12,
+                        "low": 3768 + i * 0.12,
+                        "close": 3771 + i * 0.12,
+                    }
+                    for i in range(60)
+                ]
+            }
+        },
+        "raw_series": {
+            "market_state": {
+                "gamma": {"call_wall": 3783.42, "put_wall": 3773.42, "gamma_flip": 3771.16},
+                "levels": {"support_current": 3778.42, "resistance_current": 3783.42},
+            },
+            "market_psychology": {
+                "state": "FAILED_BREAKDOWN",
+                "squeeze": {"status": "NOT_CONFIRMED"},
+            },
+            "strike_rows": [
+                {"strike": 3773.42, "oiCall": 29, "oiPut": 64, "oiCallChange": 44, "oiPutChange": 64},
+                {"strike": 3778.42, "oiCall": 48, "oiPut": 7, "oiCallChange": 44, "oiPutChange": 5},
+                {"strike": 3783.42, "oiCall": 44, "oiPut": 16, "oiCallChange": 44, "oiPutChange": 10},
+            ],
+        },
+    }
+
+    data = render_market_story_chart(parsed)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(created) == 3
+    bounds = [tuple(round(float(v), 6) for v in ax.get_position().bounds) for ax in created]
+    assert len(set(bounds)) == 1
+    assert created[0].get_zorder() == 1
+    assert created[1].get_zorder() == 0
+    assert created[2].get_zorder() == 2
+
+
+def test_reference_style_trade_box_geometry_is_used():
+    from src.market_story_chart import _trade_box_x, _trade_room
+
+    x0, x1 = _trade_box_x(60, 0)
+    assert x0 > 60
+    assert x1 > x0
+    assert _trade_room(60, 1) > 0
+    assert _trade_room(60, 2) > _trade_room(60, 1)
