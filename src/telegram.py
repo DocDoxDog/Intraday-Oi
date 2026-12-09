@@ -474,11 +474,16 @@ def send(
 
             # Text delivery is isolated from narrative/plan rendering. A single
             # renderer regression must never erase the customer text after images succeed.
-            text_jobs = (
+            customer_news_alerts = (
+                ((parsed.get("raw_series") or {}).get("news_event") or {}).get("customer_card_alert_actions")
+                or []
+            )
+            text_jobs = [
                 (_format_analysis_message, _fallback_analysis_message, "analysis"),
                 (_format_trade_plan_message, _fallback_trade_plan_message, "trade plan"),
-                (render_macro_news, lambda p, a: "", "macro/news"),
-            )
+            ]
+            if customer_news_alerts:
+                text_jobs.append((render_macro_news, lambda p, a: "", "macro/news"))
             for renderer, fallback, label in text_jobs:
                 try:
                     message = renderer(parsed, ai_result)
