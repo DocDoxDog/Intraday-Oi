@@ -247,7 +247,7 @@ def _action(execution: dict[str, Any], truth: str, active: dict[str, Any], state
     state_name = str(execution.get("state") or "").upper()
     permission = str(execution.get("trade_permission") or "").upper()
     market_risk = str(state.get("risk_state") or state.get("risk_regime") or "").upper()
-    if truth in {"STALE", "INVALID"} or "HALT" in market_risk or risk in {"BLOCKED", "FAIL"}:
+    if truth in {"STALE", "INVALID", "PARTIAL"} or "HALT" in market_risk or risk in {"BLOCKED", "FAIL"}:
         return "NO TRADE", "ข้อมูลสำคัญไม่พร้อมหรือเกณฑ์ความเสี่ยงยังไม่ผ่าน"
     active_side = str(active.get("side") or "").upper()
     if active.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}:
@@ -270,7 +270,7 @@ def _action(execution: dict[str, Any], truth: str, active: dict[str, Any], state
 
 
 def _confidence(action: str, truth: str, state: dict[str, Any], execution: dict[str, Any]) -> str:
-    if action == "NO TRADE" or truth == "INVALID":
+    if action == "NO TRADE" or truth != "FRESH":
         return "LOW"
     audit = ((state.get("analysis_audit") or {}).get("status") or "").upper()
     if action in {"BUY", "SELL"} and truth == "FRESH" and audit in {"", "PASS", "OK"}:
