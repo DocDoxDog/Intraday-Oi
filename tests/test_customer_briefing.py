@@ -217,7 +217,7 @@ def test_commentary_contains_institutional_microstructure_causality_without_lega
         {
             "range": {"low": 3761.12, "high": 3781.12},
             "decision": {"structural_bias": "BULLISH"},
-            "liquidity": {"gate": "WAITING", "preferred_event": "SELL_SIDE_SWEEP"},
+            "liquidity": {"gate": "SWEEP_DETECTED", "preferred_event": "SELL_SIDE_SWEEP"},
         }
     )
     state["gamma"].update(
