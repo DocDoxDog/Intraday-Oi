@@ -207,7 +207,8 @@ def _validated_walls(
     return call, put, combined
 
 
-def _range_from_state(state: dict[str, Any]) -> tuple[float | None, float | None]:
+def _range_from_state(state: dict[str, Any], spot: float | None = None) -> tuple[float | None, float | None]:
+    """Resolve an intraday range without promoting a distant macro wall."""
     levels = state.get("levels") or {}
     range_data = state.get("range") or state.get("price_range") or {}
     low = _n(state.get("range_low"))
@@ -216,10 +217,32 @@ def _range_from_state(state: dict[str, Any]) -> tuple[float | None, float | None
         low = _n(range_data.get("low"))
     if high is None and isinstance(range_data, dict):
         high = _n(range_data.get("high"))
+
+    current_low = _n(levels.get("support_current"))
+    current_high = _n(levels.get("resistance_current"))
+    if (
+        spot is not None
+        and current_low is not None
+        and current_high is not None
+        and current_low < spot < current_high
+    ):
+        current_width = current_high - current_low
+        explicit_width = (
+            high - low
+            if low is not None and high is not None and high > low
+            else None
+        )
+        # If the explicit range is materially wider than the nearest current
+        # structural boundaries, it is a context range, not an intraday range.
+        if explicit_width is None or (
+            current_width > 0 and explicit_width >= current_width * 2.5
+        ):
+            low, high = current_low, current_high
+
     if low is None:
-        low = _n(levels.get("support_current"))
+        low = current_low
     if high is None:
-        high = _n(levels.get("resistance_current"))
+        high = current_high
     if low is not None and high is not None and low >= high:
         return None, None
     return low, high
@@ -438,7 +461,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     net_gex = _n(gamma.get("net_gex"))
     gamma_flip = _n(gamma.get("gamma_flip"))
     call_wall, put_wall, walls_combined = _validated_walls(parsed, cfd, fut, gamma)
-    low, high = _range_from_state(state)
+    low, high = _range_from_state(state, cfd)
 
     active = raw.get("active_trade_state") or {}
     if not isinstance(active, dict):
