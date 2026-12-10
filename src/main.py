@@ -215,6 +215,91 @@ def _sync_live_candles(parsed: dict) -> None:
 
 
 
+def _emergency_delivery_enabled() -> bool:
+    return os.environ.get("OI_EMERGENCY_DELIVERY", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
+def _emergency_admin_chat_ids() -> list[str]:
+    """Resolve only owner/admin recipients for runtime-degraded diagnostics.
+
+    Emergency diagnostics must never reuse the customer registry. A blocked
+    customer-data run may disclose internal failure details, so the transport
+    path is deliberately bounded to explicit admin destinations.
+    """
+    configured = clean_chat_ids(
+        str(os.environ.get("OI_EMERGENCY_ADMIN_CHAT_IDS") or "").split(",")
+    )
+    if configured:
+        return configured
+    fallback = clean_chat_ids(
+        [str(os.environ.get("OI_EMERGENCY_FALLBACK_CHAT_ID") or "").strip()]
+    )
+    return fallback
+
+
+def _runtime_degraded_alert(parsed: dict, runtime_quality: dict) -> str:
+    """Build a deterministic owner/admin diagnostic with no trading instruction."""
+    issues = [str(item) for item in (runtime_quality.get("issues") or []) if str(item).strip()]
+    warnings = [str(item) for item in (runtime_quality.get("warnings") or []) if str(item).strip()]
+    observed = parsed.get("observed_at") or parsed.get("retrieved_at") or "UNKNOWN"
+    futures = parsed.get("future_price")
+    futures_text = "UNKNOWN"
+    try:
+        futures_text = f"{float(futures):,.2f}"
+    except (TypeError, ValueError):
+        pass
+    issue_text = ", ".join(issues) or "RUNTIME_QUALITY_BLOCKED"
+    warning_text = ", ".join(warnings) or "ไม่มี"
+    return (
+        "🚨 GOLD BOT — DATA DEGRADED\n"
+        f"เวลา: {observed}\n"
+        "สถานะ: หยุดส่ง Customer Analysis / Trade Plan ชั่วคราว\n"
+        f"FUT: {futures_text} · CFD: UNKNOWN\n"
+        f"สาเหตุหลัก: {issue_text}\n"
+        f"คำเตือน: {warning_text}\n"
+        "การป้องกัน: ระบบไม่สร้างราคา CFD, Entry, SL หรือ TP ขึ้นมาเอง\n"
+        "เส้นทางฉุกเฉิน: แจ้งเฉพาะ owner/admin เพื่อให้ตรวจ data provider และ heartbeat"
+    )
+
+
+def _send_runtime_degraded_alert(
+    parsed: dict,
+    runtime_quality: dict,
+    *,
+    audit_sink: list[dict] | None = None,
+) -> bool:
+    recipients = _emergency_admin_chat_ids()
+    if not recipients:
+        print(
+            "🟠 Runtime degraded alert enabled but no explicit admin recipient is configured",
+            file=sys.stderr,
+        )
+        return False
+    try:
+        telegram.send_news(
+            _runtime_degraded_alert(parsed, runtime_quality),
+            chat_ids=recipients,
+            audit_callback=_make_delivery_audit(
+                f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:runtime-degraded",
+                "telegram_runtime_degraded",
+                sink=audit_sink,
+            ),
+        )
+        print(
+            f"✅ Runtime degraded diagnostic sent to {len(recipients)} owner/admin recipient(s)",
+            flush=True,
+        )
+        return True
+    except Exception as exc:
+        print(
+            f"⚠️ Runtime degraded diagnostic delivery failed: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return False
+
+
 def run():
     # Live path never writes to Supabase. Delivery audit/notified actions are
     # buffered in memory and flushed by the final best-effort persistence stage.
@@ -1656,7 +1741,10 @@ def run():
     # Supabase persistence is intentionally deferred until after Telegram/LINE delivery.
     # All live customer output below uses in-memory bytes/context only.
 
+    # Separate customer-content approval from emergency transport. A blocked
+    # customer bundle must never silence the owner/admin diagnostic path.
     delivery_enabled = bool(policy.notify and runtime_quality.get("delivery_allowed", True))
+    emergency_delivery_enabled = bool(policy.notify and _emergency_delivery_enabled())
     registry_available = False
     chat_ids: list[str] = []
     if delivery_enabled:
@@ -1686,6 +1774,15 @@ def run():
             )
     else:
         print("[7/9] Customer delivery disabled by run policy/runtime quality gate")
+        if (
+            emergency_delivery_enabled
+            and str(runtime_quality.get("status") or "").upper() == "BLOCKED"
+        ):
+            _send_runtime_degraded_alert(
+                parsed,
+                runtime_quality,
+                audit_sink=pending_delivery_events,
+            )
 
     if chat_ids:
         print(
