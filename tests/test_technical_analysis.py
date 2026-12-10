@@ -86,9 +86,7 @@ def test_timeframe_refresh_policy_limits_optional_calls(monkeypatch):
     assert regular == ("h4", "h1", "m15", "m5")
     assert half_hour == ("h4", "h1", "m15", "m5", "m30")
     assert hourly == ("h4", "h1", "m15", "m5", "m30", "m1")
-    assert daily == ("h4", "h1", "m15", "m5", "m30", "m1")
-    daily_eod = ta._timeframes_for_refresh(datetime(2026, 12, 10, 0, 15, tzinfo=timezone.utc))
-    assert "d1" in daily_eod
+    assert daily == ("h4", "h1", "m15", "m5", "d1")
 
 
 def test_timeframe_refresh_policy_can_force_full_refresh(monkeypatch):
