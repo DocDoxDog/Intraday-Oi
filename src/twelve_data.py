@@ -73,7 +73,7 @@ def _request_json(url: str, params: dict[str, Any], *, attempts: int = 3) -> dic
                 if attempt < attempts - 1:
                     time.sleep(0.75 * (2 ** attempt))
                     continue
-                raise last_error
+                raise TwelveDataError(str(last_error))
             return data
         except requests.RequestException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
