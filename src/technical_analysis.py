@@ -380,13 +380,70 @@ def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[
     return out
 
 
+def _empty_structure() -> dict:
+    """Stable placeholder for a timeframe that failed independently.
+
+    Missing provider data must not erase valid candles from other timeframes.
+    Consumers can distinguish this state through data_quality.
+    """
+    return {
+        "timestamp": None,
+        "close": None,
+        "ema50": None,
+        "ema200": None,
+        "ema14": None,
+        "ema21": None,
+        "ema34": None,
+        "ema_alignment": "unknown",
+        "rsi14": None,
+        "rsi21": None,
+        "rsi34": None,
+        "bollinger": _bollinger([], 20, 2.0),
+        "trend": "neutral",
+        "sweep": "none",
+        "bos": "none",
+        "choch": "none",
+        "divergence": {"type": "none", "status": "INSUFFICIENT"},
+        "fvg": None,
+        "order_block": None,
+        "fibonacci": {
+            "swing_high": None,
+            "swing_low": None,
+            "retracement_62": None,
+            "retracement_79": None,
+            "retracement_62_bullish": None,
+            "retracement_79_bullish": None,
+            "retracement_62_bearish": None,
+            "retracement_79_bearish": None,
+        },
+        "previous_close": None,
+        "prior_high": None,
+        "prior_low": None,
+        "atr14": None,
+        "vwap": None,
+        "latest_volume": None,
+        "volume_source_available": False,
+        "momentum_5": None,
+        "momentum_pct_5": None,
+    }
+
+
 def build_context(api_key: str | None = None, symbol: str | None = None) -> dict:
     key = api_key or os.environ.get("TWELVEDATA_API_KEY", "")
     if not key:
         raise RuntimeError("TWELVEDATA_API_KEY ไม่ได้ตั้งค่า")
     symbol = symbol or os.environ.get("TWELVEDATA_SYMBOL", "XAU/USD")
-    result = {"source": "twelve_data", "symbol": symbol, "timeframes": {}}
+    result = {
+        "source": "twelve_data",
+        "symbol": symbol,
+        "timeframes": {},
+        "ohlcv": {},
+        "fetch_errors": {},
+    }
     candles_by_tf: dict[str, list[dict]] = {}
+
+    # Each timeframe is independent. A provider failure on D1 must not erase
+    # valid M15/H1 candles required by the customer charts.
     for name, interval in {
         "h4": "4h",
         "h1": "1h",
@@ -396,15 +453,36 @@ def build_context(api_key: str | None = None, symbol: str | None = None) -> dict
         "m1": "1min",
         "d1": "1day",
     }.items():
-        candles = _fetch(symbol, interval, key)
-        candles_by_tf[name] = candles
-        result["timeframes"][name] = _structure(candles)
-        # Persistable source history: downstream engines can build price memory
-        # and event outcomes without refetching or relying on derived summaries.
-        result.setdefault("ohlcv", {})[name] = candles
+        try:
+            candles = _fetch(symbol, interval, key)
+        except Exception as exc:
+            candles = []
+            result["fetch_errors"][name] = {
+                "interval": interval,
+                "error": type(exc).__name__,
+                "message": str(exc),
+            }
+            print(
+                f"⚠️ Twelve Data OHLC {name.upper()} unavailable; preserving other timeframes: "
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
 
-    # OHLCV profile is intentionally labeled as a bar proxy. We do not claim
-    # tick-level executed-volume precision without tick/order-book source data.
+        candles_by_tf[name] = candles
+        result["timeframes"][name] = _structure(candles) if candles else _empty_structure()
+        if candles:
+            result["ohlcv"][name] = candles
+
+    if not any(candles_by_tf.values()):
+        details = ", ".join(
+            f"{name}={info.get('error')}"
+            for name, info in (result.get("fetch_errors") or {}).items()
+        )
+        raise RuntimeError(
+            "Twelve Data OHLC unavailable for all timeframes"
+            + (f": {details}" if details else "")
+        )
+
     try:
         result["auction"] = build_auction_profile(
             candles_by_tf.get("m5") or [],
@@ -420,15 +498,24 @@ def build_context(api_key: str | None = None, symbol: str | None = None) -> dict
             "error": type(exc).__name__,
         }
 
-    h4, h1 = result["timeframes"]["h4"], result["timeframes"]["h1"]
+    h4 = result["timeframes"].get("h4") or _empty_structure()
+    h1 = result["timeframes"].get("h1") or _empty_structure()
+    m15 = result["timeframes"].get("m15") or _empty_structure()
+    m5 = result["timeframes"].get("m5") or _empty_structure()
     result["confirmation"] = {
-        "htf_aligned": h4["trend"] != "neutral" and h4["trend"] == h1["trend"],
+        "htf_aligned": (
+            h4["trend"] != "neutral"
+            and h1["trend"] != "neutral"
+            and h4["trend"] == h1["trend"]
+        ),
         "bias": h4["trend"] if h4["trend"] == h1["trend"] else "mixed",
-        "m15_m5_aligned": result["timeframes"]["m15"]["trend"] == result["timeframes"]["m5"]["trend"],
+        "m15_m5_aligned": (
+            m15["trend"] != "neutral"
+            and m5["trend"] != "neutral"
+            and m15["trend"] == m5["trend"]
+        ),
     }
 
-    # Machine-readable source quality: consumers can distinguish "no signal"
-    # from "bad/missing data" instead of silently treating both as neutral.
     quality = {}
     for name, candles in candles_by_tf.items():
         stamps = [_parse_dt(x.get("datetime")) for x in candles]
@@ -447,5 +534,7 @@ def build_context(api_key: str | None = None, symbol: str | None = None) -> dict
         "source": "twelve_data",
         "status": "VALID" if all(x["status"] == "VALID" for x in quality.values()) else "DEGRADED",
         "timeframes": quality,
+        "fetch_errors": result["fetch_errors"],
     }
     return result
+
