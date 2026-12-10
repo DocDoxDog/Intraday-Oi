@@ -442,7 +442,7 @@ def _timeframes_for_refresh(now: datetime | None = None) -> tuple[str, ...]:
         selected.append("m30")
     if now.minute == 0:
         selected.append("m1")
-    if now.hour == 0 and now.minute == 0:
+    if now.hour == 0 and now.minute == 15:
         selected.append("d1")
     return tuple(selected)
 
