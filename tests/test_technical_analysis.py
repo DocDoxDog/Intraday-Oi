@@ -81,12 +81,14 @@ def test_timeframe_refresh_policy_limits_optional_calls(monkeypatch):
     regular = ta._timeframes_for_refresh(datetime(2026, 12, 10, 7, 44, tzinfo=timezone.utc))
     half_hour = ta._timeframes_for_refresh(datetime(2026, 12, 10, 7, 30, tzinfo=timezone.utc))
     hourly = ta._timeframes_for_refresh(datetime(2026, 12, 10, 7, 0, tzinfo=timezone.utc))
-    daily = ta._timeframes_for_refresh(datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc))
+    daily = ta._timeframes_for_refresh(datetime(2026, 12, 10, 0, 15, tzinfo=timezone.utc))
 
     assert regular == ("h4", "h1", "m15", "m5")
     assert half_hour == ("h4", "h1", "m15", "m5", "m30")
     assert hourly == ("h4", "h1", "m15", "m5", "m30", "m1")
-    assert daily == ("h4", "h1", "m15", "m5", "m30", "m1", "d1")
+    assert daily == ("h4", "h1", "m15", "m5", "m30", "m1")
+    daily_eod = ta._timeframes_for_refresh(datetime(2026, 12, 10, 0, 15, tzinfo=timezone.utc))
+    assert "d1" in daily_eod
 
 
 def test_timeframe_refresh_policy_can_force_full_refresh(monkeypatch):
