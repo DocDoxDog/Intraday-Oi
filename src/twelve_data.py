@@ -11,22 +11,145 @@ from statistics import median
 
 from .price_memory import build_price_memory
 
-API_URL = "https://api.twelvedata.com/time_series"
+BASE_URL = "https://api.twelvedata.com"
+API_URL = f"{BASE_URL}/time_series"
+QUOTE_URL = f"{BASE_URL}/quote"
 DEFAULT_SYMBOL = "XAU/USD"
 DEFAULT_MAX_AGE_SECONDS = 600
+TRANSIENT_HTTP_STATUSES = {429, 500, 502, 503, 504}
 
 
 def _parse_timestamp(value: Any) -> datetime | None:
-    if not value:
+    if value in (None, ""):
         return None
     try:
-        text = str(value).strip().replace("Z", "+00:00")
+        if isinstance(value, (int, float)):
+            return datetime.fromtimestamp(float(value), tz=timezone.utc)
+        text = str(value).strip()
+        if text.isdigit():
+            return datetime.fromtimestamp(float(text), tz=timezone.utc)
+        text = text.replace("Z", "+00:00")
         dt = datetime.fromisoformat(text)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(timezone.utc)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _request_json(url: str, params: dict[str, Any], *, attempts: int = 3) -> dict[str, Any]:
+    """Fetch Twelve Data JSON with bounded retries for transient provider failures.
+
+    Twelve Data documents HTTP 500 as a server-side error that should be retried.
+    We also retry rate limiting and common gateway/service-unavailable responses;
+    authentication/parameter errors fail immediately so bad configuration is not
+    hidden behind repeated requests.
+    """
+    last_error: Exception | None = None
+    for attempt in range(max(1, attempts)):
+        try:
+            response = requests.get(url, params=params, timeout=(8, 20))
+            if response.status_code in TRANSIENT_HTTP_STATUSES:
+                last_error = RuntimeError(
+                    f"HTTP {response.status_code} from {url.rsplit('/', 1)[-1]}"
+                )
+                if attempt < attempts - 1:
+                    time.sleep(0.75 * (2 ** attempt))
+                    continue
+                raise last_error
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict):
+                raise ValueError("Twelve Data returned a non-object JSON payload")
+            code = data.get("code")
+            status = str(data.get("status") or "").lower()
+            if code in TRANSIENT_HTTP_STATUSES or (
+                status == "error" and str(code or "").isdigit() and int(code) in TRANSIENT_HTTP_STATUSES
+            ):
+                last_error = RuntimeError(
+                    f"Twelve Data provider error code={code}: {data.get('message') or data}"
+                )
+                if attempt < attempts - 1:
+                    time.sleep(0.75 * (2 ** attempt))
+                    continue
+                raise last_error
+            return data
+        except requests.RequestException as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            last_error = exc
+            if status in TRANSIENT_HTTP_STATUSES and attempt < attempts - 1:
+                time.sleep(0.75 * (2 ** attempt))
+                continue
+            raise TwelveDataError(f"Twelve Data request failed: {exc}") from exc
+        except ValueError as exc:
+            last_error = exc
+            if attempt < attempts - 1:
+                time.sleep(0.75 * (2 ** attempt))
+                continue
+            raise TwelveDataError(f"Twelve Data invalid JSON: {exc}") from exc
+        except RuntimeError:
+            raise
+
+    raise TwelveDataError(f"Twelve Data request failed: {last_error}")
+
+
+def _validate_spot_payload(
+    payload: dict[str, Any],
+    *,
+    source_endpoint: str,
+    symbol: str,
+    max_age: int,
+) -> dict[str, Any]:
+    """Normalize /quote or /time_series into one point-in-time spot contract."""
+    latest: dict[str, Any]
+    if source_endpoint == "quote":
+        latest = payload
+    else:
+        values = payload.get("values") or []
+        if not values or not isinstance(values[0], dict):
+            raise TwelveDataError("Twelve Data ไม่คืนค่า spot")
+        latest = values[0]
+
+    raw_price = latest.get("price")
+    if raw_price in (None, ""):
+        raw_price = latest.get("close")
+    try:
+        spot = float(raw_price)
+    except (TypeError, ValueError) as exc:
+        raise TwelveDataError(
+            f"Twelve Data คืนราคา spot ไม่ถูกต้องจาก {source_endpoint}: {latest}"
+        ) from exc
+
+    timestamp_raw = latest.get("datetime")
+    if timestamp_raw in (None, ""):
+        timestamp_raw = latest.get("timestamp")
+    timestamp = _parse_timestamp(timestamp_raw)
+    if timestamp is None:
+        raise TwelveDataError(
+            f"Twelve Data คืน timestamp ไม่ถูกต้องจาก {source_endpoint}: {timestamp_raw}"
+        )
+
+    now = datetime.now(timezone.utc)
+    age_seconds = (now - timestamp).total_seconds()
+    if age_seconds < -30:
+        raise TwelveDataError(
+            f"Twelve Data timestamp อยู่ในอนาคต {abs(age_seconds):.0f}s"
+        )
+    if age_seconds > max_age:
+        raise TwelveDataError(
+            f"Twelve Data spot stale: age={age_seconds:.0f}s > max={max_age}s"
+        )
+
+    return {
+        "symbol": symbol,
+        "spot_price": spot,
+        "timestamp": timestamp.isoformat(),
+        "age_seconds": round(max(0.0, age_seconds), 1),
+        "max_age_seconds": max_age,
+        "interval": "realtime" if source_endpoint == "quote" else "1min",
+        "source": "twelve_data",
+        "source_endpoint": source_endpoint,
+    }
 
 
 class TwelveDataError(RuntimeError):
@@ -37,37 +160,8 @@ def fetch_spot(symbol: str | None = None, api_key: str | None = None) -> dict[st
     key = api_key or os.environ.get("TWELVEDATA_API_KEY", "")
     if not key:
         raise TwelveDataError("TWELVEDATA_API_KEY ไม่ได้ตั้งค่า")
-    params = {
-        "symbol": symbol or os.environ.get("TWELVEDATA_SYMBOL", DEFAULT_SYMBOL),
-        "interval": "1min",
-        "outputsize": 1,
-        "timezone": "UTC",
-        "apikey": key,
-    }
-    try:
-        response = requests.get(API_URL, params=params, timeout=20)
-        response.raise_for_status()
-        data = response.json()
-    except (requests.RequestException, ValueError) as exc:
-        raise TwelveDataError(f"เรียก Twelve Data ไม่สำเร็จ: {exc}") from exc
-    if data.get("status") == "error" or data.get("code"):
-        raise TwelveDataError(data.get("message") or str(data))
-    values = data.get("values") or []
-    if not values:
-        raise TwelveDataError("Twelve Data ไม่คืนค่า spot")
-    latest = values[0]
-    try:
-        spot = float(latest["close"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise TwelveDataError(f"ค่า close จาก Twelve Data ไม่ถูกต้อง: {latest}") from exc
 
-    timestamp_raw = latest.get("datetime")
-    timestamp = _parse_timestamp(timestamp_raw)
-    if timestamp is None:
-        raise TwelveDataError(f"Twelve Data คืน timestamp ไม่ถูกต้อง: {timestamp_raw}")
-
-    now = datetime.now(timezone.utc)
-    age_seconds = (now - timestamp).total_seconds()
+    resolved_symbol = symbol or os.environ.get("TWELVEDATA_SYMBOL", DEFAULT_SYMBOL)
     try:
         configured_max_age = int(
             os.environ.get(
@@ -78,20 +172,46 @@ def fetch_spot(symbol: str | None = None, api_key: str | None = None) -> dict[st
     except (TypeError, ValueError):
         configured_max_age = DEFAULT_MAX_AGE_SECONDS
     max_age = max(30, configured_max_age)
-    if age_seconds < -30:
-        raise TwelveDataError(f"Twelve Data timestamp อยู่ในอนาคต {abs(age_seconds):.0f}s")
-    if age_seconds > max_age:
-        raise TwelveDataError(f"Twelve Data spot stale: age={age_seconds:.0f}s > max={max_age}s")
 
-    return {
-        "symbol": params["symbol"],
-        "spot_price": spot,
-        "timestamp": timestamp.isoformat(),
-        "age_seconds": round(max(0.0, age_seconds), 1),
-        "max_age_seconds": max_age,
-        "interval": "1min",
-        "source": "twelve_data",
+    quote_params = {
+        "symbol": resolved_symbol,
+        "timezone": "UTC",
+        "apikey": key,
     }
+    series_params = {
+        "symbol": resolved_symbol,
+        "interval": "1min",
+        "outputsize": 1,
+        "timezone": "UTC",
+        "apikey": key,
+    }
+
+    errors: list[str] = []
+    # /quote is the lightweight latest-price endpoint; keep /time_series as a
+    # compatibility fallback because the latter also provides a timestamped
+    # close when /quote is unavailable.
+    for endpoint_name, url, params in (
+        ("quote", QUOTE_URL, quote_params),
+        ("time_series", API_URL, series_params),
+    ):
+        try:
+            data = _request_json(url, params)
+            if data.get("status") == "error" or data.get("code"):
+                raise TwelveDataError(data.get("message") or str(data))
+            return _validate_spot_payload(
+                data,
+                source_endpoint=endpoint_name,
+                symbol=resolved_symbol,
+                max_age=max_age,
+            )
+        except TwelveDataError as exc:
+            errors.append(f"{endpoint_name}: {exc}")
+            print(
+                f"⚠️ Twelve Data {endpoint_name} spot source failed; trying next source: {exc}",
+                flush=True,
+            )
+
+    raise TwelveDataError(" | ".join(errors) or "Twelve Data ไม่คืนค่า spot")
 
 
 def _convert(value: Any, diff: float) -> float | None:
