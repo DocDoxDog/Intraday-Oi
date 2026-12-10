@@ -37,51 +37,38 @@ def _parsed():
     }
 
 
-def test_commentary_uses_institutional_three_section_language():
+def test_legacy_commentary_wrapper_uses_decision_object_contract():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["decision"] = {"structural_bias": "MIXED"}
     article = render_market_commentary(
         parsed,
         {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
     )
-    assert "GOLD MARKET COMMENTARY" in article
-    assert "โครงสร้างราคาและโมเมนตัม" in article
-    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
-    assert "<b>กลยุทธ์</b>" in article
-    assert "OI รอบนี้ Put +762 · Call +452" in article
-    assert "โครงสร้างราคาและโมเมนตัม" in article
-    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
-    assert "กลยุทธ์" in article
-    assert "Positive Gamma" in article
-    assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
-    assert "inventory ของ dealer" not in article
-    assert "แผนหลัก: Pending" not in article
+    assert "📊 XAUUSD MARKET ANALYSIS" in article
+    assert "คำสั่งตอนนี้: รอ" in article
+    assert "ออปชันและความผันผวน" in article
+    assert "OI เป็นยอดสะสมที่เผยแพร่" in article
+    assert "Positive Gamma" not in article
+    assert "GOLD MARKET COMMENTARY" not in article
 
 
-def test_trade_plan_is_deterministic_and_reads_canonical_pending_order():
+def test_legacy_trade_plan_wrapper_uses_decision_object_contract():
     parsed = _parsed()
-    ai = {
-        "trade_plan": {
-            "execution_plan": {
-                "state": "WAIT",
-                "trade_permission": "PLACE_PENDING_ORDERS",
-                "pending_orders": [{
-                    "side": "LONG",
-                    "order_type": "BUY_STOP",
-                    "entry": 3764.90,
-                    "stop": 3757.40,
-                    "targets": [3774.90, 3784.90],
-                    "rr": [1.33, 2.67],
-                    "risk_status": "PASS",
-                }],
-            }
-        }
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "ARMED",
+        "primary_setup": {
+            "side": "LONG",
+            "order_type": "BUY_STOP",
+            "entry": 3764.90,
+            "stop": 3757.40,
+            "targets": [3774.90, 3784.90],
+        },
     }
-    text = render_trade_plan(parsed, ai)
-    assert "BUY STOP : <code>3,764.90</code>" in text
-    assert "SL : <code>3,757.40</code> (7.5 จุด)" in text
-    assert "TP1 : <code>3,774.90</code> (1.33R)" in text
-    assert "ใช้ได้ถึง: 09 Dec 2026 13:15" not in text
+    text = render_trade_plan(parsed, {})
+    assert "🎯 XAUUSD TRADE PLAN" in text
+    assert "Entry: 3,764.90" in text
+    assert "SL: 3,757.40" in text
+    assert "TP1: 3,774.90" in text
 
 
 def test_macro_news_only_emits_fresh_high_medium_items():
@@ -158,9 +145,9 @@ def test_telegram_formatters_use_same_three_card_language_layer():
     }
     commentary = _format_analysis_message(parsed, ai)
     plan = _format_trade_plan_message(parsed, ai)
-    assert "GOLD MARKET COMMENTARY" in commentary
-    assert "🎯 TRADE PLAN — XAUUSD" in plan
-    assert "ใช้ได้ถึง: 09 Dec 2026 14:15" in plan
+    assert "📊 XAUUSD MARKET ANALYSIS" in commentary
+    assert "🎯 XAUUSD TRADE PLAN" in plan
+    assert "Entry:" in plan
 
 
 def test_breakout_stop_cap_is_half_box_on_narrow_range():
