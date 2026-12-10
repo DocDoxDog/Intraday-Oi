@@ -29,3 +29,44 @@ def test_structure_exposes_requested_ema_rsi_and_bollinger_fields():
     assert out["bollinger"]["bandwidth"] is not None
     assert out["bollinger"]["percent_b"] is not None
     assert out["ema_alignment"] in {"bullish", "bearish", "mixed", "unknown"}
+
+
+
+def test_build_context_keeps_chart_timeframes_when_daily_provider_call_fails(monkeypatch):
+    from src import technical_analysis as ta
+
+    data = _candles(260)
+
+    def fake_fetch(symbol, interval, key):
+        if interval == "1day":
+            raise RuntimeError("HTTP 500")
+        return data
+
+    monkeypatch.setattr(ta, "_fetch", fake_fetch)
+
+    out = ta.build_context(api_key="test", symbol="XAU/USD")
+
+    assert len(out["ohlcv"]["m15"]) == 260
+    assert len(out["ohlcv"]["h1"]) == 260
+    assert out["timeframes"]["m15"]["close"] is not None
+    assert out["timeframes"]["h1"]["close"] is not None
+    assert out["timeframes"]["d1"]["trend"] == "neutral"
+    assert out["data_quality"]["status"] == "DEGRADED"
+    assert out["fetch_errors"]["d1"]["error"] == "RuntimeError"
+
+
+def test_build_context_raises_only_when_all_timeframes_fail(monkeypatch):
+    from src import technical_analysis as ta
+
+    monkeypatch.setattr(
+        ta,
+        "_fetch",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("provider down")),
+    )
+
+    try:
+        ta.build_context(api_key="test", symbol="XAU/USD")
+    except RuntimeError as exc:
+        assert "all timeframes" in str(exc)
+    else:
+        raise AssertionError("build_context should fail when no timeframe is available")
