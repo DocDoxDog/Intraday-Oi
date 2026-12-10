@@ -318,3 +318,51 @@ def test_buy_stop_without_side_infers_long_direction():
 
     assert decision.primary_scenario["direction"] == "BUY"
     assert decision.primary_scenario["entry_price"] == 3791.33
+
+
+def test_gamma_flip_relation_uses_one_canonical_price_comparison():
+    parsed = _parsed()
+    parsed["cfd_price"] = 3835.88
+    parsed["raw_series"]["market_state"]["gamma"]["gamma_flip"] = 3799.44
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.options["gamma_flip_relation"] == "ใต้ราคา"
+    assert "Gamma Flip 3,799.44 ใต้ราคา" in decision.options["summary"]
+
+
+def test_nearby_delta_oi_uses_signed_integer_not_scientific_notation():
+    parsed = _parsed()
+    parsed["raw_series"]["oi_positioning_rows"] = [
+        {
+            "strike": 3810.0,
+            "oiCallChange": 10.0,
+            "oiPutChange": 1.0,
+        },
+        {
+            "strike": 3820.0,
+            "oiCallChange": -25.0,
+            "oiPutChange": -2.0,
+        },
+    ]
+
+    decision = build_decision_object(parsed, {})
+
+    assert "+10" in decision.oi["nearby_strikes_context"]
+    assert "-25" in decision.oi["nearby_strikes_context"]
+    assert "e+" not in decision.oi["nearby_strikes_context"]
+    assert "e-" not in decision.oi["nearby_strikes_context"]
+
+
+def test_wide_explicit_range_yields_to_nearest_current_boundaries():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state["range"] = {"low": 3777.08, "high": 4002.08}
+    state["levels"]["support_current"] = 3787.08
+    state["levels"]["resistance_current"] = 3847.08
+    parsed["cfd_price"] = 3835.88
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.price_structure["range_low"] == 3787.08
+    assert decision.price_structure["range_high"] == 3847.08
