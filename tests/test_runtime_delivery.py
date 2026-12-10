@@ -29,7 +29,7 @@ def test_runtime_degraded_alert_is_admin_only(monkeypatch):
     text, recipients = calls[0]
     assert recipients == ["100", "200"]
     assert "CFD_PRICE_MISSING" in text
-    assert "ไม่ส่ง Customer Analysis / Trade Plan ชั่วคราว" in text
+    assert "หยุดส่ง Customer Analysis / Trade Plan ชั่วคราว" in text
     assert "Entry" not in text
     assert "TP" not in text
 
