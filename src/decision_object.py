@@ -72,6 +72,23 @@ def _fmt(value: Any) -> str:
     return f"{number:,.2f}" if number is not None else "-"
 
 
+def _fmt_signed_int(value: Any) -> str:
+    number = _n(value)
+    return f"{int(round(number)):+,d}" if number is not None else "-"
+
+
+def _level_relation(level: Any, spot: Any) -> str:
+    level_number = _n(level)
+    spot_number = _n(spot)
+    if level_number is None or spot_number is None:
+        return "ไม่ทราบตำแหน่ง"
+    if level_number > spot_number:
+        return "เหนือราคา"
+    if level_number < spot_number:
+        return "ใต้ราคา"
+    return "ตรงกับราคา"
+
+
 def _observed_ict(value: Any) -> str:
     try:
         from datetime import timedelta
@@ -506,7 +523,10 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
 
     option_summary = ". ".join(x for x in (gamma_summary, wall_summary) if x)
     if gamma_flip is not None:
-        option_summary += (". " if option_summary else "") + f"Gamma Flip {_fmt(gamma_flip)}"
+        option_summary += (
+            (". " if option_summary else "")
+            + f"Gamma Flip {_fmt(gamma_flip)} {_level_relation(gamma_flip, cfd)}"
+        )
     if option_summary and not option_summary.endswith("."):
         option_summary += "."
 
@@ -536,7 +556,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         put_delta = _n(row.get("oiPutChange"))
         delta = call_delta if abs(call_delta or 0) >= abs(put_delta or 0) else put_delta
         if delta:
-            nearby.append(f"{_fmt(level)} {'เหนือราคา' if level > cfd else 'ใต้ราคา'} {delta:+,.0f}")
+            nearby.append(f"{_fmt(level)} {_level_relation(level, cfd)} {_fmt_signed_int(delta)}")
     oi_summary = " · ".join(nearby[:3]) if nearby else "ไม่มี Strike ใกล้ราคาที่ข้อมูลพอสำหรับสรุป"
     oi = {
         "is_daily_snapshot": True,
@@ -619,6 +639,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
             "net_gex": net_gex,
             "gamma_regime": gamma_regime,
             "gamma_flip": gamma_flip,
+            "gamma_flip_relation": _level_relation(gamma_flip, cfd),
             "call_wall": call_wall,
             "put_wall": put_wall,
             "walls_combined": walls_combined,
