@@ -80,7 +80,7 @@ from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics, build_conviction_score
 from src.github_trade_ledger import sync_trade_ledger
-from src.github_quant_archive import archive_trade_plan, archive_fe_snapshot, archive_news_rows
+from src.github_quant_archive import (\n    archive_trade_plan, archive_fe_snapshot, archive_news_rows,\n    archive_oi_snapshot, archive_analysis_snapshot,\n)\nfrom src.live_price_refresh import refresh_delivery_price
 from intelligence.news.ff_breaking import collect_new_ff_breaking
 from intelligence.news.news_store import (
     build_market_news_row,
@@ -350,16 +350,23 @@ def run():
 
     print("[2/9] Scraping QuikStrike...")
     try:
+        configured_expirations = os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "").strip()
+        default_expirations = 12 if policy.persist_chain else 3
         try:
             max_expirations = max(
-                1, int(os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "12"))
+                1, int(configured_expirations or default_expirations)
             )
         except (TypeError, ValueError):
-            max_expirations = 12
+            max_expirations = default_expirations
             print(
-                "🟠 Invalid QUIKSTRIKE_MAX_EXPIRATIONS; using 12",
+                f"🟠 Invalid QUIKSTRIKE_MAX_EXPIRATIONS; using {default_expirations}",
                 file=sys.stderr,
             )
+        print(
+            f"    [latency] QuikStrike expirations={max_expirations} "
+            f"(full_checkpoint={policy.persist_chain})",
+            flush=True,
+        )
         if max_expirations > 1:
             raw = scrape_multi_expiration(quikstrike_url, limit=max_expirations)
             print(f"    multi-expiration enabled: {len(raw.get('expiration_snapshots') or [])} expirations")
@@ -1544,8 +1551,40 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
-    # Canonical delivery contract: after normalization/audit, freeze the exact
-    # execution plan consumed by every customer renderer and chart.
+    # Last-mile CFD quote: the multi-expiry scrape and analysis can take minutes.
+    # Refresh immediately after deterministic analysis, before plans and charts are frozen.
+    try:
+        price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=120)
+        from src.data_clock import apply_data_clock
+        apply_data_clock(parsed)
+        print(
+            "    [latency] delivery quote status={} price={} age={}s move={} "
+            "new_entries_allowed={}".format(
+                price_refresh.get("status"),
+                parsed.get("cfd_price"),
+                price_refresh.get("age_seconds", "UNKNOWN"),
+                price_refresh.get("move_points", "UNKNOWN"),
+                price_refresh.get("new_entries_allowed"),
+            ),
+            flush=True,
+        )
+    except Exception as price_refresh_error:
+        # Fail closed for fresh entries, but keep the observed OI/news evidence.
+        from src.live_price_refresh import _block_new_entries
+        _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
+        parsed.setdefault("raw_series", {})["late_price_refresh"] = {
+            "version": "delivery-price-v1",
+            "status": "FAILED",
+            "reason": "PRICE_REFRESH_UNAVAILABLE",
+            "error": type(price_refresh_error).__name__,
+        }
+        print(
+            f"🟠 Last-mile price refresh failed; new entries blocked: {price_refresh_error}",
+            file=sys.stderr,
+        )
+
+    # Canonical delivery contract: after normalization/audit and live quote refresh,
+    # freeze the exact execution plan consumed by every customer renderer and chart.
     canonical_execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
     if not canonical_execution and "execution_for_context" in locals():
         canonical_execution = execution_for_context
@@ -1596,6 +1635,12 @@ def run():
     # Compact Git quant archive: structured evidence only, never PNG images.
     try:
         archive_fe_snapshot(parsed, fe_metrics)
+        archive_oi_snapshot(
+            parsed,
+            include_chain=True,
+            include_expirations=policy.persist_chain,
+        )
+        archive_analysis_snapshot(parsed, ai_result)
         archive_trade_plan(
             parsed,
             canonical_execution,
