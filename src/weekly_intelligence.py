@@ -512,10 +512,17 @@ def _upcoming_plan_text(
     total_oi = metrics.get("oi_close")
     latest_stamp = _dt(metrics.get("latest_captured_at"))
     captured_label = latest_stamp.astimezone(BANGKOK).strftime("%a %d %b %H:%M ICT") if latest_stamp else "timestamp unknown"
+    age_hours = (
+        (now.astimezone(UTC) - latest_stamp).total_seconds() / 3600
+        if latest_stamp else None
+    )
+    snapshot_recent = age_hours is not None and 0 <= age_hours <= 120
     snapshot_label = (
         "Friday OI snapshot"
-        if latest_stamp and latest_stamp.astimezone(BANGKOK).weekday() == 4
+        if snapshot_recent and latest_stamp.astimezone(BANGKOK).weekday() == 4
         else "Latest available OI snapshot — not confirmed Friday"
+        if snapshot_recent
+        else "STALE / no recent OI snapshot — do not treat levels as current"
     )
     range_lines = [
         f"• {item.get('title') or item.get('label') or item.get('percent') or 'Range'}: "
@@ -596,7 +603,9 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
 
         if mode == "weekly_recap":
             start, end = _week_bounds(current)
-            rows = _fetch_snapshots(client, start, end)
+            latest = _fetch_latest_snapshot(client)
+            latest_contract = latest.get("contract") if latest else None
+            rows = _fetch_snapshots(client, start, end, contract=latest_contract)
             metrics = _snapshot_metrics(rows)
             news = _fetch_news(client, start, end)
             trade_stats = _weekly_trade_stats(start, end)
