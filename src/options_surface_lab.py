@@ -9,6 +9,7 @@ This module is intentionally separate from production execution. It combines:
 The implementation is original and uses the external projects reviewed in the
 research note as methodological references, not copied source code.
 """
+
 from __future__ import annotations
 
 import math
