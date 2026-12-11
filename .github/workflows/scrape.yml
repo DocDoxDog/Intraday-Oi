@@ -220,7 +220,10 @@ jobs:
           python scripts/sync_github_journal.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/journal REPORTS/TRADE_PERFORMANCE.md data/ohlcv data/plans data/options_snapshots data/news data/analysis 2>/dev/null || true
+          # OI/options snapshots are intentionally not committed to this public repository.
+          git rm -r --cached data/options_snapshots 2>/dev/null || true
+          rm -rf data/options_snapshots
+          git add data/journal REPORTS/TRADE_PERFORMANCE.md data/ohlcv data/plans data/news data/analysis 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "ℹ️ No journal/OHLCV changes to commit"
           else
