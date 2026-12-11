@@ -39,6 +39,7 @@ def test_unmarketable_limit_order_does_not_get_an_invented_fill():
         "2026-11-20T10:00:00Z",
         3979.5,
         limit_price=3979.5,
+        order_type="LIMIT",
     )
     quote = Quote("2026-11-20T10:00:00.200Z", 3979.9, 3980.1)
 
@@ -54,6 +55,7 @@ def test_marketable_limit_respects_its_price_cap():
         "2026-11-20T10:00:00Z",
         3980.2,
         limit_price=3980.2,
+        order_type="LIMIT",
     )
     quote = Quote("2026-11-20T10:00:00.200Z", 3979.9, 3980.1)
     fill = simulate_fill(
@@ -89,3 +91,24 @@ def test_invalid_tick_size_is_rejected():
     quote = Quote("2026-11-20T10:00:00.200Z", 3979.9, 3980.1)
     with pytest.raises(ValueError, match="tick_size"):
         simulate_fill(order, quote, latency_ms=100, tick_size=0)
+
+
+
+def test_reference_price_drift_is_counted_as_slippage_not_ignored():
+    order = PaperOrder(
+        "gap-1",
+        "XAUUSD",
+        "BUY",
+        0.1,
+        "2026-11-20T10:00:00Z",
+        3980.0,
+    )
+    quote = Quote("2026-11-20T10:00:00.200Z", 3980.9, 3981.1)
+    fill = simulate_fill(order, quote, latency_ms=200)
+
+    assert fill is not None
+    assert fill.spread_cost == pytest.approx(0.1)
+    assert fill.slippage_cost == pytest.approx(1.0)
+    assert fill.spread_cost + fill.slippage_cost == pytest.approx(
+        fill.fill_price - order.entry_reference
+    )
