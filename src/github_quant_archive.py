@@ -53,7 +53,6 @@ def archive_trade_plan(
     execution: dict[str, Any],
     *,
     active_trade_state: dict[str, Any] | None = None,
-    conviction: dict[str, Any] | None = None,
 ) -> None:
     observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
     targets = execution.get("targets") or execution.get("take_profits") or []
