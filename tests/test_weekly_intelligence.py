@@ -72,3 +72,34 @@ def test_weekly_report_fails_open_when_supabase_is_unavailable(monkeypatch):
     )
     assert "GOLD WEEKLY RECAP" in report
     assert "source unavailable" in report
+
+
+
+def test_news_archive_merges_reaction_update_for_weekly_recap(tmp_path, monkeypatch):
+    import json
+    from src.weekly_intelligence import _load_news_archive
+
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "data/news/news_history.jsonl"
+    path.parent.mkdir(parents=True)
+    rows = [
+        {
+            "news_uid": "cpi-002", "record_type": "news",
+            "source": "ff_calendar", "title": "US CPI",
+            "impact": "HIGH", "relevance": "HIGH",
+            "scheduled_at_utc": "2026-12-03T13:30:00+00:00",
+            "forecast": "3.0", "previous": "3.1",
+        },
+        {
+            "news_uid": "cpi-002", "record_type": "news_update",
+            "recorded_at_utc": "2026-12-03T14:00:00+00:00",
+            "actual": "2.9", "m15_range_pts": 18.5,
+        },
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    start = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    news = _load_news_archive(start, end)
+    assert len(news) == 1
+    assert news[0]["actual"] == "2.9"
+    assert news[0]["m15_range_pts"] == 18.5
