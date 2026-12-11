@@ -14,6 +14,7 @@ Input JSON:
 
 The command never promotes live trading; it only reports the evidence stage.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -31,12 +32,16 @@ def build_report(payload: dict[str, Any]) -> dict[str, Any]:
     pbo_result = cscv_pbo(trials) if trials else {"pbo": None, "splits": 0}
 
     pit_rows = payload.get("pit_rows") or []
-    pit = validate_dataset(pit_rows) if pit_rows else {
-        "rows": 0,
-        "failed_rows": 0,
-        "failure_rate": None,
-        "status": "DATA_INSUFFICIENT",
-    }
+    pit = (
+        validate_dataset(pit_rows)
+        if pit_rows
+        else {
+            "rows": 0,
+            "failed_rows": 0,
+            "failure_rate": None,
+            "status": "DATA_INSUFFICIENT",
+        }
+    )
 
     raw_trial_count = payload.get("strategy_trial_count")
     if raw_trial_count in (None, ""):
@@ -46,7 +51,9 @@ def build_report(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         try:
             parsed_trial_count = int(raw_trial_count)
-            strategy_trial_count = parsed_trial_count if parsed_trial_count >= 1 else None
+            strategy_trial_count = (
+                parsed_trial_count if parsed_trial_count >= 1 else None
+            )
         except (TypeError, ValueError):
             strategy_trial_count = None
 
@@ -71,7 +78,9 @@ def build_report(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Audit an Intraday-Oi research result.")
+    parser = argparse.ArgumentParser(
+        description="Audit an Intraday-Oi research result."
+    )
     parser.add_argument("input", type=Path, help="JSON evidence input")
     parser.add_argument("--output", type=Path, help="Optional JSON report path")
     args = parser.parse_args()
