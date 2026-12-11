@@ -1,7 +1,7 @@
 """Options data sufficiency and provenance gates.
 
 The gate distinguishes missing observations from true zero values and tells
- downstream analytics which option-chain features have enough evidence to run.
+downstream analytics which option-chain features have enough evidence to run.
 It is intentionally descriptive: it never imputes missing OI, IV, Greeks, or
 prices.
 """
