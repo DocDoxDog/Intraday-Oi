@@ -5,6 +5,7 @@ explicit finite log-forward-moneyness grid. It is a numerical diagnostic,
 not a formal global proof. Calendar checks compare total variance at common
 log-forward-moneyness points across synchronized expiry slices.
 """
+
 from __future__ import annotations
 
 import math
@@ -40,7 +41,9 @@ def _params(value: Any) -> tuple[float, float, float, float, float] | None:
     return a, b, rho, m, sigma
 
 
-def _total_variance(params: tuple[float, float, float, float, float], k: float) -> float:
+def _total_variance(
+    params: tuple[float, float, float, float, float], k: float
+) -> float:
     a, b, rho, m, sigma = params
     x = k - m
     return a + b * (rho * x + math.sqrt(x * x + sigma * sigma))
@@ -210,7 +213,9 @@ def svi_calendar_arbitrage_check(
         long_params = clean[short_index + 1][1]
         for index in range(points):
             k = low + (high - low) * index / (points - 1)
-            increment = _total_variance(long_params, k) - _total_variance(short_params, k)
+            increment = _total_variance(long_params, k) - _total_variance(
+                short_params, k
+            )
             minimum_increment = min(minimum_increment, increment)
             comparisons += 1
             if not math.isfinite(increment) or increment < -tol:
