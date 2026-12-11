@@ -176,11 +176,7 @@ def archive_oi_snapshot(
     include_chain: bool = True,
     include_expirations: bool = False,
 ) -> str:
-    """Archive each captured OI surface with explicit source and observation clocks.
-
-    The per-strike chain is gzip-compressed and append-only. Binary chart files
-    are intentionally excluded; charts can be regenerated from this evidence.
-    """
+    """Archive detailed source OI evidence without duplicating the strike matrix."""
     observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
     raw = parsed.get("raw_series") or {}
     totals = raw.get("totals") or {}
@@ -193,7 +189,7 @@ def archive_oi_snapshot(
         "source_observed_at": parsed.get("observed_at"),
         "source_retrieved_at": parsed.get("retrieved_at"),
         "contract": parsed.get("contract"),
-        "expiry": parsed.get("expiry") or parsed.get("expiration"),
+        "expiry": parsed.get("expiry") or parsed.get("expiration") or parsed.get("expiration_code"),
         "dte": parsed.get("dte"),
         "future_price": parsed.get("future_price"),
         "cfd_price": parsed.get("cfd_price"),
@@ -204,21 +200,68 @@ def archive_oi_snapshot(
         "totals": totals,
         "gex": gex,
         "expected_ranges": raw.get("expected_ranges") or [],
-        "delta_markers": raw.get("delta_markers") or [],
+        "delta_markers": raw.get("delta_markers") or parsed.get("delta_levels") or {},
         "cme_volume_oi": raw.get("cme_gold_volume_oi") or {},
         "strike_count": len(strike_rows) if isinstance(strike_rows, list) else 0,
         "strike_rows": strike_rows if include_chain else [],
         "expiry_snapshots": expirations if include_expirations else [],
         "full_expiry_capture": bool(include_expirations),
         "data_clock": raw.get("data_clock") or {},
+    }
+    path = Path("data/options_snapshots") / f"OI_CHAIN_{observed:%Y-%m}.jsonl.gz"
+    _append_gzip_jsonl(path, row)
+    return str(path)
+
+
+def archive_analysis_snapshot(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+    """Persist point-in-time analysis, the SMC evidence and a compact OHLC replay window."""
+    observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
+    raw = parsed.get("raw_series") or {}
+    technical = parsed.get("technical_context") or {}
+    source_ohlcv = technical.get("ohlcv") or {}
+    compact_ohlcv: dict[str, list[dict[str, Any]]] = {}
+    for timeframe, candles in source_ohlcv.items():
+        if not isinstance(candles, list):
+            continue
+        compact_ohlcv[str(timeframe).lower()] = [
+            {
+                key: candle.get(key)
+                for key in ("datetime", "time", "open", "high", "low", "close", "volume")
+                if key in candle
+            }
+            for candle in candles[-120:]
+            if isinstance(candle, dict)
+        ]
+    compact_technical = {
+        "source": technical.get("source"),
+        "symbol": technical.get("symbol"),
+        "timeframes": technical.get("timeframes") or {},
+        "data_quality": technical.get("data_quality") or {},
+        "fetch_errors": technical.get("fetch_errors") or {},
+        "ohlcv": compact_ohlcv,
+    }
+    row = {
+        "record_type": "analysis_snapshot",
+        "captured_at": observed.isoformat(),
+        "source_observed_at": parsed.get("observed_at"),
+        "source_retrieved_at": parsed.get("retrieved_at"),
+        "contract": parsed.get("contract"),
+        "future_price": parsed.get("future_price"),
+        "cfd_price": parsed.get("cfd_price"),
+        "basis": parsed.get("basis_diff"),
+        "price_conversion": parsed.get("price_conversion") or {},
+        "late_price_refresh": raw.get("late_price_refresh") or {},
         "data_clock": raw.get("data_clock") or {},
         "market_state": raw.get("market_state") or {},
+        "multi_domain": raw.get("multi_domain") or {},
+        "smc_structure": raw.get("smc_structure") or {},
+        "smc_structure_h1": raw.get("smc_structure_h1") or {},
         "market_flow": raw.get("market_flow") or {},
         "macro_state": raw.get("macro_state") or {},
         "market_psychology": raw.get("market_psychology") or {},
         "time_series": raw.get("time_series") or {},
         "analysis_audit": raw.get("analysis_audit") or {},
-        "technical_context": parsed.get("technical_context") or {},
+        "technical_context": compact_technical,
         "analyst_output": ai_result or {},
     }
     path = Path("data/analysis") / f"analysis_{observed:%Y-%m}.jsonl.gz"
