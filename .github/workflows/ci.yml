@@ -142,8 +142,6 @@ jobs:
         run: python -m pip install --upgrade pip ruff pyright pytest
       - name: Ruff lint (blocking)
         run: ruff check src/financial_engineering.py src/svi_arbitrage.py src/options_surface_lab.py tests/test_financial_engineering.py tests/test_svi_arbitrage.py
-      - name: Ruff format diff diagnostic
-        run: ruff format --diff src/financial_engineering.py src/svi_arbitrage.py src/options_surface_lab.py tests/test_financial_engineering.py tests/test_svi_arbitrage.py || true
       - name: Ruff format (blocking)
         run: ruff format --check src/financial_engineering.py src/svi_arbitrage.py src/options_surface_lab.py tests/test_financial_engineering.py tests/test_svi_arbitrage.py
       - name: Pyright (blocking)
