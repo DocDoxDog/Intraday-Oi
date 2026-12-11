@@ -128,3 +128,23 @@ def test_feature_ablation_compares_full_vs_reduced_family_set():
     assert "FULL" in report["results"]
     assert "MINUS_GAMMA" in report["results"]
     assert len(report["ranking"]) == 7
+
+
+def test_missing_rsi_and_expiry_inputs_remain_unknown():
+    row = _rows(1)[0]
+    row["market_state"]["technical"]["h1"].pop("rsi14")
+    row["market_state"]["price"] = {"dte": 4.0}
+    row["dte"] = 0.0
+
+    features = build_enhanced_feature_row(row)
+    assert "h1_rsi" not in features
+    assert "expected_move_1sd" not in features
+    assert "wall_distance_sd" not in features
+
+
+def test_zero_rsi_is_preserved_as_an_observation():
+    row = _rows(1)[0]
+    row["market_state"]["technical"]["h1"]["rsi14"] = 0.0
+
+    features = build_enhanced_feature_row(row)
+    assert features["h1_rsi"] == -5.0 / 6.0
