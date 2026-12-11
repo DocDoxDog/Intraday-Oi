@@ -120,6 +120,6 @@ def test_weekly_oi_fetch_never_reads_git_archive(monkeypatch):
     class BrokenClient:
         def table(self, *_args): return BrokenQuery()
 
-    monkeypatch.setattr(weekly, "_load_oi_archive_rows", lambda *_args: (_ for _ in ()).throw(AssertionError("Git OI fallback called")))
+    assert not hasattr(weekly, "_load_oi_archive_rows")
     assert weekly._fetch_snapshots(BrokenClient(), datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 2, tzinfo=timezone.utc)) == []
     assert weekly._fetch_latest_snapshot(BrokenClient()) is None
