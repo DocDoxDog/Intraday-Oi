@@ -57,20 +57,17 @@ PYTHONPATH=. python -m pytest -q tests/test_financial_engineering.py tests/test_
 ## Research extension priorities
 
 ### 1. Volatility surface quality
-The research program should move from a fitted SVI curve to a validated surface:
-- bid/ask-aware inputs and per-expiry coverage;
-- static butterfly-arbitrage checks per slice;
-- calendar-spread-arbitrage checks across expiries;
-- forward/discount/dividend or carry consistency;
-- quote freshness and stale/zero-vega guards;
-- compare SVI, SSVI and Nelson-Siegel maturity factors out of sample.
+The research SVI fitter now reports numerical diagnostics in `src/options_surface_lab.py`:
+- `svi_static_arbitrage_check`: raw-SVI total-variance positivity, Lee left/right wing slope limits, and the Gatheral–Jacquier butterfly (g(k)) condition over a declared finite log-forward-moneyness grid.
+- `svi_calendar_arbitrage_check`: non-decreasing total variance across expiry slices at common log-forward-moneyness grid points.
+- Fit success and `surface_usable` are kept separate. A converged optimizer result is not automatically accepted as an arbitrage-consistent surface.
+
+These are finite-grid diagnostics, not a global proof. Calendar checks require synchronized forwards and exact expiry definitions. Further validation should compare SVI, SSVI and Nelson-Siegel maturity factors out of sample, and should account for bid/ask uncertainty, stale quotes and missing wings.
 
 Research anchors:
-- COMEX Rulebook Chapter 115 §115101.F [American exercise style for standard Gold options](https://www.cmegroup.com/rulebook/COMEX/1a/115.pdf).
 - Gatheral & Jacquier, [Arbitrage-free SVI volatility surfaces](https://arxiv.org/abs/1204.0646).
 - Cohort et al., [Robust calibration and arbitrage-free interpolation of SSVI slices](https://arxiv.org/abs/1804.04924).
 - Kearney, Shang & Sheenan, [Implied volatility surface predictability: commodity markets](https://arxiv.org/abs/1909.11009).
-
 ### 2. Futures curve / basis
 Store synchronized spot, active and next GC futures, contract month, expiry, source timestamps, basis in USD/oz and bps, and roll state. Do not treat a smoothed or stale basis as a live quote. Separate calendar-spread movement from spot/futures basis.
 - Rouwenhorst et al., [The Fundamentals of Commodity Futures Returns](https://www.nber.org/system/files/working_papers/w13249/w13249.pdf).
