@@ -155,6 +155,30 @@ def _structure_events(rows: list[dict[str, Any]], highs: list[tuple[int, float]]
     return events[-8:]
 
 
+def _crt_range(parsed: dict[str, Any]) -> dict[str, Any] | None:
+    """Detect the latest H1/H4 candle that swept a prior range and reclaimed it."""
+    candidates: list[dict[str, Any]] = []
+    for tf in ("h4", "h1"):
+        source = _rows(parsed, tf, 20)
+        if len(source) < 3:
+            continue
+        for idx in range(1, len(source)):
+            prev, row = source[idx - 1], source[idx]
+            swept_high = row["high"] > prev["high"] and row["close"] < prev["high"]
+            swept_low = row["low"] < prev["low"] and row["close"] > prev["low"]
+            if swept_high or swept_low:
+                candidates.append({
+                    "timeframe": tf.upper(),
+                    "high": row["high"],
+                    "low": row["low"],
+                    "eq": (row["high"] + row["low"]) / 2.0,
+                    "direction": "HIGH_SWEEP" if swept_high else "LOW_SWEEP",
+                    "index": idx,
+                    "datetime": row["datetime"],
+                })
+    return candidates[-1] if candidates else None
+
+
 def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     """Render the uncluttered, close-confirmed SMC structure chart."""
     from src.smc_chart_v2 import render_smc_chart_v2
