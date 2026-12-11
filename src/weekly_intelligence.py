@@ -18,7 +18,9 @@ does not invent prices or event values when the source is unavailable.
 
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -124,54 +126,179 @@ def _compact_news(row: dict[str, Any]) -> str:
     return headline + suffix
 
 
+def _news_reaction(row: dict[str, Any]) -> str:
+    points = _n(row.get("m15_range_pts"))
+    if points is None:
+        return "reaction: not stored"
+    return f"M15 range {points:,.1f} pts"
+
+
+def _weekly_trade_stats(start: datetime, end: datetime) -> dict[str, Any]:
+    path = Path("data/journal/trade_history.jsonl")
+    if not path.exists():
+        return {"total": 0, "available": False, "by_setup": {}}
+    closed = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        stamp = _dt(row.get("closed_at") or row.get("updated_at"))
+        outcome = str(row.get("outcome") or "").upper()
+        if stamp is None or not (start <= stamp < end):
+            continue
+        if outcome not in {"WIN", "LOSS", "BE", "EXPIRED"}:
+            continue
+        closed.append(row)
+    wins = sum(str(row.get("outcome")).upper() == "WIN" for row in closed)
+    losses = sum(str(row.get("outcome")).upper() == "LOSS" for row in closed)
+    breakeven = sum(str(row.get("outcome")).upper() in {"BE", "EXPIRED"} for row in closed)
+    values = [_n(row.get("realized_r")) for row in closed]
+    values = [value for value in values if value is not None]
+    gross_profit = sum(value for value in values if value > 0)
+    gross_loss = abs(sum(value for value in values if value < 0))
+    grouped: dict[str, dict[str, Any]] = {}
+    for row in closed:
+        key = str(row.get("order_type") or row.get("vanna_regime") or "UNKNOWN")
+        bucket = grouped.setdefault(key, {"trades": 0, "net_r": 0.0, "wins": 0})
+        bucket["trades"] += 1
+        bucket["net_r"] += _n(row.get("realized_r")) or 0.0
+        bucket["wins"] += int(str(row.get("outcome")).upper() == "WIN")
+    return {
+        "total": len(closed), "available": True,
+        "wins": wins, "losses": losses, "breakeven": breakeven,
+        "win_rate": wins / max(wins + losses, 1) * 100.0,
+        "net_r": sum(values),
+        "expectancy_r": sum(values) / len(values) if values else None,
+        "profit_factor": gross_profit / gross_loss if gross_loss else None,
+        "by_setup": grouped,
+    }
+
+
+def _load_oi_archive_rows(start: datetime | None = None, end: datetime | None = None) -> list[dict[str, Any]]:
+    from src.github_quant_archive import load_oi_archive
+
+    archived = load_oi_archive(start, end, limit=10000)
+    rows = []
+    for item in archived:
+        rows.append({
+            "captured_at": item.get("captured_at"),
+            "contract": item.get("contract"),
+            "future_price": item.get("future_price"),
+            "vol": item.get("vol", item.get("iv")),
+            "raw_series": item.get("raw_series") or {
+                "totals": item.get("totals") or {},
+                "gex": item.get("gex") or {},
+                "expected_ranges": item.get("expected_ranges") or [],
+                "strike_rows": item.get("strike_rows") or [],
+                "delta_markers": item.get("delta_markers") or [],
+            },
+            "dte": item.get("dte"),
+        })
+    return rows
+
+
+def _load_news_archive(start: datetime, end: datetime) -> list[dict[str, Any]]:
+    path = Path("data/news/news_history.jsonl")
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            item = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        event_time = item.get("scheduled_at_utc") or item.get("event_time") or item.get("published_at_utc")
+        stamp = _dt(event_time)
+        if stamp is None or not (start <= stamp < end):
+            continue
+        rows.append({
+            **item,
+            "external_id": item.get("news_uid"),
+            "headline": item.get("title") or item.get("headline"),
+            "event_time": event_time,
+            "published_at": item.get("published_at_utc"),
+        })
+    return _dedupe_news(rows)
+
+
 def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | None = None) -> list[dict[str, Any]]:
-    query = (
-        client.table("options_flow_snapshots")
-        .select(SNAP_FIELDS)
-        .gte("captured_at", start.isoformat())
-        .lt("captured_at", end.isoformat())
-        .order("captured_at", desc=False)
-    )
+    rows = []
+    try:
+        query = (
+            client.table("options_flow_snapshots")
+            .select(SNAP_FIELDS)
+            .gte("captured_at", start.isoformat())
+            .lt("captured_at", end.isoformat())
+            .order("captured_at", desc=False)
+        )
+        if contract:
+            prefix = str(contract).split(" (", 1)[0].strip()
+            query = query.ilike("contract", prefix + "%")
+        rows = query.execute().data or []
+    except Exception:
+        rows = []
+    if rows:
+        return rows
+    archived = _load_oi_archive_rows(start, end)
     if contract:
-        prefix = str(contract).split(" (", 1)[0].strip()
-        query = query.ilike("contract", prefix + "%")
-    return query.execute().data or []
+        prefix = str(contract).split(" (", 1)[0].strip().upper()
+        archived = [row for row in archived if str(row.get("contract") or "").upper().startswith(prefix)]
+    return archived
 
 
 def _fetch_latest_snapshot(client, contract: str | None = None) -> dict[str, Any] | None:
-    query = (
-        client.table("options_flow_snapshots")
-        .select(SNAP_FIELDS)
-        .order("captured_at", desc=True)
-        .limit(1)
-    )
+    try:
+        query = (
+            client.table("options_flow_snapshots")
+            .select(SNAP_FIELDS)
+            .order("captured_at", desc=True)
+            .limit(1)
+        )
+        if contract:
+            prefix = str(contract).split(" (", 1)[0].strip()
+            query = query.ilike("contract", prefix + "%")
+        rows = query.execute().data or []
+        if rows:
+            return rows[0]
+    except Exception:
+        pass
+    archived = _load_oi_archive_rows()
     if contract:
-        prefix = str(contract).split(" (", 1)[0].strip()
-        query = query.ilike("contract", prefix + "%")
-    rows = query.execute().data or []
-    return rows[0] if rows else None
+        prefix = str(contract).split(" (", 1)[0].strip().upper()
+        archived = [row for row in archived if str(row.get("contract") or "").upper().startswith(prefix)]
+    return archived[-1] if archived else None
 
 
 def _fetch_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
-    query = (
-        client.table("news_announcements")
-        .select(NEWS_FIELDS)
-        .gte("event_time", start.isoformat())
-        .lt("event_time", end.isoformat())
-        .order("event_time", desc=False)
-    )
-    return _dedupe_news(query.execute().data or [])
+    try:
+        query = (
+            client.table("news_announcements")
+            .select(NEWS_FIELDS)
+            .gte("event_time", start.isoformat())
+            .lt("event_time", end.isoformat())
+            .order("event_time", desc=False)
+        )
+        rows = query.execute().data or []
+        if rows:
+            return _dedupe_news(rows)
+    except Exception:
+        pass
+    return _load_news_archive(start, end)
 
 
 def _fetch_upcoming_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
-    query = (
-        client.table("news_announcements")
-        .select(NEWS_FIELDS)
-        .gte("event_time", start.isoformat())
-        .lt("event_time", end.isoformat())
-        .order("event_time", desc=False)
-    )
-    return _dedupe_news(query.execute().data or [])
+    try:
+        query = (
+            client.table("news_announcements")
+            .select(NEWS_FIELDS)
+            .gte("event_time", start.isoformat())
+            .lt("event_time", end.isoformat())
+            .order("event_time", desc=False)
+        )
+        return _dedupe_news(query.execute().data or [])
+    except Exception:
+        return []
 
 
 def _snapshot_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -209,6 +336,12 @@ def _snapshot_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "put_wall": last_gex.get("put_wall"),
         "gamma_flip": last_gex.get("gamma_flip"),
         "contract": last.get("contract"),
+        "oi_totals": last_totals,
+        "gex_details": last_gex,
+        "expected_ranges": last_raw.get("expected_ranges") or [],
+        "latest_captured_at": last.get("captured_at"),
+        "dte": last.get("dte"),
+        "strike_count": len(last_raw.get("strike_rows") or []),
     }
 
 
@@ -224,7 +357,12 @@ def _trend_label(metrics: dict[str, Any]) -> str:
     return "ขาขึ้น" if change > 0 else "ขาลง" if change < 0 else "ทรงตัว"
 
 
-def _week_recap_text(metrics: dict[str, Any], news: list[dict[str, Any]], now: datetime) -> str:
+def _week_recap_text(
+    metrics: dict[str, Any],
+    news: list[dict[str, Any]],
+    now: datetime,
+    trade_stats: dict[str, Any] | None = None,
+) -> str:
     local_start = _dt(metrics.get("start"))
     local_end = _dt(metrics.get("end"))
     start_label = local_start.astimezone(BANGKOK).strftime("%d %b") if local_start else "—"
@@ -260,9 +398,35 @@ def _week_recap_text(metrics: dict[str, Any], news: list[dict[str, Any]], now: d
     ])
     if high_news:
         for idx, row in enumerate(high_news, 1):
-            lines.append(f"{idx}. {_compact_news(row)}")
+            lines.append(f"{idx}. {_compact_news(row)} · {_news_reaction(row)}")
     else:
         lines.append("ยังไม่มีข่าวย้อนหลังในฐานข้อมูล")
+    stats = trade_stats or {}
+    lines.extend(["", "<b>ผลลัพธ์แผนเทรด (เฉพาะแผนที่ปิดแล้ว)</b>"])
+    if stats.get("available") and stats.get("total"):
+        wr = stats.get("win_rate") or 0.0
+        pf = stats.get("profit_factor")
+        expectancy = stats.get("expectancy_r")
+        lines.append(
+            f"ปิด {stats['total']} แผน | W {stats['wins']} / L {stats['losses']} / BE {stats['breakeven']} "
+            f"| Win rate {wr:.1f}% | Net {stats['net_r']:+.2f}R"
+        )
+        lines.append(
+            f"Expectancy {expectancy:+.2f}R/แผน" if expectancy is not None else "Expectancy —"
+        )
+        lines.append(f"Profit factor {pf:.2f}" if pf is not None else "Profit factor —")
+        setups = sorted(
+            ((key, value) for key, value in (stats.get("by_setup") or {}).items() if value["trades"] >= 2),
+            key=lambda item: item[1]["net_r"], reverse=True,
+        )
+        if setups:
+            key, best = setups[0]
+            lines.append(
+                f"Setup ที่ Net R สูงสุดใน sample นี้: {key} ({best['trades']} แผน, {best['net_r']:+.2f}R)"
+            )
+        lines.append("หมายเหตุ: แสดงผลเป็น R; ยังไม่แปลงเป็น THB เพราะไม่มี risk ต่อแผน/ขนาดบัญชีที่ยืนยัน")
+    else:
+        lines.append("ยังไม่มี trade-history ที่ยืนยันผลปิดแผนสำหรับสัปดาห์นี้")
     lines.extend([
         "",
         "<b>สิ่งที่ต้องเอาไปต่อ</b>",
@@ -273,7 +437,12 @@ def _week_recap_text(metrics: dict[str, Any], news: list[dict[str, Any]], now: d
     return "\n".join(lines)
 
 
-def _upcoming_plan_text(metrics: dict[str, Any], upcoming: list[dict[str, Any]], now: datetime) -> str:
+def _upcoming_plan_text(
+    metrics: dict[str, Any],
+    upcoming: list[dict[str, Any]],
+    now: datetime,
+    previous_news: list[dict[str, Any]] | None = None,
+) -> str:
     start, end = _next_week_bounds(now)
     start_label = start.astimezone(BANGKOK).strftime("%d %b")
     end_label = (end - timedelta(seconds=1)).astimezone(BANGKOK).strftime("%d %b")
@@ -286,11 +455,24 @@ def _upcoming_plan_text(metrics: dict[str, Any], upcoming: list[dict[str, Any]],
     put_wall = metrics.get("put_wall")
     gamma_flip = metrics.get("gamma_flip")
     close = metrics.get("close")
+    oi_totals = metrics.get("oi_totals") or {}
+    gex_details = metrics.get("gex_details") or {}
+    call_oi = oi_totals.get("call_open_interest") or oi_totals.get("call_oi")
+    put_oi = oi_totals.get("put_open_interest") or oi_totals.get("put_oi")
+    total_oi = metrics.get("oi_close")
+    latest_stamp = _dt(metrics.get("latest_captured_at"))
+    captured_label = latest_stamp.astimezone(BANGKOK).strftime("%a %d %b %H:%M ICT") if latest_stamp else "timestamp unknown"
     lines = [
         f"<b>🧭 GOLD WEEKLY PLAN — {start_label} → {end_label}</b>",
         "",
         f"<b>Baseline</b> • สัปดาห์ก่อนปิดในภาพ {trend}",
         f"ราคาล่าสุด {_show(close)} | Call Wall {_show(call_wall)} | Put Wall {_show(put_wall)} | Gamma Flip {_show(gamma_flip)}",
+        "",
+        "<b>Friday OI snapshot</b>",
+        f"ข้อมูล ณ {captured_label} | Contract {metrics.get('contract') or '—'} | DTE {_show(metrics.get('dte'), 1)}",
+        f"Total OI {_show(total_oi, 0)} | Call OI {_show(call_oi, 0)} | Put OI {_show(put_oi, 0)}",
+        f"Net GEX {_show(gex_details.get('net_gex'))} | strike rows {metrics.get('strike_count', 0)}",
+        "OI คือสถานะคงค้าง ไม่ใช่ order flow แบบ real-time; ใช้คู่กับราคา/volume และเวลา snapshot",
         "",
         "<b>แผนหลัก</b>",
         f"1) ถ้ายืนเหนือ Call Wall {_show(call_wall)} ได้ → มอง continuation และใช้ node/ระดับถัดไปเป็นเป้าหมาย",
@@ -306,7 +488,15 @@ def _upcoming_plan_text(metrics: dict[str, Any], upcoming: list[dict[str, Any]],
             lines.append(f"{idx}. {stamp} — {_compact_news(row)}")
     else:
         lines.append("ยังไม่มี upcoming calendar ที่เก็บไว้สำหรับสัปดาห์ใหม่")
+    carried = sorted(previous_news or [], key=_news_rank, reverse=True)[:3]
+    lines.extend(["", "<b>ข่าวสัปดาห์ก่อนที่ยังต้อง carry forward</b>"])
+    if carried:
+        for row in carried:
+            lines.append(f"• {_compact_news(row)} · {_news_reaction(row)}")
+    else:
+        lines.append("ไม่มีข่าวย้อนหลังที่บันทึกไว้พอสำหรับ carry forward")
     lines.extend([
+        "หมายเหตุ: M15 range เป็น reaction metric ไม่ใช่หลักฐานว่าเหตุการณ์นั้นเป็นสาเหตุของการเคลื่อนไหว",
         "",
         "<b>Risk / Regime Watch</b>",
         "• ถ้า IV ขยายพร้อมราคาทะลุระดับสำคัญ ให้ระวังการเร่งตัวและ slippage",
@@ -331,12 +521,13 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
             rows = _fetch_snapshots(client, start, end)
             metrics = _snapshot_metrics(rows)
             news = _fetch_news(client, start, end)
+            trade_stats = _weekly_trade_stats(start, end)
             if not rows:
                 return (
                     "<b>🗓 GOLD WEEKLY RECAP</b>\\n\\n"
                     "ยังไม่มีข้อมูลสัปดาห์ที่ปิดล่าสุดในฐานข้อมูล จึงไม่สร้างตัวเลขประมาณค่า"
                 )
-            return _week_recap_text(metrics, news, current)
+            return _week_recap_text(metrics, news, current, trade_stats)
 
         if mode == "weekly_plan":
             previous_start, previous_end = _week_bounds(current)
@@ -350,12 +541,13 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
                         metrics[key] = latest_metrics[key]
             start, end = _next_week_bounds(current)
             upcoming = _fetch_upcoming_news(client, start, end)
+            previous_news = _fetch_news(client, previous_start, previous_end)
             if not metrics.get("close"):
                 return (
                     "<b>🧭 GOLD WEEKLY PLAN</b>\\n\\n"
                     "ยังไม่มีข้อมูล closing state ที่เพียงพอสำหรับวางแผนสัปดาห์ใหม่"
                 )
-            return _upcoming_plan_text(metrics, upcoming, current)
+            return _upcoming_plan_text(metrics, upcoming, current, previous_news)
 
         raise ValueError(f"UNKNOWN_WEEKLY_MODE:{mode}")
     except Exception as exc:
@@ -409,6 +601,14 @@ def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
                 source="weekly_intelligence",
             ),
         )
+
+    # Discord mirrors the weekly report as one digest post, separate from
+    # the higher-frequency event feed used during the trading week.
+    try:
+        from src import discord
+        discord.send_weekly_report(mode, report, now=now)
+    except Exception as discord_error:
+        print(f"🟠 Weekly Discord digest skipped: {type(discord_error).__name__}: {discord_error}", flush=True)
 
     try:
         line_ids = get_active_line_user_ids()
