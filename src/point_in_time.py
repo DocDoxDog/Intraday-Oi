@@ -5,8 +5,9 @@ Published time alone is not proof that the system had retrieved the information.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Iterable
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
 
 AVAILABILITY_CLOCK_FIELDS = ("as_of", "observed_at", "captured_at", "retrieved_at")
 PUBLICATION_CLOCK_FIELDS = ("published_at",)
@@ -19,12 +20,12 @@ def parse_ts(value: Any) -> datetime | None:
         dt = value
     else:
         try:
-            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(str(value))
         except (TypeError, ValueError):
             return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def assert_not_future(observed_at: Any, event_time: Any, field: str = "observed_at") -> None:
