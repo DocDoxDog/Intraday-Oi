@@ -92,34 +92,6 @@ def archive_trade_plan(
     )
 
 
-def archive_fe_snapshot(parsed: dict[str, Any], fe_metrics: dict[str, Any]) -> None:
-    observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
-    gamma = ((parsed.get("market_state") or {}).get("gamma") or {})
-    row = {
-        "observed_at_utc": observed.isoformat(),
-        "cfd": parsed.get("cfd_price"),
-        "fut": parsed.get("future_price"),
-        "basis": parsed.get("basis_diff"),
-        "basis_z": (fe_metrics.get("basis") or {}).get("basis_zscore"),
-        "iv": parsed.get("vol"),
-        "vol": parsed.get("vol"),
-        "dte": parsed.get("dte"),
-        "net_gex": gamma.get("net_gex"),
-        "net_vanna": (fe_metrics.get("greeks") or {}).get("net_vanna_exposure"),
-        "net_charm": (fe_metrics.get("greeks") or {}).get("net_charm_exposure"),
-        "skew_25d": (fe_metrics.get("volatility_surface") or {}).get("risk_reversal_25d"),
-        "call_wall": gamma.get("call_wall"),
-        "put_wall": gamma.get("put_wall"),
-        "gamma_flip": gamma.get("gamma_flip"),
-        "vanna_regime": (fe_metrics.get("regimes") or {}).get("vanna"),
-        "charm_regime": (fe_metrics.get("regimes") or {}).get("charm"),
-        "term_regime": (fe_metrics.get("volatility_surface") or {}).get("term_regime"),
-        "skew_regime": (fe_metrics.get("volatility_surface") or {}).get("skew_regime"),
-    }
-    path = Path("data/options_snapshots") / f"FE_SNAP_{observed:%Y-%m}.jsonl.gz"
-    _append_gzip_jsonl(path, row)
-
-
 def archive_news_rows(rows: Iterable[dict[str, Any]], *, observed_at: Any = None) -> None:
     """Append only new or enriched news records; retain later price-reaction updates."""
     stamp = _utc_now(observed_at)
@@ -183,99 +155,78 @@ def archive_news_rows(rows: Iterable[dict[str, Any]], *, observed_at: Any = None
             existing[uid] = {**previous, **row}
 
 
-def archive_oi_snapshot(
-    parsed: dict[str, Any],
-    *,
-    include_chain: bool = True,
-    include_expirations: bool = False,
-) -> str:
-    """Archive detailed source OI evidence without duplicating the strike matrix."""
-    observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
-    raw = parsed.get("raw_series") or {}
-    totals = raw.get("totals") or {}
-    gex = raw.get("gex") or {}
-    strike_rows = raw.get("strike_rows") or raw.get("options_chain") or []
-    expirations = raw.get("expiration_snapshots") or []
-    row = {
-        "record_type": "oi_snapshot",
-        "captured_at": observed.isoformat(),
-        "source_observed_at": parsed.get("observed_at"),
-        "source_retrieved_at": parsed.get("retrieved_at"),
-        "contract": parsed.get("contract"),
-        "expiry": parsed.get("expiry") or parsed.get("expiration") or parsed.get("expiration_code"),
-        "dte": parsed.get("dte"),
-        "future_price": parsed.get("future_price"),
-        "cfd_price": parsed.get("cfd_price"),
-        "spot_price": parsed.get("spot_price"),
-        "spot_source_timestamp": (parsed.get("price_conversion") or {}).get("source_timestamp"),
-        "basis": parsed.get("basis_diff"),
-        "iv": parsed.get("vol"),
-        "totals": totals,
-        "gex": gex,
-        "expected_ranges": raw.get("expected_ranges") or [],
-        "delta_markers": raw.get("delta_markers") or parsed.get("delta_levels") or {},
-        "cme_volume_oi": raw.get("cme_gold_volume_oi") or {},
-        "strike_count": len(strike_rows) if isinstance(strike_rows, list) else 0,
-        "strike_rows": strike_rows if include_chain else [],
-        "expiry_snapshots": expirations if include_expirations else [],
-        "full_expiry_capture": bool(include_expirations),
-        "data_clock": raw.get("data_clock") or {},
-    }
-    path = Path("data/options_snapshots") / f"OI_CHAIN_{observed:%Y-%m}.jsonl.gz"
-    _append_gzip_jsonl(path, row)
-    return str(path)
+_OI_SENSITIVE_KEY_PARTS = (
+    "openinterest", "oi", "gex", "gamma", "vanna", "charm",
+    "strike", "option", "expiry", "expiration", "delta",
+    "impliedvol", "expectedrange", "callwall", "putwall",
+    "dealer", "greeks", "volatilitysurface", "riskreversal",
+    "skew", "dte", "iv",
+)
 
 
-def archive_analysis_snapshot(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
-    """Persist point-in-time analysis, the SMC evidence and a compact OHLC replay window."""
+def _without_oi_payload(value: Any) -> Any:
+    """Recursively remove OI/options-derived fields before data is written to Git."""
+    if isinstance(value, dict):
+        clean = {}
+        for key, item in value.items():
+            compact = str(key).lower().replace("_", "").replace("-", "").replace(" ", "")
+            if any(part in compact for part in _OI_SENSITIVE_KEY_PARTS):
+                continue
+            clean[str(key)] = _without_oi_payload(item)
+        return clean
+    if isinstance(value, (list, tuple)):
+        return [_without_oi_payload(item) for item in value]
+    return _safe_json(value)
+
+
+def archive_analysis_snapshot(parsed: dict[str, Any], ai_result: dict[str, Any] | None = None) -> str:
+    """Persist non-OI analysis only; OI-derived prose and options data stay outside Git."""
     observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
     raw = parsed.get("raw_series") or {}
     technical = parsed.get("technical_context") or {}
     source_ohlcv = technical.get("ohlcv") or {}
-    compact_ohlcv: dict[str, list[dict[str, Any]]] = {}
-    for timeframe, candles in source_ohlcv.items():
-        if not isinstance(candles, list):
-            continue
-        compact_ohlcv[str(timeframe).lower()] = [
-            {
-                key: candle.get(key)
-                for key in ("datetime", "time", "open", "high", "low", "close", "volume")
-                if key in candle
-            }
-            for candle in candles[-120:]
-            if isinstance(candle, dict)
+    compact_ohlcv = {
+        str(timeframe).lower(): [
+            {key: candle.get(key) for key in ("datetime", "time", "open", "high", "low", "close", "volume") if key in candle}
+            for candle in candles[-120:] if isinstance(candle, dict)
         ]
+        for timeframe, candles in source_ohlcv.items() if isinstance(candles, list)
+    }
     compact_technical = {
         "source": technical.get("source"),
         "symbol": technical.get("symbol"),
-        "timeframes": technical.get("timeframes") or {},
+        "timeframes": _without_oi_payload(technical.get("timeframes") or {}),
         "data_quality": technical.get("data_quality") or {},
         "fetch_errors": technical.get("fetch_errors") or {},
         "ohlcv": compact_ohlcv,
     }
+    safe_summary = _without_oi_payload({
+        "analysis_status": (ai_result or {}).get("analysis_status"),
+        "market_view": (ai_result or {}).get("market_view"),
+        "expectation": (ai_result or {}).get("expectation"),
+    })
     row = {
         "record_type": "analysis_snapshot",
         "captured_at": observed.isoformat(),
         "source_observed_at": parsed.get("observed_at"),
         "source_retrieved_at": parsed.get("retrieved_at"),
-        "contract": parsed.get("contract"),
         "future_price": parsed.get("future_price"),
         "cfd_price": parsed.get("cfd_price"),
         "basis": parsed.get("basis_diff"),
-        "price_conversion": parsed.get("price_conversion") or {},
+        "price_conversion": _without_oi_payload(parsed.get("price_conversion") or {}),
         "late_price_refresh": raw.get("late_price_refresh") or {},
-        "data_clock": raw.get("data_clock") or {},
-        "market_state": raw.get("market_state") or {},
-        "multi_domain": raw.get("multi_domain") or {},
-        "smc_structure": raw.get("smc_structure") or {},
-        "smc_structure_h1": raw.get("smc_structure_h1") or {},
-        "market_flow": raw.get("market_flow") or {},
-        "macro_state": raw.get("macro_state") or {},
-        "market_psychology": raw.get("market_psychology") or {},
-        "time_series": raw.get("time_series") or {},
-        "analysis_audit": raw.get("analysis_audit") or {},
+        "data_clock": _without_oi_payload(raw.get("data_clock") or {}),
+        "market_state": _without_oi_payload(raw.get("market_state") or {}),
+        "multi_domain": _without_oi_payload(raw.get("multi_domain") or {}),
+        "smc_structure": _without_oi_payload(raw.get("smc_structure") or {}),
+        "smc_structure_h1": _without_oi_payload(raw.get("smc_structure_h1") or {}),
+        "market_flow": _without_oi_payload(raw.get("market_flow") or {}),
+        "macro_state": _without_oi_payload(raw.get("macro_state") or {}),
+        "market_psychology": _without_oi_payload(raw.get("market_psychology") or {}),
+        "time_series": _without_oi_payload(raw.get("time_series") or {}),
+        "analysis_audit": _without_oi_payload(raw.get("analysis_audit") or {}),
         "technical_context": compact_technical,
-        "analyst_output": ai_result or {},
+        "analysis_summary": safe_summary,
     }
     path = Path("data/analysis") / f"analysis_{observed:%Y-%m}.jsonl.gz"
     _append_gzip_jsonl(path, row)
@@ -292,45 +243,6 @@ def _archive_stamp(value: Any) -> datetime | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
-
-
-def load_oi_archive(
-    start: Any = None,
-    end: Any = None,
-    *,
-    limit: int = 5000,
-) -> list[dict[str, Any]]:
-    """Read archived OI snapshots for weekly reporting and historical replay."""
-    lower, upper = _archive_stamp(start), _archive_stamp(end)
-    rows: list[dict[str, Any]] = []
-    root = Path("data/options_snapshots")
-    if not root.exists():
-        return rows
-    for path in sorted(root.glob("OI_CHAIN_*.jsonl.gz")):
-        try:
-            with gzip.open(path, "rt", encoding="utf-8") as handle:
-                for line in handle:
-                    try:
-                        row = json.loads(line)
-                    except (TypeError, ValueError):
-                        continue
-                    stamp = _archive_stamp(row.get("captured_at"))
-                    if stamp is None or (lower and stamp < lower) or (upper and stamp >= upper):
-                        continue
-                    if "raw_series" not in row:
-                        row["raw_series"] = {
-                            "totals": row.get("totals") or {},
-                            "gex": row.get("gex") or {},
-                            "expected_ranges": row.get("expected_ranges") or [],
-                            "delta_markers": row.get("delta_markers") or [],
-                            "strike_rows": row.get("strike_rows") or [],
-                            "expiry_snapshots": row.get("expiry_snapshots") or [],
-                        }
-                    rows.append(row)
-        except (OSError, EOFError):
-            continue
-    rows.sort(key=lambda item: _archive_stamp(item.get("captured_at")) or datetime.min.replace(tzinfo=timezone.utc))
-    return rows[-max(1, int(limit)):]
 
 
 def load_analysis_archive(
