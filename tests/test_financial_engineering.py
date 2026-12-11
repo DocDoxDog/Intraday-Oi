@@ -42,19 +42,24 @@ def test_black76_put_call_parity_and_contract_multiplier():
     call = black76_price(3800.0, 3825.0, 0.25, 30.0, rate=0.05, option_type="call")
     put = black76_price(3800.0, 3825.0, 0.25, 30.0, rate=0.05, option_type="put")
     call_og = black76_price(
-        3800.0, 3825.0, 0.25, 30.0, rate=0.05,
-        option_type="call", contract_multiplier=100.0,
+        3800.0,
+        3825.0,
+        0.25,
+        30.0,
+        rate=0.05,
+        option_type="call",
+        contract_multiplier=100.0,
     )
     assert call is not None and put is not None and call_og is not None
-    assert call - put == pytest.approx(math.exp(-0.05 * 30 / 365) * (3800 - 3825), abs=1e-10)
+    assert call - put == pytest.approx(
+        math.exp(-0.05 * 30 / 365) * (3800 - 3825), abs=1e-10
+    )
     assert call_og == pytest.approx(call * 100.0)
 
 
 def test_black76_greeks_are_finite_and_scale_by_contract_size():
     unit = black76_greeks(3800.0, 3800.0, 0.25, 30.0)
-    contract = black76_greeks(
-        3800.0, 3800.0, 0.25, 30.0, contract_multiplier=100.0
-    )
+    contract = black76_greeks(3800.0, 3800.0, 0.25, 30.0, contract_multiplier=100.0)
     assert all(value is not None and math.isfinite(value) for value in unit.values())
     assert 0.0 < unit["delta"] < 1.0
     assert unit["gamma"] > 0.0
@@ -76,9 +81,7 @@ def test_black76_gamma_and_vega_match_finite_differences():
     assert greeks["gamma"] == pytest.approx(
         (p_up - 2 * p_mid + p_down) / h_price**2, rel=2e-4
     )
-    assert greeks["vega"] == pytest.approx(
-        (v_up - v_down) / (2 * h_iv), rel=2e-6
-    )
+    assert greeks["vega"] == pytest.approx((v_up - v_down) / (2 * h_iv), rel=2e-6)
 
 
 def test_black76_rejects_invalid_domains_and_nonfinite_values():
@@ -101,7 +104,10 @@ def test_historical_var_es_uses_positive_loss_convention():
 
 def test_historical_var_es_fails_closed_on_short_history_and_invalid_level():
     assert historical_var_es([1, 2, 3])["status"] == "INSUFFICIENT_DATA"
-    assert historical_var_es(list(range(1, 21)), confidence=1.0)["status"] == "INVALID_INPUT"
+    assert (
+        historical_var_es(list(range(1, 21)), confidence=1.0)["status"]
+        == "INVALID_INPUT"
+    )
     assert historical_var_es([*range(1, 20), float("nan")])["status"] == "INVALID_DATA"
 
 
@@ -114,22 +120,42 @@ def test_realized_volatility_uses_explicit_annualization():
 
 
 def test_realized_volatility_rejects_nonpositive_prices_and_short_history():
-    assert realized_volatility([100, 101, 0], periods_per_year=252)["status"] == "INVALID_PRICES"
-    assert realized_volatility([100, 101], periods_per_year=252)["status"] == "INSUFFICIENT_DATA"
-    assert realized_volatility([100, None, 101], periods_per_year=252)["status"] == "INVALID_DATA"
+    assert (
+        realized_volatility([100, 101, 0], periods_per_year=252)["status"]
+        == "INVALID_PRICES"
+    )
+    assert (
+        realized_volatility([100, 101], periods_per_year=252)["status"]
+        == "INSUFFICIENT_DATA"
+    )
+    assert (
+        realized_volatility([100, None, 101], periods_per_year=252)["status"]
+        == "INVALID_DATA"
+    )
 
 
 
 @pytest.mark.parametrize("side", ["call", "put"])
 def test_american_futures_tree_price_and_iv_round_trip(side):
     price = american_futures_option_price(
-        3800.0, 3825.0, 0.27, 30.0, rate=0.05,
-        option_type=side, steps=160,
+        3800.0,
+        3825.0,
+        0.27,
+        30.0,
+        rate=0.05,
+        option_type=side,
+        steps=160,
     )
     assert price is not None
     recovered = implied_vol_american_futures(
-        price, 3800.0, 3825.0, 30.0, rate=0.05,
-        option_type=side, steps=160, tol=1e-5,
+        price,
+        3800.0,
+        3825.0,
+        30.0,
+        rate=0.05,
+        option_type=side,
+        steps=160,
+        tol=1e-5,
     )
     assert recovered is not None
     assert recovered == pytest.approx(0.27, abs=2e-3)
@@ -137,12 +163,15 @@ def test_american_futures_tree_price_and_iv_round_trip(side):
 
 def test_american_tree_respects_intrinsic_value_and_european_lower_bound():
     american = american_futures_option_price(
-        5000.0, 1000.0, 0.10, 365.0, rate=0.10,
-        option_type="call", steps=120,
+        5000.0,
+        1000.0,
+        0.10,
+        365.0,
+        rate=0.10,
+        option_type="call",
+        steps=120,
     )
-    european = black76_price(
-        5000.0, 1000.0, 0.10, 365.0, rate=0.10, option_type="call"
-    )
+    european = black76_price(5000.0, 1000.0, 0.10, 365.0, rate=0.10, option_type="call")
     assert american is not None and european is not None
     assert american >= 4000.0
     assert american >= european
@@ -150,8 +179,14 @@ def test_american_tree_respects_intrinsic_value_and_european_lower_bound():
 
 def test_american_tree_greeks_are_finite_and_per_contract():
     result = american_futures_option_greeks(
-        3800.0, 3800.0, 0.25, 30.0, rate=0.03,
-        option_type="put", contract_multiplier=100.0, steps=80,
+        3800.0,
+        3800.0,
+        0.25,
+        30.0,
+        rate=0.03,
+        option_type="put",
+        contract_multiplier=100.0,
+        steps=80,
     )
     assert all(value is not None and math.isfinite(value) for value in result.values())
     assert result["price"] > 0
@@ -160,6 +195,4 @@ def test_american_tree_greeks_are_finite_and_per_contract():
 
 
 def test_american_tree_rejects_invalid_step_count():
-    assert american_futures_option_price(
-        3800, 3800, 0.2, 30, steps=1
-    ) is None
+    assert american_futures_option_price(3800, 3800, 0.2, 30, steps=1) is None
