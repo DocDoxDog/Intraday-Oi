@@ -113,3 +113,21 @@ def test_enrich_recovers_from_null_previous_raw_series():
     result = enrich(current, {"raw_series": None})
     assert result["raw_series"]["oi_migration"]["shifts"] == []
     assert result["raw_series"]["history_delta_1h"]["status"] == "UNKNOWN"
+
+
+def test_history_delta_reports_actual_previous_snapshot_interval():
+    from src.oi_intelligence import enrich
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4205.0,
+        "raw_series": {"oi_positioning_rows": [{"strike": 4300, "oiCall": 110, "oiPut": 50}]},
+    }
+    previous = {
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "future_price": 4200.0,
+        "raw_series": {"oi_positioning_rows": [{"strike": 4300, "oiCall": 100, "oiPut": 50}]},
+    }
+    result = enrich(current, previous)["raw_series"]
+    assert result["history_delta_since_previous_snapshot"]["interval_seconds"] == 900
+    assert result["history_delta_since_previous_snapshot"]["interval_label"] == "UNDER_30M"
+    assert result["history_delta_1h"]["interval_seconds"] == 900
