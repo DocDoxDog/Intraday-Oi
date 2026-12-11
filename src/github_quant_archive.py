@@ -60,6 +60,13 @@ def archive_trade_plan(
     targets = execution.get("targets") or execution.get("take_profits") or []
     row = {
         "recorded_at_utc": observed.isoformat(),
+        "source_observed_at": parsed.get("observed_at"),
+        "source_retrieved_at": parsed.get("retrieved_at"),
+        "price_source_timestamp": (parsed.get("price_conversion") or {}).get("source_timestamp"),
+        "price_refresh_status": ((parsed.get("raw_series") or {}).get("late_price_refresh") or {}).get("status"),
+        "live_cfd_at_delivery": parsed.get("cfd_price"),
+        "future_price_at_snapshot": parsed.get("future_price"),
+        "contract": parsed.get("contract"),
         "plan_id": execution.get("plan_id") or execution.get("id"),
         "status": execution.get("status") or execution.get("state") or "PENDING",
         "order_type": execution.get("order_type"),
@@ -148,7 +155,10 @@ def archive_news_rows(rows: Iterable[dict[str, Any]], *, observed_at: Any = None
             "source": item.get("source"),
             "currency": item.get("currency"),
             "impact": item.get("impact") or item.get("impact_tier"),
+            "relevance": item.get("relevance") or item.get("impact") or item.get("impact_tier"),
+            "category": item.get("category"),
             "title": item.get("title") or item.get("headline"),
+            "summary": item.get("summary"),
             "scheduled_at_utc": item.get("scheduled_at_utc") or item.get("event_time"),
             "published_at_utc": item.get("published_at_utc") or item.get("published_at"),
             "forecast": item.get("forecast"),
@@ -201,34 +211,6 @@ def archive_oi_snapshot(
         "expiry_snapshots": expirations if include_expirations else [],
         "full_expiry_capture": bool(include_expirations),
         "data_clock": raw.get("data_clock") or {},
-        "raw_series": {
-            "totals": totals,
-            "gex": gex,
-            "expected_ranges": raw.get("expected_ranges") or [],
-            "delta_markers": raw.get("delta_markers") or [],
-            "strike_rows": strike_rows if include_chain else [],
-            "expiry_snapshots": expirations if include_expirations else [],
-            "cme_gold_volume_oi": raw.get("cme_gold_volume_oi") or {},
-        },
-    }
-    path = Path("data/options_snapshots") / f"OI_CHAIN_{observed:%Y-%m}.jsonl.gz"
-    _append_gzip_jsonl(path, row)
-    return str(path)
-
-
-def archive_analysis_snapshot(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
-    """Persist point-in-time deterministic evidence and the analyst's final output."""
-    observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
-    raw = parsed.get("raw_series") or {}
-    row = {
-        "record_type": "analysis_snapshot",
-        "captured_at": observed.isoformat(),
-        "contract": parsed.get("contract"),
-        "future_price": parsed.get("future_price"),
-        "cfd_price": parsed.get("cfd_price"),
-        "basis": parsed.get("basis_diff"),
-        "spot_price_conversion": parsed.get("price_conversion") or {},
-        "late_price_refresh": raw.get("late_price_refresh") or {},
         "data_clock": raw.get("data_clock") or {},
         "market_state": raw.get("market_state") or {},
         "market_flow": raw.get("market_flow") or {},
