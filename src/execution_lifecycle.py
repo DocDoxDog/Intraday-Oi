@@ -81,6 +81,13 @@ def arm_paper_order(
         if not isfinite(target) or target <= 0:
             return ExecutionDecision("REJECTED", "INVALID_TARGET")
 
+    if target is not None:
+        geometry_valid = (
+            stop < entry < target if side == "BUY" else target < entry < stop
+        )
+        if not geometry_valid:
+            return ExecutionDecision("REJECTED", "INVALID_ENTRY_STOP_TARGET_GEOMETRY")
+
     limit_price = route.get("limit_price")
     try:
         normalized_limit = float(limit_price) if limit_price is not None else None
