@@ -43,6 +43,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore Discord weekly digest state
+        uses: actions/cache/restore@v4
+        with:
+          path: .runtime/discord_event_delivery.json
+          key: intraday-oi-weekly-discord-${{ github.run_id }}
+          restore-keys: |
+            intraday-oi-weekly-discord-
+
       - name: Restore durable Telegram recipient cache
         uses: actions/cache/restore@v4
         with:
@@ -116,3 +124,10 @@ jobs:
         with:
           path: .runtime/telegram_recipients.enc
           key: intraday-oi-state-main-${{ github.run_id }}
+
+      - name: Save Discord weekly digest state
+        if: always() && hashFiles('.runtime/discord_event_delivery.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .runtime/discord_event_delivery.json
+          key: intraday-oi-weekly-discord-${{ github.run_id }}
