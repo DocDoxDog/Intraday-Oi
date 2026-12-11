@@ -231,13 +231,13 @@ def enrich_quant_metrics(parsed: dict[str, Any], history: dict[str, Any] | None 
     skew = _n(vol.get("skew"))
     term_slope = _iv_slope(term)
     strike_rows = raw.get("strike_rows") or []
-    data_quality = assess_options_data(strike_rows)
+    data_quality = assess_options_data(strike_rows, underlying=futures, dte=dte, iv=iv)
     options_surface = _options_surface(strike_rows, futures)
 
     # Options-implied expected move from ATM IV and time-to-expiry.
     # This is a magnitude/range estimate, not a directional forecast.
     expected_range = None
-    if futures is not None and iv is not None and dte is not None and futures > 0 and iv >= 0 and dte >= 0:
+    if futures is not None and iv is not None and dte is not None and futures > 0 and iv > 0 and dte > 0:
         # Near expiry, a literal calendar-time sqrt(dte) can collapse the
         # displayed intraday risk band to an unusably narrow line. Keep a
         # two-hour floor for presentation/risk context; this is not a
