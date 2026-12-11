@@ -197,6 +197,15 @@ def archive_analysis_snapshot(parsed: dict[str, Any], ai_result: dict[str, Any] 
         "fetch_errors": technical.get("fetch_errors") or {},
         "ohlcv": compact_ohlcv,
     }
+    market_state = dict(raw.get("market_state") or {})
+    for forbidden in ("multi_domain", "psychology", "market_psychology", "fe_metrics", "conviction"):
+        market_state.pop(forbidden, None)
+    multi_domain = raw.get("multi_domain") or {}
+    safe_multi_domain = {
+        key: multi_domain[key]
+        for key in ("macro", "microstructure", "microeconomics", "quant", "conflicts", "method")
+        if key in multi_domain
+    }
     safe_summary = _without_oi_payload({
         "analysis_status": (ai_result or {}).get("analysis_status"),
         
@@ -212,13 +221,12 @@ def archive_analysis_snapshot(parsed: dict[str, Any], ai_result: dict[str, Any] 
         "price_conversion": _without_oi_payload(parsed.get("price_conversion") or {}),
         "late_price_refresh": raw.get("late_price_refresh") or {},
         "data_clock": _without_oi_payload(raw.get("data_clock") or {}),
-        "market_state": _without_oi_payload(raw.get("market_state") or {}),
-        "multi_domain": _without_oi_payload(raw.get("multi_domain") or {}),
+        "market_state": _without_oi_payload(market_state),
+        "multi_domain": _without_oi_payload(safe_multi_domain),
         "smc_structure": _without_oi_payload(raw.get("smc_structure") or {}),
         "smc_structure_h1": _without_oi_payload(raw.get("smc_structure_h1") or {}),
         "market_flow": _without_oi_payload(raw.get("market_flow") or {}),
         "macro_state": _without_oi_payload(raw.get("macro_state") or {}),
-        "market_psychology": _without_oi_payload(raw.get("market_psychology") or {}),
         "time_series": _without_oi_payload(raw.get("time_series") or {}),
         "analysis_audit": _without_oi_payload(raw.get("analysis_audit") or {}),
         "technical_context": compact_technical,
