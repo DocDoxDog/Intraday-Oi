@@ -16,7 +16,7 @@ def test_black76_round_trip_iv():
 
 def test_black76_greeks_are_finite():
     result = black76_greeks(3800, 3800, 0.25, 30)
-    assert all(value is not None and value == value for value in result.values())
+    assert all(value is not None and math.isfinite(value) for value in result.values())
 
 
 def test_gex_profile_finds_price_window_and_sign_change():
