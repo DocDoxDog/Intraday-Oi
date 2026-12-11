@@ -1738,7 +1738,6 @@ def run():
             parsed,
             canonical_execution,
             active_trade_state=active_trade_state,
-            conviction=parsed.get("raw_series", {}).get("conviction"),
         )
     except Exception as archive_error:
         print(f"⚠️  Git quant archive unavailable: {archive_error}", file=sys.stderr)
