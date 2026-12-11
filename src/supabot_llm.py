@@ -596,6 +596,9 @@ def _summarize_input(parsed: dict[str, Any], history: dict[str, Any] | None) -> 
         "raw_series": {
             "market_state": raw.get("market_state") or {},
             "multi_domain": raw.get("multi_domain") or (raw.get("market_state") or {}).get("multi_domain") or {},
+            "smc_structure": raw.get("smc_structure") or {},
+            "smc_structure_h1": raw.get("smc_structure_h1") or {},
+            "late_price_refresh": raw.get("late_price_refresh") or {},
             "totals": totals,
             "dte": raw.get("dte"),
             "heading": raw.get("heading"),
