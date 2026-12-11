@@ -465,10 +465,25 @@ def historical_var_es(
     empirical loss distribution, with fractional boundary weighting.
     """
     level = _finite(confidence)
-    clean = [value for value in (_finite(x) for x in losses) if value is not None]
-    minimum = max(2, int(min_observations))
-    if level is None or not 0.5 < level < 1.0 or minimum < 2:
+    try:
+        raw_losses = list(losses)
+        minimum_value = _finite(min_observations)
+    except TypeError:
         return {"status": "INVALID_INPUT"}
+    if minimum_value is None or not minimum_value.is_integer() or minimum_value < 2:
+        return {"status": "INVALID_INPUT"}
+    minimum = int(minimum_value)
+    clean = [_finite(value) for value in raw_losses]
+    invalid_count = sum(value is None for value in clean)
+    if level is None or not 0.5 < level < 1.0:
+        return {"status": "INVALID_INPUT"}
+    if invalid_count:
+        return {
+            "status": "INVALID_DATA",
+            "observations": len(clean) - invalid_count,
+            "invalid_observations": invalid_count,
+        }
+    clean = [value for value in clean if value is not None]
     if len(clean) < minimum:
         return {
             "status": "INSUFFICIENT_DATA",
@@ -515,11 +530,24 @@ def realized_volatility(
 ) -> dict[str, Any]:
     """Compute sample standard deviation of log returns and annualize it."""
     annualization = _finite(periods_per_year)
-    clean = [_finite(value) for value in prices]
-    clean = [value for value in clean if value is not None]
-    minimum = max(2, int(min_observations))
-    if annualization is None or annualization <= 0 or minimum < 2:
+    try:
+        raw_prices = list(prices)
+        minimum_value = _finite(min_observations)
+    except TypeError:
         return {"status": "INVALID_INPUT"}
+    if minimum_value is None or not minimum_value.is_integer() or minimum_value < 2:
+        return {"status": "INVALID_INPUT"}
+    minimum = int(minimum_value)
+    clean = [_finite(value) for value in raw_prices]
+    if annualization is None or annualization <= 0:
+        return {"status": "INVALID_INPUT"}
+    if any(value is None for value in clean):
+        return {
+            "status": "INVALID_DATA",
+            "observations": len(clean),
+            "invalid_observations": sum(value is None for value in clean),
+        }
+    clean = [value for value in clean if value is not None]
     if any(value <= 0 for value in clean):
         return {"status": "INVALID_PRICES", "observations": len(clean)}
     returns = [
