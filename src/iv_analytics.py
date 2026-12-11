@@ -3,6 +3,7 @@ from __future__ import annotations
 from math import log,sqrt
 from typing import Any
 from .market_snapshot import num
+from .volatility_conventions import annualized_realized_vol_pct
 
 def _returns(closes):
     out=[]
@@ -27,9 +28,7 @@ def build_iv_analytics(parsed:dict[str,Any], time_series:dict[str,Any]|None=None
         c=num(row.get("close"))
         if c is not None: closes.append(c)
     ret=_returns(closes)
-    rv=None
-    if len(ret)>=2:
-        rv=sqrt(sum(x*x for x in ret)/(len(ret)-1))*sqrt(365*24*4)*100
+    rv=annualized_realized_vol_pct(ret)
     ratio=iv/rv if iv is not None and rv and rv>0 else None
     return {
         "version":"iv-analytics-v1","iv":iv,"iv_change_1h":iv_delta,
