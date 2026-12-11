@@ -1,8 +1,7 @@
 """Small, append-only Git archive for structured quant evidence.
 
-The live bot writes only compact JSON/JSONL records here. Binary chart images
-stay out of Git. Monthly FE snapshots use gzip so the working tree remains
-small enough for a 15-minute heartbeat.
+The live bot writes only non-OI JSON/JSONL records here. Raw options chains,
+OI snapshots and OI-derived analytics stay in Supabase, never in public Git.
 """
 from __future__ import annotations
 
@@ -156,11 +155,10 @@ def archive_news_rows(rows: Iterable[dict[str, Any]], *, observed_at: Any = None
 
 
 _OI_SENSITIVE_KEY_PARTS = (
-    "openinterest", "oi", "gex", "gamma", "vanna", "charm",
-    "strike", "option", "expiry", "expiration", "delta",
-    "impliedvol", "expectedrange", "callwall", "putwall",
-    "dealer", "greeks", "volatilitysurface", "riskreversal",
-    "skew", "dte", "iv",
+    "openinterest", "gex", "gamma", "vanna", "charm", "strike",
+    "option", "expiry", "expiration", "delta", "impliedvol",
+    "expectedrange", "callwall", "putwall", "dealer", "greeks",
+    "volatilitysurface", "riskreversal", "skew", "dte", "iv",
 )
 
 
@@ -170,7 +168,7 @@ def _without_oi_payload(value: Any) -> Any:
         clean = {}
         for key, item in value.items():
             compact = str(key).lower().replace("_", "").replace("-", "").replace(" ", "")
-            if any(part in compact for part in _OI_SENSITIVE_KEY_PARTS):
+            if compact in {"oi", "calloi", "putoi", "totaloi"} or compact.startswith("oi") or compact.endswith("oi") or any(part in compact for part in _OI_SENSITIVE_KEY_PARTS):
                 continue
             clean[str(key)] = _without_oi_payload(item)
         return clean
