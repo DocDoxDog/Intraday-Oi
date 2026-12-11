@@ -182,3 +182,51 @@ def test_american_tree_greeks_are_finite_and_per_contract():
 
 def test_american_tree_rejects_invalid_step_count():
     assert american_futures_option_price(3800, 3800, 0.2, 30, steps=1) is None
+
+
+def test_american_tree_price_is_stable_under_step_refinement_and_contract_scaling():
+    base = american_futures_option_price(
+        3800.0, 3800.0, 0.25, 30.0, rate=0.03, option_type="put", steps=160
+    )
+    refined = american_futures_option_price(
+        3800.0, 3800.0, 0.25, 30.0, rate=0.03, option_type="put", steps=320
+    )
+    contract = american_futures_option_price(
+        3800.0,
+        3800.0,
+        0.25,
+        30.0,
+        rate=0.03,
+        option_type="put",
+        contract_multiplier=100.0,
+        steps=320,
+    )
+    assert base is not None and refined is not None and contract is not None
+    assert abs(refined - base) < 0.25
+    assert contract == pytest.approx(refined * 100.0, rel=1e-10)
+
+
+def test_american_iv_round_trip_scales_contract_multiplier():
+    price = american_futures_option_price(
+        3800.0,
+        3825.0,
+        0.27,
+        30.0,
+        rate=0.05,
+        option_type="call",
+        contract_multiplier=100.0,
+        steps=160,
+    )
+    recovered = implied_vol_american_futures(
+        price,
+        3800.0,
+        3825.0,
+        30.0,
+        rate=0.05,
+        option_type="call",
+        contract_multiplier=100.0,
+        steps=160,
+        tol=1e-4,
+    )
+    assert price is not None
+    assert recovered == pytest.approx(0.27, abs=2e-3)
