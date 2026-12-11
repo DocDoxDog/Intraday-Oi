@@ -1,4 +1,5 @@
 from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
+from src.decision_object import build_decision_object
 from src.market_state import desk_note_schedule
 from src.trade_plan_engine import build_trade_execution_plan
 
@@ -37,51 +38,38 @@ def _parsed():
     }
 
 
-def test_commentary_uses_institutional_three_section_language():
+def test_customer_commentary_can_render_shared_decision_object():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["decision"] = {"structural_bias": "MIXED"}
-    article = render_market_commentary(
-        parsed,
-        {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
-    )
-    assert "GOLD MARKET COMMENTARY" in article
-    assert "โครงสร้างราคาและโมเมนตัม" in article
-    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
-    assert "<b>กลยุทธ์</b>" in article
-    assert "OI รอบนี้ Put +762 · Call +452" in article
-    assert "โครงสร้างราคาและโมเมนตัม" in article
-    assert "มุมมองออปชันและสถานะคงค้าง (OI)" in article
-    assert "กลยุทธ์" in article
-    assert "Positive Gamma" in article
-    assert "สิ่งที่ผมให้น้ำหนักที่สุด" not in article
-    assert "inventory ของ dealer" not in article
-    assert "แผนหลัก: Pending" not in article
+    ai = {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}}
+    decision = build_decision_object(parsed, ai)
+    article = render_market_commentary(parsed, ai, decision=decision)
+    assert "📊 XAUUSD MARKET ANALYSIS" in article
+    assert "คำสั่งตอนนี้: รอ" in article
+    assert "ออปชันและความผันผวน" in article
+    assert "OI เป็นยอดสะสมที่เผยแพร่" in article
+    assert "Positive Gamma" not in article
+    assert "GOLD MARKET COMMENTARY" not in article
 
 
-def test_trade_plan_is_deterministic_and_reads_canonical_pending_order():
+def test_customer_trade_plan_can_render_shared_decision_object():
     parsed = _parsed()
-    ai = {
-        "trade_plan": {
-            "execution_plan": {
-                "state": "WAIT",
-                "trade_permission": "PLACE_PENDING_ORDERS",
-                "pending_orders": [{
-                    "side": "LONG",
-                    "order_type": "BUY_STOP",
-                    "entry": 3764.90,
-                    "stop": 3757.40,
-                    "targets": [3774.90, 3784.90],
-                    "rr": [1.33, 2.67],
-                    "risk_status": "PASS",
-                }],
-            }
-        }
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "ARMED",
+        "primary_setup": {
+            "side": "LONG",
+            "order_type": "BUY_STOP",
+            "entry": 3764.90,
+            "stop": 3757.40,
+            "targets": [3774.90, 3784.90],
+        },
     }
-    text = render_trade_plan(parsed, ai)
-    assert "BUY STOP : <code>3,764.90</code>" in text
-    assert "SL : <code>3,757.40</code> (7.5 จุด)" in text
-    assert "TP1 : <code>3,774.90</code> (1.33R)" in text
-    assert "ใช้ได้ถึง: 09 Dec 2026 13:15" not in text
+    decision = build_decision_object(parsed, {})
+    text = render_trade_plan(parsed, {}, decision=decision)
+    assert "🎯 XAUUSD TRADE PLAN" in text
+    assert "Entry: 3,764.90" in text
+    assert "SL: 3,757.40" in text
+    assert "TP1: 3,774.90" in text
 
 
 def test_macro_news_only_emits_fresh_high_medium_items():
@@ -137,7 +125,9 @@ def test_breakout_pending_uses_midpoint_stop_and_skips_sub_one_r_tp():
 
 
 def test_telegram_formatters_use_same_three_card_language_layer():
-    from src.telegram import _format_analysis_message, _format_trade_plan_message
+    from src.telegram import _render_unified_customer_messages
+    from src.decision_object import build_decision_object
+
     parsed = _parsed()
     ai = {
         "trade_plan": {
@@ -156,11 +146,13 @@ def test_telegram_formatters_use_same_three_card_language_layer():
             }
         }
     }
-    commentary = _format_analysis_message(parsed, ai)
-    plan = _format_trade_plan_message(parsed, ai)
-    assert "GOLD MARKET COMMENTARY" in commentary
-    assert "🎯 TRADE PLAN — XAUUSD" in plan
-    assert "ใช้ได้ถึง: 09 Dec 2026 14:15" in plan
+    decision = build_decision_object(parsed, ai)
+    commentary, plan, news = _render_unified_customer_messages(parsed, ai, decision)
+    assert "📊 XAUUSD MARKET ANALYSIS" in commentary
+    assert "🎯 XAUUSD TRADE PLAN" in plan
+    assert "Entry: 3,764.90" in plan
+    assert "CFD 3,754.40" in commentary
+    assert news == ""
 
 
 def test_breakout_stop_cap_is_half_box_on_narrow_range():

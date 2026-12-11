@@ -1,0 +1,516 @@
+from __future__ import annotations
+
+from src.decision_object import (
+    DecisionObject,
+    build_decision_object,
+    render_market_analysis_card,
+    render_trade_plan_card,
+)
+
+
+def _parsed(*, truth: str | None = None) -> dict:
+    raw = {
+        "market_state": {
+            "range": {"low": 3781.33, "high": 3791.33},
+            "levels": {
+                "support_current": 3781.33,
+                "resistance_current": 3791.33,
+                "support_deep": 3775.00,
+                "resistance_far": 3816.33,
+            },
+            "gamma": {
+                "net_gex": 30_380_000,
+                "gamma_flip": 3511.33,
+                "call_wall": 3796.00,
+                "put_wall": 3776.33,
+            },
+            "volatility": {
+                "iv": 43.20,
+                "rv_state": "NORMAL",
+                "vol_regime": "CONTRACTION",
+            },
+            "data_health": {"status": "OK"},
+            "analysis_audit": {"status": "PASS"},
+        },
+        "canonical_execution_plan": {
+            "state": "WAIT",
+            "trade_permission": "WAIT_CONFIRMATION",
+            "primary_setup": {
+                "side": "LONG",
+                "trigger": 3791.33,
+                "stop": 3786.33,
+                "targets": [3801.33, 3806.33, 3811.33, 3816.33],
+                "max_chase": 3792.80,
+                "execution_ready": False,
+            },
+            "hard_invalidation": 3775.00,
+        },
+    }
+    if truth:
+        raw["data_truth"] = truth
+    return {
+        "observed_at": "2026-12-09T17:04:00+00:00",
+        "cfd_price": 3785.53,
+        "future_price": 3809.20,
+        "basis_diff": 23.67,
+        "vol": 43.20,
+        "dte": 1.06,
+        "raw_series": raw,
+        "news_context": [],
+    }
+
+
+def test_one_decision_object_drives_both_cards_without_contradiction():
+    parsed = _parsed()
+    decision = build_decision_object(parsed, {})
+    analysis = render_market_analysis_card(decision)
+    trade = render_trade_plan_card(decision)
+
+    assert decision.action == "WAIT"
+    assert "คำสั่งตอนนี้: รอ" in analysis
+    assert "สถานะ: รอ" in trade
+    assert "/100" not in analysis
+    assert "SL:" not in analysis
+    assert "TP1:" not in analysis
+    assert "BUY STOP" not in analysis
+    assert "SELL STOP" not in analysis
+    assert "ห้ามไล่ราคา" not in analysis
+
+
+def test_card_one_contains_no_execution_fields_or_raw_state():
+    decision = build_decision_object(_parsed(), {})
+    text = render_market_analysis_card(decision)
+
+    forbidden = (
+        "SL:", "TP1:", "TP2:", "TP3:", "TP4:",
+        "BUY STOP", "SELL STOP", "ห้ามไล่ราคา",
+        "{", "}", "version=", "regime=", "bias=", "53/100",
+        "SMC", "Wyckoff", "CRT", "Elliott", "MSNR", "ORB",
+        "CISD", "BSL/SSL", "FVG", "BOS", "CHoCH",
+        "Positive Gamma", "Negative Gamma",
+    )
+    for token in forbidden:
+        assert token.lower() not in text.lower()
+
+
+def test_card_two_is_concise_and_does_not_duplicate_analysis():
+    decision = build_decision_object(_parsed(), {})
+    text = render_trade_plan_card(decision)
+
+    assert "🎯 XAUUSD TRADE PLAN" in text
+    assert "โครงสร้าง Options / OI / Volatility" not in text
+    assert "โครงสร้างราคาและโมเมนตัม" not in text
+    assert "SL:" in text
+    assert "TP1:" in text
+    assert "BUY STOP" not in text
+    assert "{ " not in text
+
+
+def test_stale_data_fails_closed_and_suppresses_execution():
+    parsed = _parsed(truth="STALE")
+    decision = build_decision_object(parsed, {})
+    analysis = render_market_analysis_card(decision)
+    trade = render_trade_plan_card(decision)
+
+    assert decision.action == "NO TRADE"
+    assert "สถานะตลาด: ข้อมูลยังไม่พร้อม" in analysis
+    assert "สถานะ: งดเปิดสถานะใหม่" in trade
+    assert "Entry:" not in trade
+    assert "SL:" not in trade
+    assert "TP1:" not in trade
+
+
+def test_invalid_data_fails_closed():
+    parsed = _parsed(truth="INVALID")
+    decision = build_decision_object(parsed, {})
+
+    assert decision.action == "NO TRADE"
+    assert "สถานะ: งดเปิดสถานะใหม่" in render_trade_plan_card(decision)
+
+
+def test_combined_wall_is_preserved_as_one_structural_zone():
+    parsed = _parsed()
+    parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3776.33
+    parsed["raw_series"]["market_state"]["gamma"]["put_wall"] = 3776.33
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.options["walls_combined"] is True
+    assert any(
+        item["role"] == "OI_ZONE" and item["label"] == "Call/Put Wall ซ้อนกัน"
+        for item in decision.key_levels
+    )
+
+
+def test_no_trade_does_not_leak_raw_execution_fields_even_when_execution_exists():
+    parsed = _parsed(truth="INVALID")
+    decision = build_decision_object(parsed, {})
+    text = render_trade_plan_card(decision)
+
+    for token in ("BUY STOP", "SELL STOP", "Entry:", "SL:", "TP1:", "TP2:"):
+        assert token not in text
+
+
+def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
+    import src.telegram as telegram
+
+    order: list[str] = []
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(telegram, "build_decision_object", lambda parsed, ai: build_decision_object(parsed, ai))
+    monkeypatch.setattr(telegram, "render_market_analysis_card", lambda decision: "ANALYSIS")
+    monkeypatch.setattr(telegram, "render_trade_plan_card", lambda decision: "TRADE")
+    monkeypatch.setattr(telegram, "render_macro_news", lambda parsed, ai: "NEWS")
+    monkeypatch.setattr(telegram, "_post_with_retry", lambda url, payload, **kwargs: order.append(payload["text"]))
+    monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: order.append("CHART"))
+    monkeypatch.setattr(telegram, "_prepare_telegram_photo", lambda value: (value, "x.png", "image/png"))
+
+    parsed = _parsed()
+    parsed["raw_series"]["news_event"] = {
+        "customer_card_alert_actions": [{"headline": "Test event"}]
+    }
+
+    telegram.send(
+        parsed,
+        {},
+        chat_ids=["123"],
+        gamma_table_bytes=b"1",
+    )
+
+    assert order[:4] == ["ANALYSIS", "TRADE", "NEWS", "CHART"]
+
+
+def test_runtime_quality_stale_issue_fails_closed_even_when_status_is_pass():
+    parsed = _parsed()
+    parsed["raw_series"]["runtime_quality"] = {
+        "status": "PASS",
+        "issues": ["MARKET_STATE_STALE"],
+        "critical_fields": {
+            "future_price": True,
+            "cfd_price": True,
+            "observed_at": True,
+        },
+    }
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "STALE"
+    assert decision.action == "NO TRADE"
+
+
+def test_runtime_stale_overrides_explicit_fresh_truth():
+    parsed = _parsed()
+    parsed["data_truth"] = "FRESH"
+    parsed["raw_series"]["runtime_quality"] = {
+        "status": "PASS",
+        "issues": ["MARKET_STATE_STALE"],
+        "critical_fields": {"future_price": True, "cfd_price": True, "observed_at": True},
+    }
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "STALE"
+    assert decision.action == "NO TRADE"
+
+
+def test_canonical_execution_wins_over_conflicting_ai_execution():
+    parsed = _parsed()
+    ai = {
+        "trade_plan": {
+            "execution_plan": {
+                "state": "CONFIRMED",
+                "trade_permission": "EXECUTE_ALLOWED",
+                "primary_setup": {
+                    "side": "SHORT",
+                    "trigger": 3770.0,
+                    "stop": 3780.0,
+                    "targets": [3760.0],
+                    "execution_ready": True,
+                },
+            }
+        }
+    }
+    decision = build_decision_object(parsed, ai)
+
+    assert decision.action == "WAIT"
+    assert decision.primary_scenario["direction"] == "BUY"
+    assert decision.primary_scenario["entry_price"] == 3791.33
+
+
+def test_wall_values_do_not_create_a_fake_price_range():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state.pop("range")
+    state.pop("range_low", None)
+    state.pop("range_high", None)
+    state["levels"].pop("support_current")
+    state["levels"].pop("resistance_current")
+    state["gamma"]["call_wall"] = 3776.33
+    state["gamma"]["put_wall"] = 3776.33
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.price_structure["range_low"] is None
+    assert decision.price_structure["range_high"] is None
+    analysis = render_market_analysis_card(decision)
+    assert "ยังระบุกรอบหลักไม่ได้" in analysis
+
+
+def test_limit_order_gets_touch_and_hold_conditions_not_breakout_conditions():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "ARMED",
+        "primary_setup": {
+            "side": "LONG",
+            "order_type": "BUY_LIMIT",
+            "entry": 3782.0,
+            "stop": 3776.0,
+            "targets": [3790.0, 3800.0],
+        },
+    }
+    decision = build_decision_object(parsed, {})
+
+    conditions = list(decision.primary_scenario["conditions"])
+    assert "ราคาลงมาถึง 3,782.00" in conditions
+    assert "M15 ยังยืนเหนือ 3,782.00" in conditions
+    assert all("ราคาผ่าน" not in item for item in conditions)
+
+
+def test_active_trade_is_preserved_when_new_entry_is_blocked():
+    parsed = _parsed(truth="STALE")
+    parsed["raw_series"]["active_trade_state"] = {
+        "status": "RUNNING",
+        "side": "LONG",
+        "entry": 3788.0,
+        "active_stop": 3789.0,
+        "targets": [3800.0],
+        "hit_tps": [],
+    }
+    decision = build_decision_object(parsed, {})
+    text = render_trade_plan_card(decision)
+
+    assert decision.action == "NO TRADE"
+    assert "สถานะ: ถือ BUY อยู่" in text
+    assert "Entry: 3,788.00" in text
+    assert "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้" not in text
+
+
+def test_partial_data_fails_closed_and_has_low_confidence():
+    parsed = _parsed()
+    parsed["raw_series"]["data_truth"] = "PARTIAL"
+    decision = build_decision_object(parsed, {})
+
+    assert decision.action == "NO TRADE"
+    assert decision.confidence == "LOW"
+    assert "งดเปิดสถานะใหม่" in render_market_analysis_card(decision)
+
+
+def test_buy_stop_without_side_infers_long_direction():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "ARMED",
+        "primary_setup": {
+            "order_type": "BUY_STOP",
+            "entry": 3791.33,
+            "stop": 3786.33,
+            "targets": [3801.33],
+        },
+    }
+    decision = build_decision_object(parsed, {})
+
+    assert decision.primary_scenario["direction"] == "BUY"
+    assert decision.primary_scenario["entry_price"] == 3791.33
+
+
+def test_gamma_flip_relation_uses_one_canonical_price_comparison():
+    parsed = _parsed()
+    parsed["cfd_price"] = 3835.88
+    parsed["raw_series"]["market_state"]["gamma"]["gamma_flip"] = 3799.44
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.options["gamma_flip_relation"] == "ใต้ราคา"
+    assert "Gamma Flip 3,799.44 ใต้ราคา" in decision.options["summary"]
+
+
+def test_nearby_delta_oi_uses_signed_integer_not_scientific_notation():
+    parsed = _parsed()
+    parsed["raw_series"]["oi_positioning_rows"] = [
+        {
+            "strike": 3810.0,
+            "oiCallChange": 10.0,
+            "oiPutChange": 1.0,
+        },
+        {
+            "strike": 3820.0,
+            "oiCallChange": -25.0,
+            "oiPutChange": -2.0,
+        },
+    ]
+
+    decision = build_decision_object(parsed, {})
+
+    assert "+10" in decision.oi["nearby_strikes_context"]
+    assert "-25" in decision.oi["nearby_strikes_context"]
+    assert "e+" not in decision.oi["nearby_strikes_context"]
+    assert "e-" not in decision.oi["nearby_strikes_context"]
+
+
+def test_wide_explicit_range_yields_to_nearest_current_boundaries():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state["range"] = {"low": 3777.08, "high": 4002.08}
+    state["levels"]["support_current"] = 3787.08
+    state["levels"]["resistance_current"] = 3847.08
+    parsed["cfd_price"] = 3835.88
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.price_structure["range_low"] == 3787.08
+    assert decision.price_structure["range_high"] == 3847.08
+
+
+def test_armed_incomplete_route_is_described_but_does_not_publish_partial_levels():
+    parsed = _parsed()
+    parsed["raw_series"].pop("canonical_execution_plan", None)
+    ai = {
+        "structural_bias": "BULLISH",
+        "trade_plan": {
+            "execution_plan": {
+                "state": "WAIT",
+                "trade_permission": "WAIT_CONFIRMATION",
+                "primary_setup": {
+                    "side": "LONG",
+                    "state": "ARMED",
+                    "order_type": "BUY_STOP",
+                    "trigger": 3791.33,
+                    "stop": 3786.33,
+                    "targets": [],
+                },
+            }
+        },
+    }
+
+    decision = build_decision_object(parsed, ai)
+    card = render_trade_plan_card(decision)
+
+    assert decision.action == "WAIT"
+    assert decision.primary_scenario["execution_state"] == "ARMED"
+    assert decision.primary_scenario["plan_complete"] is False
+    assert "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข" in card
+    assert "ระดับราคา Entry / SL / TP ยังไม่ครบ" in card
+    assert "Entry:" not in card
+    assert "SL:" not in card
+    assert "TP1:" not in card
+
+
+def test_confirmed_primary_setup_requires_permission_before_action():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "CONFIRMED",
+        "trade_permission": "WAIT_CONFIRMATION",
+        "primary_setup": {
+            "side": "LONG",
+            "state": "CONFIRMED",
+            "execution_ready": True,
+            "trigger": 3791.33,
+            "stop": 3786.33,
+            "targets": [3801.33],
+        },
+    }
+
+    blocked = build_decision_object(parsed, {})
+    assert blocked.action == "WAIT"
+
+    parsed["raw_series"]["canonical_execution_plan"]["trade_permission"] = "ENTER_CONDITION_SATISFIED"
+    allowed = build_decision_object(parsed, {})
+    assert allowed.action == "BUY"
+
+
+def test_no_trade_setup_suppresses_partial_entry_stop_and_target_values():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "NO_TRADE",
+        "trade_permission": "WAIT_RISK",
+        "primary_setup": {
+            "side": "SHORT",
+            "state": "NO_TRADE",
+            "trigger": 3780.0,
+            "stop": 3790.0,
+            "targets": [3760.0],
+            "risk_warning": "R:R ต่ำกว่าเกณฑ์",
+        },
+    }
+
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.action == "NO TRADE"
+    assert "งดเปิดสถานะใหม่" in card
+    assert "3,780.00" not in card
+    assert "3,790.00" not in card
+    assert "3,760.00" not in card
+    assert "Entry:" not in card and "SL:" not in card and "TP1:" not in card
+
+
+def test_route_only_execution_selects_route_matching_structural_bias():
+    parsed = _parsed()
+    parsed["raw_series"].pop("canonical_execution_plan", None)
+    ai = {
+        "structural_bias": "BEARISH",
+        "trade_plan": {
+            "execution_plan": {
+                "state": "WAIT",
+                "trade_permission": "WAIT_CONFIRMATION",
+                "routes": [
+                    {
+                        "route": "LEGACY_DUPLICATE",
+                        "side": "LONG",
+                        "state": "ARMED",
+                        "trigger": 100.0,
+                        "stop": 98.0,
+                        "targets": [104.0],
+                    },
+                    {
+                        "route": "SELL_REJECTION",
+                        "side": "SHORT",
+                        "state": "ARMED",
+                        "trigger": 105.0,
+                        "stop": 108.0,
+                        "targets": [99.0],
+                    },
+                ],
+            }
+        },
+    }
+
+    decision = build_decision_object(parsed, ai)
+
+    assert decision.action == "WAIT"
+    assert decision.primary_scenario["direction"] == "SELL"
+    assert decision.primary_scenario["route"] == "SELL_REJECTION"
+    assert decision.primary_scenario["order_type"] == "SELL_LIMIT"
+    assert decision.primary_scenario["entry_price"] == 105.0
+    assert decision.primary_scenario["sl"] == 108.0
+    assert decision.primary_scenario["tp1"] == 99.0
+    card = render_trade_plan_card(decision)
+    assert "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข" in card
+    assert "Entry: 105.00" in card
+    assert "SL: 108.00" in card
+    assert "TP1: 99.00" in card
+
+
+def test_only_structured_liquidity_sweep_is_rendered_as_observed_evidence():
+    parsed = _parsed()
+    parsed["raw_series"]["market_state"]["liquidity"] = {
+        "gate": "SWEEP_DETECTED",
+        "preferred_event": "BUY_SIDE_SWEEP",
+    }
+    observed = render_market_analysis_card(build_decision_object(parsed, {}))
+    assert "พบการกวาดสภาพคล่องฝั่งซื้อ" in observed
+
+    parsed["raw_series"]["market_state"].pop("liquidity")
+    unstructured_ai = {
+        "liquidity_story": "เกิด Buy-side Sweep บริเวณ UNKNOWN แล้ว"
+    }
+    unverified = render_market_analysis_card(build_decision_object(parsed, unstructured_ai))
+    assert "กวาดสภาพคล่องฝั่งซื้อ" not in unverified
+    assert "UNKNOWN" not in unverified

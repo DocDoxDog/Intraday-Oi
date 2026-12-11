@@ -52,7 +52,7 @@ def test_telegram_skips_empty_macro_news_card(monkeypatch):
     )
 
     assert len(sent) == 2
-    assert "GOLD MARKET COMMENTARY" in sent[0]
+    assert "📊 XAUUSD MARKET ANALYSIS" in sent[0]
     assert "TRADE PLAN" in sent[1]
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)
 
@@ -112,3 +112,60 @@ def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert(monkey
     assert len(sent) == 1
     assert "MACRO & NEWS ANALYSIS" in sent[0]
     assert "คาดการณ์: 2.7%" in sent[0]
+
+
+def test_telegram_news_announcement_does_not_use_customer_card_dedup_state(monkeypatch):
+    from src import telegram
+
+    sent = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(
+        telegram,
+        "_post_with_retry",
+        lambda url, payload, timeout=20: sent.append(payload["text"]),
+    )
+
+    telegram.send_news("NEWS ANNOUNCEMENT", chat_ids=["123", "456"])
+
+    assert sent == ["NEWS ANNOUNCEMENT", "NEWS ANNOUNCEMENT"]
+
+
+def test_telegram_customer_news_card_deduplicates_only_already_sent_recipients(monkeypatch):
+    from src import telegram
+
+    sent = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(
+        telegram,
+        "_post_with_retry",
+        lambda url, payload, timeout=20: sent.append(payload["chat_id"]),
+    )
+    parsed = {
+        "raw_series": {
+            "news_event": {
+                "customer_card_alert_actions": [{
+                    "headline": "USD CPI",
+                    "impact_tier": "HIGH",
+                }]
+            }
+        },
+        "news_context": [{
+            "headline": "USD CPI",
+            "impact_tier": "HIGH",
+            "forecast": "2.7%",
+            "previous": "2.9%",
+        }],
+    }
+
+    telegram.send_customer_news_card(
+        parsed,
+        {},
+        chat_ids=["123", "456"],
+    )
+    telegram.send_customer_news_card(
+        parsed,
+        {},
+        chat_ids=["123", "456"],
+    )
+
+    assert sent == ["123", "456"]
