@@ -37,3 +37,40 @@ def test_quant_archive_writes_structured_records(tmp_path, monkeypatch):
     news_path = Path("data/news/news_history.jsonl")
     assert news_path.exists()
     assert len(news_path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+
+def test_oi_and_analysis_archives_round_trip_for_replay(tmp_path, monkeypatch):
+    from src.github_quant_archive import (
+        archive_oi_snapshot, archive_analysis_snapshot, load_oi_archive,
+        load_analysis_archive,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    parsed = {
+        "observed_at": "2026-12-11T10:15:00+00:00",
+        "contract": "GCZ6",
+        "future_price": 4200.0,
+        "cfd_price": 4178.0,
+        "vol": 25.0,
+        "price_conversion": {"source_timestamp": "2026-12-11T10:14:58+00:00"},
+        "raw_series": {
+            "totals": {"open_interest_view_total": 123456, "oi_change_total": 321},
+            "gex": {"net_gex": 12_000_000, "call_wall": 4250, "put_wall": 4100},
+            "strike_rows": [{"strike": 4200, "call_oi": 1000, "put_oi": 900}],
+            "expected_ranges": [{"title": "1SD", "lower": 4140, "upper": 4260}],
+            "delta_markers": [{"delta": 25, "strike": 4220}],
+            "expiration_snapshots": [{"contract": "GCZ6", "strike_rows": [{"strike": 4200}]}],
+        },
+        "technical_context": {"timeframes": {"m15": {"atr14": 4.2}}},
+    }
+    archive_oi_snapshot(parsed, include_chain=True, include_expirations=True)
+    archive_analysis_snapshot(parsed, {"analysis_status": "OK", "trade_plan": {"direction": "WAIT"}})
+
+    oi = load_oi_archive(limit=10)
+    analysis = load_analysis_archive(limit=10)
+    assert len(oi) == 1
+    assert oi[0]["raw_series"]["strike_rows"][0]["strike"] == 4200
+    assert oi[0]["raw_series"]["expiry_snapshots"][0]["contract"] == "GCZ6"
+    assert len(analysis) == 1
+    assert analysis[0]["analyst_output"]["trade_plan"]["direction"] == "WAIT"
