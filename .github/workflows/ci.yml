@@ -141,12 +141,12 @@ jobs:
       - name: Install focused quality tools
         run: python -m pip install --upgrade pip ruff pyright pytest
       - name: Ruff lint (blocking)
-        run: ruff check src/financial_engineering.py tests/test_financial_engineering.py
+        run: ruff check src/financial_engineering.py src/svi_arbitrage.py src/options_surface_lab.py tests/test_financial_engineering.py tests/test_svi_arbitrage.py
       - name: Ruff format (blocking)
-        run: ruff format --check src/financial_engineering.py tests/test_financial_engineering.py
+        run: ruff format --check src/financial_engineering.py src/svi_arbitrage.py src/options_surface_lab.py tests/test_financial_engineering.py tests/test_svi_arbitrage.py
       - name: Pyright (blocking)
-        run: pyright src/financial_engineering.py
+        run: pyright src/financial_engineering.py src/svi_arbitrage.py
       - name: Financial Engineering unit tests
         env:
           PYTHONPATH: .
-        run: python -m pytest -q tests/test_financial_engineering.py
+        run: python -m pytest -q tests/test_financial_engineering.py tests/test_svi_arbitrage.py
