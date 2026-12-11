@@ -103,3 +103,23 @@ def test_news_archive_merges_reaction_update_for_weekly_recap(tmp_path, monkeypa
     assert len(news) == 1
     assert news[0]["actual"] == "2.9"
     assert news[0]["m15_range_pts"] == 18.5
+
+
+
+def test_weekly_oi_fetch_never_reads_git_archive(monkeypatch):
+    import src.weekly_intelligence as weekly
+
+    class BrokenQuery:
+        def select(self, *_args): return self
+        def gte(self, *_args): return self
+        def lt(self, *_args): return self
+        def order(self, *_args, **_kwargs): return self
+        def limit(self, *_args): return self
+        def execute(self): raise RuntimeError("supabase unavailable")
+
+    class BrokenClient:
+        def table(self, *_args): return BrokenQuery()
+
+    monkeypatch.setattr(weekly, "_load_oi_archive_rows", lambda *_args: (_ for _ in ()).throw(AssertionError("Git OI fallback called")))
+    assert weekly._fetch_snapshots(BrokenClient(), datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 2, tzinfo=timezone.utc)) == []
+    assert weekly._fetch_latest_snapshot(BrokenClient()) is None
