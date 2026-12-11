@@ -333,9 +333,16 @@ def _parse_legacy(raw):
 def parse(raw):
     if raw.get("expiration_snapshots"):
         snapshots = []
+        source_screenshots: dict[str, bytes] = {}
         for item in raw["expiration_snapshots"]:
             parsed_item = parse(item)
-            parsed_item.pop("screenshot", None)
+            # Keep binary source images out of the persisted expiration term
+            # structure, but retain them transiently so the selected primary
+            # expiry can carry its own matching QuikStrike screenshot.
+            source_image = parsed_item.pop("screenshot", None)
+            expiration_code = str(parsed_item.get("expiration_code") or "")
+            if expiration_code and isinstance(source_image, bytes) and source_image:
+                source_screenshots[expiration_code] = source_image
             snapshots.append(parsed_item)
 
         primary_raw = {k: v for k, v in raw.items() if k != "expiration_snapshots"}
@@ -366,8 +373,10 @@ def parse(raw):
 
         if selected is not front:
             # Retain the original front metadata for auditability, but promote
-            # the next expiry's parsed fields to the top-level working dataset.
+            # the next expiry's parsed fields and its own source screenshot.
             promoted = dict(selected)
+            selected_code = str(selected.get("expiration_code") or "")
+            promoted["screenshot"] = source_screenshots.get(selected_code)
             promoted["expiration_snapshots"] = snapshots
             promoted["multi_expiration"] = {
                 "enabled": True,
@@ -381,6 +390,15 @@ def parse(raw):
             promoted["expiration_rollover"] = True
             return promoted
 
+        # The top-level scrape image normally matches this front expiry.
+        # If the chart was supplied only inside expiration_snapshots, recover
+        # the image by expiry identity. Never attach a different contract's
+        # screenshot as the primary source image.
+        front_code = str(front.get("expiration_code") or "")
+        front["screenshot"] = (
+            front.get("screenshot")
+            or source_screenshots.get(front_code)
+        )
         front["expiration_snapshots"] = snapshots
         front["multi_expiration"] = {
             "enabled": True,
