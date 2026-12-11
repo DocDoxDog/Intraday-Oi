@@ -75,6 +75,9 @@ jobs:
         if: always()
         env:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      CFTC_APP_TOKEN: ${{ secrets.CFTC_APP_TOKEN }}
+      CFTC_COT_CACHE_PATH: .runtime/cot_state.json
+      CFTC_COT_CACHE_MAX_AGE_HOURS: "6"
         run: |
           mkdir -p .runtime
           if [ ! -f .runtime/telegram_recipients.enc ]; then
