@@ -14,6 +14,19 @@ from src.auction import build_auction_profile
 API_URL = "https://api.twelvedata.com/time_series"
 BANGKOK_TZ = timezone(timedelta(hours=7))
 
+REQUIRED_TIMEFRAMES = ("h4", "h1", "m15", "m5")
+OPTIONAL_TIMEFRAMES = ("m30", "m1", "d1")
+TIMEFRAME_INTERVALS = {
+    "h4": "4h",
+    "h1": "1h",
+    "m30": "30min",
+    "m15": "15min",
+    "m5": "5min",
+    "m1": "1min",
+    "d1": "1day",
+}
+TRANSIENT_HTTP_STATUSES = {408, 425, 429, 500, 502, 503, 504}
+
 
 def _num(value):
     try:
@@ -324,21 +337,60 @@ def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[
         "apikey": key,
     }
     last_error = None
+    last_status = None
+    last_message = None
+
     for attempt in range(3):
         try:
-            r = requests.get(API_URL, params=params, timeout=(8, 20))
-            r.raise_for_status()
-            data = r.json()
+            response = requests.get(
+                API_URL,
+                params=params,
+                timeout=(8, 20),
+                headers={"Accept": "application/json", "User-Agent": "Intraday-Oi/1.0"},
+            )
+            last_status = response.status_code
+            try:
+                data = response.json()
+            except ValueError:
+                data = {}
+
+            if response.status_code >= 400:
+                last_message = (
+                    data.get("message") if isinstance(data, dict) else None
+                ) or response.text[:300]
+                if response.status_code not in TRANSIENT_HTTP_STATUSES:
+                    raise RuntimeError(
+                        f"Twelve Data HTTP {response.status_code}: {last_message}"
+                    )
+                raise requests.HTTPError(
+                    f"Twelve Data HTTP {response.status_code}: {last_message}",
+                    response=response,
+                )
+
+            if not isinstance(data, dict):
+                raise RuntimeError("Twelve Data returned a non-object JSON payload")
+
+            if data.get("status") == "error" or data.get("code"):
+                code = data.get("code")
+                message = data.get("message") or str(data)
+                last_message = message
+                if str(code) in {"408", "425", "429", "500", "502", "503", "504"}:
+                    raise requests.HTTPError(
+                        f"Twelve Data transient error {code}: {message}"
+                    )
+                raise RuntimeError(f"Twelve Data error {code or 'UNKNOWN'}: {message}")
+
             break
         except (requests.RequestException, ValueError) as exc:
             last_error = exc
             if attempt < 2:
-                time.sleep(0.75 * (2 ** attempt))
+                time.sleep(1.0 * (2 ** attempt))
     else:
-        raise RuntimeError(f"Twelve Data {symbol} {interval} failed after 3 attempts: {type(last_error).__name__}")
-
-    if data.get("status") == "error" or data.get("code"):
-        raise RuntimeError(data.get("message") or str(data))
+        detail = last_message or str(last_error)
+        status = f" HTTP {last_status}" if last_status else ""
+        raise RuntimeError(
+            f"Twelve Data {symbol} {interval} failed after 3 attempts{status}: {detail}"
+        )
 
     values = list(reversed(data.get("values") or []))
     out = []
@@ -351,7 +403,6 @@ def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[
                 "close": float(x["close"]),
                 "datetime": x.get("datetime"),
             }
-            # Reject malformed candles before they enter indicators or storage.
             if not (
                 item["low"] <= min(item["open"], item["close"]) <= max(item["open"], item["close"]) <= item["high"]
                 and item["low"] >= 0
@@ -367,7 +418,6 @@ def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[
     if not out:
         raise RuntimeError(f"ไม่มี OHLC สำหรับ {symbol} {interval}")
 
-    # Normalize ordering and remove duplicate timestamps from overlapping provider windows.
     dedup = {}
     for row in out:
         stamp = str(row.get("datetime") or "").strip()
@@ -376,8 +426,25 @@ def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[
     out = sorted(dedup.values(), key=lambda row: row.get("datetime") or "")
     if len(out) < 20:
         raise RuntimeError(f"OHLC quality gate: {symbol} {interval} มีแท่งใช้งานได้เพียง {len(out)}")
-
     return out
+
+
+def _timeframes_for_refresh(now: datetime | None = None) -> tuple[str, ...]:
+    """Select fresh OHLC timeframes without wasting the 15-minute API budget."""
+    if os.environ.get("TWELVEDATA_REFRESH_OPTIONAL", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }:
+        return REQUIRED_TIMEFRAMES + OPTIONAL_TIMEFRAMES
+
+    now = now or datetime.now(timezone.utc)
+    selected = list(REQUIRED_TIMEFRAMES)
+    if now.minute % 30 == 0:
+        selected.append("m30")
+    if now.minute == 0:
+        selected.append("m1")
+    if now.hour == 0 and now.minute == 15:
+        selected.append("d1")
+    return tuple(selected)
 
 
 def _empty_structure() -> dict:
@@ -442,17 +509,22 @@ def build_context(api_key: str | None = None, symbol: str | None = None) -> dict
     }
     candles_by_tf: dict[str, list[dict]] = {}
 
-    # Each timeframe is independent. A provider failure on D1 must not erase
-    # valid M15/H1 candles required by the customer charts.
-    for name, interval in {
-        "h4": "4h",
-        "h1": "1h",
-        "m30": "30min",
-        "m15": "15min",
-        "m5": "5min",
-        "m1": "1min",
-        "d1": "1day",
-    }.items():
+    refresh_timeframes = _timeframes_for_refresh()
+    result["refresh_policy"] = {
+        "required": list(REQUIRED_TIMEFRAMES),
+        "optional": list(OPTIONAL_TIMEFRAMES),
+        "requested": list(refresh_timeframes),
+        "skipped": [name for name in TIMEFRAME_INTERVALS if name not in refresh_timeframes],
+    }
+
+    # Required chart/confirmation timeframes are always attempted. Optional
+    # history is staggered so a D1/M1/M30 failure cannot suppress M15/H1/SMC.
+    for name, interval in TIMEFRAME_INTERVALS.items():
+        if name not in refresh_timeframes:
+            candles_by_tf[name] = []
+            result["timeframes"][name] = _empty_structure()
+            continue
+
         try:
             candles = _fetch(symbol, interval, key)
         except Exception as exc:
@@ -518,6 +590,15 @@ def build_context(api_key: str | None = None, symbol: str | None = None) -> dict
 
     quality = {}
     for name, candles in candles_by_tf.items():
+        if not candles:
+            quality[name] = {
+                "bars": 0,
+                "duplicates": 0,
+                "future_bars": 0,
+                "latest": None,
+                "status": "SKIPPED" if name not in refresh_timeframes else "DEGRADED",
+            }
+            continue
         stamps = [_parse_dt(x.get("datetime")) for x in candles]
         valid_stamps = [x for x in stamps if x is not None]
         duplicate_count = len(valid_stamps) - len(set(valid_stamps))
@@ -527,14 +608,22 @@ def build_context(api_key: str | None = None, symbol: str | None = None) -> dict
             "duplicates": duplicate_count,
             "future_bars": future_count,
             "latest": valid_stamps[-1].isoformat() if valid_stamps else None,
-            "status": "VALID" if candles and duplicate_count == 0 and future_count == 0 else "DEGRADED",
+            "status": "VALID" if duplicate_count == 0 and future_count == 0 else "DEGRADED",
         }
+
+    required_quality = {name: quality[name] for name in REQUIRED_TIMEFRAMES}
+    optional_quality = {name: quality[name] for name in OPTIONAL_TIMEFRAMES}
     result["data_quality"] = {
-        "version": "ohlcv-quality-v1",
+        "version": "ohlcv-quality-v2",
         "source": "twelve_data",
-        "status": "VALID" if all(x["status"] == "VALID" for x in quality.values()) else "DEGRADED",
+        "status": "VALID" if all(
+            item["status"] == "VALID" for item in required_quality.values()
+        ) else "DEGRADED",
+        "required_timeframes": required_quality,
+        "optional_timeframes": optional_quality,
         "timeframes": quality,
         "fetch_errors": result["fetch_errors"],
+        "skipped_timeframes": result["refresh_policy"]["skipped"],
     }
     return result
 
