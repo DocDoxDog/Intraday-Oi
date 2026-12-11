@@ -256,7 +256,9 @@ def _fetch_market_news(
 
 
 def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | None = None) -> list[dict[str, Any]]:
-    """Read OI snapshots from Supabase only; never fall back to public Git history."""
+    """Read OI snapshots from Supabase only; no public Git fallback."""
+    if client is None:
+        return []
     try:
         query = (
             client.table("options_flow_snapshots")
@@ -273,98 +275,70 @@ def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | Non
         return []
 
 
-
-def _fetch_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
-    try:
-        rows = _fetch_market_news(client, start, end)
-        if rows:
-            return rows
-    except Exception:
-        pass
-    try:
-        query = (
-            client.table("news_announcements")
-            .select(NEWS_FIELDS)
-            .gte("event_time", start.isoformat())
-            .lt("event_time", end.isoformat())
-            .order("event_time", desc=False)
-        )
-        rows = query.execute().data or []
-        if rows:
-            return _dedupe_news(rows)
-    except Exception:
-        pass
-    return _load_news_archive(start, end)
-
-
-def _fetch_upcoming_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
-    try:
-        rows = _fetch_market_news(client, start, end, upcoming=True)
-        if rows:
-            return rows
-    except Exception:
-        pass
-    try:
-        query = (
-            client.table("news_announcements")
-            .select(NEWS_FIELDS)
-            .gte("event_time", start.isoformat())
-            .lt("event_time", end.isoformat())
-            .order("event_time", desc=False)
-        )
-        return _dedupe_news(query.execute().data or [])
-    except Exception:
-        return _load_news_archive(start, end)
-
-
-def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | None = None) -> list[dict[str, Any]]:
-    """Read OI snapshots from Supabase only; never fall back to public Git history."""
+def _fetch_latest_snapshot(client, contract: str | None = None) -> dict[str, Any] | None:
+    """Read the latest options snapshot from Supabase only."""
+    if client is None:
+        return None
     try:
         query = (
             client.table("options_flow_snapshots")
             .select(SNAP_FIELDS)
-            .gte("captured_at", start.isoformat())
-            .lt("captured_at", end.isoformat())
-            .order("captured_at", desc=False)
+            .order("captured_at", desc=True)
+            .limit(1)
         )
         if contract:
             prefix = str(contract).split(" (", 1)[0].strip()
             query = query.ilike("contract", prefix + "%")
-        return query.execute().data or []
+        rows = query.execute().data or []
+        return rows[0] if rows else None
     except Exception:
-        return []
-
+        return None
 
 
 def _fetch_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
     try:
-        query = (
-            client.table("news_announcements")
-            .select(NEWS_FIELDS)
-            .gte("event_time", start.isoformat())
-            .lt("event_time", end.isoformat())
-            .order("event_time", desc=False)
-        )
-        rows = query.execute().data or []
+        rows = _fetch_market_news(client, start, end) if client is not None else []
         if rows:
-            return _dedupe_news(rows)
+            return rows
     except Exception:
         pass
+    if client is not None:
+        try:
+            query = (
+                client.table("news_announcements")
+                .select(NEWS_FIELDS)
+                .gte("event_time", start.isoformat())
+                .lt("event_time", end.isoformat())
+                .order("event_time", desc=False)
+            )
+            rows = query.execute().data or []
+            if rows:
+                return _dedupe_news(rows)
+        except Exception:
+            pass
     return _load_news_archive(start, end)
 
 
 def _fetch_upcoming_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
     try:
-        query = (
-            client.table("news_announcements")
-            .select(NEWS_FIELDS)
-            .gte("event_time", start.isoformat())
-            .lt("event_time", end.isoformat())
-            .order("event_time", desc=False)
-        )
-        return _dedupe_news(query.execute().data or [])
+        rows = _fetch_market_news(client, start, end, upcoming=True) if client is not None else []
+        if rows:
+            return rows
     except Exception:
-        return []
+        pass
+    if client is not None:
+        try:
+            query = (
+                client.table("news_announcements")
+                .select(NEWS_FIELDS)
+                .gte("event_time", start.isoformat())
+                .lt("event_time", end.isoformat())
+                .order("event_time", desc=False)
+            )
+            return _dedupe_news(query.execute().data or [])
+        except Exception:
+            pass
+    return _load_news_archive(start, end)
 
 
 def _snapshot_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
