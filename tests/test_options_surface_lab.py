@@ -3,6 +3,7 @@ from src.options_surface_lab import (
     black76_price,
     gex_price_profile,
     implied_vol_black76,
+    fit_svi_slice,
 )
 
 
@@ -77,3 +78,43 @@ def test_gex_profile_stays_unavailable_without_paired_oi_or_iv():
     assert no_oi["status"] == "INSUFFICIENT_DATA"
     assert no_iv["modeled_input_readiness"]["eligible_rows"] == 0
     assert no_oi["modeled_input_readiness"]["eligible_rows"] == 0
+
+
+
+def test_svi_fit_normalizes_decimal_and_percentage_iv_and_reports_usability():
+    import pytest
+
+    pytest.importorskip("scipy")
+
+    forward = 3800.0
+    strikes = [3650, 3725, 3775, 3800, 3825, 3875, 3950]
+    vols_pct = [31.0, 27.0, 23.5, 22.0, 22.8, 25.5, 29.0]
+    decimal_rows = [
+        {"strike": strike, "iv": vol / 100.0}
+        for strike, vol in zip(strikes, vols_pct)
+    ]
+    percentage_rows = [
+        {"strike": strike, "iv": vol}
+        for strike, vol in zip(strikes, vols_pct)
+    ]
+
+    decimal_fit = fit_svi_slice(decimal_rows, forward, 30.0)
+    percent_fit = fit_svi_slice(percentage_rows, forward, 30.0)
+
+    assert decimal_fit["status"] in {"OK", "FIT_WARNING"}
+    assert percent_fit["status"] in {"OK", "FIT_WARNING"}
+    assert decimal_fit["points"] == percent_fit["points"] == len(strikes)
+    assert decimal_fit["params"] == pytest.approx(percent_fit["params"], rel=1e-9, abs=1e-10)
+    for result in (decimal_fit, percent_fit):
+        assert result["dte_days"] == 30.0
+        assert result["forward"] == forward
+        assert result["static_arbitrage"]["status"] == "OK"
+        assert isinstance(result["surface_usable"], bool)
+        assert result["surface_usable"] is (
+            result["optimizer"]["local_success"]
+            and result["static_arbitrage"]["static_arbitrage_free"]
+        )
+        assert result["lee_wing_ok"] is (
+            result["static_arbitrage"]["checks"]["lee_left_wing"]
+            and result["static_arbitrage"]["checks"]["lee_right_wing"]
+        )
