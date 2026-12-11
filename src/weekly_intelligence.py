@@ -619,6 +619,11 @@ def _upcoming_plan_text(
     total_oi = metrics.get("oi_close")
     latest_stamp = _dt(metrics.get("latest_captured_at"))
     captured_label = latest_stamp.astimezone(BANGKOK).strftime("%a %d %b %H:%M ICT") if latest_stamp else "timestamp unknown"
+    snapshot_label = (
+        "Friday OI snapshot"
+        if latest_stamp and latest_stamp.astimezone(BANGKOK).weekday() == 4
+        else "Latest available OI snapshot — not confirmed Friday"
+    )
     range_lines = [
         f"• {item.get('title') or item.get('label') or item.get('percent') or 'Range'}: "
         f"{_show(item.get('lower_cfd', item.get('lower')))} – "
