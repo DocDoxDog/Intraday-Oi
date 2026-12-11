@@ -240,7 +240,18 @@ def cscv_pbo(strategy_returns: Sequence[Sequence[float]]) -> dict[str, Any]:
     Rows are strategy trials; columns are ordered time blocks. For each
     half-split, the best in-sample strategy is scored out of sample.
     """
-    matrix = [list(map(float, row)) for row in strategy_returns if row]
+    matrix: list[list[float]] = []
+    for row in strategy_returns:
+        if not row:
+            continue
+        clean_row = _clean(row)
+        if len(clean_row) != len(row):
+            return {
+                "splits": 0,
+                "pbo": None,
+                "reason": "strategy return matrix contains non-finite values",
+            }
+        matrix.append(clean_row)
     if len(matrix) < 2:
         return {"splits": 0, "pbo": None}
     blocks = len(matrix[0])
@@ -309,9 +320,14 @@ def evaluate_promotion(
     wins = sum(x > 0 for x in xs)
     pf = profit_factor(xs)
     psr = probabilistic_sharpe_ratio(xs)
+    valid_strategy_trials = (
+        isinstance(strategy_trials, int)
+        and not isinstance(strategy_trials, bool)
+        and strategy_trials >= 1
+    )
     dsr = (
         deflated_sharpe_ratio(xs, trials=strategy_trials)
-        if strategy_trials is not None
+        if valid_strategy_trials
         else None
     )
     checks = {
@@ -321,9 +337,7 @@ def evaluate_promotion(
         "psr": psr is not None and psr >= policy.min_psr,
         "dsr": dsr is not None and dsr >= policy.min_dsr,
         "strategy_trial_count": (
-            strategy_trials is not None
-            and not isinstance(strategy_trials, bool)
-            and strategy_trials >= 1
+            valid_strategy_trials
         ),
         "point_in_time": (
             pit_failure_rate is not None and pit_failure_rate == 0.0
