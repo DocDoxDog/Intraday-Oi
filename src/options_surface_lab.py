@@ -419,7 +419,9 @@ def summarize_greek_surface(
     samples = []
     for row in clean:
         strike = _n(row.get("strike"))
-        iv = _iv_decimal(_first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv")))
+        iv = _iv_decimal(
+            _first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv"))
+        )
         if strike is None or iv is None:
             continue
         greeks = black76_greeks(forward, strike, iv, dte_days)
