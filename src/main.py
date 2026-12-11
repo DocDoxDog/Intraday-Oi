@@ -81,8 +81,7 @@ from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics, build_conviction_score
 from src.github_trade_ledger import sync_trade_ledger
 from src.github_quant_archive import (
-    archive_trade_plan, archive_fe_snapshot, archive_news_rows,
-    archive_oi_snapshot, archive_analysis_snapshot,
+    archive_trade_plan, archive_news_rows, archive_analysis_snapshot,
 )
 from src.live_price_refresh import refresh_delivery_price
 from intelligence.news.ff_breaking import collect_new_ff_breaking
@@ -1706,12 +1705,7 @@ def run():
 
     # Compact Git quant archive: structured evidence only, never PNG images.
     try:
-        archive_fe_snapshot(parsed, fe_metrics)
-        archive_oi_snapshot(
-            parsed,
-            include_chain=True,
-            include_expirations=policy.persist_chain,
-        )
+        # GitHub stores non-OI evidence only. Full OI/options snapshots remain in Supabase.
         archive_analysis_snapshot(parsed, ai_result)
         archive_trade_plan(
             parsed,
