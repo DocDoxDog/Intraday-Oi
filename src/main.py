@@ -905,7 +905,14 @@ def run():
                 detected_at=detected_at,
             )
             try:
-                archive_news_rows(market_news_items, observed_at=detected_at)
+                archive_rows = [
+                    {**item, **normalized}
+                    for item in market_news_items
+                    if isinstance(item, dict)
+                    for normalized in [build_market_news_row(item, detected_at=detected_at)]
+                    if normalized
+                ]
+                archive_news_rows(archive_rows, observed_at=detected_at)
             except Exception as archive_error:
                 print(f"⚠️  Git news archive unavailable: {archive_error}", file=sys.stderr)
             print(f"    market_news upserted={stored_market_news}")
@@ -998,9 +1005,11 @@ def run():
             try:
                 from src.supabase_client import get_client
                 archive_uids = sorted({
-                    str(item.get("news_uid"))
+                    str(normalized.get("news_uid"))
                     for item in market_news_items
-                    if isinstance(item, dict) and item.get("news_uid")
+                    if isinstance(item, dict)
+                    for normalized in [build_market_news_row(item, detected_at=detected_at)]
+                    if normalized and normalized.get("news_uid")
                 })
                 if archive_uids:
                     refreshed_news = (
