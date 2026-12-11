@@ -75,9 +75,6 @@ jobs:
         if: always()
         env:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      CFTC_APP_TOKEN: ${{ secrets.CFTC_APP_TOKEN }}
-      CFTC_COT_CACHE_PATH: .runtime/cot_state.json
-      CFTC_COT_CACHE_MAX_AGE_HOURS: "6"
         run: |
           mkdir -p .runtime
           if [ ! -f .runtime/telegram_recipients.enc ]; then
@@ -184,6 +181,9 @@ jobs:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_GROUP_ID: ${{ secrets.LINE_GROUP_ID }}
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          CFTC_APP_TOKEN: ${{ secrets.CFTC_APP_TOKEN }}
+          CFTC_COT_CACHE_PATH: .runtime/cot_state.json
+          CFTC_COT_CACHE_MAX_AGE_HOURS: "6"
           TWELVEDATA_SYMBOL: XAU/USD
           PYTHONUNBUFFERED: "1"
           QUIKSTRIKE_PREFER_ENV_URL: "1"
