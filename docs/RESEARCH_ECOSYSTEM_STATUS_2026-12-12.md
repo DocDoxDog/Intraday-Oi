@@ -20,11 +20,12 @@ Map the eight research pillars to the code that already exists in Intraday-Oi. T
 ## Audit findings corrected in this change
 
 1. The Options data-quality report previously marked `expected_range` ready unconditionally. It now requires a positive underlying, DTE and IV. These inputs are passed from the deterministic quant-metrics layer; OI is not required for an IV-derived range.
-2. The GEX readiness gate previously allowed IV coverage to substitute for observed per-strike gamma. It now requires paired call/put OI and gamma observations on enough rows.
+2. The generic GEX readiness gate previously allowed IV coverage to substitute for observed per-strike gamma. It now requires paired call/put OI and gamma observations on enough rows. The research-only `gex_price_profile()` is intentionally separate: it requires paired OI plus IV and positive forward/DTE, then derives Black-76 gamma with an explicit `MODEL_ASSUMPTION` label.
 3. Delta-exposure readiness now counts rows that contain paired call/put OI and both deltas together, rather than separately counting potentially disjoint call/put delta rows.
 4. The research feature builder previously substituted RSI=50 when RSI was missing, and DTE=1 day when expiry metadata was missing. Missing RSI is now omitted and missing/non-positive DTE cannot create expiry-scaled features.
 5. Zero-valued fields are preserved as observations rather than treated as absent during feature input fallback.
-6. The live IV/RV utility and the research model league now share a Gold M15 annualization convention of 252 sessions × 23 hours × 4 bars/hour (23,184 periods/year). This is an explicit approximation, not a substitute for a venue/feed-specific holiday and session calendar.
+6. The Options research lab accepts IV consistently as either decimal (0.25) or percent (25.0) and normalizes it before Black-76/SVI calculations.
+7. The live IV/RV utility and the research model league now share a Gold M15 annualization convention of 252 sessions × 23 hours × 4 bars/hour (23,184 periods/year). This is an explicit approximation, not a substitute for a venue/feed-specific holiday and session calendar.
 
 ## Prioritized R&D backlog
 
