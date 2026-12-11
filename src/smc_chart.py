@@ -305,7 +305,7 @@ def _price_window(rows: list[dict[str, Any]], current: float | None) -> tuple[fl
     return low - span * 0.08, high + span * 0.10
 
 
-def _render_smc_chart_legacy(parsed: dict[str, Any], timeframe: str = "m15") -> bytes;
+def _render_smc_chart_legacy(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     timeframe = str(timeframe or "m15").lower()
     rows = _rows(parsed, timeframe, 115)
     if len(rows) < 30:
