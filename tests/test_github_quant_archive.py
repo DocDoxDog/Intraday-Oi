@@ -74,3 +74,26 @@ def test_oi_and_analysis_archives_round_trip_for_replay(tmp_path, monkeypatch):
     assert oi[0]["raw_series"]["expiry_snapshots"][0]["contract"] == "GCZ6"
     assert len(analysis) == 1
     assert analysis[0]["analyst_output"]["trade_plan"]["direction"] == "WAIT"
+
+
+
+def test_news_archive_appends_later_actual_and_m15_reaction(tmp_path, monkeypatch):
+    from src.github_quant_archive import archive_news_rows
+
+    monkeypatch.chdir(tmp_path)
+    start = {
+        "news_uid": "cpi-001", "source": "ff_calendar", "title": "US CPI",
+        "scheduled_at_utc": "2026-12-10T13:30:00+00:00",
+        "impact": "HIGH", "forecast": "3.0", "previous": "3.1",
+    }
+    archive_news_rows([start], observed_at="2026-12-10T13:00:00+00:00")
+    enriched = {
+        **start, "actual": "2.9", "m15_range_pts": 18.5,
+    }
+    archive_news_rows([enriched], observed_at="2026-12-10T13:50:00+00:00")
+    path = Path("data/news/news_history.jsonl")
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 2
+    assert rows[1]["record_type"] == "news_update"
+    assert rows[1]["actual"] == "2.9"
+    assert rows[1]["m15_range_pts"] == 18.5
