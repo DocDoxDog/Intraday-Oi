@@ -156,3 +156,151 @@ def archive_news_rows(rows: Iterable[dict[str, Any]], *, observed_at: Any = None
             "m15_range_pts": item.get("m15_range_pts"),
         }
         _append_jsonl(path, row)
+
+
+
+def archive_oi_snapshot(
+    parsed: dict[str, Any],
+    *,
+    include_chain: bool = True,
+    include_expirations: bool = False,
+) -> str:
+    """Archive each captured OI surface with explicit source and observation clocks.
+
+    The per-strike chain is gzip-compressed and append-only. Binary chart files
+    are intentionally excluded; charts can be regenerated from this evidence.
+    """
+    observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
+    raw = parsed.get("raw_series") or {}
+    totals = raw.get("totals") or {}
+    gex = raw.get("gex") or {}
+    strike_rows = raw.get("strike_rows") or raw.get("options_chain") or []
+    expirations = raw.get("expiration_snapshots") or []
+    row = {
+        "record_type": "oi_snapshot",
+        "captured_at": observed.isoformat(),
+        "source_observed_at": parsed.get("observed_at"),
+        "source_retrieved_at": parsed.get("retrieved_at"),
+        "contract": parsed.get("contract"),
+        "expiry": parsed.get("expiry") or parsed.get("expiration"),
+        "dte": parsed.get("dte"),
+        "future_price": parsed.get("future_price"),
+        "cfd_price": parsed.get("cfd_price"),
+        "spot_price": parsed.get("spot_price"),
+        "spot_source_timestamp": (parsed.get("price_conversion") or {}).get("source_timestamp"),
+        "basis": parsed.get("basis_diff"),
+        "iv": parsed.get("vol"),
+        "totals": totals,
+        "gex": gex,
+        "expected_ranges": raw.get("expected_ranges") or [],
+        "delta_markers": raw.get("delta_markers") or [],
+        "cme_volume_oi": raw.get("cme_gold_volume_oi") or {},
+        "strike_count": len(strike_rows) if isinstance(strike_rows, list) else 0,
+        "strike_rows": strike_rows if include_chain else [],
+        "expiry_snapshots": expirations if include_expirations else [],
+        "full_expiry_capture": bool(include_expirations),
+        "data_clock": raw.get("data_clock") or {},
+    }
+    path = Path("data/options_snapshots") / f"OI_CHAIN_{observed:%Y-%m}.jsonl.gz"
+    _append_gzip_jsonl(path, row)
+    return str(path)
+
+
+def archive_analysis_snapshot(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+    """Persist point-in-time deterministic evidence and the analyst's final output."""
+    observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
+    raw = parsed.get("raw_series") or {}
+    row = {
+        "record_type": "analysis_snapshot",
+        "captured_at": observed.isoformat(),
+        "contract": parsed.get("contract"),
+        "future_price": parsed.get("future_price"),
+        "cfd_price": parsed.get("cfd_price"),
+        "basis": parsed.get("basis_diff"),
+        "spot_price_conversion": parsed.get("price_conversion") or {},
+        "late_price_refresh": raw.get("late_price_refresh") or {},
+        "data_clock": raw.get("data_clock") or {},
+        "market_state": raw.get("market_state") or {},
+        "market_flow": raw.get("market_flow") or {},
+        "macro_state": raw.get("macro_state") or {},
+        "market_psychology": raw.get("market_psychology") or {},
+        "time_series": raw.get("time_series") or {},
+        "analysis_audit": raw.get("analysis_audit") or {},
+        "technical_context": parsed.get("technical_context") or {},
+        "analyst_output": ai_result or {},
+    }
+    path = Path("data/analysis") / f"analysis_{observed:%Y-%m}.jsonl.gz"
+    _append_gzip_jsonl(path, row)
+    return str(path)
+
+
+def _archive_stamp(value: Any) -> datetime | None:
+    if value in (None, ""):
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def load_oi_archive(
+    start: Any = None,
+    end: Any = None,
+    *,
+    limit: int = 5000,
+) -> list[dict[str, Any]]:
+    """Read archived OI snapshots for weekly reporting and historical replay."""
+    lower, upper = _archive_stamp(start), _archive_stamp(end)
+    rows: list[dict[str, Any]] = []
+    root = Path("data/options_snapshots")
+    if not root.exists():
+        return rows
+    for path in sorted(root.glob("OI_CHAIN_*.jsonl.gz")):
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as handle:
+                for line in handle:
+                    try:
+                        row = json.loads(line)
+                    except (TypeError, ValueError):
+                        continue
+                    stamp = _archive_stamp(row.get("captured_at"))
+                    if stamp is None or (lower and stamp < lower) or (upper and stamp >= upper):
+                        continue
+                    rows.append(row)
+        except (OSError, EOFError):
+            continue
+    rows.sort(key=lambda item: _archive_stamp(item.get("captured_at")) or datetime.min.replace(tzinfo=timezone.utc))
+    return rows[-max(1, int(limit)):]
+
+
+def load_analysis_archive(
+    start: Any = None,
+    end: Any = None,
+    *,
+    limit: int = 1000,
+) -> list[dict[str, Any]]:
+    """Read the compressed analysis ledger for audit and replay workflows."""
+    lower, upper = _archive_stamp(start), _archive_stamp(end)
+    rows: list[dict[str, Any]] = []
+    root = Path("data/analysis")
+    if not root.exists():
+        return rows
+    for path in sorted(root.glob("analysis_*.jsonl.gz")):
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as handle:
+                for line in handle:
+                    try:
+                        row = json.loads(line)
+                    except (TypeError, ValueError):
+                        continue
+                    stamp = _archive_stamp(row.get("captured_at"))
+                    if stamp is None or (lower and stamp < lower) or (upper and stamp >= upper):
+                        continue
+                    rows.append(row)
+        except (OSError, EOFError):
+            continue
+    rows.sort(key=lambda item: _archive_stamp(item.get("captured_at")) or datetime.min.replace(tzinfo=timezone.utc))
+    return rows[-max(1, int(limit)):]
