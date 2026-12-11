@@ -106,7 +106,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-          python -m pip install scipy pytest ruff pyright
+          python -m pip install scipy pytest "ruff==0.17.7" "pyright==1.1.414"
+          ruff --version
+          pyright --version
       - name: Ruff lint (blocking)
         run: ruff check src/financial_engineering.py src/svi_arbitrage.py src/options_surface_lab.py tests/test_financial_engineering.py tests/test_svi_arbitrage.py tests/test_options_surface_lab.py
       - name: Ruff format (blocking)
