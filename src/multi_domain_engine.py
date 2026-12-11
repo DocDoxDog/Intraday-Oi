@@ -1,6 +1,7 @@
 """Deterministic multi-domain market intelligence and trade-plan ranking."""
-from src.evidence_fusion import build_evidence_fusion
 from __future__ import annotations
+
+from src.evidence_fusion import build_evidence_fusion
 from math import sqrt
 from statistics import mean, pstdev
 from typing import Any
