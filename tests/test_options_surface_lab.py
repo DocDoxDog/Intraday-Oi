@@ -1,9 +1,13 @@
+import math
+
+import pytest
+
 from src.options_surface_lab import (
     black76_greeks,
     black76_price,
+    fit_svi_slice,
     gex_price_profile,
     implied_vol_black76,
-    fit_svi_slice,
 )
 
 
@@ -17,7 +21,7 @@ def test_black76_round_trip_iv():
 
 def test_black76_greeks_are_finite():
     result = black76_greeks(3800, 3800, 0.25, 30)
-    assert all(value is not None and value == value for value in result.values())
+    assert all(value is not None and math.isfinite(value) for value in result.values())
 
 
 def test_gex_profile_finds_price_window_and_sign_change():
@@ -82,8 +86,6 @@ def test_gex_profile_stays_unavailable_without_paired_oi_or_iv():
 
 
 def test_svi_fit_normalizes_decimal_and_percentage_iv_and_reports_usability():
-    import pytest
-
     pytest.importorskip("scipy")
 
     forward = 3800.0
