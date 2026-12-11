@@ -101,10 +101,13 @@ def test_timeframe_refresh_policy_can_force_full_refresh(monkeypatch):
 
 
 def test_optional_timeframe_skips_do_not_degrade_required_data(monkeypatch):
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     from src import technical_analysis as ta
 
     data = _candles(260)
+    start = datetime.now(timezone.utc) - timedelta(minutes=260)
+    for index, candle in enumerate(data):
+        candle["datetime"] = (start + timedelta(minutes=index)).isoformat()
     monkeypatch.delenv("TWELVEDATA_REFRESH_OPTIONAL", raising=False)
     monkeypatch.setattr(
         ta,
