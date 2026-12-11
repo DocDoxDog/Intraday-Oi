@@ -89,6 +89,7 @@ def test_historical_var_es_uses_positive_loss_convention():
 def test_historical_var_es_fails_closed_on_short_history_and_invalid_level():
     assert historical_var_es([1, 2, 3])["status"] == "INSUFFICIENT_DATA"
     assert historical_var_es(list(range(1, 21)), confidence=1.0)["status"] == "INVALID_INPUT"
+    assert historical_var_es([*range(1, 20), float("nan")])["status"] == "INVALID_DATA"
 
 
 def test_realized_volatility_uses_explicit_annualization():
@@ -102,6 +103,7 @@ def test_realized_volatility_uses_explicit_annualization():
 def test_realized_volatility_rejects_nonpositive_prices_and_short_history():
     assert realized_volatility([100, 101, 0], periods_per_year=252)["status"] == "INVALID_PRICES"
     assert realized_volatility([100, 101], periods_per_year=252)["status"] == "INSUFFICIENT_DATA"
+    assert realized_volatility([100, None, 101], periods_per_year=252)["status"] == "INVALID_DATA"
 
 
 
