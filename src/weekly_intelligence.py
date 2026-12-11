@@ -619,6 +619,17 @@ def _upcoming_plan_text(
     total_oi = metrics.get("oi_close")
     latest_stamp = _dt(metrics.get("latest_captured_at"))
     captured_label = latest_stamp.astimezone(BANGKOK).strftime("%a %d %b %H:%M ICT") if latest_stamp else "timestamp unknown"
+    range_lines = [
+        f"• {item.get('title') or item.get('label') or item.get('percent') or 'Range'}: "
+        f"{_show(item.get('lower_cfd', item.get('lower')))} – "
+        f"{_show(item.get('upper_cfd', item.get('upper')))}"
+        for item in (metrics.get("expected_ranges") or [])[:4]
+        if isinstance(item, dict)
+        and (item.get("lower_cfd") is not None or item.get("lower") is not None)
+        and (item.get("upper_cfd") is not None or item.get("upper") is not None)
+    ]
+    if not range_lines:
+        range_lines = ["• ไม่มี Expected Range ที่ผ่านการ normalize สำหรับ snapshot นี้"]
     lines = [
         f"<b>🧭 GOLD WEEKLY PLAN — {start_label} → {end_label}</b>",
         "",
@@ -633,15 +644,7 @@ def _upcoming_plan_text(
         "OI คือสถานะคงค้าง ไม่ใช่ order flow แบบ real-time; ใช้คู่กับราคา/volume และเวลา snapshot",
         "",
         "<b>Expected Range จาก Friday OI</b>",
-        *[
-            f"• {item.get('title') or item.get('label') or item.get('percent') or 'Range'}: "
-            f"{_show(item.get('lower_cfd', item.get('lower')))} – "
-            f"{_show(item.get('upper_cfd', item.get('upper')))}"
-            for item in (metrics.get("expected_ranges") or [])[:4]
-            if isinstance(item, dict)
-            and (item.get("lower_cfd") is not None or item.get("lower") is not None)
-            and (item.get("upper_cfd") is not None or item.get("upper") is not None)
-        ] or ["• ไม่มี Expected Range ที่ผ่านการ normalize สำหรับ snapshot นี้"],
+        *range_lines,
         "",
         "<b>แผนหลัก</b>",
         f"1) ถ้ายืนเหนือ Call Wall {_show(call_wall)} ได้ → มอง continuation และใช้ node/ระดับถัดไปเป็นเป้าหมาย",
