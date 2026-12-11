@@ -613,7 +613,7 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
                 if client is None:
                     return (
                         "<b>🗓 GOLD WEEKLY RECAP</b>\\n\\n"
-                        "ไม่มี snapshot ใน GitHub archive และ Supabase ใช้งานไม่ได้ "
+                        "ไม่มี OI snapshot ใน Supabase และแหล่งข้อมูลใช้งานไม่ได้ "
                         "(source unavailable); ไม่สร้างตัวเลขประมาณค่า"
                     )
                 return (
@@ -644,7 +644,7 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
                 if client is None:
                     return (
                         "<b>🧭 GOLD WEEKLY PLAN</b>\\n\\n"
-                        "ไม่มี Friday OI/price archive และ Supabase ใช้งานไม่ได้ "
+                        "ไม่มี OI snapshot ล่าสุดใน Supabase และแหล่งข้อมูลใช้งานไม่ได้ "
                         "(source unavailable); ไม่สร้างแผนจากข้อมูลที่ไม่ยืนยัน"
                     )
                 return (
