@@ -46,6 +46,18 @@ def arm_paper_order(
     if not bool(route.get("execution_ready")):
         return ExecutionDecision("REJECTED", "EXECUTION_GATE_NOT_READY")
 
+    order_type = str(route.get("order_type") or "").upper()
+    if order_type in {"MARKET", "MARKET_ORDER"}:
+        normalized_order_type = "MARKET"
+    elif order_type in {"LIMIT", "BUY_LIMIT", "SELL_LIMIT"}:
+        normalized_order_type = "LIMIT"
+        if order_type == "BUY_LIMIT" and not side.startswith("LONG"):
+            return ExecutionDecision("REJECTED", "ORDER_TYPE_SIDE_MISMATCH")
+        if order_type == "SELL_LIMIT" and not side.startswith("SHORT"):
+            return ExecutionDecision("REJECTED", "ORDER_TYPE_SIDE_MISMATCH")
+    else:
+        return ExecutionDecision("REJECTED", "UNSUPPORTED_OR_MISSING_ORDER_TYPE")
+
     permission = route.get("trade_permission")
     if permission not in (None, "") and str(permission).upper() not in _ALLOWED_PAPER_PERMISSIONS:
         return ExecutionDecision("REJECTED", "TRADE_PERMISSION_NOT_ALLOWED")
@@ -89,6 +101,10 @@ def arm_paper_order(
             return ExecutionDecision("REJECTED", "INVALID_ENTRY_STOP_TARGET_GEOMETRY")
 
     limit_price = route.get("limit_price")
+    if normalized_order_type == "LIMIT" and limit_price is None:
+        limit_price = route.get("entry_reference", route.get("trigger"))
+    if normalized_order_type == "MARKET":
+        limit_price = None
     try:
         normalized_limit = float(limit_price) if limit_price is not None else None
     except (TypeError, ValueError):
@@ -111,6 +127,7 @@ def arm_paper_order(
             stop=stop,
             target=target,
             limit_price=normalized_limit,
+            order_type=normalized_order_type,
         ),
     )
 
