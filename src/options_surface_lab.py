@@ -9,6 +9,7 @@ This module is intentionally separate from production execution. It combines:
 The implementation is original and uses the external projects reviewed in the
 research note as methodological references, not copied source code.
 """
+
 from __future__ import annotations
 
 import math
@@ -117,14 +118,25 @@ def implied_vol_black76(
         return None
     low = float(lo)
     high = float(hi)
-    p_low = black76_price(forward, strike, low, dte_days, rate=rate, option_type=option_type)
-    p_high = black76_price(forward, strike, high, dte_days, rate=rate, option_type=option_type)
-    if p_low is None or p_high is None or target < min(p_low, p_high) or target > max(p_low, p_high):
+    p_low = black76_price(
+        forward, strike, low, dte_days, rate=rate, option_type=option_type
+    )
+    p_high = black76_price(
+        forward, strike, high, dte_days, rate=rate, option_type=option_type
+    )
+    if (
+        p_low is None
+        or p_high is None
+        or target < min(p_low, p_high)
+        or target > max(p_low, p_high)
+    ):
         return None
     increasing = p_high > p_low
     for _ in range(max(8, int(max_iter))):
         mid = 0.5 * (low + high)
-        price = black76_price(forward, strike, mid, dte_days, rate=rate, option_type=option_type)
+        price = black76_price(
+            forward, strike, mid, dte_days, rate=rate, option_type=option_type
+        )
         if price is None:
             return None
         if abs(price - target) <= tol:
@@ -136,9 +148,11 @@ def implied_vol_black76(
     return 0.5 * (low + high)
 
 
-def _svi_total_variance(params: tuple[float, float, float, float, float], k: float) -> float:
+def _svi_total_variance(
+    params: tuple[float, float, float, float, float], k: float
+) -> float:
     a, b, rho, m, sigma = params
-    return a + b * (rho * (k - m) + math.sqrt((k - m) ** 2 + sigma ** 2))
+    return a + b * (rho * (k - m) + math.sqrt((k - m) ** 2 + sigma**2))
 
 
 def fit_svi_slice(
@@ -204,7 +218,9 @@ def fit_svi_slice(
         (lo_k - span, hi_k + span),
         (1e-4, max(1.0, span * 2.0)),
     ]
-    de = differential_evolution(objective, bounds=bounds, seed=42, polish=False, workers=1)
+    de = differential_evolution(
+        objective, bounds=bounds, seed=42, polish=False, workers=1
+    )
     local = minimize(objective, de.x, method="L-BFGS-B", bounds=bounds)
     params = tuple(float(x) for x in local.x)
     rmse_var = math.sqrt(max(float(local.fun), 0.0))
@@ -261,7 +277,11 @@ def gex_price_profile(
     if f is None or dte is None or f <= 0 or dte <= 0:
         return {"status": "UNAVAILABLE", "points": []}
 
-    clean = [row for row in rows if isinstance(row, dict) and _n(row.get("strike")) is not None]
+    clean = [
+        row
+        for row in rows
+        if isinstance(row, dict) and _n(row.get("strike")) is not None
+    ]
     quality = assess_options_data(clean, min_rows=2)
     if not quality["gates"]["gex"]:
         return {"status": "INSUFFICIENT_DATA", "points": [], "data_quality": quality}
@@ -274,7 +294,9 @@ def gex_price_profile(
         return {"status": "INVALID_RANGE", "points": []}
 
     steps = max(3, int(steps))
-    grid = [price_low + (price_high - price_low) * i / (steps - 1) for i in range(steps)]
+    grid = [
+        price_low + (price_high - price_low) * i / (steps - 1) for i in range(steps)
+    ]
     points = []
     for spot in grid:
         total = 0.0
@@ -287,7 +309,9 @@ def gex_price_profile(
                 continue
             t = dte / 365.0
             sigma = iv / 100.0
-            d1 = (math.log(spot / strike) + 0.5 * sigma * sigma * t) / (sigma * math.sqrt(t))
+            d1 = (math.log(spot / strike) + 0.5 * sigma * sigma * t) / (
+                sigma * math.sqrt(t)
+            )
             gamma = _norm_pdf(d1) / (spot * sigma * math.sqrt(t))
             call_oi = _n(row.get("call_oi"))
             if call_oi is None:
@@ -332,7 +356,9 @@ def gex_price_profile(
     }
 
 
-def summarize_greek_surface(rows: Iterable[dict[str, Any]], forward: float, dte_days: float) -> dict[str, Any]:
+def summarize_greek_surface(
+    rows: Iterable[dict[str, Any]], forward: float, dte_days: float
+) -> dict[str, Any]:
     """Aggregate optional higher-order sensitivity proxies.
 
     Higher-order values are calculated by finite differences around forward,
@@ -357,10 +383,14 @@ def summarize_greek_surface(rows: Iterable[dict[str, Any]], forward: float, dte_
     out = {"status": "OK", "contracts": len(samples)}
     for key in ("delta", "gamma", "vega", "theta"):
         values = [float(x[key]) for x in samples if x.get(key) is not None]
-        out[key] = {
-            "median": median(values),
-            "mean": sum(values) / len(values),
-        } if values else None
+        out[key] = (
+            {
+                "median": median(values),
+                "mean": sum(values) / len(values),
+            }
+            if values
+            else None
+        )
     return out
 
 
