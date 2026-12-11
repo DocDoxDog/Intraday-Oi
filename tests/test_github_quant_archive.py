@@ -2,7 +2,7 @@ from pathlib import Path
 import gzip
 import json
 
-from src.github_quant_archive import archive_fe_snapshot, archive_news_rows, archive_trade_plan
+from src.github_quant_archive import archive_news_rows, archive_trade_plan, archive_analysis_snapshot
 
 
 def test_quant_archive_writes_structured_records(tmp_path, monkeypatch):
@@ -22,16 +22,11 @@ def test_quant_archive_writes_structured_records(tmp_path, monkeypatch):
         "regimes": {"vanna": "VANNA_TAILWIND", "charm": "CHARM_PINNING"},
         "volatility_surface": {"risk_reversal_25d": 0.02, "term_regime": "BACKWARDATION"},
     }
-    archive_fe_snapshot(parsed, fe)
     archive_trade_plan(parsed, {"plan_id": "p1", "entry": 3801.0, "stop": 3790.0, "targets": [3810.0]}, conviction={"score": 80, "grade": "A+"})
     news = {"news_id": "n1", "headline": "US CPI", "actual": "3.1"}
     archive_news_rows([news], observed_at=parsed["observed_at"])
     archive_news_rows([news], observed_at=parsed["observed_at"])
 
-    fe_files = list(Path("data/options_snapshots").glob("*.gz"))
-    assert len(fe_files) == 1
-    with gzip.open(fe_files[0], "rt", encoding="utf-8") as handle:
-        assert json.loads(handle.readline())["basis_z"] == 2.1
     assert Path("data/plans/all_plans.jsonl").exists()
     assert Path("data/plans/latest_plan.json").exists()
     news_path = Path("data/news/news_history.jsonl")
@@ -40,41 +35,42 @@ def test_quant_archive_writes_structured_records(tmp_path, monkeypatch):
 
 
 
-def test_oi_and_analysis_archives_round_trip_for_replay(tmp_path, monkeypatch):
-    from src.github_quant_archive import (
-        archive_oi_snapshot, archive_analysis_snapshot, load_oi_archive,
-        load_analysis_archive,
-    )
-
+def test_git_analysis_archive_excludes_oi_payloads(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     parsed = {
         "observed_at": "2026-12-11T10:15:00+00:00",
         "contract": "GCZ6",
         "future_price": 4200.0,
         "cfd_price": 4178.0,
-        "vol": 25.0,
-        "price_conversion": {"source_timestamp": "2026-12-11T10:14:58+00:00"},
         "raw_series": {
-            "totals": {"open_interest_view_total": 123456, "oi_change_total": 321},
-            "gex": {"net_gex": 12_000_000, "call_wall": 4250, "put_wall": 4100},
-            "strike_rows": [{"strike": 4200, "call_oi": 1000, "put_oi": 900}],
-            "expected_ranges": [{"title": "1SD", "lower": 4140, "upper": 4260}],
-            "delta_markers": [{"delta": 25, "strike": 4220}],
-            "expiration_snapshots": [{"contract": "GCZ6", "strike_rows": [{"strike": 4200}]}],
+            "totals": {"open_interest_view_total": 123456},
+            "gex": {"net_gex": 12000000, "call_wall": 4250},
+            "strike_rows": [{"strike": 4200, "call_oi": 1000}],
+            "market_state": {"gamma": {"net_gex": 12000000}, "trend": "BULLISH"},
+            "macro_state": {"macro_bias": "MIXED"},
+            "market_psychology": {"state": "OBSERVE", "positioning_events": [{"oi_change": 22}]},
         },
-        "technical_context": {"timeframes": {"m15": {"atr14": 4.2}}},
+        "technical_context": {
+            "timeframes": {"m15": {"atr14": 4.2}},
+            "ohlcv": {"m15": [{"datetime": "2026-12-11T10:00:00Z", "open": 1, "high": 2, "low": 0, "close": 1.5}]},
+        },
     }
-    archive_oi_snapshot(parsed, include_chain=True, include_expirations=True)
-    archive_analysis_snapshot(parsed, {"analysis_status": "OK", "trade_plan": {"direction": "WAIT"}})
-
-    oi = load_oi_archive(limit=10)
-    analysis = load_analysis_archive(limit=10)
-    assert len(oi) == 1
-    assert oi[0]["raw_series"]["strike_rows"][0]["strike"] == 4200
-    assert oi[0]["raw_series"]["expiry_snapshots"][0]["contract"] == "GCZ6"
-    assert len(analysis) == 1
-    assert analysis[0]["analyst_output"]["trade_plan"]["direction"] == "WAIT"
-
+    archive_analysis_snapshot(parsed, {
+        "analysis_status": "OK", "market_view": "WAIT",
+        "expectation": "Range", "narrative": "Call wall at 4250; OI 123456",
+    })
+    files = list(Path("data/analysis").glob("*.gz"))
+    assert len(files) == 1
+    with gzip.open(files[0], "rt", encoding="utf-8") as handle:
+        row = json.loads(handle.readline())
+    serialized = json.dumps(row).lower()
+    for forbidden in ("open_interest", "call_oi", "net_gex", "call_wall", "strike_rows", "4250", "123456"):
+        assert forbidden not in serialized
+    assert row["market_state"]["trend"] == "BULLISH"
+    assert row["technical_context"]["timeframes"]["m15"]["atr14"] == 4.2
+    assert row["analysis_summary"]["market_view"] == "WAIT"
+    assert "analyst_output" not in row
+    assert not Path("data/options_snapshots").exists()
 
 
 def test_news_archive_appends_later_actual_and_m15_reaction(tmp_path, monkeypatch):
