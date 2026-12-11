@@ -70,6 +70,7 @@ def _bar_rows(
     *,
     as_of: datetime,
     require_final: bool = False,
+    expected_minutes: int | None = None,
 ) -> list[dict[str, Any]]:
     rows = []
     cutoff = as_of.astimezone(UTC)
@@ -78,7 +79,12 @@ def _bar_rows(
         close = _n(bar.get("close"))
         if ts is None or close is None or ts > cutoff:
             continue
-        if require_final and bar.get("is_final") is False:
+        elapsed_final = (
+            expected_minutes is None
+            or ts + timedelta(minutes=expected_minutes) <= cutoff
+        )
+        is_final = bar.get("is_final") is not False and elapsed_final
+        if require_final and not is_final:
             continue
         rows.append({
             **bar,
@@ -88,7 +94,7 @@ def _bar_rows(
             "high": _n(bar.get("high")),
             "low": _n(bar.get("low")),
             "volume": _n(bar.get("volume")),
-            "is_final": bar.get("is_final", True) is not False,
+            "is_final": is_final,
         })
     rows.sort(key=lambda row: row["event_time"])
     dedup = {}
@@ -190,7 +196,7 @@ def _timeframe_summary(
     as_of: datetime,
     expected_minutes: int,
 ) -> dict[str, Any]:
-    rows = _bar_rows(bars, as_of=as_of, require_final=False)
+    rows = _bar_rows(bars, as_of=as_of, require_final=False, expected_minutes=expected_minutes)
     final_rows = [r for r in rows if r["is_final"]]
     if not rows:
         return {"status": "NO_DATA", "bars": 0}
@@ -260,7 +266,7 @@ def _news_event_windows(
     as_of: datetime,
 ) -> list[dict[str, Any]]:
     """Build a point-in-time event study around each verified news timestamp."""
-    final_bars = _bar_rows(bars_5m, as_of=as_of, require_final=True)
+    final_bars = _bar_rows(bars_5m, as_of=as_of, require_final=True, expected_minutes=5)
     output = []
     for event in news or []:
         event_time = _dt(event.get("event_time") or event.get("published_at"))
@@ -403,7 +409,7 @@ def build_time_series_context(
         for tf in expected
     }
     usable = {
-        tf: _bar_rows(ohlcv.get(tf) or [], as_of=now, require_final=True)
+        tf: _bar_rows(ohlcv.get(tf) or [], as_of=now, require_final=True, expected_minutes=expected[tf])
         for tf in expected
     }
 

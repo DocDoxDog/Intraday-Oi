@@ -116,11 +116,11 @@ def test_cftc_query_selects_schema_fields_and_bounds_gold_results():
             recorded.update(kwargs)
             return FakeResponse(payload)
 
-    rows = fetch_cot_rows(market_contains="GOLD", limit=2, session=CFTCSession())
+    rows = fetch_cot_rows(market_contains="GOLD - COMMODITY EXCHANGE INC.", limit=2, session=CFTCSession())
     assert rows == payload
     assert recorded["url"].endswith("/resource/kh3c-gbw2.json")
     assert recorded["params"]["$limit"] == "2"
-    assert "contract_market_name like '%GOLD%'" == recorded["params"]["$where"]
+    assert "contract_market_name = 'GOLD - COMMODITY EXCHANGE INC.'" == recorded["params"]["$where"]
     assert set(COT_FIELDS).issubset(set(recorded["params"]["$select"].split(",")))
     assert recorded["params"]["$order"] == "report_date_as_yyyy_mm_dd DESC"
 

@@ -54,6 +54,10 @@ def test_build_cot_state_computes_weekly_positioning_and_caches(tmp_path, monkey
     assert first["swap_dealer_net"] == 400
     assert first["producer_merchant_net"] == -200
     assert first["report_age_days"] == 3.5
+    assert first["history_points"] == 3
+    assert first["history_complete_52w"] is False
+    assert first["managed_money_net_percentile_52w"] is None
+    assert first["managed_money_net_percentile_available_history"] == 100.0
     assert second["cache_status"] == "HIT"
     assert len(calls) == 1
 
@@ -88,6 +92,34 @@ def test_fetch_cot_rows_uses_official_combined_gold_dataset_fields():
     url, kwargs = session.call
     assert url == "https://publicreporting.cftc.gov/resource/kh3c-gbw2.json"
     assert kwargs["params"]["$limit"] == "52"
+    assert kwargs["params"]["$where"] == "contract_market_name = 'GOLD - COMMODITY EXCHANGE INC.'"
+    assert kwargs["params"]["$where"] == "contract_market_name = 'GOLD - COMMODITY EXCHANGE INC.'"
     assert "m_money_positions_long_all" in kwargs["params"]["$select"]
     assert "m_money_positions_short_all" in kwargs["params"]["$select"]
     assert rows[0]["contract_market_name"].startswith("GOLD")
+
+
+def test_cot_52_week_statistics_require_52_observations(tmp_path, monkeypatch):
+    from datetime import timedelta
+    rows = []
+    for i in range(52):
+        day = datetime(2025, 12, 9, tzinfo=timezone.utc) + timedelta(weeks=i)
+        rows.append({
+            "report_date_as_yyyy_mm_dd": day.isoformat(),
+            "open_interest_all": "500000",
+            "m_money_positions_long_all": str(2000 + i),
+            "m_money_positions_short_all": "1500",
+            "swap_positions_long_all": "1200",
+            "swap__positions_short_all": "800",
+            "prod_merc_positions_long": "900",
+            "prod_merc_positions_short": "1100",
+        })
+    monkeypatch.setattr(cot, "fetch_cot_rows", lambda **kwargs: rows)
+    result = cot.build_cot_state(
+        now=datetime(2026, 12, 11, tzinfo=timezone.utc),
+        cache_path=tmp_path / "cot.json",
+    )
+    assert result["history_points"] == 52
+    assert result["history_complete_52w"] is True
+    assert result["managed_money_net_percentile_52w"] is not None
+    assert result["managed_money_net_zscore_52w"] is not None

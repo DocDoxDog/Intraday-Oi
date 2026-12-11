@@ -111,20 +111,35 @@ def build_evidence_fusion(
     journey = psychology.get("price_journey") or {}
     m15_journey = (journey.get("timeframes") or {}).get("m15") or {}
     price_direction = _direction(m15_journey.get("direction"))
+    # Price journey is correlated with structural price evidence. Keep it visible
+    # as corroboration, but never count it as a second independent directional vote.
     if price_direction != "UNKNOWN":
-        votes.append({
-            "domain": "observed_price_journey",
-            "direction": price_direction,
-            "weight": 2,
-            "horizon": "intraday",
-            "evidence": "M15 realized price path; descriptive confirmation, not independent of structure",
-        })
+        if structural == "UNKNOWN":
+            votes.append({
+                "domain": "price_journey",
+                "direction": price_direction,
+                "weight": 2,
+                "horizon": "intraday",
+                "evidence": "M15 realized price path; fallback when structural classification is unavailable",
+            })
+        else:
+            votes.append({
+                "domain": "price_journey_corroboration",
+                "direction": price_direction,
+                "weight": 0,
+                "horizon": "intraday",
+                "evidence": "Correlated M15 price-path corroboration; excluded from independent vote totals",
+                "correlated_with": "price_structure",
+            })
 
     weighted = {
         side: sum(vote["weight"] for vote in votes if vote["direction"] == side)
         for side in ("BULLISH", "BEARISH")
     }
-    available_domains = len({vote["domain"] for vote in votes})
+    available_domains = len({
+        "price_structure" if vote["domain"] == "price_journey_corroboration" else vote["domain"]
+        for vote in votes if vote["weight"] > 0
+    })
     if weighted["BULLISH"] > weighted["BEARISH"]:
         expectation = "BULLISH"
     elif weighted["BEARISH"] > weighted["BULLISH"]:

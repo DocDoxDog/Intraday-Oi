@@ -35,7 +35,7 @@ class CFTCError(RuntimeError):
 
 def fetch_cot_rows(
     *,
-    market_contains: str = "GOLD",
+    market_contains: str = "GOLD - COMMODITY EXCHANGE INC.",
     limit: int = 3,
     app_token: str | None = None,
     session: Any = requests,
@@ -48,12 +48,12 @@ def fetch_cot_rows(
     """
     if not 1 <= int(limit) <= 100:
         raise ValueError("limit must be between 1 and 100")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}", market_contains):
-        raise ValueError("market_contains may contain only letters, digits, spaces, _ and -")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}", market_contains):
+        raise ValueError("market_contains may contain only letters, digits, spaces, dot, _ and -")
 
     params = {
         "$select": ",".join(COT_FIELDS),
-        "$where": f"contract_market_name like '%{market_contains}%'",
+        "$where": f"contract_market_name = '{market_contains}'",
         "$order": "report_date_as_yyyy_mm_dd DESC",
         "$limit": str(int(limit)),
     }
@@ -131,7 +131,7 @@ def build_cot_state(
 
     try:
         rows = fetch_cot_rows(
-            market_contains="GOLD",
+            market_contains="GOLD - COMMODITY EXCHANGE INC.",
             limit=52,
             app_token=app_token,
             timeout=(5, 12),
@@ -189,6 +189,8 @@ def build_cot_state(
     percentile = (
         sum(value <= latest["managed_money_net"] for value in history) / len(history) * 100.0
     )
+    history_points = len(history)
+    history_complete_52w = history_points >= 52
     age_days = max(0.0, (current - latest["report_date"]).total_seconds() / 86400.0)
     state = {
         "version": "cftc-cot-v1",
@@ -204,17 +206,23 @@ def build_cot_state(
         "managed_money_net_change": (
             latest["managed_money_net"] - prior["managed_money_net"] if prior else None
         ),
-        "managed_money_net_percentile_52w": round(percentile, 1),
-        "managed_money_net_zscore_52w": round((latest["managed_money_net"] - mean_net) / std_net, 3) if std_net else None,
+        "managed_money_net_percentile_52w": round(percentile, 1) if history_complete_52w else None,
+        "managed_money_net_zscore_52w": round((latest["managed_money_net"] - mean_net) / std_net, 3) if history_complete_52w and std_net else None,
+        "managed_money_net_percentile_available_history": round(percentile, 1),
+        "managed_money_net_zscore_available_history": round((latest["managed_money_net"] - mean_net) / std_net, 3) if std_net else None,
         "swap_dealer_net": latest["swap_dealer_net"],
         "producer_merchant_net": latest["producer_net"],
-        "history_points": len(valid),
+        "history_points": history_points,
+        "history_window_weeks": 52,
+        "history_complete_52w": history_complete_52w,
         "cache_status": "MISS",
         "fetched_at": current.isoformat(),
         "limitations": [
             "Position date is Tuesday; report is normally published Friday.",
             "Managed Money and Swap Dealer classifications describe reported categories, not the intent of each individual position.",
             "Weekly positioning is slow context and cannot identify current intraday order flow.",
+            "52-week percentile/z-score are withheld unless at least 52 valid weekly observations are present; available-history statistics are labelled separately.",
+            "The query is restricted to the standard COMEX Gold contract to avoid mixing Micro Gold or other similarly named products.",
         ],
     }
     try:

@@ -28,6 +28,10 @@ Produce a conditional expectation for XAUUSD/GC, not a trade signal or a guessed
 - Do not commit OI-derived narratives, gamma levels, strike-level data or raw option payloads to GitHub.
 
 ## Research anchors
+- Full cross-domain research review and implementation priorities: [RESEARCH_REVIEW_2026-12-11.md](RESEARCH_REVIEW_2026-12-11.md).
+- OI + price co-movement is an observed pattern only; it must not be labelled NEW_LONG, SHORT_COVER or LONG_LIQUIDATION without signed trade/participant evidence.
+- Structural bias and M15 price journey are correlated evidence; the journey is corroboration, not a second independent vote.
+- A bar is final only when its interval close boundary has passed (bar open timestamp + timeframe duration <= as_of), even if the provider omits or prematurely sets an is_final flag.
 - CFTC Disaggregated Combined Gold positioning is fetched from the public CFTC API, cached under `.runtime/` (never committed), and treated as slow context. The source reports Tuesday positions and normally publishes Friday.\n- CFTC COT definitions and reporting lag: https://publicreporting.cftc.gov/resource/kh3c-gbw2.json (Disaggregated Futures and Options Combined API)\n- CFTC explanatory notes: https://www.cftc.gov/MarketReports/CommitmentsofTraders/ExplanatoryNotes/index.htm
 - CFTC COT release schedule: https://www.cftc.gov/MarketReports/CommitmentsofTraders/ReleaseSchedule/index.htm
 - World Gold Council data and research: https://www.gold.org/goldhub/data
