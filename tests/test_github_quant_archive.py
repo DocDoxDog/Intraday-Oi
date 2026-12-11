@@ -68,7 +68,8 @@ def test_git_analysis_archive_excludes_oi_payloads(tmp_path, monkeypatch):
         assert forbidden not in serialized
     assert row["market_state"]["trend"] == "BULLISH"
     assert row["technical_context"]["timeframes"]["m15"]["atr14"] == 4.2
-    assert row["analysis_summary"]["market_view"] == "WAIT"
+    assert row["analysis_summary"]["analysis_status"] == "OK"
+    assert "market_view" not in row["analysis_summary"]
     assert "analyst_output" not in row
     assert not Path("data/options_snapshots").exists()
 
