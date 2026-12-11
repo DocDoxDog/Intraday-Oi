@@ -4,8 +4,12 @@ def test_delta_adjusted_exposure():
     r=delta_adjusted_exposure([{"strike":4300,"oiCall":10,"oiPut":5,"callDelta":0.5,"putDelta":-0.4}])
     assert r["net_delta_exposure"]==300.0
 
-def test_flow_unknown_without_price():
-    assert classify_flow({"oi_delta_call":100,"oi_delta_put":0})["label"]=="UNKNOWN"
+def test_oi_change_without_price_is_positioning_context_not_signed_flow():
+    result = classify_flow({"oi_delta_call": 100, "oi_delta_put": 0})
+    assert result["label"] == "OI_EXPANSION"
+    assert result["classification_type"] == "OBSERVED_PATTERN_NOT_SIGNED_FLOW"
+    assert result["confidence"] == 0.0
+    assert "new longs" in result["interpretation"]
 
 def test_migration():
     r=oi_migration([{"strike":4300,"oiCall":100},{"strike":4350,"oiCall":0}],
@@ -23,6 +27,15 @@ def test_delta_exposure_unknown_when_greeks_missing():
 
 def test_flow_unknown_when_delta_oi_is_missing():
     assert classify_flow({"oi_delta_call": None, "oi_delta_put": None})["label"] == "UNKNOWN"
+
+
+def test_price_and_oi_co_movement_never_claims_new_longs_or_short_cover():
+    up = classify_flow({"oi_delta_call": 100, "oi_delta_put": 0}, price_change=5.0)
+    down = classify_flow({"oi_delta_call": -100, "oi_delta_put": 0}, price_change=5.0)
+    assert up["label"] == "OI_EXPANSION_PRICE_UP"
+    assert down["label"] == "OI_CONTRACTION_PRICE_UP"
+    assert up["confidence"] == down["confidence"] == 0.0
+    assert up["classification_type"] == down["classification_type"] == "OBSERVED_PATTERN_NOT_SIGNED_FLOW"
 
 
 def test_oi_positioning_does_not_invent_delta_without_baseline():
