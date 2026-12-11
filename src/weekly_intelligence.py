@@ -514,7 +514,15 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
 
     current = now or datetime.now(UTC)
     try:
-        client = get_client()
+        try:
+            client = get_client()
+        except Exception as database_error:
+            client = None
+            print(
+                f"🟠 Weekly report using committed GitHub archives; Supabase unavailable: "
+                f"{type(database_error).__name__}",
+                flush=True,
+            )
 
         if mode == "weekly_recap":
             start, end = _week_bounds(current)
