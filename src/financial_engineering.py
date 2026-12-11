@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
-from typing import Any
 from itertools import pairwise
+from typing import Any
 
 
 def _finite(value: Any) -> float | None:
@@ -181,12 +181,10 @@ def black76_greeks(
             return float("nan")
         _, bumped_d1, _, bumped_discount, _ = bumped
         return bumped_discount * (
-            _normal_cdf(bumped_d1)
-            if call else _normal_cdf(bumped_d1) - 1.0
+            _normal_cdf(bumped_d1) if call else _normal_cdf(bumped_d1) - 1.0
         )
-    charm_unit = -(
-        _delta_at(t + h) - _delta_at(t - h)
-    ) / (2.0 * h * 365.0)
+
+    charm_unit = -(_delta_at(t + h) - _delta_at(t - h)) / (2.0 * h * 365.0)
 
     values = {
         "delta": delta_unit * multiplier,
@@ -198,8 +196,7 @@ def black76_greeks(
         "charm_per_day": charm_unit * multiplier,
     }
     return {
-        key: value if math.isfinite(value) else None
-        for key, value in values.items()
+        key: value if math.isfinite(value) else None for key, value in values.items()
     }
 
 
@@ -226,34 +223,62 @@ def implied_vol_black76(
     params = _inputs(forward, strike, 0.2, dte_days, rate, contract_multiplier)
     side = _option_side(option_type)
     if (
-        target is None or lower is None or upper is None or tolerance is None
-        or iterations is None or params is None or side is None
-        or lower <= 0 or upper <= lower or tolerance <= 0 or iterations < 1
+        target is None
+        or lower is None
+        or upper is None
+        or tolerance is None
+        or iterations is None
+        or params is None
+        or side is None
+        or lower <= 0
+        or upper <= lower
+        or tolerance <= 0
+        or iterations < 1
     ):
         return None
     f, k, _, dte, r, multiplier = params
-    intrinsic = math.exp(-r * dte / 365.0) * (
-        max(f - k, 0.0) if side == "call" else max(k - f, 0.0)
-    ) * multiplier
-    upper_bound = math.exp(-r * dte / 365.0) * (
-        f if side == "call" else k
-    ) * multiplier
+    intrinsic = (
+        math.exp(-r * dte / 365.0)
+        * (max(f - k, 0.0) if side == "call" else max(k - f, 0.0))
+        * multiplier
+    )
+    upper_bound = math.exp(-r * dte / 365.0) * (f if side == "call" else k) * multiplier
     if target < intrinsic - tolerance or target >= upper_bound + tolerance:
         return None
     low_price = black76_price(
-        f, k, lower, dte, rate=r, option_type=side,
+        f,
+        k,
+        lower,
+        dte,
+        rate=r,
+        option_type=side,
         contract_multiplier=multiplier,
     )
     high_price = black76_price(
-        f, k, upper, dte, rate=r, option_type=side,
+        f,
+        k,
+        upper,
+        dte,
+        rate=r,
+        option_type=side,
         contract_multiplier=multiplier,
     )
-    if low_price is None or high_price is None or target < low_price - tolerance or target > high_price + tolerance:
+    if (
+        low_price is None
+        or high_price is None
+        or target < low_price - tolerance
+        or target > high_price + tolerance
+    ):
         return None
     for _ in range(max(1, int(iterations))):
         mid = 0.5 * (lower + upper)
         price = black76_price(
-            f, k, mid, dte, rate=r, option_type=side,
+            f,
+            k,
+            mid,
+            dte,
+            rate=r,
+            option_type=side,
             contract_multiplier=multiplier,
         )
         if price is None:
@@ -353,27 +378,57 @@ def implied_vol_american_futures(
     params = _inputs(forward, strike, 0.2, dte_days, rate, contract_multiplier)
     side = _option_side(option_type)
     if (
-        target is None or lower is None or upper is None or tolerance is None
-        or params is None or side is None or lower <= 0
-        or upper <= lower or tolerance <= 0 or iterations < 1
+        target is None
+        or lower is None
+        or upper is None
+        or tolerance is None
+        or params is None
+        or side is None
+        or lower <= 0
+        or upper <= lower
+        or tolerance <= 0
+        or iterations < 1
     ):
         return None
     f, k, _, dte, r, multiplier = params
     low_price = american_futures_option_price(
-        f, k, lower, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f,
+        k,
+        lower,
+        dte,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
     high_price = american_futures_option_price(
-        f, k, upper, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f,
+        k,
+        upper,
+        dte,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
-    if low_price is None or high_price is None or target < low_price - tolerance or target > high_price + tolerance:
+    if (
+        low_price is None
+        or high_price is None
+        or target < low_price - tolerance
+        or target > high_price + tolerance
+    ):
         return None
     for _ in range(iterations):
         mid = 0.5 * (lower + upper)
         price = american_futures_option_price(
-            f, k, mid, dte, rate=r, option_type=side,
-            contract_multiplier=multiplier, steps=steps,
+            f,
+            k,
+            mid,
+            dte,
+            rate=r,
+            option_type=side,
+            contract_multiplier=multiplier,
+            steps=steps,
         )
         if price is None:
             return None
@@ -412,36 +467,78 @@ def american_futures_option_greeks(
         return empty
     f, k, sigma, dte, r, multiplier = params
     price = american_futures_option_price(
-        f, k, sigma, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f,
+        k,
+        sigma,
+        dte,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
     if price is None:
         return empty
     price_bump = max(f * 1e-4, 0.01)
     upper_f = american_futures_option_price(
-        f + price_bump, k, sigma, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f + price_bump,
+        k,
+        sigma,
+        dte,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
     lower_f = american_futures_option_price(
-        f - price_bump, k, sigma, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f - price_bump,
+        k,
+        sigma,
+        dte,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
     iv_bump = 1e-4
     upper_iv = american_futures_option_price(
-        f, k, sigma + iv_bump, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f,
+        k,
+        sigma + iv_bump,
+        dte,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
     lower_iv = american_futures_option_price(
-        f, k, sigma - iv_bump, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f,
+        k,
+        sigma - iv_bump,
+        dte,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
     shorter = american_futures_option_price(
-        f, k, sigma, dte - 0.5, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f,
+        k,
+        sigma,
+        dte - 0.5,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
     longer = american_futures_option_price(
-        f, k, sigma, dte + 0.5, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
+        f,
+        k,
+        sigma,
+        dte + 0.5,
+        rate=r,
+        option_type=side,
+        contract_multiplier=multiplier,
+        steps=steps,
     )
     if (
         upper_f is None
