@@ -95,6 +95,7 @@ def archive_fe_snapshot(parsed: dict[str, Any], fe_metrics: dict[str, Any]) -> N
         "basis": parsed.get("basis_diff"),
         "basis_z": (fe_metrics.get("basis") or {}).get("basis_zscore"),
         "iv": parsed.get("vol"),
+        "vol": parsed.get("vol"),
         "dte": parsed.get("dte"),
         "net_gex": gamma.get("net_gex"),
         "net_vanna": (fe_metrics.get("greeks") or {}).get("net_vanna_exposure"),
@@ -200,6 +201,15 @@ def archive_oi_snapshot(
         "expiry_snapshots": expirations if include_expirations else [],
         "full_expiry_capture": bool(include_expirations),
         "data_clock": raw.get("data_clock") or {},
+        "raw_series": {
+            "totals": totals,
+            "gex": gex,
+            "expected_ranges": raw.get("expected_ranges") or [],
+            "delta_markers": raw.get("delta_markers") or [],
+            "strike_rows": strike_rows if include_chain else [],
+            "expiry_snapshots": expirations if include_expirations else [],
+            "cme_gold_volume_oi": raw.get("cme_gold_volume_oi") or {},
+        },
     }
     path = Path("data/options_snapshots") / f"OI_CHAIN_{observed:%Y-%m}.jsonl.gz"
     _append_gzip_jsonl(path, row)
