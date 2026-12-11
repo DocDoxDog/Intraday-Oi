@@ -48,7 +48,9 @@ def test_gex_profile_uses_modeled_gamma_without_observed_gamma_field():
 
     assert result["status"] == "OK"
     assert result["modeled_input_readiness"]["status"] == "AVAILABLE"
-    assert result["modeled_input_readiness"]["gamma_source"] == "BLACK76_FROM_OBSERVED_IV"
+    assert (
+        result["modeled_input_readiness"]["gamma_source"] == "BLACK76_FROM_OBSERVED_IV"
+    )
     assert result["assumption_class"] == "MODEL_ASSUMPTION"
     assert result["data_quality"]["gates"]["gex"] is False
 
