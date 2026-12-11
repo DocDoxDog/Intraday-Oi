@@ -23,14 +23,14 @@ def test_black76_implied_volatility_round_trip(side):
 
 
 def test_black76_put_call_parity_and_contract_multiplier():
-    call = black76_price(3800.0, 3800.0, 0.25, 30.0, rate=0.05, option_type="call")
-    put = black76_price(3800.0, 3800.0, 0.25, 30.0, rate=0.05, option_type="put")
+    call = black76_price(3800.0, 3825.0, 0.25, 30.0, rate=0.05, option_type="call")
+    put = black76_price(3800.0, 3825.0, 0.25, 30.0, rate=0.05, option_type="put")
     call_og = black76_price(
-        3800.0, 3800.0, 0.25, 30.0, rate=0.05,
+        3800.0, 3825.0, 0.25, 30.0, rate=0.05,
         option_type="call", contract_multiplier=100.0,
     )
     assert call is not None and put is not None and call_og is not None
-    assert call - put == pytest.approx(math.exp(-0.05 * 30 / 365) * (3800 - 3800), abs=1e-10)
+    assert call - put == pytest.approx(math.exp(-0.05 * 30 / 365) * (3800 - 3825), abs=1e-10)
     assert call_og == pytest.approx(call * 100.0)
 
 
