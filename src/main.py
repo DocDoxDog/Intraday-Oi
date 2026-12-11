@@ -355,7 +355,13 @@ def run():
     print("[2/9] Scraping QuikStrike...")
     try:
         configured_expirations = os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "").strip()
-        default_expirations = 12 if policy.persist_chain else max(1, int(os.environ.get("QUIKSTRIKE_INTRADAY_MAX_EXPIRATIONS", "2")))
+        try:
+            default_expirations = (
+                12 if policy.persist_chain
+                else max(1, int(os.environ.get("QUIKSTRIKE_INTRADAY_MAX_EXPIRATIONS", "2")))
+            )
+        except (TypeError, ValueError):
+            default_expirations = 2
         try:
             max_expirations = max(
                 1, int(configured_expirations or default_expirations)
