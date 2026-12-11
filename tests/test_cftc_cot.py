@@ -93,6 +93,7 @@ def test_fetch_cot_rows_uses_official_combined_gold_dataset_fields():
     assert url == "https://publicreporting.cftc.gov/resource/kh3c-gbw2.json"
     assert kwargs["params"]["$limit"] == "52"
     assert kwargs["params"]["$where"] == "contract_market_name = 'GOLD - COMMODITY EXCHANGE INC.'"
+    assert kwargs["params"]["$where"] == "contract_market_name = 'GOLD - COMMODITY EXCHANGE INC.'"
     assert "m_money_positions_long_all" in kwargs["params"]["$select"]
     assert "m_money_positions_short_all" in kwargs["params"]["$select"]
     assert rows[0]["contract_market_name"].startswith("GOLD")
