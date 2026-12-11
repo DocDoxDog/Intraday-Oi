@@ -9,13 +9,17 @@ This module is intentionally separate from production execution. It combines:
 The implementation is original and uses the external projects reviewed in the
 research note as methodological references, not copied source code.
 """
+
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
+from itertools import pairwise
 from statistics import median
-from typing import Any, Iterable
+from typing import Any
 
 from .options_data_quality import assess_options_data
+from .svi_arbitrage import svi_static_arbitrage_check
 
 
 def _n(value: Any) -> float | None:
@@ -93,7 +97,6 @@ def black76_greeks(
     t = dte / 365.0
     sqrt_t = math.sqrt(t)
     d1 = (math.log(f / k) + 0.5 * sigma * sigma * t) / (sigma * sqrt_t)
-    d2 = d1 - sigma * sqrt_t
     df = math.exp(-rate * t)
     pdf = _norm_pdf(d1)
     call = str(option_type).lower().startswith("c")
@@ -131,14 +134,25 @@ def implied_vol_black76(
         return None
     low = float(lo)
     high = float(hi)
-    p_low = black76_price(forward, strike, low, dte_days, rate=rate, option_type=option_type)
-    p_high = black76_price(forward, strike, high, dte_days, rate=rate, option_type=option_type)
-    if p_low is None or p_high is None or target < min(p_low, p_high) or target > max(p_low, p_high):
+    p_low = black76_price(
+        forward, strike, low, dte_days, rate=rate, option_type=option_type
+    )
+    p_high = black76_price(
+        forward, strike, high, dte_days, rate=rate, option_type=option_type
+    )
+    if (
+        p_low is None
+        or p_high is None
+        or target < min(p_low, p_high)
+        or target > max(p_low, p_high)
+    ):
         return None
     increasing = p_high > p_low
     for _ in range(max(8, int(max_iter))):
         mid = 0.5 * (low + high)
-        price = black76_price(forward, strike, mid, dte_days, rate=rate, option_type=option_type)
+        price = black76_price(
+            forward, strike, mid, dte_days, rate=rate, option_type=option_type
+        )
         if price is None:
             return None
         if abs(price - target) <= tol:
@@ -150,9 +164,11 @@ def implied_vol_black76(
     return 0.5 * (low + high)
 
 
-def _svi_total_variance(params: tuple[float, float, float, float, float], k: float) -> float:
+def _svi_total_variance(
+    params: tuple[float, float, float, float, float], k: float
+) -> float:
     a, b, rho, m, sigma = params
-    return a + b * (rho * (k - m) + math.sqrt((k - m) ** 2 + sigma ** 2))
+    return a + b * (rho * (k - m) + math.sqrt((k - m) ** 2 + sigma**2))
 
 
 def fit_svi_slice(
@@ -176,11 +192,13 @@ def fit_svi_slice(
         if not isinstance(row, dict):
             continue
         strike = _n(row.get("strike"))
-        iv = _iv_decimal(_first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv")))
+        iv = _iv_decimal(
+            _first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv"))
+        )
         if strike is None or iv is None or strike <= 0:
             continue
         k = math.log(strike / f)
-        w = iv ** 2 * t
+        w = iv**2 * t
         if math.isfinite(k) and math.isfinite(w) and w > 0:
             points.append((k, w))
 
@@ -214,29 +232,51 @@ def fit_svi_slice(
         (lo_k - span, hi_k + span),
         (1e-4, max(1.0, span * 2.0)),
     ]
-    de = differential_evolution(objective, bounds=bounds, seed=42, polish=False, workers=1)
+    de = differential_evolution(
+        objective, bounds=bounds, seed=42, polish=False, workers=1
+    )
     local = minimize(objective, de.x, method="L-BFGS-B", bounds=bounds)
     params = tuple(float(x) for x in local.x)
     rmse_var = math.sqrt(max(float(local.fun), 0.0))
     fitted = [_svi_total_variance(params, k) for k, _ in points]
+    arbitrage = svi_static_arbitrage_check(
+        params,
+        k_min=min(lo_k, -1.0),
+        k_max=max(hi_k, 1.0),
+        grid_points=401,
+    )
+    checks = arbitrage.get("checks") or {}
+    optimizer_success = bool(local.success) and math.isfinite(float(local.fun))
+    static_arbitrage_free = arbitrage.get("static_arbitrage_free") is True
+    wing_slopes = arbitrage.get("wing_slopes") or {}
 
-    a, b, rho, m, sigma = params
-    wing_left = b * (1.0 - rho)
-    wing_right = b * (1.0 + rho)
-    lee_flags = {
-        "left": wing_left <= 2.0 + 1e-8,
-        "right": wing_right <= 2.0 + 1e-8,
-    }
     return {
-        "status": "OK",
+        # A numerical fit can complete while the fitted surface is not safe
+        # to interpolate. Keep fit status separate from surface usability.
+        "status": "OK" if optimizer_success else "FIT_WARNING",
         "points": len(points),
+        "dte_days": dte,
+        "forward": f,
         "params": {
-            "a": a, "b": b, "rho": rho, "m": m, "sigma": sigma,
+            "a": params[0],
+            "b": params[1],
+            "rho": params[2],
+            "m": params[3],
+            "sigma": params[4],
+        },
+        "optimizer": {
+            "global_success": bool(de.success),
+            "local_success": bool(local.success),
+            "message": str(local.message),
         },
         "rmse_total_variance": rmse_var,
         "min_fitted_variance": min(fitted),
-        "wing_slopes": {"left": wing_left, "right": wing_right},
-        "lee_wing_ok": lee_flags["left"] and lee_flags["right"],
+        "wing_slopes": wing_slopes,
+        "lee_wing_ok": (
+            checks.get("lee_left_wing") is True and checks.get("lee_right_wing") is True
+        ),
+        "static_arbitrage": arbitrage,
+        "surface_usable": optimizer_success and static_arbitrage_free,
         "observed_k_range": [lo_k, hi_k],
     }
 
@@ -262,7 +302,8 @@ def gex_price_profile(
         return {"status": "UNAVAILABLE", "points": []}
 
     clean = [
-        row for row in rows
+        row
+        for row in rows
         if isinstance(row, dict) and (_n(row.get("strike")) or 0.0) > 0
     ]
     quality = assess_options_data(clean, min_rows=2)
@@ -275,14 +316,24 @@ def gex_price_profile(
         strike = _n(row.get("strike"))
         call_oi = _first_num(row.get("call_oi"), row.get("oiCall"))
         put_oi = _first_num(row.get("put_oi"), row.get("oiPut"))
-        iv = _iv_decimal(_first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv")))
-        if strike is not None and strike > 0 and call_oi is not None and put_oi is not None and iv is not None:
-            model_rows.append({
-                "strike": strike,
-                "call_oi": call_oi,
-                "put_oi": put_oi,
-                "iv_decimal": iv,
-            })
+        iv = _iv_decimal(
+            _first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv"))
+        )
+        if (
+            strike is not None
+            and strike > 0
+            and call_oi is not None
+            and put_oi is not None
+            and iv is not None
+        ):
+            model_rows.append(
+                {
+                    "strike": strike,
+                    "call_oi": call_oi,
+                    "put_oi": put_oi,
+                    "iv_decimal": iv,
+                }
+            )
 
     modeled_readiness = {
         "status": "AVAILABLE" if len(model_rows) >= 2 else "INSUFFICIENT_DATA",
@@ -307,7 +358,9 @@ def gex_price_profile(
         return {"status": "INVALID_RANGE", "points": [], "data_quality": quality}
 
     steps = max(3, int(steps))
-    grid = [price_low + (price_high - price_low) * i / (steps - 1) for i in range(steps)]
+    grid = [
+        price_low + (price_high - price_low) * i / (steps - 1) for i in range(steps)
+    ]
     points = []
     t = dte / 365.0
     for spot in grid:
@@ -315,14 +368,16 @@ def gex_price_profile(
         for row in model_rows:
             strike = row["strike"]
             sigma = row["iv_decimal"]
-            d1 = (math.log(spot / strike) + 0.5 * sigma * sigma * t) / (sigma * math.sqrt(t))
+            d1 = (math.log(spot / strike) + 0.5 * sigma * sigma * t) / (
+                sigma * math.sqrt(t)
+            )
             gamma = _norm_pdf(d1) / (spot * sigma * math.sqrt(t))
             scale = multiplier * spot * spot * 0.01
             total += gamma * (row["call_oi"] - row["put_oi"]) * scale
         points.append({"price": spot, "net_gex": total})
 
     flip = None
-    for a, b in zip(points, points[1:]):
+    for a, b in pairwise(points):
         if a["net_gex"] == 0:
             flip = a["price"]
             break
@@ -353,7 +408,9 @@ def gex_price_profile(
     }
 
 
-def summarize_greek_surface(rows: Iterable[dict[str, Any]], forward: float, dte_days: float) -> dict[str, Any]:
+def summarize_greek_surface(
+    rows: Iterable[dict[str, Any]], forward: float, dte_days: float
+) -> dict[str, Any]:
     """Aggregate optional higher-order sensitivity proxies.
 
     Higher-order values are calculated by finite differences around forward,
@@ -363,7 +420,9 @@ def summarize_greek_surface(rows: Iterable[dict[str, Any]], forward: float, dte_
     samples = []
     for row in clean:
         strike = _n(row.get("strike"))
-        iv = _iv_decimal(_first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv")))
+        iv = _iv_decimal(
+            _first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv"))
+        )
         if strike is None or iv is None:
             continue
         greeks = black76_greeks(forward, strike, iv, dte_days)
@@ -376,10 +435,14 @@ def summarize_greek_surface(rows: Iterable[dict[str, Any]], forward: float, dte_
     out = {"status": "OK", "contracts": len(samples)}
     for key in ("delta", "gamma", "vega", "theta"):
         values = [float(x[key]) for x in samples if x.get(key) is not None]
-        out[key] = {
-            "median": median(values),
-            "mean": sum(values) / len(values),
-        } if values else None
+        out[key] = (
+            {
+                "median": median(values),
+                "mean": sum(values) / len(values),
+            }
+            if values
+            else None
+        )
     return out
 
 
@@ -399,11 +462,11 @@ def build_options_research_bundle(
 
 
 __all__ = [
-    "black76_price",
     "black76_greeks",
-    "implied_vol_black76",
+    "black76_price",
+    "build_options_research_bundle",
     "fit_svi_slice",
     "gex_price_profile",
+    "implied_vol_black76",
     "summarize_greek_surface",
-    "build_options_research_bundle",
 ]
