@@ -71,6 +71,7 @@ def test_expected_range_is_magnitude_only():
     assert er["one_sigma"] > 0
     assert er["two_sigma"] == er["one_sigma"] * 2
     assert er["direction"] == "UNKNOWN"
+    assert out["raw_series"]["market_state"]["quant_metrics"]["data_quality"]["gates"]["expected_range"] is True
 
 
 def test_expected_range_unknown_without_iv():
@@ -81,7 +82,9 @@ def test_expected_range_unknown_without_iv():
         "raw_series": {"market_state": {"flow": {}, "gamma": {}, "volatility": {}}},
     }
     out = enrich_quant_metrics(parsed, {})
-    assert out["raw_series"]["market_state"]["quant_metrics"]["volatility"]["expected_range"] is None
+    metrics = out["raw_series"]["market_state"]["quant_metrics"]
+    assert metrics["volatility"]["expected_range"] is None
+    assert metrics["data_quality"]["gates"]["expected_range"] is False
 
 
 def test_expected_range_near_expiry_uses_two_hour_floor():
