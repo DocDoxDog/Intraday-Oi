@@ -272,8 +272,9 @@ def american_futures_option_price(
     """CRR-style American option-on-futures price using a futures martingale.
 
     Under the assumed futures-measure lognormal process, up/down factors are
-    reciprocal and the one-step martingale probability is 0.5. Continuation
-    values are discounted at the supplied deterministic rate; early exercise
+    reciprocal and the risk-neutral probability is chosen to keep the futures
+    price a martingale. Continuation values are discounted at the supplied
+    deterministic rate; early exercise
     is checked at every node. This is a transparent tree approximation, not a
     calibrated exchange/theoretical margin model.
     """
@@ -293,6 +294,9 @@ def american_futures_option_price(
         return None
     down = 1.0 / up
     discount = math.exp(-r * dt)
+    probability_up = (1.0 - down) / (up - down)
+    if not 0.0 < probability_up < 1.0:
+        return None
     sign = 1.0 if side == "call" else -1.0
 
     values = []
@@ -302,8 +306,9 @@ def american_futures_option_price(
 
     for level in range(number_of_steps - 1, -1, -1):
         for up_moves in range(level + 1):
-            continuation = discount * 0.5 * (
-                values[up_moves + 1] + values[up_moves]
+            continuation = discount * (
+                probability_up * values[up_moves + 1]
+                + (1.0 - probability_up) * values[up_moves]
             )
             node_forward = f * (up ** (2 * up_moves - level))
             exercise = max(sign * (node_forward - k), 0.0)
@@ -411,20 +416,13 @@ def american_futures_option_greeks(
         f - price_bump, k, sigma, dte, rate=r, option_type=side,
         contract_multiplier=multiplier, steps=steps,
     )
-    upper_f2 = american_futures_option_price(
-        f + 2 * price_bump, k, sigma, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
-    )
-    lower_f2 = american_futures_option_price(
-        f - 2 * price_bump, k, sigma, dte, rate=r, option_type=side,
-        contract_multiplier=multiplier, steps=steps,
-    )
+    iv_bump = 1e-4
     upper_iv = american_futures_option_price(
-        f, k, sigma + 1e-4, dte, rate=r, option_type=side,
+        f, k, sigma + iv_bump, dte, rate=r, option_type=side,
         contract_multiplier=multiplier, steps=steps,
     )
     lower_iv = american_futures_option_price(
-        f, k, sigma - 1e-4, dte, rate=r, option_type=side,
+        f, k, sigma - iv_bump, dte, rate=r, option_type=side,
         contract_multiplier=multiplier, steps=steps,
     )
     shorter = american_futures_option_price(
@@ -435,13 +433,13 @@ def american_futures_option_greeks(
         f, k, sigma, dte + 0.5, rate=r, option_type=side,
         contract_multiplier=multiplier, steps=steps,
     )
-    values = (upper_f, lower_f, upper_f2, lower_f2, upper_iv, lower_iv, shorter, longer)
+    values = (upper_f, lower_f, upper_iv, lower_iv, shorter, longer)
     if any(value is None for value in values):
         return empty
     delta = (upper_f - lower_f) / (2.0 * price_bump)
     gamma = (upper_f - 2.0 * price + lower_f) / (price_bump**2)
-    vega_per_1pct = (upper_iv - lower_iv) / 2.0
-    theta_per_day = shorter - price
+    vega_per_1pct = (upper_iv - lower_iv) / (2.0 * iv_bump) * 0.01
+    theta_per_day = shorter - longer
     results = {
         "price": price,
         "delta": delta,
