@@ -93,6 +93,20 @@ def simulate_fill(
     side = str(order.side).upper()
     if side not in {"BUY", "SELL"}:
         raise ValueError("side must be BUY or SELL")
+    order_type = str(
+        order.order_type or ("LIMIT" if order.limit_price is not None else "MARKET")
+    ).upper()
+    if order_type not in {"MARKET", "LIMIT", "BUY_LIMIT", "SELL_LIMIT"}:
+        raise ValueError("unsupported paper order type")
+    if order_type == "BUY_LIMIT" and side != "BUY":
+        raise ValueError("BUY_LIMIT requires BUY side")
+    if order_type == "SELL_LIMIT" and side != "SELL":
+        raise ValueError("SELL_LIMIT requires SELL side")
+    is_limit = order_type in {"LIMIT", "BUY_LIMIT", "SELL_LIMIT"}
+    if is_limit and order.limit_price is None:
+        raise ValueError("limit order requires limit_price")
+    if not is_limit and order.limit_price is not None:
+        raise ValueError("market order cannot carry limit_price")
 
     bid = _positive(quote.bid, "quote.bid")
     ask = _positive(quote.ask, "quote.ask")
@@ -101,7 +115,7 @@ def simulate_fill(
 
     quantity = _positive(order.quantity, "order.quantity")
     requested = _positive(
-        order.limit_price if order.limit_price is not None else order.entry_reference,
+        order.limit_price if is_limit else order.entry_reference,
         "order price",
     )
     tick = _positive(tick_size, "tick_size")
@@ -120,7 +134,6 @@ def simulate_fill(
     if quote_time < arrival:
         raise ValueError("quote predates order arrival after modeled latency")
 
-    is_limit = order.limit_price is not None
     marketable = (
         not is_limit
         or (side == "BUY" and requested >= ask)
@@ -147,11 +160,14 @@ def simulate_fill(
     else:
         fill_price = raw_fill
 
-    slippage_cost = (
-        max(0.0, fill_price - base_executable)
+    adverse_from_reference = (
+        max(0.0, fill_price - order.entry_reference)
         if side == "BUY"
-        else max(0.0, base_executable - fill_price)
+        else max(0.0, order.entry_reference - fill_price)
     )
+    # The reference-to-fill adverse movement already contains the half-spread
+    # when the reference is the mid. Subtract it so total cost is not doubled.
+    slippage_cost = max(0.0, adverse_from_reference - spread_cost)
     if not isfinite(fill_price) or fill_price <= 0:
         raise ValueError("simulated fill price is invalid")
 
