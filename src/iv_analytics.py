@@ -1,6 +1,6 @@
 """Deterministic IV/realized-volatility utility."""
 from __future__ import annotations
-from math import log,sqrt
+from math import log
 from typing import Any
 from .market_snapshot import num
 from .volatility_conventions import annualized_realized_vol_pct
