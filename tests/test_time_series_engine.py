@@ -114,3 +114,31 @@ def test_news_event_windows_include_long_horizon_reactions():
     assert "pre_90m_return" in row
     assert "post_4h_return" in row
     assert "next_day_return" in row
+
+
+def test_time_series_excludes_current_forming_bar_even_when_source_omits_final_flag():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    data = bars(start, count=3)
+    data[-1].pop("is_final")
+    context = build_time_series_context(
+        {"ohlcv": {"m5": data}},
+        as_of=start + timedelta(minutes=11),
+    )
+    row = context["timeframes"]["m5"]
+    assert row["latest_event_time"] == (start + timedelta(minutes=10)).isoformat()
+    assert row["latest_final_time"] == (start + timedelta(minutes=5)).isoformat()
+    assert row["latest_is_final"] is False
+    assert row["final_bars"] == 2
+
+
+def test_explicit_final_flag_cannot_override_timeframe_close_boundary():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    data = bars(start, count=2)
+    context = build_time_series_context(
+        {"ohlcv": {"m5": data}},
+        as_of=start + timedelta(minutes=7),
+    )
+    row = context["timeframes"]["m5"]
+    assert row["latest_event_time"] == (start + timedelta(minutes=5)).isoformat()
+    assert row["latest_final_time"] == start.isoformat()
+    assert row["latest_is_final"] is False
