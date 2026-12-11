@@ -109,7 +109,8 @@ def _dt(value: Any) -> datetime | None:
 
 def _now_from_parsed(parsed: dict[str, Any]) -> datetime:
     return (
-        _dt(parsed.get("observed_at"))
+        _dt((parsed.get("price_conversion") or {}).get("source_timestamp"))
+        or _dt(parsed.get("observed_at"))
         or _dt(parsed.get("retrieved_at"))
         or datetime.now(UTC)
     )
@@ -241,6 +242,7 @@ def build_event_plan(
 
 def _format_header(parsed: dict[str, Any], context: str) -> str:
     current = _now_from_parsed(parsed).astimezone(ICT)
+    oi_time = _dt(parsed.get("observed_at") or parsed.get("retrieved_at"))
     cfd = parsed.get("cfd_price")
     fut = parsed.get("future_price")
     basis = parsed.get("basis_diff") if parsed.get("basis_diff") is not None else parsed.get("basis")
@@ -254,6 +256,8 @@ def _format_header(parsed: dict[str, Any], context: str) -> str:
     return (
         f"**{context}**\n"
         f"**GOLD MARKET — {current:%H:%M} ICT**\n"
+        f"SPOT AS OF {current:%H:%M:%S} ICT | OI SNAPSHOT "
+        f"{oi_time.astimezone(ICT):%H:%M ICT}" if oi_time else f"SPOT AS OF {current:%H:%M:%S} ICT",
         f"CFD {n(cfd)} | FUT {n(fut)} | BASIS {n(basis)} | IV {n(iv)}% | DTE {n(dte)}"
     )
 
