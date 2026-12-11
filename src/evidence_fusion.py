@@ -218,7 +218,8 @@ def build_evidence_fusion(
         "expectation": expectation,
         "confidence": confidence,
         "alignment_ratio": round(alignment, 3) if alignment is not None else None,
-        "independent_directional_domains": available_domains,
+        "available_directional_domains": available_domains,
+        "correlation_note": "Structure and realized price path are related evidence, not statistically independent observations.",
         "weighted_votes": weighted,
         "directional_evidence": votes,
         "oi_context": {
