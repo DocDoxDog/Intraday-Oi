@@ -166,11 +166,14 @@ def build_enhanced_feature_row(row: dict[str, Any]) -> dict[str, float]:
     levels = state.get("levels") or {}
     price = state.get("price") or {}
 
-    current = _n(row.get("cfd_price") or price.get("cfd"))
-    future = _n(row.get("future_price") or price.get("futures"))
-    iv = _n(row.get("vol") or vol.get("iv"))
-    dte = _n(row.get("dte") or price.get("dte"))
-    basis = _n(row.get("basis_diff") or price.get("basis"))
+    def first_defined(primary: Any, fallback: Any) -> Any:
+        return fallback if primary in (None, "") else primary
+
+    current = _n(first_defined(row.get("cfd_price"), price.get("cfd")))
+    future = _n(first_defined(row.get("future_price"), price.get("futures")))
+    iv = _n(first_defined(row.get("vol"), vol.get("iv")))
+    dte = _n(first_defined(row.get("dte"), price.get("dte")))
+    basis = _n(first_defined(row.get("basis_diff"), price.get("basis")))
 
     out: dict[str, float] = {}
 
@@ -180,7 +183,9 @@ def build_enhanced_feature_row(row: dict[str, Any]) -> dict[str, float]:
         out["momentum"] = _sat(momentum)
     technical = state.get("technical") or {}
     h1 = technical.get("h1") or {}
-    out["h1_rsi"] = _sat((_n(h1.get("rsi14")) or 50.0) / 10.0 - 5.0)
+    h1_rsi = _n(h1.get("rsi14"))
+    if h1_rsi is not None:
+        out["h1_rsi"] = _sat(h1_rsi / 10.0 - 5.0)
     atr = _n(h1.get("atr14"))
     if current and atr and atr > 0 and momentum is not None:
         out["momentum_atr"] = _clip(momentum / atr)
@@ -216,8 +221,8 @@ def build_enhanced_feature_row(row: dict[str, Any]) -> dict[str, float]:
     if current is not None and call_wall is not None and put_wall is not None and call_wall > put_wall:
         width = call_wall - put_wall
         out["wall_position"] = _clip((current - put_wall) / width * 2.0 - 1.0, -2.0, 2.0)
-        if iv is not None:
-            expected = max(current * (iv / 100.0) * sqrt((dte or 1.0) / 365.0), 1.0)
+        if iv is not None and iv > 0 and dte is not None and dte > 0:
+            expected = max(current * (iv / 100.0) * sqrt(dte / 365.0), 1.0)
             out["wall_distance_sd"] = _clip(min(abs(current-put_wall), abs(call_wall-current)) / expected, 0.0, 5.0)
     raw = row.get("raw_series") or {}
     gex_rows = (raw.get("gex") or {}).get("rows") or raw.get("strike_rows") or []
