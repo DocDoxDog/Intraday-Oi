@@ -57,9 +57,9 @@ PYTHONPATH=. python -m pytest -q tests/test_financial_engineering.py tests/test_
 ## Research extension priorities
 
 ### 1. Volatility surface quality
-The research SVI fitter now reports numerical diagnostics in `src/options_surface_lab.py`:
-- `svi_static_arbitrage_check`: raw-SVI total-variance positivity, Lee left/right wing slope limits, and the Gatheral–Jacquier butterfly (g(k)) condition over a declared finite log-forward-moneyness grid.
-- `svi_calendar_arbitrage_check`: non-decreasing total variance across expiry slices at common log-forward-moneyness grid points.
+The SVI research API is exposed through `src/options_surface_lab.py`, with the diagnostics implemented in `src/svi_arbitrage.py`:
+- `svi_static_arbitrage_check`: raw-SVI total-variance positivity, Lee left/right wing slope limits, and the Gatheral–Jacquier butterfly (g(k)) condition over a declared finite log-forward-moneyness grid. The single-slice fitter applies this check and returns `surface_usable`.
+- `svi_calendar_arbitrage_check`: non-decreasing total variance across expiry slices at common log-forward-moneyness grid points. This is a separate multi-expiry check because a single fitted slice cannot establish calendar consistency.
 - Fit success and `surface_usable` are kept separate. A converged optimizer result is not automatically accepted as an arbitrage-consistent surface.
 
 These are finite-grid diagnostics, not a global proof. Calendar checks require synchronized forwards and exact expiry definitions. Further validation should compare SVI, SSVI and Nelson-Siegel maturity factors out of sample, and should account for bid/ask uncertainty, stale quotes and missing wings.
