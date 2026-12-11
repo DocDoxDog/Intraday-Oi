@@ -621,7 +621,7 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
             if latest:
                 latest_metrics = _snapshot_metrics([latest])
                 for key in (
-                    "close", "call_wall", "put_wall", "gamma_flip", "contract",
+                    "close", "oi_close", "call_wall", "put_wall", "gamma_flip", "contract",
                     "oi_totals", "gex_details", "latest_captured_at",
                     "dte", "strike_count", "expected_ranges",
                 ):
