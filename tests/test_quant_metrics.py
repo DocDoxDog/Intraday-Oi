@@ -71,6 +71,7 @@ def test_expected_range_is_magnitude_only():
     assert er["one_sigma"] > 0
     assert er["two_sigma"] == er["one_sigma"] * 2
     assert er["direction"] == "UNKNOWN"
+    assert out["raw_series"]["market_state"]["quant_metrics"]["data_quality"]["gates"]["expected_range"] is True
 
 
 def test_expected_range_unknown_without_iv():
@@ -81,7 +82,9 @@ def test_expected_range_unknown_without_iv():
         "raw_series": {"market_state": {"flow": {}, "gamma": {}, "volatility": {}}},
     }
     out = enrich_quant_metrics(parsed, {})
-    assert out["raw_series"]["market_state"]["quant_metrics"]["volatility"]["expected_range"] is None
+    metrics = out["raw_series"]["market_state"]["quant_metrics"]
+    assert metrics["volatility"]["expected_range"] is None
+    assert metrics["data_quality"]["gates"]["expected_range"] is False
 
 
 def test_expected_range_near_expiry_uses_two_hour_floor():
@@ -97,3 +100,17 @@ def test_expected_range_near_expiry_uses_two_hour_floor():
     er = out["raw_series"]["market_state"]["quant_metrics"]["volatility"]["expected_range"]
     assert er["effective_dte_days"] == 2.0 / 24.0
     assert er["one_sigma"] > 0
+
+
+def test_expected_range_rejects_zero_iv():
+    parsed = {
+        "future_price": 4000.0,
+        "cfd_price": 3975.0,
+        "vol": 0.0,
+        "dte": 1.0,
+        "raw_series": {"market_state": {"flow": {}, "gamma": {}, "volatility": {}}},
+    }
+    out = enrich_quant_metrics(parsed, {})
+    metrics = out["raw_series"]["market_state"]["quant_metrics"]
+    assert metrics["volatility"]["expected_range"] is None
+    assert metrics["data_quality"]["gates"]["expected_range"] is False

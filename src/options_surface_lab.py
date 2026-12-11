@@ -28,6 +28,22 @@ def _n(value: Any) -> float | None:
     return x if math.isfinite(x) else None
 
 
+def _first_num(*values: Any) -> float | None:
+    for value in values:
+        number = _n(value)
+        if number is not None:
+            return number
+    return None
+
+
+def _iv_decimal(value: Any) -> float | None:
+    """Accept IV as either decimal (0.25) or percentage (25.0)."""
+    number = _n(value)
+    if number is None or number <= 0:
+        return None
+    return number / 100.0 if number > 1.0 else number
+
+
 def _norm_pdf(x: float) -> float:
     return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
 
@@ -160,15 +176,11 @@ def fit_svi_slice(
         if not isinstance(row, dict):
             continue
         strike = _n(row.get("strike"))
-        iv = _n(row.get("iv"))
-        if iv is None:
-            iv = _n(row.get("call_iv"))
-        if iv is None:
-            iv = _n(row.get("put_iv"))
-        if strike is None or iv is None or strike <= 0 or iv <= 0:
+        iv = _iv_decimal(_first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv")))
+        if strike is None or iv is None or strike <= 0:
             continue
         k = math.log(strike / f)
-        w = (iv / 100.0) ** 2 * t
+        w = iv ** 2 * t
         if math.isfinite(k) and math.isfinite(w) and w > 0:
             points.append((k, w))
 
@@ -249,44 +261,64 @@ def gex_price_profile(
     if f is None or dte is None or f <= 0 or dte <= 0:
         return {"status": "UNAVAILABLE", "points": []}
 
-    clean = [row for row in rows if isinstance(row, dict) and _n(row.get("strike")) is not None]
+    clean = [
+        row for row in rows
+        if isinstance(row, dict) and (_n(row.get("strike")) or 0.0) > 0
+    ]
     quality = assess_options_data(clean, min_rows=2)
-    if not quality["gates"]["gex"]:
-        return {"status": "INSUFFICIENT_DATA", "points": [], "data_quality": quality}
+
+    # This research profile derives Gamma from Black-76 inputs. It must not
+    # reuse the generic observed-Gamma readiness gate: that gate is deliberately
+    # stricter and is intended for metrics claiming observed per-row Gamma.
+    model_rows = []
+    for row in clean:
+        strike = _n(row.get("strike"))
+        call_oi = _first_num(row.get("call_oi"), row.get("oiCall"))
+        put_oi = _first_num(row.get("put_oi"), row.get("oiPut"))
+        iv = _iv_decimal(_first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv")))
+        if strike is not None and strike > 0 and call_oi is not None and put_oi is not None and iv is not None:
+            model_rows.append({
+                "strike": strike,
+                "call_oi": call_oi,
+                "put_oi": put_oi,
+                "iv_decimal": iv,
+            })
+
+    modeled_readiness = {
+        "status": "AVAILABLE" if len(model_rows) >= 2 else "INSUFFICIENT_DATA",
+        "eligible_rows": len(model_rows),
+        "required_rows": 2,
+        "gamma_source": "BLACK76_FROM_OBSERVED_IV",
+        "assumption_class": "MODEL_ASSUMPTION",
+    }
+    if len(model_rows) < 2:
+        return {
+            "status": "INSUFFICIENT_DATA",
+            "points": [],
+            "data_quality": quality,
+            "modeled_input_readiness": modeled_readiness,
+        }
 
     if price_low is None:
         price_low = f - 150.0
     if price_high is None:
         price_high = f + 150.0
-    if price_high <= price_low:
-        return {"status": "INVALID_RANGE", "points": []}
+    if price_low <= 0 or price_high <= 0 or price_high <= price_low:
+        return {"status": "INVALID_RANGE", "points": [], "data_quality": quality}
 
     steps = max(3, int(steps))
     grid = [price_low + (price_high - price_low) * i / (steps - 1) for i in range(steps)]
     points = []
+    t = dte / 365.0
     for spot in grid:
         total = 0.0
-        for row in clean:
-            strike = _n(row.get("strike"))
-            iv = _n(row.get("iv"))
-            if iv is None:
-                iv = _n(row.get("call_iv")) or _n(row.get("put_iv"))
-            if strike is None or iv is None or iv <= 0:
-                continue
-            t = dte / 365.0
-            sigma = iv / 100.0
+        for row in model_rows:
+            strike = row["strike"]
+            sigma = row["iv_decimal"]
             d1 = (math.log(spot / strike) + 0.5 * sigma * sigma * t) / (sigma * math.sqrt(t))
             gamma = _norm_pdf(d1) / (spot * sigma * math.sqrt(t))
-            call_oi = _n(row.get("call_oi"))
-            if call_oi is None:
-                call_oi = _n(row.get("oiCall"))
-            put_oi = _n(row.get("put_oi"))
-            if put_oi is None:
-                put_oi = _n(row.get("oiPut"))
-            if call_oi is None or put_oi is None:
-                continue
             scale = multiplier * spot * spot * 0.01
-            total += gamma * (call_oi - put_oi) * scale
+            total += gamma * (row["call_oi"] - row["put_oi"]) * scale
         points.append({"price": spot, "net_gex": total})
 
     flip = None
@@ -316,6 +348,7 @@ def gex_price_profile(
         "price_window": [price_low, price_high],
         "convention": "call_positive_put_negative",
         "assumption_class": "MODEL_ASSUMPTION",
+        "modeled_input_readiness": modeled_readiness,
         "data_quality": quality,
     }
 
@@ -330,9 +363,7 @@ def summarize_greek_surface(rows: Iterable[dict[str, Any]], forward: float, dte_
     samples = []
     for row in clean:
         strike = _n(row.get("strike"))
-        iv = _n(row.get("iv"))
-        if iv is None:
-            iv = _n(row.get("call_iv")) or _n(row.get("put_iv"))
+        iv = _iv_decimal(_first_num(row.get("iv"), row.get("call_iv"), row.get("put_iv")))
         if strike is None or iv is None:
             continue
         greeks = black76_greeks(forward, strike, iv, dte_days)
