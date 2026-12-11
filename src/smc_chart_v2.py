@@ -87,6 +87,7 @@ def render_smc_chart_v2(parsed: dict[str, Any], timeframe: str = "m15") -> bytes
             (event["break_index"], level), xytext=(0, 9 if color == GREEN else -10),
             textcoords="offset points", color=color, fontsize=8, fontweight="bold",
             ha="center", va="bottom" if color == GREEN else "top",
+            clip_on=True,
         )
 
     # Secondary layer: nearest active FVG and one active OB, no historical clutter.
