@@ -257,6 +257,203 @@ def implied_vol_black76(
     return 0.5 * (lower + upper)
 
 
+
+def american_futures_option_price(
+    forward: float,
+    strike: float,
+    iv: float,
+    dte_days: float,
+    *,
+    rate: float = 0.0,
+    option_type: str = "call",
+    contract_multiplier: float = 1.0,
+    steps: int = 200,
+) -> float | None:
+    """CRR-style American option-on-futures price using a futures martingale.
+
+    Under the assumed futures-measure lognormal process, up/down factors are
+    reciprocal and the one-step martingale probability is 0.5. Continuation
+    values are discounted at the supplied deterministic rate; early exercise
+    is checked at every node. This is a transparent tree approximation, not a
+    calibrated exchange/theoretical margin model.
+    """
+    params = _inputs(forward, strike, iv, dte_days, rate, contract_multiplier)
+    side = _option_side(option_type)
+    try:
+        number_of_steps = int(steps)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if params is None or side is None or number_of_steps < 2 or number_of_steps > 2000:
+        return None
+    f, k, sigma, dte, r, multiplier = params
+    t = dte / 365.0
+    dt = t / number_of_steps
+    up = math.exp(sigma * math.sqrt(dt))
+    if not math.isfinite(up) or up <= 1.0:
+        return None
+    down = 1.0 / up
+    discount = math.exp(-r * dt)
+    sign = 1.0 if side == "call" else -1.0
+
+    values = []
+    for up_moves in range(number_of_steps + 1):
+        node_forward = f * (up ** (2 * up_moves - number_of_steps))
+        values.append(max(sign * (node_forward - k), 0.0))
+
+    for level in range(number_of_steps - 1, -1, -1):
+        for up_moves in range(level + 1):
+            continuation = discount * 0.5 * (
+                values[up_moves + 1] + values[up_moves]
+            )
+            node_forward = f * (up ** (2 * up_moves - level))
+            exercise = max(sign * (node_forward - k), 0.0)
+            values[up_moves] = max(exercise, continuation)
+
+    result = values[0] * multiplier
+    return result if math.isfinite(result) else None
+
+
+def implied_vol_american_futures(
+    market_price: float,
+    forward: float,
+    strike: float,
+    dte_days: float,
+    *,
+    rate: float = 0.0,
+    option_type: str = "call",
+    contract_multiplier: float = 1.0,
+    steps: int = 200,
+    lo: float = 1e-4,
+    hi: float = 5.0,
+    tol: float = 1e-6,
+    max_iter: int = 80,
+) -> float | None:
+    """Invert the American futures-option tree price by bounded bisection."""
+    target = _finite(market_price)
+    lower, upper, tolerance = _finite(lo), _finite(hi), _finite(tol)
+    try:
+        iterations = int(max_iter)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    params = _inputs(forward, strike, 0.2, dte_days, rate, contract_multiplier)
+    side = _option_side(option_type)
+    if (
+        target is None or lower is None or upper is None or tolerance is None
+        or params is None or side is None or lower <= 0
+        or upper <= lower or tolerance <= 0 or iterations < 1
+    ):
+        return None
+    f, k, _, dte, r, multiplier = params
+    low_price = american_futures_option_price(
+        f, k, lower, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    high_price = american_futures_option_price(
+        f, k, upper, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    if low_price is None or high_price is None or target < low_price - tolerance or target > high_price + tolerance:
+        return None
+    for _ in range(iterations):
+        mid = 0.5 * (lower + upper)
+        price = american_futures_option_price(
+            f, k, mid, dte, rate=r, option_type=side,
+            contract_multiplier=multiplier, steps=steps,
+        )
+        if price is None:
+            return None
+        if abs(price - target) <= tolerance:
+            return mid
+        if price < target:
+            lower = mid
+        else:
+            upper = mid
+    return 0.5 * (lower + upper)
+
+
+def american_futures_option_greeks(
+    forward: float,
+    strike: float,
+    iv: float,
+    dte_days: float,
+    *,
+    rate: float = 0.0,
+    option_type: str = "call",
+    contract_multiplier: float = 1.0,
+    steps: int = 200,
+) -> dict[str, float | None]:
+    """Finite-difference Greeks from the American futures-option tree.
+
+    Results are numerical sensitivities of this specific tree model. Bump
+    sizes are explicit implementation defaults and should be stress-tested.
+    """
+    params = _inputs(forward, strike, iv, dte_days, rate, contract_multiplier)
+    side = _option_side(option_type)
+    empty = {
+        "price": None, "delta": None, "gamma": None, "vega_per_1pct": None,
+        "theta_per_day": None,
+    }
+    if params is None or side is None or params[3] <= 1.0:
+        return empty
+    f, k, sigma, dte, r, multiplier = params
+    price = american_futures_option_price(
+        f, k, sigma, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    if price is None:
+        return empty
+    price_bump = max(f * 1e-4, 0.01)
+    upper_f = american_futures_option_price(
+        f + price_bump, k, sigma, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    lower_f = american_futures_option_price(
+        f - price_bump, k, sigma, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    upper_f2 = american_futures_option_price(
+        f + 2 * price_bump, k, sigma, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    lower_f2 = american_futures_option_price(
+        f - 2 * price_bump, k, sigma, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    upper_iv = american_futures_option_price(
+        f, k, sigma + 1e-4, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    lower_iv = american_futures_option_price(
+        f, k, sigma - 1e-4, dte, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    shorter = american_futures_option_price(
+        f, k, sigma, dte - 0.5, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    longer = american_futures_option_price(
+        f, k, sigma, dte + 0.5, rate=r, option_type=side,
+        contract_multiplier=multiplier, steps=steps,
+    )
+    values = (upper_f, lower_f, upper_f2, lower_f2, upper_iv, lower_iv, shorter, longer)
+    if any(value is None for value in values):
+        return empty
+    delta = (upper_f - lower_f) / (2.0 * price_bump)
+    gamma = (upper_f - 2.0 * price + lower_f) / (price_bump**2)
+    vega_per_1pct = (upper_iv - lower_iv) / 2.0
+    theta_per_day = shorter - price
+    results = {
+        "price": price,
+        "delta": delta,
+        "gamma": gamma,
+        "vega_per_1pct": vega_per_1pct,
+        "theta_per_day": theta_per_day,
+    }
+    return {
+        key: value if math.isfinite(value) else None
+        for key, value in results.items()
+    }
+
 def historical_var_es(
     losses: Iterable[Any],
     *,
@@ -355,6 +552,9 @@ __all__ = [
     "black76_price",
     "black76_greeks",
     "implied_vol_black76",
+    "american_futures_option_price",
+    "implied_vol_american_futures",
+    "american_futures_option_greeks",
     "historical_var_es",
     "realized_volatility",
 ]
