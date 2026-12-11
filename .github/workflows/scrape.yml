@@ -257,4 +257,5 @@ jobs:
             .runtime/telegram_recipients.enc
             .runtime/news_event_delivery.json
             .runtime/discord_event_delivery.json
+            .runtime/cot_state.json
           key: intraday-oi-state-main-${{ github.run_id }}
