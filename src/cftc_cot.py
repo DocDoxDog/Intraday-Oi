@@ -48,8 +48,8 @@ def fetch_cot_rows(
     """
     if not 1 <= int(limit) <= 100:
         raise ValueError("limit must be between 1 and 100")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}", market_contains):
-        raise ValueError("market_contains may contain only letters, digits, spaces, _ and -")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}", market_contains):
+        raise ValueError("market_contains may contain only letters, digits, spaces, dot, _ and -")
 
     params = {
         "$select": ",".join(COT_FIELDS),
