@@ -12,7 +12,9 @@ recommendations.
 from __future__ import annotations
 
 import math
-from typing import Any, Iterable, Sequence
+from collections.abc import Iterable, Sequence
+from typing import Any
+from itertools import pairwise
 
 
 def _finite(value: Any) -> float | None:
@@ -50,13 +52,21 @@ def _inputs(
     rate: Any,
     contract_multiplier: Any,
 ) -> tuple[float, float, float, float, float, float] | None:
-    values = tuple(
-        _finite(value)
-        for value in (forward, strike, iv, dte_days, rate, contract_multiplier)
-    )
-    if any(value is None for value in values):
+    f = _finite(forward)
+    k = _finite(strike)
+    sigma = _finite(iv)
+    dte = _finite(dte_days)
+    r = _finite(rate)
+    multiplier = _finite(contract_multiplier)
+    if (
+        f is None
+        or k is None
+        or sigma is None
+        or dte is None
+        or r is None
+        or multiplier is None
+    ):
         return None
-    f, k, sigma, dte, r, multiplier = values
     if f <= 0 or k <= 0 or sigma <= 0 or dte <= 0 or multiplier <= 0:
         return None
     if sigma > 10 or abs(r) > 5:
@@ -127,7 +137,7 @@ def black76_greeks(
     theta_per_day is change per calendar day passing. Vanna is d(delta)/d(IV)
     and charm_per_day is the calendar-time derivative of forward delta.
     """
-    empty = {
+    empty: dict[str, float | None] = {
         "delta": None,
         "gamma": None,
         "vega": None,
@@ -394,7 +404,7 @@ def american_futures_option_greeks(
     """
     params = _inputs(forward, strike, iv, dte_days, rate, contract_multiplier)
     side = _option_side(option_type)
-    empty = {
+    empty: dict[str, float | None] = {
         "price": None, "delta": None, "gamma": None, "vega_per_1pct": None,
         "theta_per_day": None,
     }
@@ -433,8 +443,14 @@ def american_futures_option_greeks(
         f, k, sigma, dte + 0.5, rate=r, option_type=side,
         contract_multiplier=multiplier, steps=steps,
     )
-    values = (upper_f, lower_f, upper_iv, lower_iv, shorter, longer)
-    if any(value is None for value in values):
+    if (
+        upper_f is None
+        or lower_f is None
+        or upper_iv is None
+        or lower_iv is None
+        or shorter is None
+        or longer is None
+    ):
         return empty
     delta = (upper_f - lower_f) / (2.0 * price_bump)
     gamma = (upper_f - 2.0 * price + lower_f) / (price_bump**2)
@@ -493,14 +509,14 @@ def historical_var_es(
     clean.sort()
     n = len(clean)
     position = (n - 1) * level
-    lower_index = int(math.floor(position))
+    lower_index = math.floor(position)
     upper_index = min(lower_index + 1, n - 1)
     fraction = position - lower_index
     var = clean[lower_index] * (1.0 - fraction) + clean[upper_index] * fraction
 
     tail_mass = n * (1.0 - level)
     start = n - tail_mass
-    index = int(math.floor(start))
+    index = math.floor(start)
     fraction_at_start = start - index
     remaining = tail_mass
     weighted_total = 0.0
@@ -552,7 +568,7 @@ def realized_volatility(
         return {"status": "INVALID_PRICES", "observations": len(clean)}
     returns = [
         math.log(current / previous)
-        for previous, current in zip(clean, clean[1:])
+        for previous, current in pairwise(clean)
     ]
     if len(returns) < minimum:
         return {
@@ -575,12 +591,12 @@ def realized_volatility(
 
 
 __all__ = [
-    "black76_price",
-    "black76_greeks",
-    "implied_vol_black76",
-    "american_futures_option_price",
-    "implied_vol_american_futures",
     "american_futures_option_greeks",
+    "american_futures_option_price",
+    "black76_greeks",
+    "black76_price",
     "historical_var_es",
+    "implied_vol_american_futures",
+    "implied_vol_black76",
     "realized_volatility",
 ]
