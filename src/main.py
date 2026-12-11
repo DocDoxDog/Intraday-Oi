@@ -47,6 +47,7 @@ from src.gamma_chart import render_gamma_table, render_gamma_table_full
 from src.news_announcement import collect_news, format_news_announcement
 from src.market_state import enrich_market_state, normalize_analyst_output
 from src.macro_state import build_macro_state
+from src.cftc_cot import build_cot_state
 from src.quant_metrics import enrich_quant_metrics
 from src.market_flow_engine import build_flow_context
 from src.multi_domain_engine import build_multi_domain_context
@@ -1177,6 +1178,32 @@ def run():
             "version": "macro-state-v1", "source": "fred",
             "status": "UNKNOWN", "macro_bias": "UNKNOWN",
             "limitations": ["Disabled by ENABLE_FRED_MACRO."],
+        }
+
+    # CFTC COT is slow institutional positioning context, not live flow.
+    if os.environ.get("ENABLE_CFTC_COT", "1").strip().lower() not in {"0", "false", "no", "off"}:
+        try:
+            cot_state = build_cot_state(
+                cache_path=os.environ.get("CFTC_COT_CACHE_PATH", ".runtime/cot_state.json"),
+                cache_max_age_hours=float(os.environ.get("CFTC_COT_CACHE_MAX_AGE_HOURS", "6")),
+                app_token=os.environ.get("CFTC_APP_TOKEN"),
+            )
+            parsed.setdefault("raw_series", {})["cot_state"] = cot_state
+            print(
+                f"    CFTC COT: status={cot_state.get('status')} "
+                f"as_of={cot_state.get('as_of')} "
+                f"managed_money_net={cot_state.get('managed_money_net')}"
+            )
+        except Exception as cot_error:
+            parsed.setdefault("raw_series", {})["cot_state"] = {
+                "version": "cftc-cot-v1", "source": "CFTC_DISAGGREGATED_COMBINED",
+                "status": "UNAVAILABLE", "error": type(cot_error).__name__,
+            }
+            print(f"⚠️  CFTC COT unavailable; continuing without weekly positioning: {cot_error}", file=sys.stderr)
+    else:
+        parsed.setdefault("raw_series", {})["cot_state"] = {
+            "version": "cftc-cot-v1", "source": "CFTC_DISAGGREGATED_COMBINED",
+            "status": "DISABLED",
         }
 
     # Macro causality is evaluated after both the fresh event and the point-in-time
