@@ -624,8 +624,9 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
 
         if mode == "weekly_plan":
             previous_start, previous_end = _week_bounds(current)
-            rows = _fetch_snapshots(client, previous_start, previous_end)
             latest = _fetch_latest_snapshot(client)
+            latest_contract = latest.get("contract") if latest else None
+            rows = _fetch_snapshots(client, previous_start, previous_end, contract=latest_contract)
             metrics = _snapshot_metrics(rows)
             if latest:
                 latest_metrics = _snapshot_metrics([latest])
