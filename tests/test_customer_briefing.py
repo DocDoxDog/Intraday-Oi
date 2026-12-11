@@ -1,4 +1,5 @@
 from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
+from src.decision_object import build_decision_object
 from src.market_state import desk_note_schedule
 from src.trade_plan_engine import build_trade_execution_plan
 
@@ -37,13 +38,12 @@ def _parsed():
     }
 
 
-def test_legacy_commentary_wrapper_uses_decision_object_contract():
+def test_customer_commentary_can_render_shared_decision_object():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["decision"] = {"structural_bias": "MIXED"}
-    article = render_market_commentary(
-        parsed,
-        {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}},
-    )
+    ai = {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}}
+    decision = build_decision_object(parsed, ai)
+    article = render_market_commentary(parsed, ai, decision=decision)
     assert "📊 XAUUSD MARKET ANALYSIS" in article
     assert "คำสั่งตอนนี้: รอ" in article
     assert "ออปชันและความผันผวน" in article
@@ -52,7 +52,7 @@ def test_legacy_commentary_wrapper_uses_decision_object_contract():
     assert "GOLD MARKET COMMENTARY" not in article
 
 
-def test_legacy_trade_plan_wrapper_uses_decision_object_contract():
+def test_customer_trade_plan_can_render_shared_decision_object():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"] = {
         "state": "ARMED",
@@ -64,7 +64,8 @@ def test_legacy_trade_plan_wrapper_uses_decision_object_contract():
             "targets": [3774.90, 3784.90],
         },
     }
-    text = render_trade_plan(parsed, {})
+    decision = build_decision_object(parsed, {})
+    text = render_trade_plan(parsed, {}, decision=decision)
     assert "🎯 XAUUSD TRADE PLAN" in text
     assert "Entry: 3,764.90" in text
     assert "SL: 3,757.40" in text
