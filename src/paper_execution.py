@@ -7,7 +7,7 @@ fill at their own limit price from a static quote.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Any
 
@@ -17,12 +17,12 @@ def _parse_utc(value: Any, field: str) -> datetime:
         dt = value
     else:
         try:
-            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(str(value))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{field} must be a valid ISO-8601 timestamp") from exc
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _positive(value: Any, field: str) -> float:
