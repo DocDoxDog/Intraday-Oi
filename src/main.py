@@ -993,6 +993,34 @@ def run():
             )
             if backfilled:
                 print(f"    market_news m15_range backfilled={backfilled}")
+            # Re-read enriched rows after the M15 reaction window has elapsed.
+            # The Git archive appends an update only when Actual/Δdata/reaction changes.
+            try:
+                from src.supabase_client import get_client
+                archive_uids = sorted({
+                    str(item.get("news_uid"))
+                    for item in market_news_items
+                    if isinstance(item, dict) and item.get("news_uid")
+                })
+                if archive_uids:
+                    refreshed_news = (
+                        get_client().table("market_news")
+                        .select(
+                            "news_uid,source,currency,impact,title,summary,scheduled_at_utc,"
+                            "published_at_utc,forecast,previous,actual,m15_range_pts"
+                        )
+                        .in_("news_uid", archive_uids)
+                        .execute()
+                        .data or []
+                    )
+                    if refreshed_news:
+                        archive_news_rows(refreshed_news, observed_at=detected_at)
+            except Exception as news_archive_update_error:
+                print(
+                    f"⚠️  Enriched news archive update skipped: "
+                    f"{type(news_archive_update_error).__name__}",
+                    file=sys.stderr,
+                )
         except Exception as backfill_error:
             print(
                 f"⚠️  market_news m15 impact backfill skipped: "
