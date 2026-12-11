@@ -3,6 +3,7 @@
 Snapshots fail closed unless they include an explicit availability clock.
 Published time alone is not proof that the system had retrieved the information.
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -28,7 +29,9 @@ def parse_ts(value: Any) -> datetime | None:
     return dt.astimezone(UTC)
 
 
-def assert_not_future(observed_at: Any, event_time: Any, field: str = "observed_at") -> None:
+def assert_not_future(
+    observed_at: Any, event_time: Any, field: str = "observed_at"
+) -> None:
     observed = parse_ts(observed_at)
     event = parse_ts(event_time)
     if observed is None or event is None:
@@ -58,7 +61,9 @@ def _validate_clock_fields(
             issues.append(str(exc))
     if require_one and not found:
         joined = "|".join(fields)
-        issues.append(f"PIT_FAIL:{prefix or 'snapshot'}:missing_availability_clock:{joined}")
+        issues.append(
+            f"PIT_FAIL:{prefix or 'snapshot'}:missing_availability_clock:{joined}"
+        )
     return issues
 
 
@@ -77,9 +82,7 @@ def validate_snapshot(snapshot: dict[str, Any], event_time: Any) -> list[str]:
         event,
         require_one=True,
     )
-    issues.extend(
-        _validate_clock_fields(snapshot, PUBLICATION_CLOCK_FIELDS, event)
-    )
+    issues.extend(_validate_clock_fields(snapshot, PUBLICATION_CLOCK_FIELDS, event))
 
     for i, item in enumerate(snapshot.get("news") or []):
         if not isinstance(item, dict):
@@ -88,7 +91,9 @@ def validate_snapshot(snapshot: dict[str, Any], event_time: Any) -> list[str]:
         # A publication timestamp can be checked when present, but a separate
         # retrieval/observation clock is required to prove the system knew it.
         published = item.get("published_at")
-        retrieved = item.get("retrieved_at") or item.get("observed_at") or item.get("as_of")
+        retrieved = (
+            item.get("retrieved_at") or item.get("observed_at") or item.get("as_of")
+        )
         if published not in (None, ""):
             try:
                 assert_not_future(published, event, f"news[{i}].published_at")
@@ -102,7 +107,12 @@ def validate_snapshot(snapshot: dict[str, Any], event_time: Any) -> list[str]:
             except ValueError as exc:
                 issues.append(str(exc))
 
-    for bucket in ("structural_nodes", "options_nodes", "gamma_nodes", "liquidity_nodes"):
+    for bucket in (
+        "structural_nodes",
+        "options_nodes",
+        "gamma_nodes",
+        "liquidity_nodes",
+    ):
         for i, node in enumerate(snapshot.get(bucket) or []):
             if not isinstance(node, dict):
                 issues.append(f"PIT_FAIL:{bucket}[{i}]:invalid_type")
