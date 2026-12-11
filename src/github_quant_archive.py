@@ -121,41 +121,53 @@ def archive_fe_snapshot(parsed: dict[str, Any], fe_metrics: dict[str, Any]) -> N
 
 
 def archive_news_rows(rows: Iterable[dict[str, Any]], *, observed_at: Any = None) -> None:
+    """Append only new or enriched news records; retain later price-reaction updates."""
     stamp = _utc_now(observed_at)
     path = Path("data/news/news_history.jsonl")
-    existing: set[str] = set()
+    existing: dict[str, dict[str, Any]] = {}
     if path.exists():
         try:
-            # News is deduplicated by durable UID, not by heartbeat timestamp.
-            # The file is intentionally compact; a full scan avoids a second
-            # mutable state database and prevents repeated headlines in Git.
             for line in path.read_text(encoding="utf-8").splitlines():
                 try:
-                    uid = json.loads(line).get("news_uid")
-                except json.JSONDecodeError:
-                    uid = None
+                    stored = json.loads(line)
+                except (TypeError, ValueError):
+                    continue
+                uid = stored.get("news_uid")
                 if uid:
-                    existing.add(str(uid))
+                    existing[str(uid)] = stored
         except OSError:
-            existing = set()
+            existing = {}
 
     batch_seen: set[str] = set()
+    enrichment_fields = (
+        "impact", "relevance", "category", "summary",
+        "forecast", "previous", "actual", "m15_range_pts",
+    )
     for item in rows:
         if not isinstance(item, dict):
             continue
-        uid = item.get("news_uid") or item.get("news_id")
+        uid = item.get("news_uid") or item.get("news_id") or item.get("external_id")
+        uid = str(uid) if uid else None
+        if uid and uid in batch_seen:
+            continue
         if uid:
-            uid = str(uid)
-            if uid in existing or uid in batch_seen:
-                continue
             batch_seen.add(uid)
+        previous = existing.get(uid, {}) if uid else {}
+        has_enrichment = any(
+            item.get(field) not in (None, "")
+            and item.get(field) != previous.get(field)
+            for field in enrichment_fields
+        )
+        if previous and not has_enrichment:
+            continue
         row = {
+            "record_type": "news_update" if previous else "news",
             "recorded_at_utc": stamp.isoformat(),
             "news_uid": uid,
             "source": item.get("source"),
             "currency": item.get("currency"),
             "impact": item.get("impact") or item.get("impact_tier"),
-            "relevance": item.get("relevance") or item.get("impact") or item.get("impact_tier"),
+            "relevance": item.get("relevance") or item.get("impact_tier") or item.get("impact"),
             "category": item.get("category"),
             "title": item.get("title") or item.get("headline"),
             "summary": item.get("summary"),
@@ -167,7 +179,8 @@ def archive_news_rows(rows: Iterable[dict[str, Any]], *, observed_at: Any = None
             "m15_range_pts": item.get("m15_range_pts"),
         }
         _append_jsonl(path, row)
-
+        if uid:
+            existing[uid] = {**previous, **row}
 
 
 def archive_oi_snapshot(
