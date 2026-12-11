@@ -367,9 +367,14 @@ def _action(
     order_type = str(primary.get("order_type") or "").upper()
     if not side:
         side = "LONG" if order_type.startswith("BUY") else "SHORT" if order_type.startswith("SELL") else ""
+    permission_allows_entry = permission in {
+        "ENTER_CONDITION_SATISFIED", "ENTER", "EXECUTE_ALLOWED"
+    }
+    # An explicit WAIT/BLOCK permission is authoritative. The legacy
+    # execution_ready flag is a fallback only when no permission was supplied.
+    execution_ready_fallback = not permission and bool(primary.get("execution_ready"))
     if state_name in {"CONFIRMED", "TRIGGERED"} and (
-        permission in {"ENTER_CONDITION_SATISFIED", "ENTER", "EXECUTE_ALLOWED"}
-        or bool(primary.get("execution_ready"))
+        permission_allows_entry or execution_ready_fallback
     ):
         if side.startswith("LONG"):
             return "BUY", ""
@@ -1021,7 +1026,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         "กฎความเสี่ยง\n\n"
         + f"จุดยกเลิกแผน: {_fmt(decision.risk.get('hard_invalidation'))}\n\n"
         + "เมื่อเปิดสถานะ: ตั้ง SL ทันที\n"
-        + "เมื่อถึง TP1: ใช้กฎเลื่อน SL ตามระบบ\n"
+        + "เมื่อถึงเป้าหมายแรก: ใช้กฎเลื่อน SL ตามระบบ\n"
         + "หากข้อมูลสำคัญกลายเป็น STALE / INVALID: ไม่เปิดสถานะใหม่\n\n"
         + "━━━━━━━━━━━━━━━━━━━━\n\n"
         + f"แผนหมดอายุ: {decision.expires_at_ict}"
