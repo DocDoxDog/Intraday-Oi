@@ -1,8 +1,7 @@
-"""Deterministic SMC / Price Action structure chart.
+"""Minimal SMC chart renderer backed by confirmed, layered market structure.
 
-Presentation-only renderer. All levels come from the supplied OHLCV series:
-ORB, swing structure, FVG, liquidity pools, CISD heuristic, H1 MSNR pivots,
-and a conservative Wyckoff/wave context label.
+Only close-confirmed external structure, nearest active FVG/OB and clustered
+liquidity pools are rendered. Other methodologies remain separate context.
 """
 
 from __future__ import annotations
