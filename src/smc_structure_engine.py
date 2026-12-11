@@ -242,7 +242,8 @@ def _order_blocks(
 
 def build_smc_structure(parsed: dict[str, Any], timeframe: str = "m15") -> dict[str, Any]:
     tf = str(timeframe or "m15").lower()
-    rows = _rows(parsed, tf)
+    # Keep structural indices aligned with the 115 candles displayed by the chart.
+    rows = _rows(parsed, tf)[-115:]
     if len(rows) < 30:
         return {
             "version": "smc-structure-v2", "status": "INSUFFICIENT_DATA",
