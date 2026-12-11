@@ -9,7 +9,7 @@ from typing import Any
 
 from intelligence.news.dedupe import cluster_news
 from intelligence.news.normalization import normalize_news
-from intelligence.news.usd_filter import is_usd_news
+from intelligence.news.usd_filter import gold_relevance
 
 
 _SOURCE_SCORE = {
@@ -42,7 +42,11 @@ _EVENT_WORDS = {
     "LABOR": ("payroll", "employment", "unemployment", "jobless", "jobs report", "jolts", "wages"),
     "GROWTH": ("gdp", "growth", "consumer spending", "retail sales", "personal income"),
     "RATES_LIQUIDITY": ("treasury", "yield", "real yield", "liquidity", "balance sheet", "yield curve"),
-    "GEOPOLITICAL": ("war", "conflict", "missile", "airstrike", "invasion", "sanctions", "ceasefire", "military", "attack"),
+    "FISCAL_POLICY": ("fiscal", "budget", "deficit", "debt ceiling", "government shutdown", "tax"),
+    "TRADE_POLICY": ("tariff", "tariffs", "trade restriction", "export control", "import duty", "trade war"),
+    "FINANCIAL_STRESS": ("bank failure", "banking stress", "credit stress", "credit spread", "liquidity crisis", "funding stress"),
+    "ENERGY_SUPPLY": ("oil supply", "energy supply", "shipping disruption", "strait", "blockade", "pipeline"),
+    "WORLD_RISK": ("geopolitical", "war", "conflict", "missile", "airstrike", "invasion", "sanctions", "ceasefire", "military", "attack"),
     "GOLD_DEMAND": ("gold", "central bank", "gold etf", "reserve", "bullion"),
 }
 
@@ -128,8 +132,10 @@ def _market_relevance(item: dict[str, Any]) -> tuple[int, list[str]]:
         score = max(score, 14)
     if any(x in channels for x in ("INFLATION", "LABOR", "GROWTH")) or any(x in hits for x in ("INFLATION", "LABOR", "GROWTH")):
         score = max(score, 12)
-    if "RISK_SENTIMENT" in channels or "GEOPOLITICAL" in hits:
-        score = max(score, 11)
+    if "RISK_SENTIMENT" in channels or any(x in hits for x in ("WORLD_RISK", "FINANCIAL_STRESS", "ENERGY_SUPPLY")):
+        score = max(score, 14)
+    if any(x in hits for x in ("FISCAL_POLICY", "TRADE_POLICY")):
+        score = max(score, 10)
     return score, hits
 
 
@@ -160,12 +166,19 @@ def _surprise_info(item: dict[str, Any]) -> dict[str, Any]:
 def _gold_bias(item: dict[str, Any], surprise: dict[str, Any], categories: list[str]) -> tuple[str, str, list[str]]:
     text = f"{item.get('headline') or ''} {item.get('summary') or ''}".lower()
     direction = surprise.get("direction")
-    if "GEOPOLITICAL" in categories:
+    if any(x in categories for x in ("GEOPOLITICAL", "WORLD_RISK", "FINANCIAL_STRESS")):
         if any(word in text for word in _GEO_SUPPORTIVE):
             return "POTENTIALLY_SUPPORTIVE", "risk-off / safe-haven channel", ["geopolitical risk headline", "observe Gold price response"]
         if any(word in text for word in _GEO_RELIEF):
             return "POTENTIALLY_NEGATIVE", "risk-relief channel", ["de-escalation headline", "observe Gold price response"]
         return "UNKNOWN", "headline alone is not enough", ["wait for price / volatility response"]
+
+    if "TRADE_POLICY" in categories or "FISCAL_POLICY" in categories or "ENERGY_SUPPLY" in categories:
+        return "MIXED", "policy/supply shock can push both yields and risk demand; market confirmation is required", [
+            "policy or supply headline",
+            "watch yields / USD / risk assets",
+            "watch Gold response",
+        ]
 
     if not direction:
         if "GOLD_DEMAND" in categories:
@@ -368,8 +381,9 @@ def rank_news(items: list[dict[str, Any]], *, detected_at: datetime | None = Non
     if not items:
         return []
 
-    # Defense-in-depth: only USD/U.S. macro evidence reaches ranking and delivery.
-    items = [row for row in items if isinstance(row, dict) and is_usd_news(row)]
+    # Defense-in-depth: scheduled non-USD calendar rows are excluded, while
+    # global-risk/gold-specific discovery is allowed into the Gold universe.
+    items = [row for row in items if isinstance(row, dict) and gold_relevance(row)[0]]
     if not items:
         return []
 
@@ -458,6 +472,20 @@ def rank_news(items: list[dict[str, Any]], *, detected_at: datetime | None = Non
             "gold_bias": bias,
             "gold_channel": channel,
             "evidence_chain": evidence,
+            "fact_status": str(row.get("fact_status") or (
+                "OFFICIAL_CONFIRMED" if str(row.get("fact_source") or "").strip() else
+                "CALENDAR_ONLY" if surprise["status"] == "AVAILABLE" else
+                "DISCOVERY_ONLY"
+            )),
+            "fact_source": row.get("fact_source"),
+            "consensus_source": row.get("consensus_source"),
+            "source_provenance": list(row.get("source_provenance") or [source]),
+            "analysis_mode": (
+                "EVENT_SURPRISE" if surprise["status"] == "AVAILABLE"
+                else "BREAKING_RISK" if "WORLD_RISK" in categories or "GEOPOLITICAL" in categories
+                else "GOLD_CONTEXT" if "GOLD_DEMAND" in categories
+                else "MACRO_CONTEXT" if categories else "GENERAL_CONTEXT"
+            ),
             "why_it_matters": _why_it_matters(row, bias, surprise, categories),
             "story_cluster_id": cluster_id.cluster_id if hasattr(cluster_id, "cluster_id") else str(cluster_id),
             "cross_source_count": source_count,
