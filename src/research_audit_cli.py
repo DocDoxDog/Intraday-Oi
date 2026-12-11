@@ -41,9 +41,12 @@ def build_report(payload: dict[str, Any]) -> dict[str, Any]:
     raw_trial_count = payload.get("strategy_trial_count")
     if raw_trial_count in (None, ""):
         strategy_trial_count = len(trials) if trials else None
+    elif isinstance(raw_trial_count, bool):
+        strategy_trial_count = None
     else:
         try:
-            strategy_trial_count = int(raw_trial_count)
+            parsed_trial_count = int(raw_trial_count)
+            strategy_trial_count = parsed_trial_count if parsed_trial_count >= 1 else None
         except (TypeError, ValueError):
             strategy_trial_count = None
 
