@@ -47,3 +47,20 @@ def test_event_risk_uses_only_upcoming_timestamped_events():
     result = build_evidence_fusion(parsed, {}, {})
     assert result["event_risk"]["status"] == "ELEVATED"
     assert [x["headline"] for x in result["event_risk"]["events"]] == ["CPI"]
+
+
+def test_correlated_price_structure_and_journey_do_not_create_false_strong_alignment():
+    parsed = {
+        "observed_at": "2026-12-11T10:00:00+00:00",
+        "raw_series": {
+            "market_psychology": {
+                "price_journey": {"timeframes": {"m15": {"direction": "DOWN"}}}
+            }
+        },
+    }
+    state = {"decision": {"structural_bias": "BEARISH"}}
+    result = build_evidence_fusion(parsed, state, {})
+    assert result["expectation"] == "BEARISH"
+    assert result["available_directional_domains"] == 1
+    assert result["confidence"] == "LOW_ALIGNMENT"
+    assert result["weighted_votes"]["BEARISH"] == 3
