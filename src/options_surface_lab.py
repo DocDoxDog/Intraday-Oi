@@ -380,11 +380,13 @@ def build_options_research_bundle(
 
 
 __all__ = [
-    "black76_price",
     "black76_greeks",
-    "implied_vol_black76",
+    "black76_price",
+    "build_options_research_bundle",
     "fit_svi_slice",
     "gex_price_profile",
+    "implied_vol_black76",
     "summarize_greek_surface",
-    "build_options_research_bundle",
+    "svi_calendar_arbitrage_check",
+    "svi_static_arbitrage_check",
 ]
