@@ -65,7 +65,8 @@ def _state(parsed: dict[str, Any]) -> dict[str, Any]:
 
 
 def _observed_local(parsed: dict[str, Any]) -> str:
-    raw = parsed.get("observed_at") or parsed.get("retrieved_at")
+    conversion = parsed.get("price_conversion") or {}
+    raw = conversion.get("source_timestamp") or parsed.get("observed_at") or parsed.get("retrieved_at")
     try:
         dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00")).astimezone(
             timezone.utc
@@ -466,14 +467,33 @@ def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) 
     elif trapped in {"bear trap", "failed breakdown"}:
         psychology_text = " หากหลุดลงแล้ว reclaim กลับ ฝั่งที่ไล่ขายมีโอกาสติดอยู่."
 
+    price_refresh = raw_series.get("late_price_refresh") or ai_result.get("price_refresh") or {}
+    quote_age = _n(price_refresh.get("age_seconds"))
+    if quote_age is None:
+        quote_age = _n((parsed.get("price_conversion") or {}).get("age_seconds"))
+    quote_status = str(price_refresh.get("status") or "").upper()
+    quote_note = ""
+    if quote_status == "FAILED":
+        quote_note = (
+            f"\n⚠️ ราคา spot ใช้ค่าล่าสุดที่ยืนยันได้ อายุ {_f(quote_age, 0)} วินาที; "
+            "ระบบระงับแผนเข้าใหม่จนกว่าจะได้ quote สด"
+        )
+    elif quote_status == "PRICE_MOVED":
+        quote_note = (
+            f"\n⚠️ ราคาเปลี่ยน {_f(price_refresh.get('move_points'))} จุดหลังวิเคราะห์; "
+            "ยกเลิก pending entry ใหม่และรอคำนวณแผนรอบถัดไป"
+        )
+    elif quote_age is not None:
+        quote_note = f"\nSpot quote age {_f(quote_age, 0)} วินาที"
     result = "\n\n".join(
         [
-            f"<b>GOLD MARKET COMMENTARY — {_observed_local(parsed)} น.</b>\n"
+            f"<b>GOLD MARKET COMMENTARY — SPOT {_observed_local(parsed)} ICT</b>\n"
             f"<b>สถานะ: {status_label} · {bias_label}</b>\n"
             f"ราคา: CFD {_f(cfd)} · FUT {_f(fut)}"
             + (f" · Basis {_f(basis)}" if basis is not None else "")
             + (f" · IV {_f(iv)}%" if iv is not None else "")
-            + (f" · DTE {_f(dte)}d" if dte is not None else ""),
+            + (f" · DTE {_f(dte)}d" if dte is not None else "")
+            + quote_note,
             "<b>โครงสร้างราคาและโมเมนตัม</b>\n" + structure_read + psychology_text,
             "<b>มุมมองออปชันและสถานะคงค้าง (OI)</b>\n" + options_read,
             "<b>กลยุทธ์</b>\n" + f"{confirmation}. {invalidation_text}. {risk_clause}",
