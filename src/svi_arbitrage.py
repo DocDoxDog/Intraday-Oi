@@ -186,8 +186,9 @@ def svi_calendar_arbitrage_check(
         params = _params(row.get("params"))
         if dte is None or dte <= 0.0 or params is None:
             return {"status": "INVALID_SLICE", "calendar_arbitrage_free": False}
-        a, b, rho, m, sigma = params
-        if b < 0.0 or abs(rho) >= 1.0 or sigma <= 0.0:
+        a, b, rho, _m, sigma = params
+        minimum_variance = a + b * sigma * math.sqrt(1.0 - rho * rho)
+        if b < 0.0 or abs(rho) >= 1.0 or sigma <= 0.0 or minimum_variance <= 0.0:
             return {"status": "INVALID_SLICE", "calendar_arbitrage_free": False}
         clean.append((dte, params))
 
