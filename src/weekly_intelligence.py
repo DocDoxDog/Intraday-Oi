@@ -485,6 +485,17 @@ def _upcoming_plan_text(
         f"Net GEX {_show(gex_details.get('net_gex'))} | strike rows {metrics.get('strike_count', 0)}",
         "OI คือสถานะคงค้าง ไม่ใช่ order flow แบบ real-time; ใช้คู่กับราคา/volume และเวลา snapshot",
         "",
+        "<b>Expected Range จาก Friday OI</b>",
+        *[
+            f"• {item.get('title') or item.get('label') or item.get('percent') or 'Range'}: "
+            f"{_show(item.get('lower_cfd', item.get('lower')))} – "
+            f"{_show(item.get('upper_cfd', item.get('upper')))}"
+            for item in (metrics.get("expected_ranges") or [])[:4]
+            if isinstance(item, dict)
+            and (item.get("lower_cfd") is not None or item.get("lower") is not None)
+            and (item.get("upper_cfd") is not None or item.get("upper") is not None)
+        ] or ["• ไม่มี Expected Range ที่ผ่านการ normalize สำหรับ snapshot นี้"],
+        "",
         "<b>แผนหลัก</b>",
         f"1) ถ้ายืนเหนือ Call Wall {_show(call_wall)} ได้ → มอง continuation และใช้ node/ระดับถัดไปเป็นเป้าหมาย",
         f"2) ถ้ายืนต่ำกว่า Put Wall {_show(put_wall)} → ระวัง downside continuation",
