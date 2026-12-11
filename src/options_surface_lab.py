@@ -16,6 +16,7 @@ from statistics import median
 from typing import Any, Iterable
 
 from .options_data_quality import assess_options_data
+from .svi_arbitrage import svi_static_arbitrage_check
 
 
 def _n(value: Any) -> float | None:
@@ -209,22 +210,32 @@ def fit_svi_slice(
     fitted = [_svi_total_variance(params, k) for k, _ in points]
 
     a, b, rho, m, sigma = params
-    wing_left = b * (1.0 - rho)
-    wing_right = b * (1.0 + rho)
-    lee_flags = {
-        "left": wing_left <= 2.0 + 1e-8,
-        "right": wing_right <= 2.0 + 1e-8,
-    }
+    arbitrage = svi_static_arbitrage_check(
+        params,
+        k_min=min(lo_k, -1.0),
+        k_max=max(hi_k, 1.0),
+    )
     return {
         "status": "OK",
         "points": len(points),
+        "dte_days": dte,
+        "forward": f,
         "params": {
-            "a": a, "b": b, "rho": rho, "m": m, "sigma": sigma,
+            "a": a,
+            "b": b,
+            "rho": rho,
+            "m": m,
+            "sigma": sigma,
         },
         "rmse_total_variance": rmse_var,
         "min_fitted_variance": min(fitted),
-        "wing_slopes": {"left": wing_left, "right": wing_right},
-        "lee_wing_ok": lee_flags["left"] and lee_flags["right"],
+        "wing_slopes": arbitrage.get("wing_slopes"),
+        "lee_wing_ok": (
+            arbitrage.get("checks", {}).get("lee_left_wing", False)
+            and arbitrage.get("checks", {}).get("lee_right_wing", False)
+        ),
+        "static_arbitrage": arbitrage,
+        "surface_usable": arbitrage.get("static_arbitrage_free", False),
         "observed_k_range": [lo_k, hi_k],
     }
 
