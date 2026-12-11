@@ -703,24 +703,37 @@ def _render_legacy_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any])
 
 
 
-def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
-    """Render customer Card 1 from the canonical deterministic DecisionObject.
+def render_market_commentary(
+    parsed: dict[str, Any],
+    ai_result: dict[str, Any],
+    *,
+    decision: Any = None,
+) -> str:
+    """Render Card 1 from a supplied canonical DecisionObject when provided.
 
-    The legacy formatter remains private for migration diagnostics only. All
-    customer-facing channels should consume the same decision contract.
+    Preserve the historical public wrapper for callers that have not migrated.
+    The Telegram/LINE/Discord delivery pipeline passes one shared DecisionObject
+    explicitly, so its customer messages still use the unified contract.
     """
-    from src.decision_object import build_decision_object, render_market_analysis_card
+    if decision is not None:
+        from src.decision_object import render_market_analysis_card
 
-    decision = build_decision_object(parsed, ai_result)
-    return render_market_analysis_card(decision)
+        return render_market_analysis_card(decision)
+    return _render_legacy_market_commentary(parsed, ai_result)
 
 
-def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
-    """Render customer Card 2 from the same canonical DecisionObject as Card 1."""
-    from src.decision_object import build_decision_object, render_trade_plan_card
+def render_trade_plan(
+    parsed: dict[str, Any],
+    ai_result: dict[str, Any],
+    *,
+    decision: Any = None,
+) -> str:
+    """Render Card 2 from a supplied canonical DecisionObject when provided."""
+    if decision is not None:
+        from src.decision_object import render_trade_plan_card
 
-    decision = build_decision_object(parsed, ai_result)
-    return render_trade_plan_card(decision)
+        return render_trade_plan_card(decision)
+    return _render_legacy_trade_plan(parsed, ai_result)
 
 
 def _news_fresh(item: dict[str, Any]) -> bool:
