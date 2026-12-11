@@ -28,7 +28,7 @@ Produce a conditional expectation for XAUUSD/GC, not a trade signal or a guessed
 - Do not commit OI-derived narratives, gamma levels, strike-level data or raw option payloads to GitHub.
 
 ## Research anchors
-- CFTC Disaggregated Combined Gold positioning is fetched from the public CFTC API, cached under `.runtime/` (never committed), and treated as slow context. The source reports Tuesday positions and normally publishes Friday.\n- CFTC COT definitions and reporting lag: https://www.cftc.gov/MarketReports/CommitmentsofTraders/ExplanatoryNotes/index.htm
+- CFTC Disaggregated Combined Gold positioning is fetched from the public CFTC API, cached under `.runtime/` (never committed), and treated as slow context. The source reports Tuesday positions and normally publishes Friday.\n- CFTC COT definitions and reporting lag: https://publicreporting.cftc.gov/resource/kh3c-gbw2.json (Disaggregated Futures and Options Combined API)\n- CFTC explanatory notes: https://www.cftc.gov/MarketReports/CommitmentsofTraders/ExplanatoryNotes/index.htm
 - CFTC COT release schedule: https://www.cftc.gov/MarketReports/CommitmentsofTraders/ReleaseSchedule/index.htm
 - World Gold Council data and research: https://www.gold.org/goldhub/data
 - Disclosed COMEX gold GEX methodology (working paper; treat as a methodology reference, not a validated trading edge): https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7098358
