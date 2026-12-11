@@ -86,6 +86,7 @@ from src.github_quant_archive import (
 )
 from src.live_price_refresh import refresh_delivery_price
 from intelligence.news.ff_breaking import collect_new_ff_breaking
+from intelligence.news.reconcile import reconcile_news_evidence
 from intelligence.news.news_store import (
     build_market_news_row,
     upsert_market_news,
@@ -849,6 +850,8 @@ def run():
             }
             for item in ff_breaking_rows
         )
+        # Reconcile calendar, official and discovery roles before ranking.
+        combined = reconcile_news_evidence(combined)
         deduped = {}
         for item in combined:
             key = (
