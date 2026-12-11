@@ -5,7 +5,10 @@ import pytest
 from src.financial_engineering import (
     black76_greeks,
     black76_price,
+    american_futures_option_greeks,
+    american_futures_option_price,
     historical_var_es,
+    implied_vol_american_futures,
     implied_vol_black76,
     realized_volatility,
 )
@@ -99,3 +102,49 @@ def test_realized_volatility_uses_explicit_annualization():
 def test_realized_volatility_rejects_nonpositive_prices_and_short_history():
     assert realized_volatility([100, 101, 0], periods_per_year=252)["status"] == "INVALID_PRICES"
     assert realized_volatility([100, 101], periods_per_year=252)["status"] == "INSUFFICIENT_DATA"
+
+
+
+@pytest.mark.parametrize("side", ["call", "put"])
+def test_american_futures_tree_price_and_iv_round_trip(side):
+    price = american_futures_option_price(
+        3800.0, 3825.0, 0.27, 30.0, rate=0.05,
+        option_type=side, steps=160,
+    )
+    assert price is not None
+    recovered = implied_vol_american_futures(
+        price, 3800.0, 3825.0, 30.0, rate=0.05,
+        option_type=side, steps=160, tol=1e-5,
+    )
+    assert recovered is not None
+    assert recovered == pytest.approx(0.27, abs=2e-3)
+
+
+def test_american_tree_respects_intrinsic_value_and_european_lower_bound():
+    american = american_futures_option_price(
+        5000.0, 1000.0, 0.10, 365.0, rate=0.10,
+        option_type="call", steps=120,
+    )
+    european = black76_price(
+        5000.0, 1000.0, 0.10, 365.0, rate=0.10, option_type="call"
+    )
+    assert american is not None and european is not None
+    assert american >= 4000.0
+    assert american >= european
+
+
+def test_american_tree_greeks_are_finite_and_per_contract():
+    result = american_futures_option_greeks(
+        3800.0, 3800.0, 0.25, 30.0, rate=0.03,
+        option_type="put", contract_multiplier=100.0, steps=80,
+    )
+    assert all(value is not None and math.isfinite(value) for value in result.values())
+    assert result["price"] > 0
+    assert result["gamma"] > 0
+    assert result["vega_per_1pct"] > 0
+
+
+def test_american_tree_rejects_invalid_step_count():
+    assert american_futures_option_price(
+        3800, 3800, 0.2, 30, steps=1
+    ) is None
