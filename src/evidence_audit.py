@@ -4,6 +4,7 @@ This module is intentionally dependency-light and deterministic. It does not
 create alpha; it prevents optimistic reporting and turns research outputs into
 an auditable evidence ladder.
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
@@ -27,7 +28,9 @@ def _clean(xs: Iterable[float]) -> list[float]:
     return out
 
 
-def wilson_interval(successes: int, trials: int, confidence: float = 0.95) -> tuple[float, float]:
+def wilson_interval(
+    successes: int, trials: int, confidence: float = 0.95
+) -> tuple[float, float]:
     if trials <= 0:
         return (float("nan"), float("nan"))
     successes = max(0, min(int(successes), int(trials)))
@@ -35,7 +38,9 @@ def wilson_interval(successes: int, trials: int, confidence: float = 0.95) -> tu
     z = _NORM.inv_cdf((1.0 + confidence) / 2.0)
     denom = 1.0 + z * z / trials
     center = (p + z * z / (2.0 * trials)) / denom
-    radius = z * sqrt((p * (1.0 - p) / trials) + z * z / (4.0 * trials * trials)) / denom
+    radius = (
+        z * sqrt((p * (1.0 - p) / trials) + z * z / (4.0 * trials * trials)) / denom
+    )
     return (max(0.0, center - radius), min(1.0, center + radius))
 
 
@@ -72,7 +77,7 @@ def bootstrap_mean_ci(
         total = 0.0
         for _ in range(n):
             state ^= (state << 13) & 0xFFFFFFFF
-            state ^= (state >> 17)
+            state ^= state >> 17
             state ^= (state << 5) & 0xFFFFFFFF
             total += xs[state % n]
         samples.append(total / n)
@@ -112,7 +117,7 @@ def _skewness(xs: Sequence[float]) -> float:
     if m2 <= 0:
         return 0.0
     m3 = sum((x - mean) ** 3 for x in xs) / len(xs)
-    return m3 / (m2 ** 1.5)
+    return m3 / (m2**1.5)
 
 
 def _excess_kurtosis(xs: Sequence[float]) -> float:
@@ -149,7 +154,9 @@ def probabilistic_sharpe_ratio(
         return None
     skew = _skewness(xs)
     kurt = _excess_kurtosis(xs)
-    denom = sqrt(max(1e-12, (1.0 - skew * sr + ((kurt + 3.0) / 4.0) * sr * sr) / (n - 1)))
+    denom = sqrt(
+        max(1e-12, (1.0 - skew * sr + ((kurt + 3.0) / 4.0) * sr * sr) / (n - 1))
+    )
     z = (sr - benchmark_sr) / denom
     return _NORM.cdf(z)
 
@@ -173,7 +180,9 @@ def deflated_sharpe_ratio(
         return None
     expected_max_z = _NORM.inv_cdf((trials - 0.375) / (trials + 0.25))
     benchmark = expected_max_z / sqrt(max(1.0, n))
-    return probabilistic_sharpe_ratio(xs, benchmark_sr=benchmark, annualization=annualization)
+    return probabilistic_sharpe_ratio(
+        xs, benchmark_sr=benchmark, annualization=annualization
+    )
 
 
 def profit_factor(r_multiples: Sequence[float]) -> float | None:
@@ -257,7 +266,11 @@ def cscv_pbo(strategy_returns: Sequence[Sequence[float]]) -> dict[str, Any]:
         return {"splits": 0, "pbo": None}
     blocks = len(matrix[0])
     if blocks < 4 or any(len(row) != blocks for row in matrix):
-        return {"splits": 0, "pbo": None, "reason": "rectangular matrix with >=4 blocks required"}
+        return {
+            "splits": 0,
+            "pbo": None,
+            "reason": "rectangular matrix with >=4 blocks required",
+        }
     half = blocks // 2
     combinations = list(_combinations(range(blocks), half))
     if len(combinations) > 256:
@@ -337,18 +350,18 @@ def evaluate_promotion(
         "pbo": pbo is not None and pbo <= policy.max_pbo,
         "psr": psr is not None and psr >= policy.min_psr,
         "dsr": dsr is not None and dsr >= policy.min_dsr,
-        "strategy_trial_count": (
-            valid_strategy_trials
-        ),
-        "point_in_time": (
-            pit_failure_rate is not None and pit_failure_rate == 0.0
-        ),
+        "strategy_trial_count": (valid_strategy_trials),
+        "point_in_time": (pit_failure_rate is not None and pit_failure_rate == 0.0),
         "profit_factor": pf is not None and pf >= policy.min_pf,
-        "drawdown": max_drawdown_r is not None and abs(max_drawdown_r) <= policy.max_drawdown_r,
-        "cost_stress": cost_degradation_r is not None and cost_degradation_r <= policy.max_cost_degradation_r,
+        "drawdown": max_drawdown_r is not None
+        and abs(max_drawdown_r) <= policy.max_drawdown_r,
+        "cost_stress": cost_degradation_r is not None
+        and cost_degradation_r <= policy.max_cost_degradation_r,
     }
     if policy.require_live_for_live:
-        checks["live_evidence"] = live_trades >= policy.min_live_trades and live_days >= policy.min_live_days
+        checks["live_evidence"] = (
+            live_trades >= policy.min_live_trades and live_days >= policy.min_live_days
+        )
     passed_research = all(checks[k] for k in checks if k != "live_evidence")
     passed_live = passed_research and checks.get("live_evidence", True)
     if live_mode and passed_live:
