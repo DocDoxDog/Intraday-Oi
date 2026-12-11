@@ -54,9 +54,10 @@ def render_smc_chart_v2(parsed: dict[str, Any], timeframe: str = "m15") -> bytes
     ax.set_ylim(low, high)
     ax.grid(axis="y", color=GRID, linewidth=0.55, alpha=0.5)
     ax.grid(axis="x", color=GRID, linewidth=0.3, alpha=0.12)
-    ax.yaxis.set_major_locator(MultipleLocator(5.0))
+    ax.yaxis.set_major_locator(MultipleLocator(10.0))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-    ax.tick_params(axis="both", colors=MUTED, labelsize=8)
+    ax.tick_params(axis="both", colors=MUTED, labelsize=8, left=True, labelleft=True)
+    ax.yaxis.tick_left()
     for spine in ax.spines.values():
         spine.set_visible(False)
     for index, candle in enumerate(rows):
