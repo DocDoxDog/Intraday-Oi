@@ -248,16 +248,21 @@ def _format_header(parsed: dict[str, Any], context: str) -> str:
     basis = parsed.get("basis_diff") if parsed.get("basis_diff") is not None else parsed.get("basis")
     iv = parsed.get("vol")
     dte = parsed.get("dte")
+
     def n(value: Any) -> str:
         try:
             return f"{float(value):,.2f}"
         except (TypeError, ValueError):
             return "—"
+
+    quote_clock = (
+        f"SPOT AS OF {current:%H:%M:%S} ICT | OI SNAPSHOT {oi_time.astimezone(ICT):%H:%M} ICT"
+        if oi_time else f"SPOT AS OF {current:%H:%M:%S} ICT"
+    )
     return (
         f"**{context}**\n"
-        f"**GOLD MARKET — {current:%H:%M} ICT**\n"
-        f"SPOT AS OF {current:%H:%M:%S} ICT | OI SNAPSHOT "
-        f"{oi_time.astimezone(ICT):%H:%M ICT}" if oi_time else f"SPOT AS OF {current:%H:%M:%S} ICT",
+        f"**GOLD MARKET**\n"
+        f"{quote_clock}\n"
         f"CFD {n(cfd)} | FUT {n(fut)} | BASIS {n(basis)} | IV {n(iv)}% | DTE {n(dte)}"
     )
 
