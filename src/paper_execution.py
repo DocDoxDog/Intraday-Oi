@@ -4,6 +4,7 @@ The simulator requires a quote available after order submission plus modeled
 latency. Non-marketable limit orders remain unfilled; they are never assumed to
 fill at their own limit price from a static quote.
 """
+
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
@@ -140,7 +141,9 @@ def simulate_fill(
     if is_limit:
         # A limit caps the worst price. If modeled impact breaches it, the
         # order does not cross beyond its limit and incurs no such extra cost.
-        fill_price = min(raw_fill, requested) if side == "BUY" else max(raw_fill, requested)
+        fill_price = (
+            min(raw_fill, requested) if side == "BUY" else max(raw_fill, requested)
+        )
     else:
         fill_price = raw_fill
 
@@ -164,7 +167,9 @@ def simulate_fill(
     )
 
 
-def evaluate_fill_quality(fill: PaperFill, *, tick_size: float = 0.01) -> dict[str, Any]:
+def evaluate_fill_quality(
+    fill: PaperFill, *, tick_size: float = 0.01
+) -> dict[str, Any]:
     tick = _positive(tick_size, "tick_size")
     total_cost = fill.spread_cost + fill.slippage_cost
     ticks = total_cost / tick
