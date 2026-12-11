@@ -12,8 +12,10 @@ research note as methodological references, not copied source code.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
+from itertools import pairwise
 from statistics import median
-from typing import Any, Iterable
+from typing import Any
 
 from .options_data_quality import assess_options_data
 from .svi_arbitrage import svi_static_arbitrage_check
@@ -78,7 +80,6 @@ def black76_greeks(
     t = dte / 365.0
     sqrt_t = math.sqrt(t)
     d1 = (math.log(f / k) + 0.5 * sigma * sigma * t) / (sigma * sqrt_t)
-    d2 = d1 - sigma * sqrt_t
     df = math.exp(-rate * t)
     pdf = _norm_pdf(d1)
     call = str(option_type).lower().startswith("c")
@@ -301,7 +302,7 @@ def gex_price_profile(
         points.append({"price": spot, "net_gex": total})
 
     flip = None
-    for a, b in zip(points, points[1:]):
+    for a, b in pairwise(points):
         if a["net_gex"] == 0:
             flip = a["price"]
             break
