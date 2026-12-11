@@ -29,7 +29,9 @@ def test_gex_profile_finds_price_window_and_sign_change():
         {"strike": 3700, "iv": 0.25, "call_oi": 100, "put_oi": 300},
         {"strike": 3800, "iv": 0.25, "call_oi": 300, "put_oi": 100},
     ]
-    result = gex_price_profile(rows, 3750, 30, price_low=3650, price_high=3850, steps=41)
+    result = gex_price_profile(
+        rows, 3750, 30, price_low=3650, price_high=3850, steps=41
+    )
     assert result["status"] == "OK"
     assert len(result["points"]) == 41
     assert result["price_window"] == [3650, 3850]
@@ -44,7 +46,10 @@ def test_gex_profile_uses_modeled_gamma_without_observed_gamma_field():
 
     assert result["status"] == "OK"
     assert result["modeled_input_readiness"]["status"] == "AVAILABLE"
-    assert result["modeled_input_readiness"]["gamma_source"] == "BLACK76_FROM_OBSERVED_IV"
+    assert (
+        result["modeled_input_readiness"]["gamma_source"]
+        == "BLACK76_FROM_OBSERVED_IV"
+    )
     assert result["assumption_class"] == "MODEL_ASSUMPTION"
     assert result["data_quality"]["gates"]["gex"] is False
 
@@ -58,11 +63,17 @@ def test_gex_profile_accepts_decimal_or_percentage_iv_consistently():
         {"strike": 3700, "iv": 25.0, "call_oi": 100, "put_oi": 300},
         {"strike": 3800, "iv": 25.0, "call_oi": 300, "put_oi": 100},
     ]
-    decimal = gex_price_profile(decimal_rows, 3750, 30, price_low=3650, price_high=3850, steps=41)
-    percent = gex_price_profile(percent_rows, 3750, 30, price_low=3650, price_high=3850, steps=41)
+    decimal = gex_price_profile(
+        decimal_rows, 3750, 30, price_low=3650, price_high=3850, steps=41
+    )
+    percent = gex_price_profile(
+        percent_rows, 3750, 30, price_low=3650, price_high=3850, steps=41
+    )
 
     assert decimal["status"] == percent["status"] == "OK"
-    assert [p["net_gex"] for p in decimal["points"]] == [p["net_gex"] for p in percent["points"]]
+    assert [p["net_gex"] for p in decimal["points"]] == [
+        p["net_gex"] for p in percent["points"]
+    ]
 
 
 def test_gex_profile_stays_unavailable_without_paired_oi_or_iv():
@@ -92,12 +103,10 @@ def test_svi_fit_normalizes_decimal_and_percentage_iv_and_reports_usability():
     strikes = [3650, 3725, 3775, 3800, 3825, 3875, 3950]
     vols_pct = [31.0, 27.0, 23.5, 22.0, 22.8, 25.5, 29.0]
     decimal_rows = [
-        {"strike": strike, "iv": vol / 100.0}
-        for strike, vol in zip(strikes, vols_pct)
+        {"strike": strike, "iv": vol / 100.0} for strike, vol in zip(strikes, vols_pct)
     ]
     percentage_rows = [
-        {"strike": strike, "iv": vol}
-        for strike, vol in zip(strikes, vols_pct)
+        {"strike": strike, "iv": vol} for strike, vol in zip(strikes, vols_pct)
     ]
 
     decimal_fit = fit_svi_slice(decimal_rows, forward, 30.0)
@@ -106,7 +115,9 @@ def test_svi_fit_normalizes_decimal_and_percentage_iv_and_reports_usability():
     assert decimal_fit["status"] in {"OK", "FIT_WARNING"}
     assert percent_fit["status"] in {"OK", "FIT_WARNING"}
     assert decimal_fit["points"] == percent_fit["points"] == len(strikes)
-    assert decimal_fit["params"] == pytest.approx(percent_fit["params"], rel=1e-9, abs=1e-10)
+    assert decimal_fit["params"] == pytest.approx(
+        percent_fit["params"], rel=1e-9, abs=1e-10
+    )
     for result in (decimal_fit, percent_fit):
         assert result["dte_days"] == 30.0
         assert result["forward"] == forward
