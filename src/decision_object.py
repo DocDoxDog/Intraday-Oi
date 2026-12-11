@@ -282,10 +282,71 @@ def _market_state_label(state: dict[str, Any], spot: float | None, low: float | 
     return "รอยืนยันเลือกทาง"
 
 
-def _action(execution: dict[str, Any], truth: str, active: dict[str, Any], state: dict[str, Any]) -> tuple[str, str]:
-    risk = str(execution.get("risk_status") or execution.get("risk_gate") or "").upper()
-    state_name = str(execution.get("state") or "").upper()
-    permission = str(execution.get("trade_permission") or "").upper()
+def _primary_setup(
+    execution: dict[str, Any],
+    state: dict[str, Any],
+    bias_hint: str = "",
+) -> dict[str, Any]:
+    """Resolve one canonical setup without creating levels or extra routes."""
+    primary = execution.get("primary_setup")
+    if isinstance(primary, dict) and primary:
+        return primary
+
+    pending = [
+        item for item in (execution.get("pending_orders") or [])
+        if isinstance(item, dict)
+    ]
+    if pending:
+        return pending[0]
+
+    routes = [item for item in (execution.get("routes") or []) if isinstance(item, dict)]
+    if not routes:
+        return {}
+
+    decision = state.get("decision") or {}
+    bias = str(
+        bias_hint
+        or execution.get("route_bias")
+        or decision.get("structural_bias")
+        or state.get("structural_bias")
+        or ""
+    ).upper()
+    preferred_side = (
+        "SHORT" if bias in {"BEARISH", "SELL"}
+        else "LONG" if bias in {"BULLISH", "BUY"}
+        else ""
+    )
+    return next(
+        (
+            route for route in routes
+            if preferred_side
+            and str(route.get("side") or "").upper().startswith(preferred_side)
+        ),
+        routes[0],
+    )
+
+
+def _action(
+    execution: dict[str, Any],
+    truth: str,
+    active: dict[str, Any],
+    state: dict[str, Any],
+    bias_hint: str = "",
+) -> tuple[str, str]:
+    primary = _primary_setup(execution, state, bias_hint)
+    risk = str(
+        execution.get("risk_status")
+        or execution.get("risk_gate")
+        or primary.get("risk_status")
+        or primary.get("risk_plan_status")
+        or ""
+    ).upper()
+    state_name = str(execution.get("state") or primary.get("state") or "").upper()
+    permission = str(
+        execution.get("trade_permission")
+        or primary.get("trade_permission")
+        or ""
+    ).upper()
     market_risk = str(state.get("risk_state") or state.get("risk_regime") or "").upper()
     if truth in {"STALE", "INVALID", "PARTIAL"} or "HALT" in market_risk or risk in {"BLOCKED", "FAIL"}:
         return "NO TRADE", "ข้อมูลสำคัญไม่พร้อมหรือเกณฑ์ความเสี่ยงยังไม่ผ่าน"
@@ -296,8 +357,16 @@ def _action(execution: dict[str, Any], truth: str, active: dict[str, Any], state
         if active_side.startswith("SHORT"):
             return "SELL", ""
         return "NO TRADE", "สถานะออเดอร์เดิมไม่ระบุฝั่งอย่างชัดเจน"
-    primary = execution.get("primary_setup") or {}
+    if state_name in {"NO_TRADE", "DATA_INSUFFICIENT", "REJECTED"}:
+        return "NO TRADE", str(
+            primary.get("risk_warning")
+            or primary.get("reason")
+            or "แผนหลักไม่ผ่านเงื่อนไขของระบบ"
+        )
     side = str(primary.get("side") or "").upper()
+    order_type = str(primary.get("order_type") or "").upper()
+    if not side:
+        side = "LONG" if order_type.startswith("BUY") else "SHORT" if order_type.startswith("SELL") else ""
     if state_name in {"CONFIRMED", "TRIGGERED"} and (
         permission in {"ENTER_CONDITION_SATISFIED", "ENTER", "EXECUTE_ALLOWED"}
         or bool(primary.get("execution_ready"))
@@ -329,34 +398,7 @@ def _scenario(
     action: str,
     bias_hint: str = "",
 ) -> dict[str, Any]:
-    primary = execution.get("primary_setup") or {}
-    if not isinstance(primary, dict):
-        primary = {}
-
-    routes = [x for x in (execution.get("routes") or []) if isinstance(x, dict)]
-    if not primary and routes:
-        decision = state.get("decision") or {}
-        bias = str(
-            bias_hint
-            or execution.get("route_bias")
-            or decision.get("structural_bias")
-            or state.get("structural_bias")
-            or ""
-        ).upper()
-        preferred_side = (
-            "SHORT" if bias in {"BEARISH", "SELL"}
-            else "LONG" if bias in {"BULLISH", "BUY"}
-            else ""
-        )
-        primary = next(
-            (
-                route for route in routes
-                if preferred_side
-                and str(route.get("side") or "").upper().startswith(preferred_side)
-            ),
-            routes[0],
-        )
-
+    primary = _primary_setup(execution, state, bias_hint)
     pending = [x for x in (execution.get("pending_orders") or []) if isinstance(x, dict)]
     order = pending[0] if pending else primary
     if not isinstance(order, dict):
@@ -453,6 +495,7 @@ def _scenario(
         "execution_state": execution_state,
         "trade_permission": str(execution.get("trade_permission") or "").upper(),
         "preferred_liquidity_event": preferred_event,
+        "plan_complete": entry is not None and stop is not None and bool(targets),
         "conditions": tuple(deduped[:4]),
         "entry_note": "เข้าหลังเงื่อนไขครบ" if entry is not None else "ยังไม่มีจุดเข้า",
         "entry_price": entry,
@@ -544,7 +587,13 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     if not isinstance(active, dict):
         active = {}
 
-    action, no_trade_reason = _action(execution, truth, active, state)
+    action, no_trade_reason = _action(
+        execution,
+        truth,
+        active,
+        state,
+        str(ai_result.get("structural_bias") or ai_result.get("bias") or ""),
+    )
     market_state = _market_state_label(state, cfd, low, high, truth)
     confidence = _confidence(action, truth, state, execution)
 
