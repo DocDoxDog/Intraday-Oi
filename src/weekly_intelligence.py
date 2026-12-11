@@ -31,7 +31,7 @@ NEWS_FIELDS = (
     "source,external_id,headline,summary,url,published_at,event_time,actual,forecast,"
     "previous,event_status,category,relevance,calendar_data_status"
 )
-SNAP_FIELDS = "captured_at,contract,future_price,vol,raw_series"
+SNAP_FIELDS = "captured_at,contract,future_price,vol,dte,raw_series"
 
 
 def _n(v: Any) -> float | None:
@@ -175,29 +175,6 @@ def _weekly_trade_stats(start: datetime, end: datetime) -> dict[str, Any]:
     }
 
 
-def _load_oi_archive_rows(start: datetime | None = None, end: datetime | None = None) -> list[dict[str, Any]]:
-    from src.github_quant_archive import load_oi_archive
-
-    archived = load_oi_archive(start, end, limit=10000)
-    rows = []
-    for item in archived:
-        rows.append({
-            "captured_at": item.get("captured_at"),
-            "contract": item.get("contract"),
-            "future_price": item.get("future_price"),
-            "vol": item.get("vol", item.get("iv")),
-            "raw_series": item.get("raw_series") or {
-                "totals": item.get("totals") or {},
-                "gex": item.get("gex") or {},
-                "expected_ranges": item.get("expected_ranges") or [],
-                "strike_rows": item.get("strike_rows") or [],
-                "delta_markers": item.get("delta_markers") or [],
-            },
-            "dte": item.get("dte"),
-        })
-    return rows
-
-
 def _load_news_archive(start: datetime, end: datetime) -> list[dict[str, Any]]:
     path = Path("data/news/news_history.jsonl")
     if not path.exists():
@@ -279,7 +256,7 @@ def _fetch_market_news(
 
 
 def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | None = None) -> list[dict[str, Any]]:
-    rows = []
+    """Read OI snapshots from Supabase only; never fall back to public Git history."""
     try:
         query = (
             client.table("options_flow_snapshots")
@@ -291,39 +268,10 @@ def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | Non
         if contract:
             prefix = str(contract).split(" (", 1)[0].strip()
             query = query.ilike("contract", prefix + "%")
-        rows = query.execute().data or []
+        return query.execute().data or []
     except Exception:
-        rows = []
-    if rows:
-        return rows
-    archived = _load_oi_archive_rows(start, end)
-    if contract:
-        prefix = str(contract).split(" (", 1)[0].strip().upper()
-        archived = [row for row in archived if str(row.get("contract") or "").upper().startswith(prefix)]
-    return archived
+        return []
 
-
-def _fetch_latest_snapshot(client, contract: str | None = None) -> dict[str, Any] | None:
-    try:
-        query = (
-            client.table("options_flow_snapshots")
-            .select(SNAP_FIELDS)
-            .order("captured_at", desc=True)
-            .limit(1)
-        )
-        if contract:
-            prefix = str(contract).split(" (", 1)[0].strip()
-            query = query.ilike("contract", prefix + "%")
-        rows = query.execute().data or []
-        if rows:
-            return rows[0]
-    except Exception:
-        pass
-    archived = _load_oi_archive_rows()
-    if contract:
-        prefix = str(contract).split(" (", 1)[0].strip().upper()
-        archived = [row for row in archived if str(row.get("contract") or "").upper().startswith(prefix)]
-    return archived[-1] if archived else None
 
 
 def _fetch_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
@@ -370,7 +318,7 @@ def _fetch_upcoming_news(client, start: datetime, end: datetime) -> list[dict[st
 
 
 def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | None = None) -> list[dict[str, Any]]:
-    rows = []
+    """Read OI snapshots from Supabase only; never fall back to public Git history."""
     try:
         query = (
             client.table("options_flow_snapshots")
@@ -382,39 +330,10 @@ def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | Non
         if contract:
             prefix = str(contract).split(" (", 1)[0].strip()
             query = query.ilike("contract", prefix + "%")
-        rows = query.execute().data or []
+        return query.execute().data or []
     except Exception:
-        rows = []
-    if rows:
-        return rows
-    archived = _load_oi_archive_rows(start, end)
-    if contract:
-        prefix = str(contract).split(" (", 1)[0].strip().upper()
-        archived = [row for row in archived if str(row.get("contract") or "").upper().startswith(prefix)]
-    return archived
+        return []
 
-
-def _fetch_latest_snapshot(client, contract: str | None = None) -> dict[str, Any] | None:
-    try:
-        query = (
-            client.table("options_flow_snapshots")
-            .select(SNAP_FIELDS)
-            .order("captured_at", desc=True)
-            .limit(1)
-        )
-        if contract:
-            prefix = str(contract).split(" (", 1)[0].strip()
-            query = query.ilike("contract", prefix + "%")
-        rows = query.execute().data or []
-        if rows:
-            return rows[0]
-    except Exception:
-        pass
-    archived = _load_oi_archive_rows()
-    if contract:
-        prefix = str(contract).split(" (", 1)[0].strip().upper()
-        archived = [row for row in archived if str(row.get("contract") or "").upper().startswith(prefix)]
-    return archived[-1] if archived else None
 
 
 def _fetch_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
@@ -641,14 +560,14 @@ def _upcoming_plan_text(
         f"<b>Baseline</b> • สัปดาห์ก่อนปิดในภาพ {trend}",
         f"ราคาล่าสุด {_show(close)} | Call Wall {_show(call_wall)} | Put Wall {_show(put_wall)} | Gamma Flip {_show(gamma_flip)}",
         "",
-        "<b>Friday OI snapshot</b>",
+        f"<b>{snapshot_label}</b>",
         f"ข้อมูล ณ {captured_label} | Contract {metrics.get('contract') or '—'} | DTE {_show(metrics.get('dte'), 1)}",
         f"Total OI {_show(total_oi, 0)} | Call OI {_show(call_oi, 0)} | Put OI {_show(put_oi, 0)}",
         f"ΔOI Call {_show(oi_totals.get('oi_change_call'), 0)} | ΔOI Put {_show(oi_totals.get('oi_change_put'), 0)}",
         f"Net GEX {_show(gex_details.get('net_gex'))} | strike rows {metrics.get('strike_count', 0)}",
         "OI คือสถานะคงค้าง ไม่ใช่ order flow แบบ real-time; ใช้คู่กับราคา/volume และเวลา snapshot",
         "",
-        "<b>Expected Range จาก Friday OI</b>",
+        f"<b>Expected Range จาก {snapshot_label}</b>",
         *range_lines,
         "",
         "<b>แผนหลัก</b>",
