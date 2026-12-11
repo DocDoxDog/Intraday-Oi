@@ -7,6 +7,7 @@ def _route(**extra):
         "execution_ready": True,
         "risk": {"status": "PASS"},
         "side": "LONG",
+        "order_type": "MARKET",
         "entry_reference": 3980.0,
         "stop": 3977.0,
         "targets": [3986.0],
@@ -63,7 +64,7 @@ def test_legacy_route_without_permission_keeps_paper_only_fallback():
 
 
 def test_unmarketable_limit_is_reported_as_no_fill():
-    route = _route(limit_price=3979.5)
+    route = _route(order_type="BUY_LIMIT", limit_price=3979.5)
     armed = arm_paper_order(
         route,
         symbol="XAUUSD",
@@ -110,3 +111,30 @@ def test_paper_order_rejects_invalid_stop_target_geometry():
     )
     assert blocked.status == "REJECTED"
     assert blocked.reason == "INVALID_ENTRY_STOP_TARGET_GEOMETRY"
+
+
+
+def test_paper_lifecycle_rejects_unmodeled_stop_orders():
+    blocked = arm_paper_order(
+        _route(order_type="BUY_STOP"),
+        symbol="XAUUSD",
+        order_id="8",
+        quantity=0.1,
+        submitted_at="2026-11-20T10:00:00Z",
+    )
+    assert blocked.status == "REJECTED"
+    assert blocked.reason == "UNSUPPORTED_OR_MISSING_ORDER_TYPE"
+
+
+def test_paper_lifecycle_requires_explicit_order_type():
+    route = _route()
+    route.pop("order_type")
+    blocked = arm_paper_order(
+        route,
+        symbol="XAUUSD",
+        order_id="9",
+        quantity=0.1,
+        submitted_at="2026-11-20T10:00:00Z",
+    )
+    assert blocked.status == "REJECTED"
+    assert blocked.reason == "UNSUPPORTED_OR_MISSING_ORDER_TYPE"
