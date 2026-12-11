@@ -946,8 +946,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"แผนหลัก — {direction_label}\n"
         + (f"ประเภทคำสั่งตามแผน: {str(s.get('order_type') or '').replace('_', ' ')} (ยังไม่ส่งคำสั่งซื้อขาย)\n\n" if s.get("order_type") else "\n")
-
-        "เงื่อนไขเปิดสถานะ:\n"
+        + "เงื่อนไขเปิดสถานะ:\n"
         + "\n".join(condition_lines)
         + "\n\nเมื่อครบเงื่อนไขจึงเปิดสถานะ\n"
         + f"Entry: {entry_text}\n"
