@@ -4,24 +4,66 @@ from typing import Any
 def _f(v:Any,d=None):
     try:return float(v)
     except (TypeError,ValueError):return d
-def classify_flow(row,price_change=None,iv_change=None):
-    dc=_f(row.get("oi_delta_call")); dp=_f(row.get("oi_delta_put")); evidence=[]
+def classify_flow(row, price_change=None, iv_change=None):
+    """Describe observed OI/price co-movement without guessing who opened what.
+
+    OI is unsigned: each contract has both a long and a short. Price direction
+    plus OI change cannot identify whether the opening side was buyer- or
+    seller-initiated, nor whether the dealer was long or short gamma.
+    """
+    dc = _f(row.get("oi_delta_call"))
+    dp = _f(row.get("oi_delta_put"))
+    price = _f(price_change)
+    iv = _f(iv_change)
+    evidence = []
     if dc is not None:
-        if dc>0:evidence.append("call_oi_increase")
-        elif dc<0:evidence.append("call_oi_decrease")
+        evidence.append("call_oi_increase" if dc > 0 else "call_oi_decrease" if dc < 0 else "call_oi_unchanged")
     if dp is not None:
-        if dp>0:evidence.append("put_oi_increase")
-        elif dp<0:evidence.append("put_oi_decrease")
-    if price_change is not None:evidence.append("underlying_price_change")
-    if iv_change is not None:evidence.append("iv_change")
-    label="UNKNOWN"; confidence=0.0
-    if dc is None or dp is None:
-        return {"label":"UNKNOWN","confidence":0.0,"evidence":evidence,"limitations":["OI baseline unavailable; ΔOI is unknown","OI change alone does not identify aggressor side"]}
-    if price_change is not None and dc>0 and price_change>0: label,confidence="NEW_LONG",0.35
-    elif price_change is not None and dc<0 and price_change>0: label,confidence="SHORT_COVER",0.35
-    elif price_change is not None and dp>0 and price_change<0: label,confidence="NEW_LONG",0.30
-    elif price_change is not None and dp<0 and price_change<0: label,confidence="LONG_LIQUIDATION",0.30
-    return {"label":label,"confidence":confidence,"evidence":evidence,"limitations":["OI change alone does not identify aggressor side","volume/bid-ask/option price are required for stronger flow classification"]}
+        evidence.append("put_oi_increase" if dp > 0 else "put_oi_decrease" if dp < 0 else "put_oi_unchanged")
+    if price is not None:
+        evidence.append("underlying_price_up" if price > 0 else "underlying_price_down" if price < 0 else "underlying_price_flat")
+    if iv is not None:
+        evidence.append("iv_up" if iv > 0 else "iv_down" if iv < 0 else "iv_unchanged")
+
+    if dc is None and dp is None:
+        return {
+            "label": "UNKNOWN",
+            "pattern": "UNKNOWN",
+            "confidence": 0.0,
+            "evidence": evidence,
+            "classification_type": "OBSERVED_PATTERN_NOT_SIGNED_FLOW",
+            "limitations": ["OI baseline unavailable; ΔOI is unknown", "OI change does not identify aggressor side or position owner"],
+        }
+
+    total_change = dc + dp if dc is not None and dp is not None else None
+    if total_change is None:
+        positioning = "PARTIAL_OI_CHANGE"
+    elif total_change > 0:
+        positioning = "OI_EXPANSION"
+    elif total_change < 0:
+        positioning = "OI_CONTRACTION"
+    else:
+        positioning = "OI_UNCHANGED"
+
+    price_state = "UNKNOWN" if price is None else "UP" if price > 0 else "DOWN" if price < 0 else "FLAT"
+    label = positioning if price_state == "UNKNOWN" else f"{positioning}_PRICE_{price_state}"
+    return {
+        "label": label,
+        "pattern": label,
+        "confidence": 0.0,
+        "positioning_state": positioning,
+        "price_state": price_state,
+        "iv_change": iv,
+        "evidence": evidence,
+        "classification_type": "OBSERVED_PATTERN_NOT_SIGNED_FLOW",
+        "interpretation": "Co-movement only. It does not identify new longs, new shorts, opening side, dealer inventory, or hedge direction.",
+        "limitations": [
+            "Open interest is unsigned: every open contract has both a long and a short.",
+            "Price change plus ΔOI cannot identify buyer-initiated versus seller-initiated opening trades.",
+            "Option trade/quote initiation and participant-side data are required for stronger flow attribution.",
+        ],
+    }
+
 def delta_adjusted_exposure(rows,multiplier=100.0):
     out=[]; net=0.0; gross=0.0
     for r in rows:
@@ -98,8 +140,13 @@ def enrich(current,previous=None):
     current_call=side_total(rows,"oiCall")
     previous_put=side_total(pr,"oiPut")
     previous_call=side_total(pr,"oiCall")
-    raw["history_delta_1h"] = {
+    current_stamp = _f(current.get("captured_at_epoch"))
+    previous_stamp = _f(previous_obj.get("captured_at_epoch"))
+    elapsed_seconds = current_stamp - previous_stamp if current_stamp is not None and previous_stamp is not None and current_stamp >= previous_stamp else None
+    history_delta = {
         "status": "VALID" if previous_put is not None and previous_call is not None else "UNKNOWN",
+        "interval_seconds": elapsed_seconds,
+        "interval_label": "UNKNOWN" if elapsed_seconds is None else "UNDER_30M" if elapsed_seconds < 1800 else "30M_TO_2H" if elapsed_seconds <= 7200 else "OVER_2H",
         "oi_put": current_put - previous_put if current_put is not None and previous_put is not None else None,
         "oi_call": current_call - previous_call if current_call is not None and previous_call is not None else None,
         "oi_total": (
@@ -128,4 +175,6 @@ def enrich(current,previous=None):
             else None
         ),
     }
-    raw["intelligence_version"]="oi-intelligence-v2"; return current
+    raw["history_delta_since_previous_snapshot"] = history_delta
+    raw["history_delta_1h"] = history_delta  # Backward-compatible alias; interval may not be one hour.
+    raw["intelligence_version"]="oi-intelligence-v3"; return current
