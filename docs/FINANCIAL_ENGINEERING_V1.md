@@ -2,12 +2,6 @@
 
 **Status:** research/analytics foundation. Not an execution model or a claim of predictive edge.
 
-## Contract and unit conventions
-
-The listed COMEX Gold options contract references Gold Futures. CME's published Gold futures and Gold options contract unit is 100 troy ounces; price is quoted in USD per troy ounce. See:
-- [CME Gold Futures specifications](https://www.cmegroup.com/markets/metals/precious/gold/specs)
-- [CME Gold Options specifications](https://www.cmegroup.com/markets/metals/precious/gold/specs/options)
-
 ## Contract and exercise treatment
 
 CME's published Gold futures and Gold options contract unit is 100 troy ounces; price is quoted in USD per troy ounce. Standard COMEX Gold options are options on Gold futures, and COMEX Rulebook Chapter 115 §115101.F explicitly specifies **American-style exercise**, available on any business day through expiration. Option contract months are mapped to the corresponding underlying Gold futures contract month in §115101.
@@ -27,7 +21,7 @@ For futures options, inputs must use:
 
 The core therefore contains **two distinct model paths**:
 1. `black76_price`, `black76_greeks` and `implied_vol_black76` provide a European Black-76 benchmark. These functions are useful for reference pricing and European-style contracts, but do not by themselves capture early exercise in standard OG options.
-2. `american_futures_option_price`, `american_futures_option_greeks` and `implied_vol_american_futures` provide an exercise-aware CRR-style binomial baseline for American options on futures. It assumes a lognormal futures-martingale process, deterministic continuously compounded rates and a fixed tree; the Greeks are finite-difference sensitivities.
+2. `american_futures_option_price`, `american_futures_option_greeks` and `implied_vol_american_futures` provide an exercise-aware CRR-style binomial baseline for American options on futures. It assumes a lognormal futures-martingale process, deterministic continuously compounded rates and a fixed tree; the one-step transition probability is selected to preserve the futures martingale. The Greeks are finite-difference sensitivities.
 
 The American tree is the more appropriate research baseline for standard OG than a European-only Black-76 value, but it is **not yet a production-certified exchange pricer**. Validate tree convergence, expiry timestamps, exercise cut-offs, delivery/assignment rules, margin cash flows, rate inputs and alternate contract types before using the output operationally. The v1 time basis (calendar DTE / 365) is a simplified convention; production should use actual expiry timestamps and the product's trading calendar.
 
