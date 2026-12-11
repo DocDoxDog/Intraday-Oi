@@ -80,7 +80,11 @@ from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics, build_conviction_score
 from src.github_trade_ledger import sync_trade_ledger
-from src.github_quant_archive import (\n    archive_trade_plan, archive_fe_snapshot, archive_news_rows,\n    archive_oi_snapshot, archive_analysis_snapshot,\n)\nfrom src.live_price_refresh import refresh_delivery_price
+from src.github_quant_archive import (
+    archive_trade_plan, archive_fe_snapshot, archive_news_rows,
+    archive_oi_snapshot, archive_analysis_snapshot,
+)
+from src.live_price_refresh import refresh_delivery_price
 from intelligence.news.ff_breaking import collect_new_ff_breaking
 from intelligence.news.news_store import (
     build_market_news_row,
@@ -1327,6 +1331,31 @@ def run():
     except Exception as e:
         print(f"⚠️  Thesis recomposition failed (analysis continues): {e}", file=sys.stderr)
 
+
+    # One structured SMC evidence packet feeds both the analyst and the chart.
+    # It uses confirmed pivots and close-confirmed external breaks only.
+    try:
+        from src.smc_structure_engine import build_smc_structure
+        smc_m15 = build_smc_structure(parsed, "m15")
+        smc_h1 = build_smc_structure(parsed, "h1")
+        parsed.setdefault("raw_series", {})["smc_structure"] = smc_m15
+        parsed["raw_series"]["smc_structure_h1"] = smc_h1
+        market_state["smc_structure"] = smc_m15
+        market_state["smc_structure_h1"] = smc_h1
+        print(
+            "    SMC v2: status={} bias={} external_events={} active_fvg={} active_ob={}".format(
+                smc_m15.get("status"), smc_m15.get("structure_bias"),
+                len(smc_m15.get("events") or []), len(smc_m15.get("fvg") or []),
+                len(smc_m15.get("order_blocks") or []),
+            ),
+            flush=True,
+        )
+    except Exception as smc_error:
+        parsed.setdefault("raw_series", {})["smc_structure"] = {
+            "version": "smc-structure-v2", "status": "ERROR",
+            "error": type(smc_error).__name__,
+        }
+        print(f"🟠 SMC context degraded; other analysis continues: {smc_error}", file=sys.stderr)
 
     # Build the same deterministic multi-domain evidence before the LLM call.
     # The model can explain the evidence, but the ranker still owns the plans.
