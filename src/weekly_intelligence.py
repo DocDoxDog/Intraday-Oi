@@ -457,8 +457,18 @@ def _upcoming_plan_text(
     close = metrics.get("close")
     oi_totals = metrics.get("oi_totals") or {}
     gex_details = metrics.get("gex_details") or {}
-    call_oi = oi_totals.get("call_open_interest") or oi_totals.get("call_oi")
-    put_oi = oi_totals.get("put_open_interest") or oi_totals.get("put_oi")
+    call_oi = (
+        oi_totals.get("open_interest_view_call")
+        or oi_totals.get("open_interest_call")
+        or oi_totals.get("call_open_interest")
+        or oi_totals.get("call_oi")
+    )
+    put_oi = (
+        oi_totals.get("open_interest_view_put")
+        or oi_totals.get("open_interest_put")
+        or oi_totals.get("put_open_interest")
+        or oi_totals.get("put_oi")
+    )
     total_oi = metrics.get("oi_close")
     latest_stamp = _dt(metrics.get("latest_captured_at"))
     captured_label = latest_stamp.astimezone(BANGKOK).strftime("%a %d %b %H:%M ICT") if latest_stamp else "timestamp unknown"
@@ -471,6 +481,7 @@ def _upcoming_plan_text(
         "<b>Friday OI snapshot</b>",
         f"ข้อมูล ณ {captured_label} | Contract {metrics.get('contract') or '—'} | DTE {_show(metrics.get('dte'), 1)}",
         f"Total OI {_show(total_oi, 0)} | Call OI {_show(call_oi, 0)} | Put OI {_show(put_oi, 0)}",
+        f"ΔOI Call {_show(oi_totals.get('oi_change_call'), 0)} | ΔOI Put {_show(oi_totals.get('oi_change_put'), 0)}",
         f"Net GEX {_show(gex_details.get('net_gex'))} | strike rows {metrics.get('strike_count', 0)}",
         "OI คือสถานะคงค้าง ไม่ใช่ order flow แบบ real-time; ใช้คู่กับราคา/volume และเวลา snapshot",
         "",
@@ -531,9 +542,15 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
             news = _fetch_news(client, start, end)
             trade_stats = _weekly_trade_stats(start, end)
             if not rows:
+                if client is None:
+                    return (
+                        "<b>🗓 GOLD WEEKLY RECAP</b>\\n\\n"
+                        "ไม่มี snapshot ใน GitHub archive และ Supabase ใช้งานไม่ได้ "
+                        "(source unavailable); ไม่สร้างตัวเลขประมาณค่า"
+                    )
                 return (
                     "<b>🗓 GOLD WEEKLY RECAP</b>\\n\\n"
-                    "ยังไม่มีข้อมูลสัปดาห์ที่ปิดล่าสุดในฐานข้อมูล จึงไม่สร้างตัวเลขประมาณค่า"
+                    "ยังไม่มีข้อมูลสัปดาห์ที่ปิดล่าสุด จึงไม่สร้างตัวเลขประมาณค่า"
                 )
             return _week_recap_text(metrics, news, current, trade_stats)
 
@@ -544,13 +561,23 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
             metrics = _snapshot_metrics(rows)
             if latest:
                 latest_metrics = _snapshot_metrics([latest])
-                for key in ("close", "call_wall", "put_wall", "gamma_flip", "contract"):
+                for key in (
+                    "close", "call_wall", "put_wall", "gamma_flip", "contract",
+                    "oi_totals", "gex_details", "latest_captured_at",
+                    "dte", "strike_count", "expected_ranges",
+                ):
                     if latest_metrics.get(key) is not None:
                         metrics[key] = latest_metrics[key]
             start, end = _next_week_bounds(current)
             upcoming = _fetch_upcoming_news(client, start, end)
             previous_news = _fetch_news(client, previous_start, previous_end)
             if not metrics.get("close"):
+                if client is None:
+                    return (
+                        "<b>🧭 GOLD WEEKLY PLAN</b>\\n\\n"
+                        "ไม่มี Friday OI/price archive และ Supabase ใช้งานไม่ได้ "
+                        "(source unavailable); ไม่สร้างแผนจากข้อมูลที่ไม่ยืนยัน"
+                    )
                 return (
                     "<b>🧭 GOLD WEEKLY PLAN</b>\\n\\n"
                     "ยังไม่มีข้อมูล closing state ที่เพียงพอสำหรับวางแผนสัปดาห์ใหม่"
