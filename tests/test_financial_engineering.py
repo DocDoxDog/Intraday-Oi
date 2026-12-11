@@ -121,7 +121,6 @@ def test_realized_volatility_rejects_nonpositive_prices_and_short_history():
     )
 
 
-
 @pytest.mark.parametrize("side", ["call", "put"])
 def test_american_futures_tree_price_and_iv_round_trip(side):
     price = american_futures_option_price(
