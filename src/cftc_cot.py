@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import os
 import re
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -22,18 +26,6 @@ COT_FIELDS = (
     "swap__positions_short_all",
     "m_money_positions_long_all",
     "m_money_positions_short_all",
-    "m_money_positions_spread",
-    "other_rept_positions_long",
-    "other_rept_positions_short",
-    "tot_rept_positions_long_all",
-    "tot_rept_positions_short",
-    "nonrept_positions_long_all",
-    "nonrept_positions_short_all",
-    "change_in_open_interest_all",
-    "change_in_m_money_long_all",
-    "change_in_m_money_short_all",
-    "pct_of_oi_m_money_long_all",
-    "pct_of_oi_m_money_short_all",
 )
 
 
@@ -87,3 +79,147 @@ def fetch_cot_rows(
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise CFTCError("CFTC_COT_UNEXPECTED_RESPONSE_SHAPE")
     return rows
+
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return None if value in (None, "") else float(str(value).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _report_date(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def build_cot_state(
+    *,
+    now: datetime | None = None,
+    cache_path: str | Path = ".runtime/cot_state.json",
+    cache_max_age_hours: float = 6.0,
+    app_token: str | None = None,
+) -> dict[str, Any]:
+    """Return cached or fresh CFTC gold positioning summary (never raw rows).
+
+    COT is a weekly positioning report, not intraday flow. Cache the last
+    successful pull locally between GitHub Actions runs to avoid polling the
+    public API on every 15-minute heartbeat.
+    """
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    current = current.astimezone(timezone.utc)
+    path = Path(cache_path)
+
+    if path.exists():
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+            fetched_at = _report_date(cached.get("fetched_at"))
+            age_hours = (current - fetched_at).total_seconds() / 3600 if fetched_at else None
+            if age_hours is not None and 0 <= age_hours < max(0.25, cache_max_age_hours):
+                cached["cache_status"] = "HIT"
+                return cached
+        except (OSError, ValueError, TypeError):
+            pass
+
+    try:
+        rows = fetch_cot_rows(
+            market_contains="GOLD",
+            limit=52,
+            app_token=app_token,
+            timeout=(5, 12),
+        )
+    except Exception as exc:
+        return {
+            "version": "cftc-cot-v1",
+            "source": "CFTC_DISAGGREGATED_COMBINED",
+            "status": "UNAVAILABLE",
+            "error": type(exc).__name__,
+            "cache_status": "MISS",
+            "limitations": ["Weekly report only; never use as intraday order flow."],
+        }
+
+    valid = []
+    for row in rows:
+        report_date = _report_date(row.get("report_date_as_yyyy_mm_dd"))
+        if report_date is None:
+            continue
+        mm_long = _number(row.get("m_money_positions_long_all"))
+        mm_short = _number(row.get("m_money_positions_short_all"))
+        if mm_long is None or mm_short is None:
+            continue
+        valid.append({
+            "report_date": report_date,
+            "open_interest": _number(row.get("open_interest_all")),
+            "managed_money_long": mm_long,
+            "managed_money_short": mm_short,
+            "managed_money_net": mm_long - mm_short,
+            "swap_dealer_net": (
+                (_number(row.get("swap_positions_long_all")) or 0.0)
+                - (_number(row.get("swap__positions_short_all")) or 0.0)
+            ),
+            "producer_net": (
+                (_number(row.get("prod_merc_positions_long")) or 0.0)
+                - (_number(row.get("prod_merc_positions_short")) or 0.0)
+            ),
+        })
+    valid.sort(key=lambda item: item["report_date"], reverse=True)
+    if not valid:
+        return {
+            "version": "cftc-cot-v1",
+            "source": "CFTC_DISAGGREGATED_COMBINED",
+            "status": "UNAVAILABLE",
+            "reason": "NO_VALID_GOLD_ROWS",
+            "cache_status": "MISS",
+        }
+
+    latest = valid[0]
+    prior = valid[1] if len(valid) > 1 else None
+    history = [item["managed_money_net"] for item in valid]
+    mean_net = sum(history) / len(history)
+    variance = sum((value - mean_net) ** 2 for value in history) / len(history)
+    std_net = math.sqrt(variance)
+    percentile = (
+        sum(value <= latest["managed_money_net"] for value in history) / len(history) * 100.0
+    )
+    age_days = max(0.0, (current - latest["report_date"]).total_seconds() / 86400.0)
+    state = {
+        "version": "cftc-cot-v1",
+        "source": "CFTC_DISAGGREGATED_COMBINED",
+        "status": "OK" if age_days <= 14 else "STALE",
+        "as_of": latest["report_date"].isoformat(),
+        "report_age_days": round(age_days, 1),
+        "market": "COMEX Gold",
+        "open_interest": latest["open_interest"],
+        "managed_money_long": latest["managed_money_long"],
+        "managed_money_short": latest["managed_money_short"],
+        "managed_money_net": latest["managed_money_net"],
+        "managed_money_net_change": (
+            latest["managed_money_net"] - prior["managed_money_net"] if prior else None
+        ),
+        "managed_money_net_percentile_52w": round(percentile, 1),
+        "managed_money_net_zscore_52w": round((latest["managed_money_net"] - mean_net) / std_net, 3) if std_net else None,
+        "swap_dealer_net": latest["swap_dealer_net"],
+        "producer_merchant_net": latest["producer_net"],
+        "history_points": len(valid),
+        "cache_status": "MISS",
+        "fetched_at": current.isoformat(),
+        "limitations": [
+            "Position date is Tuesday; report is normally published Friday.",
+            "Managed Money and Swap Dealer classifications describe reported categories, not the intent of each individual position.",
+            "Weekly positioning is slow context and cannot identify current intraday order flow.",
+        ],
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except OSError:
+        pass
+    return state

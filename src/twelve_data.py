@@ -157,7 +157,7 @@ class TwelveDataError(RuntimeError):
     pass
 
 
-def fetch_spot(symbol: str | None = None, api_key: str | None = None) -> dict[str, Any]:
+def fetch_spot(symbol: str | None = None, api_key: str | None = None, *, max_age_seconds: int | None = None) -> dict[str, Any]:
     key = api_key or os.environ.get("TWELVEDATA_API_KEY", "")
     if not key:
         raise TwelveDataError("TWELVEDATA_API_KEY ไม่ได้ตั้งค่า")
@@ -172,7 +172,7 @@ def fetch_spot(symbol: str | None = None, api_key: str | None = None) -> dict[st
         )
     except (TypeError, ValueError):
         configured_max_age = DEFAULT_MAX_AGE_SECONDS
-    max_age = max(30, configured_max_age)
+    max_age = max(30, int(max_age_seconds)) if max_age_seconds is not None else max(30, configured_max_age)
 
     quote_params = {
         "symbol": resolved_symbol,

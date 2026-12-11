@@ -1,5 +1,7 @@
 """Deterministic multi-domain market intelligence and trade-plan ranking."""
 from __future__ import annotations
+
+from src.evidence_fusion import build_evidence_fusion
 from math import sqrt
 from statistics import mean, pstdev
 from typing import Any
@@ -800,6 +802,13 @@ def build_multi_domain_context(parsed,state,execution):
     microeconomics=_microeconomics(state)
     psychology=_psych(state)
     candidates=rank_trade_candidates(state,execution,parsed)
+    fusion=build_evidence_fusion(parsed,state,{
+        "macro":macro,
+        "microeconomics":microeconomics,
+        "psychology":psychology,
+        "microstructure":micro,
+    })
+    state["evidence_fusion"] = fusion
     # Keep deterministic context available to the ranking layer and downstream
     # renderers without making the score a probability.
     state["quant"] = quant
@@ -811,7 +820,8 @@ def build_multi_domain_context(parsed,state,execution):
     for x in candidates:
         if structural=="BULLISH" and x["side"].startswith("SHORT"): conflicts.append("countertrend:"+str(x["route"]))
         if structural=="BEARISH" and x["side"].startswith("LONG"): conflicts.append("countertrend:"+str(x["route"]))
-    return {"version":"multi-domain-v2","macro":macro,"microstructure":micro,
+    return {"version":"multi-domain-v3","macro":macro,"microstructure":micro,
+            "evidence_fusion":fusion,
             "microeconomics":microeconomics,"psychology":psychology,
             "quant":quant,"strategy_candidates":candidates,"conflicts":conflicts,
             "method":"evidence-first deterministic ranking; score is not probability"}

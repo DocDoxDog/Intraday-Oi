@@ -1,0 +1,48 @@
+from src.evidence_fusion import build_evidence_fusion
+
+
+def test_open_interest_never_casts_a_directional_vote():
+    parsed = {
+        "observed_at": "2026-12-11T10:00:00+00:00",
+        "cfd_price": 4200,
+        "raw_series": {
+            "market_state": {"gamma": {"net_gex": -1000000, "call_wall": 4250, "put_wall": 4150}},
+            "totals": {"oi_change_total": 5000},
+        },
+    }
+    result = build_evidence_fusion(parsed, {}, {})
+    assert result["expectation"] == "UNCONFIRMED"
+    assert result["oi_context"]["oi_change_state"] == "OPEN_INTEREST_EXPANSION"
+    assert result["oi_context"]["gex_state"] == "NEGATIVE_NET_GEX_ESTIMATE"
+    assert result["oi_context"]["directional_vote"] == "NONE"
+    assert "actual inventory" in " ".join(result["oi_context"]["limitations"]).lower()
+
+
+def test_fusion_reports_conflicts_between_independent_domains():
+    parsed = {
+        "observed_at": "2026-12-11T10:00:00+00:00",
+        "raw_series": {
+            "macro_state": {"macro_bias": "GOLD_SUPPORTIVE"},
+            "market_psychology": {"price_journey": {"timeframes": {"m15": {"direction": "DOWN"}}}},
+        },
+    }
+    state = {"decision": {"structural_bias": "BEARISH"}}
+    multi = {"microeconomics": {"status": "AVAILABLE", "aggressor_flow": {"classification": "NET_AGGRESSIVE_SELLING"}}}
+    result = build_evidence_fusion(parsed, state, multi)
+    assert result["expectation"] == "BEARISH"
+    assert result["confidence"] == "STRONG_ALIGNMENT"
+    assert result["available_directional_domains"] == 4
+    assert result["weighted_votes"]["BEARISH"] > result["weighted_votes"]["BULLISH"]
+
+
+def test_event_risk_uses_only_upcoming_timestamped_events():
+    parsed = {
+        "observed_at": "2026-12-11T10:00:00+00:00",
+        "news_context": [
+            {"headline": "CPI", "relevance": "HIGH", "event_time": "2026-12-11T10:45:00+00:00"},
+            {"headline": "Old event", "relevance": "HIGH", "event_time": "2026-12-11T09:00:00+00:00"},
+        ],
+    }
+    result = build_evidence_fusion(parsed, {}, {})
+    assert result["event_risk"]["status"] == "ELEVATED"
+    assert [x["headline"] for x in result["event_risk"]["events"]] == ["CPI"]

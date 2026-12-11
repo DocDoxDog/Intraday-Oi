@@ -274,3 +274,40 @@ def test_discord_scenario_block_uses_canonical_execution_plan(monkeypatch):
     }
     monkeypatch.setattr(discord, "format_trade_scenarios", lambda plan: str(plan))
     assert "3783.49" in discord._scenario_block(parsed, {})
+
+
+
+def test_global_cooldown_suppresses_normal_discord_events(monkeypatch):
+    from datetime import timedelta
+    import tempfile
+
+    now = datetime(2026, 12, 8, 0, 10, tzinfo=timezone.utc)
+    path = tempfile.mktemp(suffix=".json")
+    prior = {
+        "sent": {},
+        "last_signature": None,
+        "last_delivery_at": (now - timedelta(minutes=10)).isoformat(),
+    }
+    import json
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(prior, handle)
+    _enable(monkeypatch, path)
+    monkeypatch.setenv("DISCORD_GLOBAL_COOLDOWN_MINUTES", "45")
+    calls = []
+    monkeypatch.setattr(discord.requests, "post", lambda url, **kw: (calls.append(kw), _Resp(204))[1])
+    parsed = _parsed()
+    parsed["observed_at"] = now.isoformat()
+    delivered = discord.send_event_updates(parsed, {}, images=[])
+    assert delivered == []
+    assert calls == []
+
+
+def test_weekly_discord_digest_is_single_and_idempotent(monkeypatch, tmp_path):
+    path = str(tmp_path / "discord-state.json")
+    _enable(monkeypatch, path)
+    calls = []
+    monkeypatch.setattr(discord.requests, "post", lambda url, **kw: (calls.append(kw), _Resp(204))[1])
+    now = datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)
+    assert discord.send_weekly_report("weekly_recap", "WEEKLY REVIEW", now=now) is True
+    assert discord.send_weekly_report("weekly_recap", "WEEKLY REVIEW", now=now) is False
+    assert len(calls) == 1

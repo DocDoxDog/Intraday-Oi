@@ -596,6 +596,13 @@ def _summarize_input(parsed: dict[str, Any], history: dict[str, Any] | None) -> 
         "raw_series": {
             "market_state": raw.get("market_state") or {},
             "multi_domain": raw.get("multi_domain") or (raw.get("market_state") or {}).get("multi_domain") or {},
+            "evidence_fusion": ((raw.get("multi_domain") or {}).get("evidence_fusion") or {}),
+            "cot_state": raw.get("cot_state") or {},
+            "macro_state": raw.get("macro_state") or {},
+            "market_psychology": raw.get("market_psychology") or {},
+            "smc_structure": raw.get("smc_structure") or {},
+            "smc_structure_h1": raw.get("smc_structure_h1") or {},
+            "late_price_refresh": raw.get("late_price_refresh") or {},
             "totals": totals,
             "dte": raw.get("dte"),
             "heading": raw.get("heading"),
@@ -705,6 +712,8 @@ History และ News
 - News ≠ Entry
 - Level ≠ Trigger
 - OI/ΔOI/Churn บอกกิจกรรม/positioning context แต่ไม่บอก aggressor โดยลำพัง
+- ใช้ raw_series.multi_domain.evidence_fusion เป็นสรุป alignment/conflict ระหว่าง price structure, macro, classified flow และ price journey; confidence คือระดับความสอดคล้อง ไม่ใช่ probability\n- CFTC COT เป็นข้อมูลตำแหน่งรายสัปดาห์ (Tuesday positions, normally Friday release) ใช้เป็น slow context เท่านั้น ไม่ใช่ intraday flow
+- ห้ามสรุปว่า Market Maker หรือรายใหญ่กำลังซื้อ/ขายจาก OI หรือ GEX เพียงอย่างเดียว; แยก observed data, model estimate และ hypothesis
 - Negative Gamma = มีโอกาสขยายการเคลื่อนไหว; Positive Gamma = มีโอกาสช่วยชะลอการแกว่ง
 - เมื่อ Negative Gamma กระจุกตัวใกล้ราคาปัจจุบัน และ price path กำลังเคลื่อนออกจาก pocket นั้น ให้ประเมิน "gamma squeeze / hedging feedback risk" เป็นกลไกการเร่งตัวแบบมีเงื่อนไข ไม่ใช่ทิศทางอัตโนมัติ
 - Downside gamma squeeze ต้องมี price acceptance ใต้ negative-gamma pocket หรือ wall และ price response สอดคล้อง; upside gamma squeeze ต้องมี price acceptance เหนือ pocket และ price response สอดคล้อง
@@ -712,6 +721,15 @@ History และ News
 - ถ้ามี negative_concentrations / positive_concentrations จาก multi-expiry ให้เลือกเฉพาะ pocket ที่ใกล้ current price และมีขนาดมีนัยสำคัญ ไม่ dump ทุก strike
 - GEX CHANGE 1H ต้องใช้ค่าที่เป็น current-minus-previous จาก deterministic history โดยตรง ห้ามคำนวณซ้ำจากค่าที่เป็น delta แล้ว
 - H4/H1 กำหนด directional thesis; M15/M5/M1 ใช้กำหนด timing
+- SMC STRUCTURE AUTHORITY: ใช้ raw_series.smc_structure และ smc_structure_h1 เป็นหลักฐานโครงสร้างที่ยืนยันแล้ว; ห้ามสร้าง BOS/CHoCH เพิ่มเองจากภาพหรือ wick
+- External BOS/CHoCH ต้องเกิดจาก close ทะลุ confirmed swing เท่านั้น; pivot ต้องผ่าน right-side confirmation ก่อนนำมาใช้
+- แยก External structure (H1/H4) ออกจาก Internal structure (M15/M5); หากขัดกันให้รายงานเป็น conflict ไม่รวมเป็น bias เดียว
+- FVG เป็น setup zone เมื่อมี displacement และยัง ACTIVE/PARTIAL; FVG ที่ filled/invalidated ห้ามนำกลับมาแสดงเป็น active
+- Order Block ต้องผูกกับ displacement break ที่เกิดภายหลัง; ห้ามเลือกแท่งตรงข้ามทั่วไปแล้วติดป้าย OB
+- BSL/SSL ต้องมาจาก equal highs/lows ที่ cluster กัน; wick sweep เป็น liquidity event ไม่ใช่ BOS/CHoCH จนกว่าจะปิดแท่งทะลุ swing
+- Premium/Discount อ้างอิง dealing range ที่ engine ส่งมาเท่านั้น; ห้ามวาด Fibonacci/CRT/Wyckoff/CISD/ORB/MSNR เป็น SMC structure เพิ่มเอง
+- ให้จัดลำดับผลลัพธ์: 1) External BOS/CHoCH 2) Internal structure 3) nearest active FVG/OB 4) nearest unswept BSL/SSL; อย่ารวมทุกเทคนิคเป็นแนวรับแนวต้านเท่ากัน
+- ถ้า engine status ไม่ใช่ OK หรือ candle count ไม่พอ ให้ระบุว่า SMC evidence ไม่เพียงพอและห้ามเดา structure
 - Liquidity sweep เป็น execution gate: Short ต้องรอ Buy-side Sweep, Long ต้องรอ Sell-side Sweep
 - ไม่มี Sweep = thesis ยังอยู่ได้ แต่ execution เป็น PENDING
 - อย่าใช้คำว่า WAIT/Neutral แทน directional thesis ที่ชัด

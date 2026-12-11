@@ -8,3 +8,5 @@ venv/
 quikstrike_data.json
 output/
 .runtime/
+
+data/options_snapshots/

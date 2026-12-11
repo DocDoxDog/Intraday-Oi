@@ -29,7 +29,7 @@ def _ts(value: Any) -> datetime | None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
 
-def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None, max_age_minutes: float = 45.0) -> dict[str, Any]:
+def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None, max_age_minutes: float = 45.0, max_price_age_seconds: float = 180.0) -> dict[str, Any]:
     """Return a customer-delivery gate plus machine-readable evidence."""
     reference_now = now or datetime.now(timezone.utc)
     if reference_now.tzinfo is None:
@@ -46,6 +46,16 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         issues.append("FUTURES_PRICE_MISSING")
     if cfd is None:
         issues.append("CFD_PRICE_MISSING")
+
+    price_conversion = parsed.get("price_conversion") or {}
+    price_timestamp = _ts(price_conversion.get("source_timestamp"))
+    price_age_seconds: float | None = None
+    if price_timestamp is not None:
+        price_age_seconds = max(0.0, (reference_now - price_timestamp).total_seconds())
+        if price_age_seconds > max_price_age_seconds:
+            warnings.append("DELIVERY_PRICE_STALE")
+    elif parsed.get("cfd_price") is not None:
+        warnings.append("DELIVERY_PRICE_SOURCE_TIMESTAMP_MISSING")
 
     age_minutes: float | None = None
     if observed is None:
@@ -87,6 +97,8 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         "status": "BLOCKED" if issues else "PASS",
         "delivery_allowed": not issues,
         "age_minutes": round(age_minutes, 2) if age_minutes is not None else None,
+        "price_age_seconds": round(price_age_seconds, 1) if price_age_seconds is not None else None,
+        "max_price_age_seconds": max_price_age_seconds,
         "max_age_minutes": max_age_minutes,
         "critical_fields": {
             "future_price": future is not None,

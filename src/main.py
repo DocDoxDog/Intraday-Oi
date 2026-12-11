@@ -47,6 +47,7 @@ from src.gamma_chart import render_gamma_table, render_gamma_table_full
 from src.news_announcement import collect_news, format_news_announcement
 from src.market_state import enrich_market_state, normalize_analyst_output
 from src.macro_state import build_macro_state
+from src.cftc_cot import build_cot_state
 from src.quant_metrics import enrich_quant_metrics
 from src.market_flow_engine import build_flow_context
 from src.multi_domain_engine import build_multi_domain_context
@@ -80,7 +81,10 @@ from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics, build_conviction_score
 from src.github_trade_ledger import sync_trade_ledger
-from src.github_quant_archive import archive_trade_plan, archive_fe_snapshot, archive_news_rows
+from src.github_quant_archive import (
+    archive_trade_plan, archive_news_rows, archive_analysis_snapshot,
+)
+from src.live_price_refresh import refresh_delivery_price
 from intelligence.news.ff_breaking import collect_new_ff_breaking
 from intelligence.news.news_store import (
     build_market_news_row,
@@ -350,16 +354,29 @@ def run():
 
     print("[2/9] Scraping QuikStrike...")
     try:
+        configured_expirations = os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "").strip()
         try:
-            max_expirations = max(
-                1, int(os.environ.get("QUIKSTRIKE_MAX_EXPIRATIONS", "12"))
+            default_expirations = (
+                12 if policy.persist_chain
+                else max(1, int(os.environ.get("QUIKSTRIKE_INTRADAY_MAX_EXPIRATIONS", "2")))
             )
         except (TypeError, ValueError):
-            max_expirations = 12
+            default_expirations = 2
+        try:
+            max_expirations = max(
+                1, int(configured_expirations or default_expirations)
+            )
+        except (TypeError, ValueError):
+            max_expirations = default_expirations
             print(
-                "🟠 Invalid QUIKSTRIKE_MAX_EXPIRATIONS; using 12",
+                f"🟠 Invalid QUIKSTRIKE_MAX_EXPIRATIONS; using {default_expirations}",
                 file=sys.stderr,
             )
+        print(
+            f"    [latency] QuikStrike expirations={max_expirations} "
+            f"(full_checkpoint={policy.persist_chain})",
+            flush=True,
+        )
         if max_expirations > 1:
             raw = scrape_multi_expiration(quikstrike_url, limit=max_expirations)
             print(f"    multi-expiration enabled: {len(raw.get('expiration_snapshots') or [])} expirations")
@@ -888,7 +905,14 @@ def run():
                 detected_at=detected_at,
             )
             try:
-                archive_news_rows(market_news_items, observed_at=detected_at)
+                archive_rows = [
+                    {**item, **normalized}
+                    for item in market_news_items
+                    if isinstance(item, dict)
+                    for normalized in [build_market_news_row(item, detected_at=detected_at)]
+                    if normalized
+                ]
+                archive_news_rows(archive_rows, observed_at=detected_at)
             except Exception as archive_error:
                 print(f"⚠️  Git news archive unavailable: {archive_error}", file=sys.stderr)
             print(f"    market_news upserted={stored_market_news}")
@@ -976,6 +1000,36 @@ def run():
             )
             if backfilled:
                 print(f"    market_news m15_range backfilled={backfilled}")
+            # Re-read enriched rows after the M15 reaction window has elapsed.
+            # The Git archive appends an update only when Actual/Δdata/reaction changes.
+            try:
+                from src.supabase_client import get_client
+                archive_uids = sorted({
+                    str(normalized.get("news_uid"))
+                    for item in market_news_items
+                    if isinstance(item, dict)
+                    for normalized in [build_market_news_row(item, detected_at=detected_at)]
+                    if normalized and normalized.get("news_uid")
+                })
+                if archive_uids:
+                    refreshed_news = (
+                        get_client().table("market_news")
+                        .select(
+                            "news_uid,source,currency,impact,title,summary,scheduled_at_utc,"
+                            "published_at_utc,forecast,previous,actual,m15_range_pts"
+                        )
+                        .in_("news_uid", archive_uids)
+                        .execute()
+                        .data or []
+                    )
+                    if refreshed_news:
+                        archive_news_rows(refreshed_news, observed_at=detected_at)
+            except Exception as news_archive_update_error:
+                print(
+                    f"⚠️  Enriched news archive update skipped: "
+                    f"{type(news_archive_update_error).__name__}",
+                    file=sys.stderr,
+                )
         except Exception as backfill_error:
             print(
                 f"⚠️  market_news m15 impact backfill skipped: "
@@ -1124,6 +1178,32 @@ def run():
             "version": "macro-state-v1", "source": "fred",
             "status": "UNKNOWN", "macro_bias": "UNKNOWN",
             "limitations": ["Disabled by ENABLE_FRED_MACRO."],
+        }
+
+    # CFTC COT is slow institutional positioning context, not live flow.
+    if os.environ.get("ENABLE_CFTC_COT", "1").strip().lower() not in {"0", "false", "no", "off"}:
+        try:
+            cot_state = build_cot_state(
+                cache_path=os.environ.get("CFTC_COT_CACHE_PATH", ".runtime/cot_state.json"),
+                cache_max_age_hours=float(os.environ.get("CFTC_COT_CACHE_MAX_AGE_HOURS", "6")),
+                app_token=os.environ.get("CFTC_APP_TOKEN"),
+            )
+            parsed.setdefault("raw_series", {})["cot_state"] = cot_state
+            print(
+                f"    CFTC COT: status={cot_state.get('status')} "
+                f"as_of={cot_state.get('as_of')} "
+                f"managed_money_net={cot_state.get('managed_money_net')}"
+            )
+        except Exception as cot_error:
+            parsed.setdefault("raw_series", {})["cot_state"] = {
+                "version": "cftc-cot-v1", "source": "CFTC_DISAGGREGATED_COMBINED",
+                "status": "UNAVAILABLE", "error": type(cot_error).__name__,
+            }
+            print(f"⚠️  CFTC COT unavailable; continuing without weekly positioning: {cot_error}", file=sys.stderr)
+    else:
+        parsed.setdefault("raw_series", {})["cot_state"] = {
+            "version": "cftc-cot-v1", "source": "CFTC_DISAGGREGATED_COMBINED",
+            "status": "DISABLED",
         }
 
     # Macro causality is evaluated after both the fresh event and the point-in-time
@@ -1320,6 +1400,31 @@ def run():
     except Exception as e:
         print(f"⚠️  Thesis recomposition failed (analysis continues): {e}", file=sys.stderr)
 
+
+    # One structured SMC evidence packet feeds both the analyst and the chart.
+    # It uses confirmed pivots and close-confirmed external breaks only.
+    try:
+        from src.smc_structure_engine import build_smc_structure
+        smc_m15 = build_smc_structure(parsed, "m15")
+        smc_h1 = build_smc_structure(parsed, "h1")
+        parsed.setdefault("raw_series", {})["smc_structure"] = smc_m15
+        parsed["raw_series"]["smc_structure_h1"] = smc_h1
+        market_state["smc_structure"] = smc_m15
+        market_state["smc_structure_h1"] = smc_h1
+        print(
+            "    SMC v2: status={} bias={} external_events={} active_fvg={} active_ob={}".format(
+                smc_m15.get("status"), smc_m15.get("structure_bias"),
+                len(smc_m15.get("events") or []), len(smc_m15.get("fvg") or []),
+                len(smc_m15.get("order_blocks") or []),
+            ),
+            flush=True,
+        )
+    except Exception as smc_error:
+        parsed.setdefault("raw_series", {})["smc_structure"] = {
+            "version": "smc-structure-v2", "status": "ERROR",
+            "error": type(smc_error).__name__,
+        }
+        print(f"🟠 SMC context degraded; other analysis continues: {smc_error}", file=sys.stderr)
 
     # Build the same deterministic multi-domain evidence before the LLM call.
     # The model can explain the evidence, but the ranker still owns the plans.
@@ -1544,8 +1649,40 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
-    # Canonical delivery contract: after normalization/audit, freeze the exact
-    # execution plan consumed by every customer renderer and chart.
+    # Last-mile CFD quote: the multi-expiry scrape and analysis can take minutes.
+    # Refresh immediately after deterministic analysis, before plans and charts are frozen.
+    try:
+        price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=120)
+        from src.data_clock import apply_data_clock
+        apply_data_clock(parsed)
+        print(
+            "    [latency] delivery quote status={} price={} age={}s move={} "
+            "new_entries_allowed={}".format(
+                price_refresh.get("status"),
+                parsed.get("cfd_price"),
+                price_refresh.get("age_seconds", "UNKNOWN"),
+                price_refresh.get("move_points", "UNKNOWN"),
+                price_refresh.get("new_entries_allowed"),
+            ),
+            flush=True,
+        )
+    except Exception as price_refresh_error:
+        # Fail closed for fresh entries, but keep the observed OI/news evidence.
+        from src.live_price_refresh import _block_new_entries
+        _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
+        parsed.setdefault("raw_series", {})["late_price_refresh"] = {
+            "version": "delivery-price-v1",
+            "status": "FAILED",
+            "reason": "PRICE_REFRESH_UNAVAILABLE",
+            "error": type(price_refresh_error).__name__,
+        }
+        print(
+            f"🟠 Last-mile price refresh failed; new entries blocked: {price_refresh_error}",
+            file=sys.stderr,
+        )
+
+    # Canonical delivery contract: after normalization/audit and live quote refresh,
+    # freeze the exact execution plan consumed by every customer renderer and chart.
     canonical_execution = ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
     if not canonical_execution and "execution_for_context" in locals():
         canonical_execution = execution_for_context
@@ -1595,12 +1732,12 @@ def run():
 
     # Compact Git quant archive: structured evidence only, never PNG images.
     try:
-        archive_fe_snapshot(parsed, fe_metrics)
+        # GitHub stores non-OI evidence only. Full OI/options snapshots remain in Supabase.
+        archive_analysis_snapshot(parsed, ai_result)
         archive_trade_plan(
             parsed,
             canonical_execution,
             active_trade_state=active_trade_state,
-            conviction=parsed.get("raw_series", {}).get("conviction"),
         )
     except Exception as archive_error:
         print(f"⚠️  Git quant archive unavailable: {archive_error}", file=sys.stderr)

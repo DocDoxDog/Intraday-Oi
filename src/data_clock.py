@@ -35,14 +35,22 @@ def build_data_clock(parsed: dict[str, Any]) -> dict[str, Any]:
     auction_status = "OK" if (technical.get("auction") or {}).get("status") == "OK" else "UNKNOWN"
     macro_status = "OK" if (raw.get("macro_state") or {}).get("status") == "OK" else "UNKNOWN"
     flow_status = "OK" if (raw.get("order_flow") or {}).get("status") == "OK" else "UNKNOWN"
+    conversion = parsed.get("price_conversion") or {}
     return {
         "version": "data-clock-v1",
         "entries": [
             entry("futures_price", REALTIME, "quikstrike_snapshot", observed_at=observed,
                   status="OK" if parsed.get("future_price") is not None else "UNKNOWN"),
             entry("cfd_spot", REALTIME, str(parsed.get("spot_source") or "twelve_data"),
-                  observed_at=((parsed.get("price_conversion") or {}).get("source_timestamp") or observed),
-                  status="OK" if parsed.get("cfd_price") is not None else "UNKNOWN"),
+                  observed_at=(conversion.get("source_timestamp") or observed),
+                  as_of=conversion.get("source_timestamp"),
+                  status="OK" if parsed.get("cfd_price") is not None else "UNKNOWN",
+                  freshness_seconds=conversion.get("age_seconds"),
+                  provenance={
+                      "endpoint": conversion.get("source_endpoint"),
+                      "refresh_stage": conversion.get("refresh_stage"),
+                      "max_age_seconds": conversion.get("max_age_seconds"),
+                  }),
             entry("options_oi_gamma", EOD_DELAYED, "cme_quikstrike",
                   observed_at=observed, as_of=raw.get("oi_as_of"),
                   status=option_status,

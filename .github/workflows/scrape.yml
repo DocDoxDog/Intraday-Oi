@@ -60,6 +60,7 @@ jobs:
             .runtime/telegram_recipients.enc
             .runtime/news_event_delivery.json
             .runtime/discord_event_delivery.json
+            .runtime/cot_state.json
           key: intraday-oi-state-main-${{ github.run_id }}
           restore-keys: |
             intraday-oi-state-main-
@@ -164,7 +165,7 @@ jobs:
         run: |
           python -m compileall -q src scripts
           python -c "import src.main; from src.local_supabot import generate_market_narrative; print('✅ Intraday-Oi package imports OK')"
-          python -m pytest -q tests/test_supabot_llm.py tests/test_telegram_analyst.py tests/test_parser_expected_ranges.py tests/test_run_policy.py tests/test_15m_article_narrative.py tests/test_runtime_guard.py tests/test_runtime_delivery.py tests/test_twelve_data.py tests/test_emergency_delivery.py tests/test_news_event_clock.py tests/test_macro_causality.py tests/test_cfd_anchor.py tests/test_scraper_browser.py tests/test_volatility_profile_chart.py tests/test_time_series_engine.py tests/test_utility_layer.py tests/test_json_safety.py
+          python -m pytest -q tests/test_supabot_llm.py tests/test_telegram_analyst.py tests/test_parser_expected_ranges.py tests/test_run_policy.py tests/test_15m_article_narrative.py tests/test_runtime_guard.py tests/test_runtime_delivery.py tests/test_twelve_data.py tests/test_emergency_delivery.py tests/test_news_event_clock.py tests/test_macro_causality.py tests/test_cfd_anchor.py tests/test_scraper_browser.py tests/test_volatility_profile_chart.py tests/test_time_series_engine.py tests/test_utility_layer.py tests/test_json_safety.py tests/test_smc_chart.py tests/test_smc_structure_engine.py tests/test_live_price_refresh.py tests/test_discord_event_delivery.py tests/test_github_quant_archive.py tests/test_weekly_intelligence.py tests/test_evidence_fusion.py tests/test_cftc_cot.py
 
       - name: Run live Intraday-Oi pipeline with local supaBOT core
         env:
@@ -180,6 +181,9 @@ jobs:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_GROUP_ID: ${{ secrets.LINE_GROUP_ID }}
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          CFTC_APP_TOKEN: ${{ secrets.CFTC_APP_TOKEN }}
+          CFTC_COT_CACHE_PATH: .runtime/cot_state.json
+          CFTC_COT_CACHE_MAX_AGE_HOURS: "6"
           TWELVEDATA_SYMBOL: XAU/USD
           PYTHONUNBUFFERED: "1"
           QUIKSTRIKE_PREFER_ENV_URL: "1"
@@ -220,7 +224,10 @@ jobs:
           python scripts/sync_github_journal.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/journal REPORTS/TRADE_PERFORMANCE.md data/ohlcv data/plans data/options_snapshots data/news 2>/dev/null || true
+          # OI/options snapshots are intentionally not committed to this public repository.
+          git rm -r --cached data/options_snapshots 2>/dev/null || true
+          rm -rf data/options_snapshots
+          git add data/journal REPORTS/TRADE_PERFORMANCE.md data/ohlcv data/plans data/news data/analysis 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "ℹ️ No journal/OHLCV changes to commit"
           else
@@ -253,4 +260,5 @@ jobs:
             .runtime/telegram_recipients.enc
             .runtime/news_event_delivery.json
             .runtime/discord_event_delivery.json
+            .runtime/cot_state.json
           key: intraday-oi-state-main-${{ github.run_id }}

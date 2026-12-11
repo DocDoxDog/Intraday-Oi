@@ -101,13 +101,15 @@ def test_tv_and_smc_use_left_round_price_axes_and_clean_footer():
     tv = Path("src/tv_chart.py").read_text(encoding="utf-8")
     story = Path("src/market_story_chart.py").read_text(encoding="utf-8")
     smc = Path("src/smc_chart.py").read_text(encoding="utf-8")
+    smc_renderer = Path("src/smc_chart_v2.py").read_text(encoding="utf-8")
     assert 'left=True' in tv and 'MultipleLocator(10.0)' in tv
     assert 'OI 1SD {_fmt(down_1sd, 1)} / {_fmt(up_1sd, 1)}' in tv
     assert 'left=True' in story and 'MultipleLocator(10.0)' in story
     assert 'left=True' in smc and 'MultipleLocator(10.0)' in smc
-    assert 'ORB {orb[\'name\']} HIGH' in smc
-    assert 'clip_on=True' in smc
-
+    assert 'left=True' in smc_renderer and 'MultipleLocator(10.0)' in smc_renderer
+    assert 'clip_on=True' in smc_renderer
+    assert 'ORB' not in smc_renderer
+    assert 'ORDER BLOCK' in smc_renderer
 
 def test_gamma_full_rows_are_sorted_after_distant_gex_merge():
     from src.gamma_chart import _trim_full_rows

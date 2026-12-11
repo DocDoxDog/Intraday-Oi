@@ -72,3 +72,54 @@ def test_weekly_report_fails_open_when_supabase_is_unavailable(monkeypatch):
     )
     assert "GOLD WEEKLY RECAP" in report
     assert "source unavailable" in report
+
+
+
+def test_news_archive_merges_reaction_update_for_weekly_recap(tmp_path, monkeypatch):
+    import json
+    from src.weekly_intelligence import _load_news_archive
+
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "data/news/news_history.jsonl"
+    path.parent.mkdir(parents=True)
+    rows = [
+        {
+            "news_uid": "cpi-002", "record_type": "news",
+            "source": "ff_calendar", "title": "US CPI",
+            "impact": "HIGH", "relevance": "HIGH",
+            "scheduled_at_utc": "2026-12-03T13:30:00+00:00",
+            "forecast": "3.0", "previous": "3.1",
+        },
+        {
+            "news_uid": "cpi-002", "record_type": "news_update",
+            "recorded_at_utc": "2026-12-03T14:00:00+00:00",
+            "actual": "2.9", "m15_range_pts": 18.5,
+        },
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    start = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    news = _load_news_archive(start, end)
+    assert len(news) == 1
+    assert news[0]["actual"] == "2.9"
+    assert news[0]["m15_range_pts"] == 18.5
+
+
+
+def test_weekly_oi_fetch_never_reads_git_archive(monkeypatch):
+    import src.weekly_intelligence as weekly
+
+    class BrokenQuery:
+        def select(self, *_args): return self
+        def gte(self, *_args): return self
+        def lt(self, *_args): return self
+        def order(self, *_args, **_kwargs): return self
+        def limit(self, *_args): return self
+        def execute(self): raise RuntimeError("supabase unavailable")
+
+    class BrokenClient:
+        def table(self, *_args): return BrokenQuery()
+
+    assert not hasattr(weekly, "_load_oi_archive_rows")
+    assert weekly._fetch_snapshots(BrokenClient(), datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 2, tzinfo=timezone.utc)) == []
+    assert weekly._fetch_latest_snapshot(BrokenClient()) is None
