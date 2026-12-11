@@ -26,18 +26,6 @@ COT_FIELDS = (
     "swap__positions_short_all",
     "m_money_positions_long_all",
     "m_money_positions_short_all",
-    "m_money_positions_spread",
-    "other_rept_positions_long",
-    "other_rept_positions_short",
-    "tot_rept_positions_long_all",
-    "tot_rept_positions_short",
-    "nonrept_positions_long_all",
-    "nonrept_positions_short_all",
-    "change_in_open_interest_all",
-    "change_in_m_money_long_all",
-    "change_in_m_money_short_all",
-    "pct_of_oi_m_money_long_all",
-    "pct_of_oi_m_money_short_all",
 )
 
 
