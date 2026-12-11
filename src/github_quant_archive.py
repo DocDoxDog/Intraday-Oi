@@ -304,6 +304,15 @@ def load_oi_archive(
                     stamp = _archive_stamp(row.get("captured_at"))
                     if stamp is None or (lower and stamp < lower) or (upper and stamp >= upper):
                         continue
+                    if "raw_series" not in row:
+                        row["raw_series"] = {
+                            "totals": row.get("totals") or {},
+                            "gex": row.get("gex") or {},
+                            "expected_ranges": row.get("expected_ranges") or [],
+                            "delta_markers": row.get("delta_markers") or [],
+                            "strike_rows": row.get("strike_rows") or [],
+                            "expiry_snapshots": row.get("expiry_snapshots") or [],
+                        }
                     rows.append(row)
         except (OSError, EOFError):
             continue
