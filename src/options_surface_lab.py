@@ -19,7 +19,10 @@ from statistics import median
 from typing import Any
 
 from .options_data_quality import assess_options_data
-from .svi_arbitrage import svi_static_arbitrage_check
+from .svi_arbitrage import (
+    svi_calendar_arbitrage_check,
+    svi_static_arbitrage_check,
+)
 
 
 def _n(value: Any) -> float | None:
@@ -417,5 +420,6 @@ __all__ = [
     "gex_price_profile",
     "implied_vol_black76",
     "summarize_greek_surface",
+    "svi_calendar_arbitrage_check",
     "svi_static_arbitrage_check",
 ]
