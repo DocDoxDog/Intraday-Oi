@@ -1,9 +1,21 @@
 """Deterministic OI exposure, flow hypotheses and migration analysis."""
 from __future__ import annotations
 from typing import Any
+from datetime import datetime
 def _f(v:Any,d=None):
     try:return float(v)
     except (TypeError,ValueError):return d
+
+def _epoch(value):
+    if value in (None, ""):
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            return None
+        return stamp.timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return None
 def classify_flow(row, price_change=None, iv_change=None):
     """Describe observed OI/price co-movement without guessing who opened what.
 
@@ -140,8 +152,8 @@ def enrich(current,previous=None):
     current_call=side_total(rows,"oiCall")
     previous_put=side_total(pr,"oiPut")
     previous_call=side_total(pr,"oiCall")
-    current_stamp = _f(current.get("captured_at_epoch"))
-    previous_stamp = _f(previous_obj.get("captured_at_epoch"))
+    current_stamp = _epoch(current.get("captured_at") or current.get("observed_at") or current.get("timestamp"))
+    previous_stamp = _epoch(previous_obj.get("captured_at") or previous_obj.get("observed_at") or previous_obj.get("timestamp"))
     elapsed_seconds = current_stamp - previous_stamp if current_stamp is not None and previous_stamp is not None and current_stamp >= previous_stamp else None
     history_delta = {
         "status": "VALID" if previous_put is not None and previous_call is not None else "UNKNOWN",
