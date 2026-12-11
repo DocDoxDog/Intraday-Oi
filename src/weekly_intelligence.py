@@ -202,12 +202,20 @@ def _load_news_archive(start: datetime, end: datetime) -> list[dict[str, Any]]:
     path = Path("data/news/news_history.jsonl")
     if not path.exists():
         return []
-    rows = []
+    merged: dict[str, dict[str, Any]] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
             item = json.loads(line)
         except (TypeError, ValueError):
             continue
+        uid = str(item.get("news_uid") or item.get("title") or item.get("recorded_at_utc") or "")
+        prior = merged.get(uid, {})
+        merged[uid] = {
+            **prior,
+            **{key: value for key, value in item.items() if value not in (None, "")},
+        }
+    rows = []
+    for item in merged.values():
         event_time = item.get("scheduled_at_utc") or item.get("event_time") or item.get("published_at_utc")
         stamp = _dt(event_time)
         if stamp is None or not (start <= stamp < end):
@@ -221,6 +229,144 @@ def _load_news_archive(start: datetime, end: datetime) -> list[dict[str, Any]]:
             "published_at": item.get("published_at_utc"),
         })
     return _dedupe_news(rows)
+
+
+def _normalize_market_news(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    normalized = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        normalized.append({
+            **item,
+            "external_id": item.get("news_uid") or item.get("external_id"),
+            "headline": item.get("title") or item.get("headline"),
+            "event_time": item.get("scheduled_at_utc") or item.get("published_at_utc") or item.get("event_time"),
+            "published_at": item.get("published_at_utc") or item.get("published_at"),
+            "relevance": item.get("impact") or item.get("relevance"),
+        })
+    return _dedupe_news(normalized)
+
+
+def _fetch_market_news(
+    client: Any,
+    start: datetime,
+    end: datetime,
+    *,
+    upcoming: bool = False,
+) -> list[dict[str, Any]]:
+    fields = (
+        "news_uid,source,currency,impact,title,summary,scheduled_at_utc,"
+        "published_at_utc,forecast,previous,actual,m15_range_pts"
+    )
+    data: dict[str, dict[str, Any]] = {}
+    date_fields = ("scheduled_at_utc",) if upcoming else ("scheduled_at_utc", "published_at_utc")
+    for field in date_fields:
+        try:
+            query = (
+                client.table("market_news")
+                .select(fields)
+                .gte(field, start.isoformat())
+                .lt(field, end.isoformat())
+                .order(field, desc=False)
+            )
+            for row in query.execute().data or []:
+                if isinstance(row, dict):
+                    uid = str(row.get("news_uid") or f"{row.get('title')}|{row.get(field)}")
+                    data[uid] = {**data.get(uid, {}), **row}
+        except Exception:
+            continue
+    return _normalize_market_news(list(data.values()))
+
+
+def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | None = None) -> list[dict[str, Any]]:
+    rows = []
+    try:
+        query = (
+            client.table("options_flow_snapshots")
+            .select(SNAP_FIELDS)
+            .gte("captured_at", start.isoformat())
+            .lt("captured_at", end.isoformat())
+            .order("captured_at", desc=False)
+        )
+        if contract:
+            prefix = str(contract).split(" (", 1)[0].strip()
+            query = query.ilike("contract", prefix + "%")
+        rows = query.execute().data or []
+    except Exception:
+        rows = []
+    if rows:
+        return rows
+    archived = _load_oi_archive_rows(start, end)
+    if contract:
+        prefix = str(contract).split(" (", 1)[0].strip().upper()
+        archived = [row for row in archived if str(row.get("contract") or "").upper().startswith(prefix)]
+    return archived
+
+
+def _fetch_latest_snapshot(client, contract: str | None = None) -> dict[str, Any] | None:
+    try:
+        query = (
+            client.table("options_flow_snapshots")
+            .select(SNAP_FIELDS)
+            .order("captured_at", desc=True)
+            .limit(1)
+        )
+        if contract:
+            prefix = str(contract).split(" (", 1)[0].strip()
+            query = query.ilike("contract", prefix + "%")
+        rows = query.execute().data or []
+        if rows:
+            return rows[0]
+    except Exception:
+        pass
+    archived = _load_oi_archive_rows()
+    if contract:
+        prefix = str(contract).split(" (", 1)[0].strip().upper()
+        archived = [row for row in archived if str(row.get("contract") or "").upper().startswith(prefix)]
+    return archived[-1] if archived else None
+
+
+def _fetch_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    try:
+        rows = _fetch_market_news(client, start, end)
+        if rows:
+            return rows
+    except Exception:
+        pass
+    try:
+        query = (
+            client.table("news_announcements")
+            .select(NEWS_FIELDS)
+            .gte("event_time", start.isoformat())
+            .lt("event_time", end.isoformat())
+            .order("event_time", desc=False)
+        )
+        rows = query.execute().data or []
+        if rows:
+            return _dedupe_news(rows)
+    except Exception:
+        pass
+    return _load_news_archive(start, end)
+
+
+def _fetch_upcoming_news(client, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    try:
+        rows = _fetch_market_news(client, start, end, upcoming=True)
+        if rows:
+            return rows
+    except Exception:
+        pass
+    try:
+        query = (
+            client.table("news_announcements")
+            .select(NEWS_FIELDS)
+            .gte("event_time", start.isoformat())
+            .lt("event_time", end.isoformat())
+            .order("event_time", desc=False)
+        )
+        return _dedupe_news(query.execute().data or [])
+    except Exception:
+        return _load_news_archive(start, end)
 
 
 def _fetch_snapshots(client, start: datetime, end: datetime, contract: str | None = None) -> list[dict[str, Any]]:
