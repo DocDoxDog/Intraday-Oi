@@ -164,15 +164,7 @@ def black76_greeks(
     # Calendar charm is evaluated as -d(delta)/d(remaining maturity).
     # A symmetric bump avoids fragile closed-form sign/unit conventions.
     h = min(max(t * 1e-4, 1e-8), t * 0.25)
-    earlier_days = (t + h) * 365.0
-    later_days = (t - h) * 365.0
-    delta_earlier = black76_greeks(
-        f, k, sigma, earlier_days, rate=r, option_type=side
-    )["delta"]
-    delta_later = black76_greeks(
-        f, k, sigma, later_days, rate=r, option_type=side
-    )["delta"]
-    # Avoid recursive evaluation by computing bumped deltas directly.
+    # Compute bumped deltas directly to avoid recursive Greek evaluation.
     def _delta_at(remaining_years: float) -> float:
         bumped = _black76_terms(f, k, sigma, remaining_years * 365.0, r)
         if bumped is None:
@@ -182,7 +174,6 @@ def black76_greeks(
             _normal_cdf(bumped_d1)
             if call else _normal_cdf(bumped_d1) - 1.0
         )
-    del earlier_days, later_days, delta_earlier, delta_later
     charm_unit = -(
         _delta_at(t + h) - _delta_at(t - h)
     ) / (2.0 * h * 365.0)
