@@ -42,7 +42,13 @@ def test_git_analysis_archive_excludes_oi_payloads(tmp_path, monkeypatch):
             "strike_rows": [{"strike": 4200, "call_oi": 1000}],
             "market_state": {"gamma": {"net_gex": 12000000}, "trend": "BULLISH"},
             "macro_state": {"macro_bias": "MIXED"},
-            "market_psychology": {"state": "OBSERVE", "positioning_events": [{"oi_change": 22}]},
+            "market_psychology": {"state": "OBSERVE", "positioning_events": [{"oi_change": 22, "hypothesis": "dealer short gamma near 4200"}]},
+            "multi_domain": {
+                "macro": {"regime": "GOLD_SUPPORTIVE"},
+                "psychology": {"oi_effects": [{"strike": 4200, "delta_oi": 50, "read": "call build"}]},
+                "evidence_fusion": {"oi_context": {"net_gex_estimate": 12000000}},
+                "quant": {"options_surface": {"skew": 0.3}, "timeframes": {"m15": {"atr14": 4.2}}},
+            },
         },
         "technical_context": {
             "timeframes": {"m15": {"atr14": 4.2}},
@@ -65,6 +71,11 @@ def test_git_analysis_archive_excludes_oi_payloads(tmp_path, monkeypatch):
     assert row["analysis_summary"]["analysis_status"] == "OK"
     assert "market_view" not in row["analysis_summary"]
     assert "analyst_output" not in row
+    assert "market_psychology" not in row
+    assert "psychology" not in row["multi_domain"]
+    assert "evidence_fusion" not in row["multi_domain"]
+    assert "options_surface" not in row["multi_domain"]["quant"]
+    assert row["multi_domain"]["macro"]["regime"] == "GOLD_SUPPORTIVE"
     assert not Path("data/options_snapshots").exists()
 
 
