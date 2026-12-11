@@ -387,6 +387,5 @@ __all__ = [
     "gex_price_profile",
     "implied_vol_black76",
     "summarize_greek_surface",
-    "svi_calendar_arbitrage_check",
     "svi_static_arbitrage_check",
 ]
