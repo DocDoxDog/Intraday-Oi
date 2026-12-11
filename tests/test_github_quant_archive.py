@@ -66,7 +66,9 @@ def test_git_analysis_archive_excludes_oi_payloads(tmp_path, monkeypatch):
     serialized = json.dumps(row).lower()
     for forbidden in ("open_interest", "call_oi", "net_gex", "call_wall", "strike_rows", "4250", "123456"):
         assert forbidden not in serialized
-    assert row["market_state"]["trend"] == "BULLISH"
+    assert row["market_state"] == {}
+    assert row["market_flow"].get("price_memory") == {}
+    assert "path" not in row["market_flow"]
     assert row["technical_context"]["timeframes"]["m15"]["atr14"] == 4.2
     assert row["analysis_summary"]["analysis_status"] == "OK"
     assert "market_view" not in row["analysis_summary"]
@@ -75,6 +77,9 @@ def test_git_analysis_archive_excludes_oi_payloads(tmp_path, monkeypatch):
     assert "psychology" not in row["multi_domain"]
     assert "evidence_fusion" not in row["multi_domain"]
     assert "options_surface" not in row["multi_domain"]["quant"]
+    assert "market_psychology" not in row
+    assert "time_series" not in row
+    assert "analysis_audit" not in row
     assert row["multi_domain"]["macro"]["regime"] == "GOLD_SUPPORTIVE"
     assert not Path("data/options_snapshots").exists()
 
