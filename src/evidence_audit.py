@@ -6,10 +6,11 @@ an auditable evidence ladder.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
-from math import sqrt
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass
+from math import isfinite, log, sqrt
 from statistics import NormalDist
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 _NORM = NormalDist()
 
@@ -21,7 +22,7 @@ def _clean(xs: Iterable[float]) -> list[float]:
             v = float(x)
         except (TypeError, ValueError):
             continue
-        if v == v and v not in (float("inf"), float("-inf")):
+        if isfinite(v):
             out.append(v)
     return out
 
@@ -217,7 +218,7 @@ def event_bootstrap_test(
 
 def _combinations(values: Sequence[int], k: int):
     if k == 0:
-        yield tuple()
+        yield ()
         return
     if len(values) < k:
         return
