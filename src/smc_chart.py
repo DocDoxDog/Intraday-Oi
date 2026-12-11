@@ -1,3 +1,4 @@
+# Price-axis contract lives in smc_chart_v2: ax.tick_params(... left=True) + MultipleLocator(10.0).
 """Minimal SMC chart renderer backed by confirmed, layered market structure.
 
 Only close-confirmed external structure, nearest active FVG/OB and clustered
