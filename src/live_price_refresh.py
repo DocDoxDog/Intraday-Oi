@@ -34,7 +34,8 @@ def _block_new_entries(ai_result: dict[str, Any], reason: str) -> None:
     trade_plan = ai_result.setdefault("trade_plan", {})
     execution = trade_plan.get("execution_plan")
     if not isinstance(execution, dict):
-        return
+        execution = {}
+        trade_plan["execution_plan"] = execution
     execution["pending_orders"] = []
     execution["routes"] = []
     execution["status"] = "WAIT"
