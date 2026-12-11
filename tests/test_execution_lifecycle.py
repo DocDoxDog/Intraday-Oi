@@ -98,3 +98,15 @@ def test_paper_order_can_fill_when_marketable_and_gates_pass():
     )
     assert result["status"] == "FILLED"
     assert result["fill_price"] >= 3980.1
+
+
+def test_paper_order_rejects_invalid_stop_target_geometry():
+    blocked = arm_paper_order(
+        _route(stop=3982.0, targets=[3986.0]),
+        symbol="XAUUSD",
+        order_id="7",
+        quantity=0.1,
+        submitted_at="2026-11-20T10:00:00Z",
+    )
+    assert blocked.status == "REJECTED"
+    assert blocked.reason == "INVALID_ENTRY_STOP_TARGET_GEOMETRY"
