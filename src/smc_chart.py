@@ -305,7 +305,7 @@ def _price_window(rows: list[dict[str, Any]], current: float | None) -> tuple[fl
     return low - span * 0.08, high + span * 0.10
 
 
-def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
+def _render_smc_chart_legacy(parsed: dict[str, Any], timeframe: str = "m15") -> bytes;
     timeframe = str(timeframe or "m15").lower()
     rows = _rows(parsed, timeframe, 115)
     if len(rows) < 30:
@@ -601,3 +601,10 @@ def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
 
 
 __all__ = ["render_smc_chart"]
+
+
+
+def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
+    """Render the uncluttered, close-confirmed SMC structure chart."""
+    from src.smc_chart_v2 import render_smc_chart_v2
+    return render_smc_chart_v2(parsed, timeframe)
