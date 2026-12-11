@@ -56,7 +56,7 @@ def _state_path() -> Path:
 def _load_state() -> dict[str, Any]:
     path = _state_path()
     if not path.exists():
-        return {"sent": {}, "last_signature": None}
+        return {"sent": {}, "last_signature": None, "last_delivery_at": None}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
@@ -66,6 +66,7 @@ def _load_state() -> dict[str, Any]:
     return {
         "sent": payload.get("sent") if isinstance(payload.get("sent"), dict) else {},
         "last_signature": payload.get("last_signature"),
+        "last_delivery_at": payload.get("last_delivery_at"),
     }
 
 
@@ -499,6 +500,27 @@ def send_event_updates(
         now=now,
         state=state,
     )
+    # Discord is a lower-frequency mirror, not a second 15-minute Telegram feed.
+    # Limit normal events to one digest every 45 minutes; urgent news can bypass.
+    try:
+        cooldown_minutes = max(0, int(os.environ.get("DISCORD_GLOBAL_COOLDOWN_MINUTES", "45")))
+    except (TypeError, ValueError):
+        cooldown_minutes = 45
+    last_delivery = _dt(state.get("last_delivery_at"))
+    cooldown_active = bool(
+        last_delivery
+        and cooldown_minutes > 0
+        and (now.astimezone(UTC) - last_delivery).total_seconds() < cooldown_minutes * 60
+    )
+    priority = {"BREAKING": 0, "POST_T5": 1, "PRE_T15": 2, "STRUCTURE_CHANGE": 3}
+    urgent = [item for item in plan if str(item.get("context") or "").upper() in {"BREAKING", "POST_T5"}]
+    if cooldown_active:
+        plan = urgent[:1]
+    elif plan:
+        plan = sorted(
+            plan,
+            key=lambda item: priority.get(str(item.get("context") or "").upper(), 4),
+        )[:1]
     delivered: list[str] = []
 
     try:
@@ -605,6 +627,7 @@ def send_event_updates(
             )
             continue
         state["sent"][key] = now.astimezone(UTC).isoformat()   # avoid re-sending part 1 next run
+        state["last_delivery_at"] = now.astimezone(UTC).isoformat()
         delivered.append(key)
         print(f"✅ Discord delivered: {key}", flush=True)
 
@@ -621,3 +644,38 @@ def send_event_updates(
     except OSError as exc:
         print(f"🟠 Discord event state save failed: {exc}", flush=True)
     return delivered
+
+
+
+def send_weekly_report(
+    mode: str,
+    report: str,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Send a single Saturday/Sunday Discord digest, deduplicated by report date."""
+    if not enabled() or not str(report or "").strip():
+        return False
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    current = current.astimezone(UTC)
+    local_date = current.astimezone(ICT).date().isoformat()
+    key = f"weekly:{mode}:{local_date}"
+    state = _load_state()
+    _prune_sent(state, current)
+    if key in state["sent"]:
+        return False
+    label = "WEEKLY PERFORMANCE REVIEW" if mode == "weekly_recap" else "NEXT WEEK MARKET PLAN"
+    chunks = _split_message(f"**GOLD — {label}**\n\n{report}")
+    try:
+        for chunk in chunks:
+            _post_webhook(chunk)
+    except Exception as exc:
+        print(f"⚠️ Discord weekly digest failed ({key}): {exc}", flush=True)
+        return False
+    state["sent"][key] = current.isoformat()
+    state["last_delivery_at"] = current.isoformat()
+    _save_state(state)
+    print(f"✅ Discord weekly digest delivered: {key}", flush=True)
+    return True
