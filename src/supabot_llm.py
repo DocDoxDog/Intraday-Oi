@@ -712,7 +712,7 @@ History และ News
 - News ≠ Entry
 - Level ≠ Trigger
 - OI/ΔOI/Churn บอกกิจกรรม/positioning context แต่ไม่บอก aggressor โดยลำพัง
-- CFTC COT เป็นข้อมูลตำแหน่งรายสัปดาห์ (Tuesday positions, normally Friday release) ใช้เป็น slow context เท่านั้น ไม่ใช่ intraday flow
+- ใช้ raw_series.multi_domain.evidence_fusion เป็นสรุป alignment/conflict ระหว่าง price structure, macro, classified flow และ price journey; confidence คือระดับความสอดคล้อง ไม่ใช่ probability\n- CFTC COT เป็นข้อมูลตำแหน่งรายสัปดาห์ (Tuesday positions, normally Friday release) ใช้เป็น slow context เท่านั้น ไม่ใช่ intraday flow
 - ห้ามสรุปว่า Market Maker หรือรายใหญ่กำลังซื้อ/ขายจาก OI หรือ GEX เพียงอย่างเดียว; แยก observed data, model estimate และ hypothesis
 - Negative Gamma = มีโอกาสขยายการเคลื่อนไหว; Positive Gamma = มีโอกาสช่วยชะลอการแกว่ง
 - เมื่อ Negative Gamma กระจุกตัวใกล้ราคาปัจจุบัน และ price path กำลังเคลื่อนออกจาก pocket นั้น ให้ประเมิน "gamma squeeze / hedging feedback risk" เป็นกลไกการเร่งตัวแบบมีเงื่อนไข ไม่ใช่ทิศทางอัตโนมัติ
