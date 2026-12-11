@@ -69,3 +69,25 @@ def test_cot_failure_is_fail_open_and_does_not_create_position_signal(tmp_path, 
     )
     assert result["status"] == "UNAVAILABLE"
     assert result["error"] == "CFTCError"
+
+
+def test_fetch_cot_rows_uses_official_combined_gold_dataset_fields():
+    class Response:
+        def raise_for_status(self): pass
+        def json(self):
+            return [{"contract_market_name": "GOLD - COMMODITY EXCHANGE INC."}]
+
+    class Session:
+        def __init__(self): self.call = None
+        def get(self, url, **kwargs):
+            self.call = (url, kwargs)
+            return Response()
+
+    session = Session()
+    rows = cot.fetch_cot_rows(session=session, limit=52)
+    url, kwargs = session.call
+    assert url == "https://publicreporting.cftc.gov/resource/kh3c-gbw2.json"
+    assert kwargs["params"]["$limit"] == "52"
+    assert "m_money_positions_long_all" in kwargs["params"]["$select"]
+    assert "m_money_positions_short_all" in kwargs["params"]["$select"]
+    assert rows[0]["contract_market_name"].startswith("GOLD")
