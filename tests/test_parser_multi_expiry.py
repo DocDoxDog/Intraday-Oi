@@ -101,3 +101,80 @@ def test_secondary_oi_change_and_churn_image_map():
     assert merged[0]["churnPut"] == 4
     assert merged[0]["churnCall"] == 2
     assert totals["churn"] == 6
+
+
+def test_parser_preserves_primary_expiry_source_screenshot_after_0dte_rollover():
+    def raw(code, dte, image):
+        return {
+            "chart_data": {
+                "strike_rows": [{
+                    "coords": "0,0,1,1",
+                    "templateid": "x",
+                    "fields": {
+                        "title": "4600 Strike",
+                        "oiPut": "10",
+                        "oiCall": "20",
+                        "oiTotal": "30",
+                        "gamma": "0.1",
+                    },
+                }],
+                "future_markers": ["Future: 4605"],
+                "expected_ranges": [],
+            },
+            "expiration_selection": {"selected": code, "dte_hint": dte},
+            "page_heading": f"Gold ({code}) ({dte} DTE) vs 4605",
+            "page_text": "",
+            "source_screenshot": image,
+        }
+
+    front_image = b"FRONT-0DTE-SCREENSHOT"
+    next_image = b"NEXT-EXPIRY-SCREENSHOT"
+    front = raw("OGU6", 0.10, front_image)
+    next_expiry = raw("G4RQ6", 2.38, next_image)
+
+    result = parse({
+        "expiration_snapshots": [front, next_expiry],
+        **front,
+    })
+
+    assert result["expiration_rollover"] is True
+    assert result["front_expiration_code"] == "OGU6"
+    assert result["primary_expiration_code"] == "G4RQ6"
+    assert result["screenshot"] == next_image
+    assert all("screenshot" not in item for item in result["expiration_snapshots"])
+
+
+def test_parser_does_not_attach_front_screenshot_to_rolled_expiry_without_own_image():
+    def raw(code, dte, image=None):
+        return {
+            "chart_data": {
+                "strike_rows": [{
+                    "coords": "0,0,1,1",
+                    "templateid": "x",
+                    "fields": {
+                        "title": "4600 Strike",
+                        "oiPut": "10",
+                        "oiCall": "20",
+                        "oiTotal": "30",
+                    },
+                }],
+                "future_markers": ["Future: 4605"],
+                "expected_ranges": [],
+            },
+            "expiration_selection": {"selected": code, "dte_hint": dte},
+            "page_heading": f"Gold ({code}) ({dte} DTE) vs 4605",
+            "page_text": "",
+            "source_screenshot": image,
+        }
+
+    front_image = b"FRONT-0DTE-SCREENSHOT"
+    front = raw("OGU6", 0.10, front_image)
+    next_expiry = raw("G4RQ6", 2.38)
+
+    result = parse({
+        "expiration_snapshots": [front, next_expiry],
+        **front,
+    })
+
+    assert result["primary_expiration_code"] == "G4RQ6"
+    assert result["screenshot"] is None
