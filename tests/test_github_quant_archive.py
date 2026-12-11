@@ -16,12 +16,6 @@ def test_quant_archive_writes_structured_records(tmp_path, monkeypatch):
         "dte": 0.5,
         "raw_series": {},
     }
-    fe = {
-        "basis": {"basis_zscore": 2.1},
-        "greeks": {"net_vanna_exposure": 10.0, "net_charm_exposure": -4.0},
-        "regimes": {"vanna": "VANNA_TAILWIND", "charm": "CHARM_PINNING"},
-        "volatility_surface": {"risk_reversal_25d": 0.02, "term_regime": "BACKWARDATION"},
-    }
     archive_trade_plan(parsed, {"plan_id": "p1", "entry": 3801.0, "stop": 3790.0, "targets": [3810.0]}, conviction={"score": 80, "grade": "A+"})
     news = {"news_id": "n1", "headline": "US CPI", "actual": "3.1"}
     archive_news_rows([news], observed_at=parsed["observed_at"])
