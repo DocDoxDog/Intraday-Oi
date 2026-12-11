@@ -358,8 +358,7 @@ def gex_price_profile(
 
     steps = max(3, int(steps))
     grid = [
-        price_low + (price_high - price_low) * i / (steps - 1)
-        for i in range(steps)
+        price_low + (price_high - price_low) * i / (steps - 1) for i in range(steps)
     ]
     points = []
     t = dte / 365.0
