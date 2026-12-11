@@ -988,8 +988,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     plan_complete = bool(s.get("plan_complete"))
     if plan_complete:
         order_lines = (
-            (f"ประเภทคำสั่งตามแผน: {str(s.get('order_type') or '').replace('_', ' ')} (ยังไม่ส่งคำสั่งซื้อขาย)\n" if s.get("order_type") else "")
-            + f"Entry: {entry_text}\n"
+            f"Entry: {entry_text}\n"
             + f"SL: {_fmt(sl)}\n"
             + "".join(f"TP{i}: {_fmt(value)}\n" for i, value in enumerate(tp_values, 1) if value is not None)
             + (f"ห้ามไล่ราคา: เกิน {_fmt(max_chase)}\n" if max_chase is not None else "")
