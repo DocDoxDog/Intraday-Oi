@@ -31,7 +31,7 @@ def test_fusion_reports_conflicts_between_independent_domains():
     result = build_evidence_fusion(parsed, state, multi)
     assert result["expectation"] == "BEARISH"
     assert result["confidence"] == "STRONG_ALIGNMENT"
-    assert result["independent_directional_domains"] == 4
+    assert result["available_directional_domains"] == 4
     assert result["weighted_votes"]["BEARISH"] > result["weighted_votes"]["BULLISH"]
 
 
