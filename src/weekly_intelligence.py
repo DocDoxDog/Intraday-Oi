@@ -217,6 +217,7 @@ def _load_news_archive(start: datetime, end: datetime) -> list[dict[str, Any]]:
             "external_id": item.get("news_uid"),
             "headline": item.get("title") or item.get("headline"),
             "event_time": event_time,
+            "relevance": item.get("relevance") or item.get("impact"),
             "published_at": item.get("published_at_utc"),
         })
     return _dedupe_news(rows)
