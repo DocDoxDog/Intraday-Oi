@@ -24,6 +24,7 @@ Map the eight research pillars to the code that already exists in Intraday-Oi. T
 3. Delta-exposure readiness now counts rows that contain paired call/put OI and both deltas together, rather than separately counting potentially disjoint call/put delta rows.
 4. The research feature builder previously substituted RSI=50 when RSI was missing, and DTE=1 day when expiry metadata was missing. Missing RSI is now omitted and missing/non-positive DTE cannot create expiry-scaled features.
 5. Zero-valued fields are preserved as observations rather than treated as absent during feature input fallback.
+6. The live IV/RV utility and the research model league now share a Gold M15 annualization convention of 252 sessions × 23 hours × 4 bars/hour (23,184 periods/year). This is an explicit approximation, not a substitute for a venue/feed-specific holiday and session calendar.
 
 ## Prioritized R&D backlog
 
