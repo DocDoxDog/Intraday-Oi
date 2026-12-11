@@ -125,7 +125,9 @@ def test_breakout_pending_uses_midpoint_stop_and_skips_sub_one_r_tp():
 
 
 def test_telegram_formatters_use_same_three_card_language_layer():
-    from src.telegram import _format_analysis_message, _format_trade_plan_message
+    from src.telegram import _render_unified_customer_messages
+    from src.decision_object import build_decision_object
+
     parsed = _parsed()
     ai = {
         "trade_plan": {
@@ -144,11 +146,13 @@ def test_telegram_formatters_use_same_three_card_language_layer():
             }
         }
     }
-    commentary = _format_analysis_message(parsed, ai)
-    plan = _format_trade_plan_message(parsed, ai)
+    decision = build_decision_object(parsed, ai)
+    commentary, plan, news = _render_unified_customer_messages(parsed, ai, decision)
     assert "📊 XAUUSD MARKET ANALYSIS" in commentary
     assert "🎯 XAUUSD TRADE PLAN" in plan
-    assert "Entry:" in plan
+    assert "Entry: 3,764.90" in plan
+    assert "CFD 3,754.40" in commentary
+    assert news == ""
 
 
 def test_breakout_stop_cap_is_half_box_on_narrow_range():
