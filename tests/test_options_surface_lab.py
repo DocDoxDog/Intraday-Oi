@@ -42,14 +42,13 @@ def test_gex_profile_uses_modeled_gamma_without_observed_gamma_field():
         {"strike": 3700, "iv": 0.25, "call_oi": 100, "put_oi": 300},
         {"strike": 3800, "iv": 0.25, "call_oi": 300, "put_oi": 100},
     ]
-    result = gex_price_profile(rows, 3750, 30, price_low=3650, price_high=3850, steps=41)
+    result = gex_price_profile(
+        rows, 3750, 30, price_low=3650, price_high=3850, steps=41
+    )
 
     assert result["status"] == "OK"
     assert result["modeled_input_readiness"]["status"] == "AVAILABLE"
-    assert (
-        result["modeled_input_readiness"]["gamma_source"]
-        == "BLACK76_FROM_OBSERVED_IV"
-    )
+    assert result["modeled_input_readiness"]["gamma_source"] == "BLACK76_FROM_OBSERVED_IV"
     assert result["assumption_class"] == "MODEL_ASSUMPTION"
     assert result["data_quality"]["gates"]["gex"] is False
 
@@ -93,7 +92,6 @@ def test_gex_profile_stays_unavailable_without_paired_oi_or_iv():
     assert no_oi["status"] == "INSUFFICIENT_DATA"
     assert no_iv["modeled_input_readiness"]["eligible_rows"] == 0
     assert no_oi["modeled_input_readiness"]["eligible_rows"] == 0
-
 
 
 def test_svi_fit_normalizes_decimal_and_percentage_iv_and_reports_usability():
