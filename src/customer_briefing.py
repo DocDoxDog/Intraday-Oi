@@ -164,7 +164,7 @@ def _customer_copy_filter(text: str) -> str:
     return out.replace("{", "").replace("}", "").strip()
 
 
-def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+def _render_legacy_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     """Render the single canonical customer-facing Card 1."""
     raw_series = parsed.get("raw_series") or {}
     state = _state(parsed)
@@ -525,7 +525,7 @@ def _wall_tag(target: float | None, gamma: dict[str, Any]) -> str:
     return ""
 
 
-def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+def _render_legacy_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     execution = _execution(parsed, ai_result)
     active = execution.get("active_trade_state") or (parsed.get("raw_series") or {}).get("active_trade_state") or {}
     if isinstance(active, dict) and str(active.get("status") or "").upper() in {"RUNNING", "TP1_SECURED", "TRAILING"}:
@@ -700,6 +700,28 @@ def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         "• ยกเลิกแผนเมื่อโครงสร้างที่ใช้เป็นเงื่อนไขถูกยกเลิก",
     ])
     return "\n".join(header)
+
+
+
+def render_market_commentary(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+    """Render customer Card 1 from the canonical deterministic DecisionObject.
+
+    The legacy formatter remains private for migration diagnostics only. All
+    customer-facing channels should consume the same decision contract.
+    """
+    from src.decision_object import build_decision_object, render_market_analysis_card
+
+    decision = build_decision_object(parsed, ai_result)
+    return render_market_analysis_card(decision)
+
+
+def render_trade_plan(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+    """Render customer Card 2 from the same canonical DecisionObject as Card 1."""
+    from src.decision_object import build_decision_object, render_trade_plan_card
+
+    decision = build_decision_object(parsed, ai_result)
+    return render_trade_plan_card(decision)
+
 
 def _news_fresh(item: dict[str, Any]) -> bool:
     freshness = str(item.get("freshness") or item.get("novelty") or "").upper()
