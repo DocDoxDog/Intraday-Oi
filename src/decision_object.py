@@ -320,14 +320,59 @@ def _confidence(action: str, truth: str, state: dict[str, Any], execution: dict[
     return "LOW"
 
 
-def _scenario(execution: dict[str, Any], state: dict[str, Any], spot: float | None, low: float | None, high: float | None, action: str) -> dict[str, Any]:
+def _scenario(
+    execution: dict[str, Any],
+    state: dict[str, Any],
+    spot: float | None,
+    low: float | None,
+    high: float | None,
+    action: str,
+    bias_hint: str = "",
+) -> dict[str, Any]:
     primary = execution.get("primary_setup") or {}
+    if not isinstance(primary, dict):
+        primary = {}
+
+    routes = [x for x in (execution.get("routes") or []) if isinstance(x, dict)]
+    if not primary and routes:
+        decision = state.get("decision") or {}
+        bias = str(
+            bias_hint
+            or execution.get("route_bias")
+            or decision.get("structural_bias")
+            or state.get("structural_bias")
+            or ""
+        ).upper()
+        preferred_side = (
+            "SHORT" if bias in {"BEARISH", "SELL"}
+            else "LONG" if bias in {"BULLISH", "BUY"}
+            else ""
+        )
+        primary = next(
+            (
+                route for route in routes
+                if preferred_side
+                and str(route.get("side") or "").upper().startswith(preferred_side)
+            ),
+            routes[0],
+        )
+
     pending = [x for x in (execution.get("pending_orders") or []) if isinstance(x, dict)]
     order = pending[0] if pending else primary
     if not isinstance(order, dict):
         order = {}
     side = str(order.get("side") or primary.get("side") or "").upper()
+    route_name = str(order.get("route") or primary.get("route") or "").upper()
     order_type = str(order.get("order_type") or primary.get("order_type") or "").upper()
+    if not order_type:
+        if route_name == "LONG_SUPPORT":
+            order_type = "BUY_LIMIT"
+        elif route_name == "SELL_REJECTION":
+            order_type = "SELL_LIMIT"
+        elif side.startswith("LONG"):
+            order_type = "BUY_STOP"
+        elif side.startswith("SHORT"):
+            order_type = "SELL_STOP"
     if not side:
         if order_type.startswith("BUY"):
             side = "LONG"
@@ -390,9 +435,24 @@ def _scenario(execution: dict[str, Any], state: dict[str, Any], spot: float | No
             risk_stop = _n((state.get("levels") or {}).get("support_deep")) or stop
         elif direction == "SELL":
             risk_stop = _n((state.get("levels") or {}).get("resistance_far")) or stop
+    execution_state = str(
+        primary.get("state")
+        or order.get("state")
+        or execution.get("state")
+        or "WAIT"
+    ).upper()
+    preferred_event = str(
+        order.get("preferred_liquidity_event")
+        or primary.get("preferred_liquidity_event")
+        or ""
+    ).upper()
     return {
         "direction": direction,
         "order_type": order_type,
+        "route": route_name,
+        "execution_state": execution_state,
+        "trade_permission": str(execution.get("trade_permission") or "").upper(),
+        "preferred_liquidity_event": preferred_event,
         "conditions": tuple(deduped[:4]),
         "entry_note": "เข้าหลังเงื่อนไขครบ" if entry is not None else "ยังไม่มีจุดเข้า",
         "entry_price": entry,
@@ -565,7 +625,15 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         "summary": "OI เป็นยอดสะสมที่เผยแพร่ ใช้ดูโครงสร้างและระดับสำคัญ ไม่ใช้เป็นคำสั่งซื้อหรือขายโดยตรง",
     }
 
-    scenario = _scenario(execution, state, cfd, low, high, action)
+    scenario = _scenario(
+        execution,
+        state,
+        cfd,
+        low,
+        high,
+        action,
+        str(ai_result.get("structural_bias") or ai_result.get("bias") or ""),
+    )
     watch = scenario.pop("watch_levels", ())
     failure = {
         "trigger_text": (
@@ -634,6 +702,8 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
             "dist_to_high": (high - cfd) if high is not None and cfd is not None else None,
             "dist_to_low": (cfd - low) if low is not None and cfd is not None else None,
             "summary": price_summary,
+            "liquidity_gate": str((state.get("liquidity") or {}).get("gate") or "").upper(),
+            "liquidity_event": str((state.get("liquidity") or {}).get("preferred_event") or "").upper(),
         },
         options={
             "net_gex": net_gex,
@@ -741,6 +811,14 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         f"{location_text} และภาพรวมอยู่ในช่วง{decision.market_state.lower()}. "
         f"{'ยังไม่อยู่ใกล้ขอบกรอบ จึงยังไม่เร่งเพิ่มความเสี่ยง.' if p.get('dist_to_high') is not None and p.get('dist_to_low') is not None and min(p.get('dist_to_high'), p.get('dist_to_low')) > 2 else 'กำลังเข้าใกล้ระดับที่ต้องจับตา.'}"
     )
+    liquidity_labels = {
+        "BUY_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งซื้อจากโครงสร้างตลาดที่ตรวจพบ",
+        "SELL_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งขายจากโครงสร้างตลาดที่ตรวจพบ",
+    }
+    if p.get("liquidity_gate") == "SWEEP_DETECTED":
+        liquidity_note = liquidity_labels.get(p.get("liquidity_event"))
+        if liquidity_note:
+            market_read += " " + liquidity_note + " และรอการยืนยันของราคาก่อนเพิ่มความเสี่ยง."
     options_read = (
         f"{o.get('summary') or 'โครงสร้าง Options ยังสรุปไม่ได้'} "
         f"IV {_fmt(v.get('iv'))}% · DTE {_fmt(t.get('dte'))}d. "
@@ -830,6 +908,19 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         )
         return sanitize_customer_card(text, card="trade")
 
+    execution_state = str(s.get("execution_state") or "WAIT").upper()
+    state_labels = {
+        "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข",
+        "TRIGGERED": "แตะระดับแล้ว — รอยืนยัน",
+        "TRIGGERED_WAIT_CONFIRMATION": "แตะระดับแล้ว — รอการยืนยัน",
+        "PENDING_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
+        "WAIT_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
+        "NO_TRADE": "ไม่มีแผนที่ผ่านเงื่อนไข Risk Gate",
+        "DATA_INSUFFICIENT": "ข้อมูลไม่เพียงพอ — งดเปิดสถานะ",
+        "WAIT": "รอยืนยัน",
+    }
+    status_label = state_labels.get(execution_state, _customer_action_label(decision.action))
+
     conds = list(s.get("conditions") or [])
     condition_lines = [f"{idx}. {item}" for idx, item in enumerate(conds[:3], 1)]
     if not condition_lines:
@@ -851,9 +942,11 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
 
     text = (
         f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n\n"
-        f"สถานะ: {_customer_action_label(decision.action)}\n\n"
+        f"สถานะ: {status_label} · {_customer_action_label(decision.action)}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"แผนหลัก — {direction_label}\n\n"
+        f"แผนหลัก — {direction_label}\n"
+        + (f"ประเภทคำสั่งตามแผน: {str(s.get('order_type') or '').replace('_', ' ')} (ยังไม่ส่งคำสั่งซื้อขาย)\n\n" if s.get("order_type") else "\n")
+
         "เงื่อนไขเปิดสถานะ:\n"
         + "\n".join(condition_lines)
         + "\n\nเมื่อครบเงื่อนไขจึงเปิดสถานะ\n"
