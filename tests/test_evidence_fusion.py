@@ -31,7 +31,8 @@ def test_fusion_reports_conflicts_between_independent_domains():
     result = build_evidence_fusion(parsed, state, multi)
     assert result["expectation"] == "BEARISH"
     assert result["confidence"] == "STRONG_ALIGNMENT"
-    assert result["available_directional_domains"] == 4
+    assert result["available_directional_domains"] == 3
+    assert any(x["domain"] == "price_journey_corroboration" and x["weight"] == 0 for x in result["directional_evidence"])
     assert result["weighted_votes"]["BEARISH"] > result["weighted_votes"]["BULLISH"]
 
 
