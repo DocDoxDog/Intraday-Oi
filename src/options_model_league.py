@@ -21,6 +21,7 @@ from math import isfinite, log, sqrt
 from typing import Any, Callable
 
 from src.optimization_lab import walk_forward_splits
+from src.volatility_conventions import GOLD_M15_PERIODS_PER_YEAR
 
 
 def _n(value: Any) -> float | None:
@@ -93,7 +94,7 @@ def _realized_vol_pct(row: dict[str, Any]) -> float | None:
     mean_r = sum(rets) / len(rets)
     var = sum((x - mean_r) ** 2 for x in rets) / max(1, len(rets) - 1)
     # m15 has 35,040 bars/year under continuous 24h approximation.
-    return sqrt(max(var, 0.0)) * sqrt(365 * 24 * 4) * 100.0
+    return sqrt(max(var, 0.0)) * sqrt(GOLD_M15_PERIODS_PER_YEAR) * 100.0
 
 
 def _nearest_rows(rows: list[dict[str, Any]], forward: float) -> list[dict[str, Any]]:
