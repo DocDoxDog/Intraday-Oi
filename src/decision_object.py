@@ -985,6 +985,20 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     max_chase = s.get("max_chase")
     sl = s.get("sl")
     tp_values = [s.get("tp1"), s.get("tp2"), s.get("tp3"), s.get("tp4")]
+    plan_complete = bool(s.get("plan_complete"))
+    if plan_complete:
+        order_lines = (
+            (f"ประเภทคำสั่งตามแผน: {str(s.get('order_type') or '').replace('_', ' ')} (ยังไม่ส่งคำสั่งซื้อขาย)\n" if s.get("order_type") else "")
+            + f"Entry: {entry_text}\n"
+            + f"SL: {_fmt(sl)}\n"
+            + "".join(f"TP{i}: {_fmt(value)}\n" for i, value in enumerate(tp_values, 1) if value is not None)
+            + (f"ห้ามไล่ราคา: เกิน {_fmt(max_chase)}\n" if max_chase is not None else "")
+        )
+    else:
+        order_lines = (
+            "ระดับราคา Entry / SL / TP ยังไม่ครบตามสัญญาของแผน "
+            "จึงยังไม่แสดงราคาเพื่อป้องกันการนำไปตั้งคำสั่งที่ไม่สมบูรณ์\n"
+        )
 
     watch = list(failure.get("watch_levels") or [])[:2]
     watch_lines = "\n".join(f"{_fmt(x)}" for x in watch) if watch else "ยังไม่มีระดับรองรับ"
@@ -994,14 +1008,10 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         f"สถานะ: {status_label} · {_customer_action_label(decision.action)}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"แผนหลัก — {direction_label}\n"
-        + (f"ประเภทคำสั่งตามแผน: {str(s.get('order_type') or '').replace('_', ' ')} (ยังไม่ส่งคำสั่งซื้อขาย)\n\n" if s.get("order_type") else "\n")
-        + "เงื่อนไขเปิดสถานะ:\n"
+        + "\nเงื่อนไขเปิดสถานะ:\n"
         + "\n".join(condition_lines)
         + "\n\nเมื่อครบเงื่อนไขจึงเปิดสถานะ\n"
-        + f"Entry: {entry_text}\n"
-        + f"SL: {_fmt(sl)}\n"
-        + "".join(f"TP{i}: {_fmt(value)}\n" for i, value in enumerate(tp_values, 1) if value is not None)
-        + (f"ห้ามไล่ราคา: เกิน {_fmt(max_chase)}\n" if max_chase is not None else "")
+        + order_lines
         + "\n━━━━━━━━━━━━━━━━━━━━\n\n"
         "เมื่อแผนไม่เป็นไปตามเงื่อนไข\n\n"
         + f"{failure.get('trigger_text') or 'เมื่อเงื่อนไขหลักไม่เกิดขึ้น'}:\n"
