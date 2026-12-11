@@ -79,8 +79,7 @@ def archive_trade_plan(
         "tp4": targets[3] if len(targets) > 3 else execution.get("tp4"),
         "rr": execution.get("rr") or execution.get("risk_reward"),
         "skip_reason": execution.get("skip_reason") or execution.get("pending_order_block_reason"),
-        "conviction_score": (conviction or {}).get("score"),
-        "conviction_grade": (conviction or {}).get("grade"),
+        
         "active_trade_status": (active_trade_state or {}).get("status"),
     }
     _append_jsonl(Path("data/plans/all_plans.jsonl"), row)
@@ -200,8 +199,7 @@ def archive_analysis_snapshot(parsed: dict[str, Any], ai_result: dict[str, Any] 
     }
     safe_summary = _without_oi_payload({
         "analysis_status": (ai_result or {}).get("analysis_status"),
-        "market_view": (ai_result or {}).get("market_view"),
-        "expectation": (ai_result or {}).get("expectation"),
+        
     })
     row = {
         "record_type": "analysis_snapshot",
