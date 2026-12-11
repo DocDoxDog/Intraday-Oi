@@ -9,6 +9,7 @@ Historical risk functions accept loss observations where positive values
 represent losses. They are descriptive estimators, not forecasts or trade
 recommendations.
 """
+
 from __future__ import annotations
 
 import math
@@ -166,14 +167,14 @@ def black76_greeks(
         else k * _normal_cdf(-d2) - f * _normal_cdf(-d1)
     )
     theta_unit = (
-        -discount * f * pdf * sigma / (2.0 * sqrt_t)
-        + r * discount * undiscounted_price
+        -discount * f * pdf * sigma / (2.0 * sqrt_t) + r * discount * undiscounted_price
     ) / 365.0
     vanna_unit = -discount * pdf * d2 / sigma
 
     # Calendar charm is evaluated as -d(delta)/d(remaining maturity).
     # A symmetric bump avoids fragile closed-form sign/unit conventions.
     h = min(max(t * 1e-4, 1e-8), t * 0.25)
+
     # Compute bumped deltas directly to avoid recursive Greek evaluation.
     def _delta_at(remaining_years: float) -> float:
         bumped = _black76_terms(f, k, sigma, remaining_years * 365.0, r)
@@ -290,7 +291,6 @@ def implied_vol_black76(
         else:
             upper = mid
     return 0.5 * (lower + upper)
-
 
 
 def american_futures_option_price(
@@ -460,7 +460,10 @@ def american_futures_option_greeks(
     params = _inputs(forward, strike, iv, dte_days, rate, contract_multiplier)
     side = _option_side(option_type)
     empty: dict[str, float | None] = {
-        "price": None, "delta": None, "gamma": None, "vega_per_1pct": None,
+        "price": None,
+        "delta": None,
+        "gamma": None,
+        "vega_per_1pct": None,
         "theta_per_day": None,
     }
     if params is None or side is None or params[3] <= 1.0:
@@ -561,9 +564,9 @@ def american_futures_option_greeks(
         "theta_per_day": theta_per_day,
     }
     return {
-        key: value if math.isfinite(value) else None
-        for key, value in results.items()
+        key: value if math.isfinite(value) else None for key, value in results.items()
     }
+
 
 def historical_var_es(
     losses: Iterable[Any],
@@ -663,10 +666,7 @@ def realized_volatility(
     clean = [value for value in clean if value is not None]
     if any(value <= 0 for value in clean):
         return {"status": "INVALID_PRICES", "observations": len(clean)}
-    returns = [
-        math.log(current / previous)
-        for previous, current in pairwise(clean)
-    ]
+    returns = [math.log(current / previous) for previous, current in pairwise(clean)]
     if len(returns) < minimum:
         return {
             "status": "INSUFFICIENT_DATA",
