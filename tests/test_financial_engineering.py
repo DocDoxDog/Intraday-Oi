@@ -13,20 +13,6 @@ from src.financial_engineering import (
     realized_volatility,
 )
 
-import pytest
-
-from src.financial_engineering import (
-    black76_greeks,
-    black76_price,
-    american_futures_option_greeks,
-    american_futures_option_price,
-    historical_var_es,
-    implied_vol_american_futures,
-    implied_vol_black76,
-    realized_volatility,
-)
-
-
 @pytest.mark.parametrize("side", ["call", "put"])
 def test_black76_implied_volatility_round_trip(side):
     price = black76_price(3800.0, 3825.0, 0.27, 21.0, rate=0.04, option_type=side)
