@@ -916,7 +916,7 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
         value = _num(observation["value"])
         if value is None or not math.isfinite(value):
             raise ValueError("WGC observation value must be finite numeric")
-        if not re.fullmatch(r"(central_bank_net_purchases|gold_etf_demand|jewellery_demand|bar_coin_demand|technology_demand|mine_production|producer_hedging|recycling)_tonnes", str(observation["metric"])):
+        if not re.fullmatch(r"(central_bank_net_purchases|gold_etf_demand|jewellery_demand|jewellery_consumption|bar_coin_demand|technology_demand|mine_production|producer_hedging|recycling)_tonnes", str(observation["metric"])):
             raise ValueError("unrecognized WGC metric")
         try:
             datetime.fromisoformat(str(observation["as_of"]))
@@ -1061,7 +1061,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
 
     expected_metrics = {
         "central_bank_net_purchases_tonnes", "gold_etf_demand_tonnes",
-        "jewellery_demand_tonnes", "bar_coin_demand_tonnes",
+        "jewellery_demand_tonnes", "jewellery_consumption_tonnes", "bar_coin_demand_tonnes",
         "technology_demand_tonnes", "mine_production_tonnes",
         "producer_hedging_tonnes", "recycling_tonnes",
     }
