@@ -226,11 +226,12 @@ def test_delivery_spot_snapshot_reanchors_oi_profile_to_live_spot():
     }
     actual_strikes = {round(row["strike"], 5) for row in profile}
 
-    assert actual_strikes == expected_strikes
-    assert actual_strikes != {
-        round(row["strike_cfd"], 5)
+    original_basis_strikes = {
+        round(row["strike"] - 25.1, 5)
         for row in parsed["raw_series"]["strike_rows"]
     }
+    assert actual_strikes == expected_strikes
+    assert actual_strikes != original_basis_strikes
 
 
 def test_delivery_spot_snapshot_rebases_oi_levels_and_gamma_zones():
