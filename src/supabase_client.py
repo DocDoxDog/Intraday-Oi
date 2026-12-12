@@ -993,7 +993,16 @@ def load_latest_gold_economics(client=None) -> dict | None:
             "definition": row.get("definition"),
         }
     first = latest_rows[0]
+    expected_metrics = {
+        "central_bank_net_purchases_tonnes", "gold_etf_demand_tonnes",
+        "jewellery_demand_tonnes", "bar_coin_demand_tonnes",
+        "technology_demand_tonnes", "mine_production_tonnes",
+        "producer_hedging_tonnes", "recycling_tonnes",
+    }
+    missing_metrics = sorted(expected_metrics - set(metrics))
     return {
+        "status": "AVAILABLE" if not missing_metrics else "PARTIAL",
+        "missing_metrics": missing_metrics,
         "source": first.get("source"),
         "dataset": first.get("dataset"),
         "period": latest_period,
