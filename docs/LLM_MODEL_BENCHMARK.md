@@ -17,7 +17,15 @@ The model IDs and rate card are versioned in config/llm_benchmark.json. The firs
 | groq_gpt_oss_120b | Groq | openai/gpt-oss-120b | Large reasoning model |
 | groq_qwen_36_27b | Groq | qwen/qwen3.6-27b | Preview-only reasoning model; evaluation only |
 
-Rates in the config are Standard API list prices verified on 2026-12-12 and are estimates only. Gemini 3.6 Flash and Gemini 3.5 Flash-Lite are Stable models; GPT-OSS 120B is a Groq Production model; Qwen 3.6 27B is a Groq Preview model, intended for evaluation only. Update rate cards when providers change their pricing. Free-tier, contract, caching, batch and regional billing may differ.
+Rates in the config are Standard API list prices verified on 2026-12-12 and are estimates only. Gemini 3.6 Flash is $0.75 input / $3.75 output per 1M tokens through 2026-12-31, then $1.50 / $7.50 from 2027-01-01. Gemini 3.6 Flash and Gemini 3.5 Flash-Lite are Stable models; GPT-OSS 120B is a Groq Production model; Qwen 3.6 27B is a Groq Preview model, intended for evaluation only. Update rate cards when providers change their pricing. Free-tier, contract, caching, batch and regional billing may differ.
+
+
+## Provider references
+
+- Google Gemini stable model inventory: https://ai.google.dev/gemini-api/docs/models
+- Google Gemini API pricing: https://ai.google.dev/gemini-api/docs/pricing
+- Groq supported model tiers and rates: https://console.groq.com/docs/models
+- Groq GPT-OSS 120B model details: https://console.groq.com/docs/model/openai/gpt-oss-120b
 
 ## Case format
 
