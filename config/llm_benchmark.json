@@ -7,44 +7,44 @@
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
       "status": "stable",
-      "temperature": 0.0,
+      "temperature": 0,
       "max_output_tokens": 4800,
-      "input_usd_per_million": 0.30,
-      "output_usd_per_million": 2.50,
+      "input_usd_per_million": 0.3,
+      "output_usd_per_million": 2.5,
       "pricing_source": "https://ai.google.dev/gemini-api/docs/pricing"
     },
-    "gemini_38_flash": {
+    "gemini_36_flash": {
       "provider": "gemini",
-      "model": "gemini-3.8-flash",
+      "model": "gemini-3.6-flash",
       "status": "stable",
-      "temperature": 0.0,
+      "temperature": 0,
       "max_output_tokens": 4800,
-      "input_usd_per_million": 0.75,
-      "output_usd_per_million": 3.75,
-      "pricing_source": "https://ai.google.dev/gemini-api/docs/pricing",
-      "pricing_valid_through": "2026-12-31"
+      "input_usd_per_million": 1.5,
+      "output_usd_per_million": 7.5,
+      "pricing_source": "https://ai.google.dev/gemini-api/docs/pricing"
     },
     "groq_gpt_oss_120b": {
       "provider": "groq",
       "model": "openai/gpt-oss-120b",
       "status": "production",
-      "temperature": 0.0,
+      "temperature": 0,
       "reasoning_effort": "medium",
       "max_output_tokens": 4800,
-      "input_usd_per_million": 0.33,
-      "output_usd_per_million": 0.71,
+      "input_usd_per_million": 0.15,
+      "output_usd_per_million": 0.6,
       "pricing_source": "https://console.groq.com/docs/models"
     },
-    "groq_qwen_38_27b": {
+    "groq_qwen_36_27b": {
       "provider": "groq",
-      "model": "qwen/qwen3.8-27b",
-      "status": "production",
-      "temperature": 0.0,
+      "model": "qwen/qwen3.6-27b",
+      "status": "preview",
+      "temperature": 0,
       "reasoning_effort": "medium",
       "max_output_tokens": 4800,
-      "input_usd_per_million": 0.80,
-      "output_usd_per_million": 4.00,
-      "pricing_source": "https://console.groq.com/docs/models"
+      "input_usd_per_million": 0.6,
+      "output_usd_per_million": 3,
+      "pricing_source": "https://console.groq.com/docs/models",
+      "note": "Preview model; evaluation only, not production candidate until provider promotes it."
     }
   }
 }
