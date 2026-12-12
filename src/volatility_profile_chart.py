@@ -12,6 +12,7 @@ No LLM values are used.
 from __future__ import annotations
 
 from io import BytesIO
+from datetime import datetime, timedelta, timezone
 from statistics import mean, pstdev
 from typing import Any
 
@@ -101,6 +102,54 @@ def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 115) 
         })
 
     return active[-limit:]
+
+
+def _has_live_profile_quote(parsed: dict[str, Any], timeframe: str, candles: list[dict[str, Any]]) -> bool:
+    snapshot = parsed.get("delivery_price_snapshot")
+    if not isinstance(snapshot, dict):
+        snapshot = ((parsed.get("raw_series") or {}).get("delivery_price_snapshot") or {})
+    if str(snapshot.get("quality_status") or "").upper() != "FRESH" or _n(snapshot.get("price")) is None:
+        return False
+    quote_raw = snapshot.get("market_timestamp") or snapshot.get("received_at")
+    observed_raw = parsed.get("observed_at") or parsed.get("retrieved_at") or snapshot.get("received_at")
+    bar_raw = (candles[-1].get("datetime") or candles[-1].get("time")) if candles else None
+    try:
+        quote_time = datetime.fromisoformat(str(quote_raw).replace("Z", "+00:00"))
+        observed_time = datetime.fromisoformat(str(observed_raw).replace("Z", "+00:00"))
+        bar_time = datetime.fromisoformat(str(bar_raw).replace("Z", "+00:00"))
+        if quote_time.tzinfo is None:
+            quote_time = quote_time.replace(tzinfo=timezone.utc)
+        if observed_time.tzinfo is None:
+            observed_time = observed_time.replace(tzinfo=timezone.utc)
+        if bar_time.tzinfo is None:
+            bar_time = bar_time.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    lag = (quote_time.astimezone(timezone.utc) - bar_time.astimezone(timezone.utc)).total_seconds()
+    if lag < -60 or lag > (45 if timeframe.lower() == "m15" else 135) * 60:
+        return False
+    local = observed_time.astimezone(timezone.utc) + timedelta(hours=7)
+    weekday = local.weekday()
+    minutes = local.hour * 60 + local.minute
+    daily_break = 4 * 60 <= minutes < 5 * 60
+    weekend = (
+        (weekday == 5 and minutes >= 4 * 60)
+        or weekday == 6
+        or (weekday == 0 and minutes < 5 * 60)
+    )
+    return not (daily_break or weekend)
+
+
+def _ict_bar_label(value: Any) -> str:
+    if not value:
+        return "TIME UNKNOWN"
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (dt.astimezone(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d %H:%M ICT")
+    except (TypeError, ValueError):
+        return str(value)[:16]
 
 
 def _rolling_sd(rows: list[dict[str, Any]], window: int = 24) -> dict[str, float | None]:
@@ -380,7 +429,12 @@ def render_volatility_profile(
     if not candles:
         raise ValueError("VOL_PROFILE_NO_CFD_OHLC")
 
-    current_cfd = _n(parsed.get("cfd_price"))
+    live_bar = _has_live_profile_quote(parsed, timeframe, candles)
+    current_cfd = (
+        _n(parsed.get("cfd_price"))
+        if live_bar else _n(candles[-1].get("close"))
+    )
+    last_bar_label = _ict_bar_label(candles[-1].get("datetime"))
     profile = _profile(parsed, anchor)
     oi_sd = _oi_weighted_sd_levels(profile)
     oi_mean_cfd = oi_sd.get("mean")
@@ -442,13 +496,13 @@ def render_volatility_profile(
     # ── Header / terminal status ────────────────────────────────────────────
     header_y = 0.965
     fig.text(0.025, header_y, "XAUUSD", color=TEXT, fontsize=19, weight="bold", va="top")
-    fig.text(0.094, header_y, "SPOT", color=MUTED, fontsize=8.2, weight="bold", va="top")
-    fig.text(0.116, header_y + 0.002, "•", color=GREEN, fontsize=11, va="top")
-    fig.text(0.142, header_y - 0.002, timeframe.upper(), color=MUTED, fontsize=8.2, weight="bold", va="top")
+    fig.text(0.094, header_y, "LIVE" if live_bar else "LAST BAR", color=GREEN if live_bar else GOLD, fontsize=8.2, weight="bold", va="top")
+    fig.text(0.150, header_y + 0.002, "•", color=GREEN if live_bar else GOLD, fontsize=11, va="top")
+    fig.text(0.176, header_y - 0.002, timeframe.upper(), color=MUTED, fontsize=8.2, weight="bold", va="top")
     fig.text(0.025, 0.930, "GOLD / CFD", color="#66756e", fontsize=6.5, weight="bold", va="top")
 
     metrics = [
-        ("PRICE", _fmt(current_cfd), GREEN),
+        ("PRICE" if live_bar else "LAST BAR", _fmt(current_cfd), GREEN if live_bar else GOLD),
         ("FUTURES", _fmt(futures), TEXT),
         ("BASIS", f"{basis:+.2f}" if basis is not None else "—", GOLD),
         ("OI 1SD", f"±{oi_std_cfd:.2f}" if oi_std_cfd is not None else "—", BLUE),
@@ -752,9 +806,10 @@ def render_volatility_profile(
 
     # Current price marker and wall lines continue through the OI profile.
     if current_cfd is not None:
+        marker_color = GREEN if live_bar else GOLD
         ax.text(price_axis_x,current_cfd,f" {_fmt(current_cfd)} ",transform=profile_transform,
                 color=DARK,fontsize=7.4,weight="bold",ha="right",va="center",
-                bbox=dict(boxstyle="round,pad=0.13",facecolor=GREEN,edgecolor=GREEN),zorder=15)
+                bbox=dict(boxstyle="round,pad=0.13",facecolor=marker_color,edgecolor=marker_color),zorder=15)
 
     for level,color in ((walls.get("call"),BLUE),(walls.get("put"),GOLD),(walls.get("gamma"),PURPLE)):
         if level is not None:
@@ -778,6 +833,7 @@ def render_volatility_profile(
                   if futures is not None and basis is not None else f"{timeframe.upper()}  •  {len(candles)} bars")
     fig.text(0.025,0.023,footer_left,color="#697770",fontsize=6.2,va="bottom")
     fig.text(0.965,0.023,footer_right,color="#697770",fontsize=6.2,ha="right",va="bottom")
+    fig.text(0.025,0.006,f"{"LIVE QUOTE" if live_bar else "LAST AVAILABLE OHLC BAR"} · {last_bar_label}",color=GREEN if live_bar else GOLD,fontsize=6.0,va="bottom")
 
     out = BytesIO()
     fig.savefig(
