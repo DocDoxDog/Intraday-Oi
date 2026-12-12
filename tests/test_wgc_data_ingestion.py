@@ -81,8 +81,8 @@ def test_parse_wgc_quarterly_chart_maps_only_observed_series():
         retrieved_at=datetime(2026, 12, 12, tzinfo=timezone.utc),
     )
 
-    assert len(rows) == 16
-    assert {row["snapshot_observation_count"] for row in rows} == {16}
+    assert len(rows) == 18
+    assert {row["snapshot_observation_count"] for row in rows} == {18}
     assert len({row["snapshot_id"] for row in rows}) == 1
     q3 = {row["metric"]: row for row in rows if row["period"] == "2026-Q3"}
     assert q3["central_bank_net_purchases_tonnes"]["value"] == 120
@@ -91,7 +91,9 @@ def test_parse_wgc_quarterly_chart_maps_only_observed_series():
     assert q3["central_bank_net_purchases_tonnes"]["historical_methodology"] == "Metals Focus quarterly series"
     assert q3["gold_etf_demand_tonnes"]["value"] == -20
     assert "not USD fund flows" in q3["gold_etf_demand_tonnes"]["definition"]
-    assert q3["jewellery_demand_tonnes"]["value"] == 310
+    assert q3["jewellery_demand_tonnes"]["value"] == 340.107
+    assert q3["jewellery_consumption_tonnes"]["value"] == 312.889
+    assert q3["jewellery_demand_tonnes"]["data_coverage"] == "JEWELLERY_FABRICATION_DEMAND"
     assert q3["bar_coin_demand_tonnes"]["value"] == 210
     assert q3["mine_production_tonnes"]["value"] == 910
     assert q3["producer_hedging_tonnes"]["value"] == 5
