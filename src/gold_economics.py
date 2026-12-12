@@ -17,6 +17,7 @@ DEMAND_METRICS = (
     "gold_etf_net_flows_tonnes",  # legacy field; do not confuse with USD fund flows
     "gold_etf_holdings_tonnes",
     "jewellery_demand_tonnes",
+    "jewellery_consumption_tonnes",
     "bar_coin_demand_tonnes",
     "technology_demand_tonnes",
     "otc_investment_demand_tonnes",
