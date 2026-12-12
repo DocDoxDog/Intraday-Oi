@@ -400,7 +400,7 @@ def evaluate_open_trade_plans(
         }
 
     existing = (
-        client.table("paper_execution_runs")
+        client.table("trade_plan_paper_execution_runs")
         .select("plan_id")
         .eq("execution_model", PAPER_EXECUTION_MODEL)
         .eq("outcome_horizon_seconds", horizon_seconds)
@@ -486,7 +486,7 @@ def evaluate_open_trade_plans(
                 "outcome_snapshot": result.get("outcome_snapshot") or {},
                 "evaluated_at": now_dt.isoformat(),
             }
-            client.table("paper_execution_runs").upsert(
+            client.table("trade_plan_paper_execution_runs").upsert(
                 payload,
                 on_conflict="plan_id,execution_model,outcome_horizon_seconds",
             ).execute()
