@@ -214,34 +214,45 @@ def _verify_decision_authority(
         number for number in (_lock_number(item) for item in (lock.get("rr_ratio") or []))
         if number is not None
     ]
+    def _string_values(value: Any):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for nested in value.values():
+                yield from _string_values(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                yield from _string_values(nested)
+
+    rr_strings = list(_string_values(output))
+    ratios: list[Decimal] = []
+    for text_value in rr_strings:
+        for match in _RR_LABEL_RE.finditer(text_value):
+            first = Decimal(match.group(1))
+            second = Decimal(match.group(2)) if match.group(2) else None
+            if second is not None and first > 0:
+                ratios.append(second / first)
+            else:
+                ratios.append(first)
+    # Also support a bare 1:2 / 1:2.5 in the structured risk_reward field.
     rr_text = trade_plan.get("risk_reward")
     if rr_text is not None:
-        ratios: list[Decimal] = []
-        text_value = str(rr_text)
-        colon_matches = list(re.finditer(
-            r"(?<!\d)(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)(?!\d)",
-            text_value,
-        ))
-        if colon_matches:
-            for match in colon_matches:
-                numerator = Decimal(match.group(1))
-                denominator = Decimal(match.group(2))
-                if numerator > 0:
-                    ratios.append(denominator / numerator)
-        else:
-            for match in _RR_LABEL_RE.finditer(text_value):
-                first = Decimal(match.group(1))
-                second = Decimal(match.group(2)) if match.group(2) else None
-                if second is not None and first > 0:
-                    ratios.append(second / first)
-                else:
-                    ratios.append(first)
-        for ratio in ratios:
-            if not locked_rr or not any(abs(ratio - expected) <= rr_tolerance for expected in locked_rr):
-                raise LLMVerificationError(
-                    f"DECISION_LOCK_RR_MISMATCH:{ratio}:allowed="
-                    + ",".join(str(item) for item in locked_rr)
-                )
+        for match in re.finditer(
+            r"(?<!\\d)(\\d+(?:\\.\\d+)?)\\s*:\\s*(\\d+(?:\\.\\d+)?)(?!\\d)",
+            str(rr_text),
+        ):
+            numerator = Decimal(match.group(1))
+            denominator = Decimal(match.group(2))
+            if numerator > 0:
+                ratios.append(denominator / numerator)
+    for ratio in ratios:
+        if not locked_rr or not any(
+            abs(ratio - expected) <= rr_tolerance for expected in locked_rr
+        ):
+            raise LLMVerificationError(
+                f"DECISION_LOCK_RR_MISMATCH:{ratio}:allowed="
+                + ",".join(str(item) for item in locked_rr)
+            )
 
     allowed_prices = [
         number for number in (
