@@ -6,6 +6,7 @@ from src.gold_economics import build_gold_market_economics_context
 from src.order_flow import build_order_flow_context
 from datetime import datetime, timezone
 from math import sqrt
+import re
 from statistics import mean, pstdev
 from typing import Any
 
@@ -145,6 +146,11 @@ def _market_microstructure(state, parsed, *, now=None):
 
     source_name = None
     source_instrument = None
+    target_instrument = str(
+        parsed.get("product_symbol") or parsed.get("symbol") or parsed.get("cfd_symbol")
+        or state.get("symbol") or ""
+    ).strip() or None
+    instrument_relation = "UNKNOWN"
     source_observed_at = None
     source_age_seconds = None
     freshness = "MISSING"
@@ -154,6 +160,18 @@ def _market_microstructure(state, parsed, *, now=None):
         source_name = str(source.get("source") or source.get("provider") or "").strip() or None
         source_instrument = str(source.get("instrument") or source.get("symbol") or "").strip() or None
         source_observed_at = source.get("observed_at")
+        source_key = re.sub(r"[^A-Z0-9]", "", source_instrument.upper()) if source_instrument else ""
+        target_key = re.sub(r"[^A-Z0-9]", "", target_instrument.upper()) if target_instrument else ""
+        if not target_key:
+            instrument_relation = "TARGET_INSTRUMENT_MISSING"
+        elif source_key and source_key == target_key:
+            instrument_relation = "DIRECT_TARGET"
+        elif source_key in {"GC", "MGC"} and target_key.startswith("XAUUSD"):
+            instrument_relation = "CROSS_MARKET_GOLD_FUTURES"
+        elif source_key in {"XAUUSD", "GOLD"} and target_key.startswith("XAUUSD"):
+            instrument_relation = "CROSS_MARKET_SPOT_PROXY"
+        else:
+            instrument_relation = "INSTRUMENT_RELATION_UNMAPPED"
         if source_observed_at:
             try:
                 observed_dt = datetime.fromisoformat(
@@ -178,10 +196,15 @@ def _market_microstructure(state, parsed, *, now=None):
             availability = "SOURCE_INSTRUMENT_MISSING"
         elif freshness != "FRESH":
             availability = f"SOURCE_{freshness}"
-        else:
+        elif instrument_relation == "DIRECT_TARGET":
             availability = "OBSERVED"
+        elif instrument_relation in {"CROSS_MARKET_GOLD_FUTURES", "CROSS_MARKET_SPOT_PROXY"}:
+            availability = "OBSERVED_CROSS_MARKET_PROXY"
+        else:
+            availability = instrument_relation
 
-    if availability == "OBSERVED" and isinstance(source, dict):
+    usable_availability = {"OBSERVED", "OBSERVED_CROSS_MARKET_PROXY"}
+    if availability in usable_availability and isinstance(source, dict):
         order_flow = build_order_flow_context(
             trades=source.get("trades") or [],
             book=source.get("book") or [],
@@ -231,11 +254,13 @@ def _market_microstructure(state, parsed, *, now=None):
         buy, sell, delta, total, displacement, book_imbalance, spread
     ))
     return {
-        "status": "AVAILABLE" if observed and availability == "OBSERVED" else "UNKNOWN",
+        "status": "AVAILABLE" if observed and availability in usable_availability else "UNKNOWN",
         "source_status": order_flow.get("status", "UNKNOWN"),
         "availability": availability,
         "source": source_name,
         "instrument": source_instrument,
+        "target_instrument": target_instrument,
+        "instrument_relation": instrument_relation,
         "source_fields_used": order_flow.get("source_fields_used") or [],
         "observed_at": source_observed_at,
         "age_seconds": round(source_age_seconds, 3) if source_age_seconds is not None else None,
@@ -246,7 +271,7 @@ def _market_microstructure(state, parsed, *, now=None):
             "delta": delta,
             "total_classified_volume": total,
             "balance_ratio": round(aggression_balance, 6) if aggression_balance is not None else None,
-            "classification": aggressor_bias if availability == "OBSERVED" else "UNKNOWN",
+            "classification": aggressor_bias if availability in usable_availability else "UNKNOWN",
             "trade_count": aggression.get("trade_count"),
             "unclassified_trade_count": order_flow.get("unclassified_trade_count"),
         },
@@ -254,7 +279,7 @@ def _market_microstructure(state, parsed, *, now=None):
             "best_bid_depth": _n(book.get("best_bid_depth")),
             "best_ask_depth": _n(book.get("best_ask_depth")),
             "imbalance": book_imbalance,
-            "depth_bias": depth_bias if availability == "OBSERVED" else "UNKNOWN",
+            "depth_bias": depth_bias if availability in usable_availability else "UNKNOWN",
             "spread": spread,
             "quote_state": book.get("quote_state"),
         },
@@ -266,7 +291,7 @@ def _market_microstructure(state, parsed, *, now=None):
         "absorption_hypotheses": [
             x for x in (order_flow.get("hypotheses") or [])
             if isinstance(x, dict) and x.get("type") == "ABSORPTION_CANDIDATE"
-        ] if availability == "OBSERVED" else [],
+        ] if availability in usable_availability else [],
         "limitations": [
             "No tick trades or order-book observations are currently supplied by the production main pipeline.",
             "OHLC structure, OI and GEX are not substitutes for aggressor trades or displayed depth.",
