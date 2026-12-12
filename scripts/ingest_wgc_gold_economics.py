@@ -61,6 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         "observation_count": result["observation_count"],
         "metric_count": result["metric_count"],
         "latest_metric_count": result["latest_metric_count"],
+        "missing_latest_metrics": result["missing_latest_metrics"],
         "limitations": result["limitations"],
         "mode": "APPLY" if args.apply else "DRY_RUN",
     }
