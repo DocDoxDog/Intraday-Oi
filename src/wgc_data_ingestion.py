@@ -269,6 +269,9 @@ def parse_wgc_chart_payload(
     keys = [(row["metric"], row["period"]) for row in output]
     if len(keys) != len(set(keys)):
         raise WGCIngestionError("duplicate normalized WGC metric/period rows")
+    expected_count = len(output)
+    for row in output:
+        row["snapshot_observation_count"] = expected_count
     return output
 
 
@@ -328,6 +331,7 @@ def fetch_wgc_quarterly_observations(
         "retrieved_at": clock.astimezone(timezone.utc).isoformat(),
         "latest_period": latest,
         "observation_count": len(rows),
+        "snapshot_observation_count": len(rows),
         "metric_count": len({row["metric"] for row in rows}),
         "latest_metric_count": len(latest_rows),
         "missing_latest_metrics": missing_latest_metrics,
@@ -366,6 +370,7 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
         "source": ingestion.get("source"),
         "dataset": ingestion.get("dataset"),
         "snapshot_id": ingestion.get("snapshot_id"),
+        "snapshot_observation_count": ingestion.get("snapshot_observation_count"),
         "period": latest_period,
         "published_at": ingestion.get("published_at"),
         "page_data_as_of": ingestion.get("page_data_as_of"),
