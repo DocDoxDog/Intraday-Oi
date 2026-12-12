@@ -55,8 +55,11 @@ def test_refresh_updates_current_price_and_creates_shared_snapshot():
     result = refresh_delivery_price(parsed, ai, fetcher=lambda **kwargs: _quote())
 
     assert result["status"] == "REFRESHED"
-    assert parsed["cfd_price"] == 3800.4
-    assert parsed["price_conversion"]["source_timestamp"].startswith("2026-12-11")
+    assert parsed["cfd_price"] == 3800.0
+    assert parsed["spot_reference_price"] == 3800.4
+    assert parsed["delivery_price_snapshot"]["analysis_cfd_price"] == 3800.0
+    assert "source_timestamp" not in parsed["price_conversion"] or parsed["price_conversion"]["source_timestamp"] != "2026-12-11T10:00:00+00:00"
+    assert parsed["price_conversion"]["delivery_reference"]["source_timestamp"].startswith("2026-12-11")
     assert result["snapshot_id"] == parsed["delivery_price_snapshot"]["snapshot_id"]
     assert ai["delivery_price_snapshot"] == parsed["delivery_price_snapshot"]
     assert parsed["raw_series"]["delivery_price_snapshot"] == parsed["delivery_price_snapshot"]
