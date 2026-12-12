@@ -413,6 +413,10 @@ def _psych(state):
         row for row in (source.get("wall_events") or [])
         if isinstance(row,dict)
     ]
+    fresh_wall_events=[
+        row for row in (source.get("fresh_wall_events") or [])
+        if isinstance(row,dict)
+    ]
     # The producer's "players" field is a CALL/PUT positioning-hypothesis
     # object, not a list of participant identities. Preserve it verbatim for
     # customer-briefing compatibility and expose its two sides explicitly.
@@ -438,8 +442,10 @@ def _psych(state):
         "price_journey":source.get("price_journey") or {},
         "structure_events":source.get("structure_events") or [],
         "positioning_events":source.get("positioning_events") or [],
-        "wall_events":wall_events[-5:],
-        "recent_wall_events":wall_events[-5:],
+        "wall_events":wall_events[-12:],
+        "fresh_wall_events":fresh_wall_events[-5:],
+        "recent_wall_events":fresh_wall_events[-5:],
+        "wall_event_freshness_m15_bars":source.get("wall_event_freshness_m15_bars", 4),
         "players":players_payload,
         "evidence_contract":source.get("evidence_contract") or {},
         "mechanisms": m,
