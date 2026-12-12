@@ -13,11 +13,11 @@ The model IDs and rate card are versioned in config/llm_benchmark.json. The firs
 | Key | Provider | Model | Purpose |
 |---|---|---|---|
 | gemini_35_flash_lite | Google | gemini-3.5-flash-lite | Explicit current low-cost Gemini baseline |
-| gemini_38_flash | Google | gemini-3.8-flash | Higher-capability Gemini comparison |
+| gemini_36_flash | Google | gemini-3.6-flash | Higher-capability Gemini comparison |
 | groq_gpt_oss_120b | Groq | openai/gpt-oss-120b | Large reasoning model |
-| groq_qwen_38_27b | Groq | qwen/qwen3.8-27b | Alternative reasoning model |
+| groq_qwen_36_27b | Groq | qwen/qwen3.6-27b | Preview-only reasoning model; evaluation only |
 
-Rates in the config are Standard API list prices verified on 2026-12-12 and are estimates only. The Gemini 3.8 Flash rate card is marked valid through 2026-12-31. Update rate cards when providers change their pricing. Free-tier, contract, caching, batch and regional billing may differ.
+Rates in the config are Standard API list prices verified on 2026-12-12 and are estimates only. The Gemini 3.6 Flash rate card is marked valid through 2026-12-31. Update rate cards when providers change their pricing. Free-tier, contract, caching, batch and regional billing may differ.
 
 ## Case format
 
