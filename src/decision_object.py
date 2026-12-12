@@ -913,266 +913,241 @@ def _price_reference_lines(
 
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
+    """Render a concise, article-style market note from canonical evidence."""
     t = decision.telemetry
     p = decision.price_structure
     o = decision.options
     v = decision.volatility
     oi = decision.oi
     c = decision.catalyst
-    levels = list(decision.key_levels)
 
-    level_lines = []
-    for item in levels:
-        role = item.get("role")
-        if role == "RESISTANCE" and not any(x.get("role") == "RESISTANCE" for x in level_lines):
-            level_lines.append(item)
-        elif role == "SPOT" and not any(x.get("role") == "SPOT" for x in level_lines):
-            level_lines.append(item)
-        elif role in {"SUPPORT", "OI_ZONE"}:
-            level_lines.append(item)
-        if len(level_lines) >= 4:
+    selected_levels = []
+    seen_roles: set[str] = set()
+    for item in list(decision.key_levels):
+        role = str(item.get("role") or "")
+        if role in {"RESISTANCE", "SPOT"}:
+            if role in seen_roles:
+                continue
+            seen_roles.add(role)
+        if role in {"RESISTANCE", "SPOT", "SUPPORT", "OI_ZONE"}:
+            selected_levels.append(item)
+        if len(selected_levels) >= 4:
             break
 
     rendered_levels = []
-    for idx, item in enumerate(level_lines[:4]):
-        price = _fmt(item.get("price"))
+    for item in selected_levels:
         role = item.get("role")
-        prefix = "🔺" if role == "RESISTANCE" else "📍" if role == "SPOT" else "🔻"
-        rendered_levels.append(f"{prefix} {price} — {item.get('label') or 'ระดับสำคัญ'}")
+        label = item.get("label") or "ระดับสำคัญ"
+        rendered_levels.append(f"{_fmt(item.get('price'))} ({label})")
+    level_text = " · ".join(rendered_levels) if rendered_levels else "ยังไม่มีระดับราคาที่เชื่อถือได้จากข้อมูลรอบนี้"
 
-    range_text = (
-        f"{_fmt(p.get('range_low'))}–{_fmt(p.get('range_high'))}"
-        if p.get("range_low") is not None and p.get("range_high") is not None
-        else "ยังระบุกรอบไม่ได้"
-    )
     if p.get("range_low") is not None and p.get("range_high") is not None:
+        low, high = p.get("range_low"), p.get("range_high")
         location_text = (
-            f"ราคาปัจจุบัน {_fmt(t.get('cfd'))} อยู่ในกรอบ {range_text}"
-            if p.get("dist_to_high") is not None and p.get("dist_to_low") is not None
-            else f"ราคาปัจจุบัน {_fmt(t.get('cfd'))} อยู่ใกล้กรอบ {range_text}"
+            f"ราคาทองคำอยู่ที่ {_fmt(t.get('cfd'))} ภายในกรอบ {_fmt(low)}–{_fmt(high)}"
         )
+        if p.get("dist_to_high") is not None and p.get("dist_to_low") is not None:
+            if min(p.get("dist_to_high"), p.get("dist_to_low")) > 2:
+                location_text += " และยังไม่ชิดขอบกรอบ"
+            else:
+                location_text += " และกำลังเข้าใกล้ขอบกรอบที่ต้องจับตา"
     else:
-        location_text = f"ราคาปัจจุบัน {_fmt(t.get('cfd'))} และยังระบุกรอบหลักไม่ได้จากข้อมูลที่มี"
+        location_text = f"ราคาทองคำอยู่ที่ {_fmt(t.get('cfd'))} แต่ข้อมูลรอบนี้ยังระบุกรอบหลักไม่ได้"
 
     market_read = (
-        f"{location_text} และภาพรวมอยู่ในช่วง{decision.market_state.lower()}. "
-        f"{'ยังไม่อยู่ใกล้ขอบกรอบ จึงยังไม่เร่งเพิ่มความเสี่ยง.' if p.get('dist_to_high') is not None and p.get('dist_to_low') is not None and min(p.get('dist_to_high'), p.get('dist_to_low')) > 2 else 'กำลังเข้าใกล้ระดับที่ต้องจับตา.'}"
+        f"{location_text} ขณะที่ภาพรวมตลาดอยู่ในภาวะ{decision.market_state.lower()}. "
+        "จึงควรรอให้ราคาทดสอบและยืนยันระดับสำคัญก่อนเพิ่มความเสี่ยง"
+        if decision.action == "WAIT"
+        else f"{location_text} โดยภาวะตลาดขณะนี้อยู่ในช่วง{decision.market_state.lower()}."
     )
     liquidity_labels = {
-        "BUY_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งซื้อจากโครงสร้างตลาดที่ตรวจพบ",
-        "SELL_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งขายจากโครงสร้างตลาดที่ตรวจพบ",
+        "BUY_SIDE_SWEEP": "มีการกวาดสภาพคล่องเหนือราคาแล้ว แต่ยังต้องรอดูการยืนยัน",
+        "SELL_SIDE_SWEEP": "มีการกวาดสภาพคล่องใต้ราคาแล้ว แต่ยังต้องรอดูการยืนยัน",
     }
     if p.get("liquidity_gate") == "SWEEP_DETECTED":
         liquidity_note = liquidity_labels.get(p.get("liquidity_event"))
         if liquidity_note:
-            market_read += " " + liquidity_note + " และรอการยืนยันของราคาก่อนเพิ่มความเสี่ยง."
+            market_read += " " + liquidity_note + "."
+
     options_read = (
-        f"{o.get('summary') or 'โครงสร้าง Options ยังสรุปไม่ได้'} "
-        f"IV {_fmt(v.get('iv'))}% · DTE {_fmt(t.get('dte'))}d. "
-        f"{oi.get('summary') or ''}. "
-        f"ΔOI เปลี่ยนแปลงเด่นตาม Strike (จำนวนสัญญา ไม่ใช่ระยะห่างจากราคา): {oi.get('nearby_strikes_context') or '-'}."
-    )
-    catalyst_read = c.get("summary") or "ยังไม่มีข้อมูลข่าวที่เพียงพอ"
-    level_text = "\n".join(rendered_levels) or "ยังไม่มีระดับที่เชื่อถือได้จากข้อมูลรอบนี้"
+        f"{o.get('summary') or 'ข้อมูล Options ยังไม่เพียงพอสำหรับสรุปโครงสร้าง'} "
+        f"ความผันผวนโดยนัยอยู่ที่ {_fmt(v.get('iv'))}% และเหลืออายุสัญญา {_fmt(t.get('dte'))} วัน. "
+        f"{oi.get('summary') or ''} "
+        f"การเปลี่ยนแปลง OI ตาม Strike: {oi.get('nearby_strikes_context') or 'ยังไม่มีข้อมูลที่ใช้สรุปได้'}."
+    ).strip()
+    catalyst_read = c.get("summary") or "รอบนี้ยังไม่มีข่าวใหม่ที่ยืนยันว่ามีน้ำหนักต่อทองคำโดยตรง"
     summary = (
-        "ตลาดยังไม่เลือกทางชัดเจน จึงไม่ไล่ราคากลางกรอบ"
+        "ตลาดยังไม่เลือกทิศทางชัดเจน จึงควรรอการตอบสนองบริเวณขอบกรอบ แทนการไล่ราคาในช่วงกลางกรอบ"
         if decision.action == "WAIT"
-        else "ตลาดอยู่ในเงื่อนไขที่ระบบอนุญาตให้ดำเนินการตามแผน"
+        else "เงื่อนไขของระบบสอดคล้องกับแผนที่กำหนดไว้ แต่ต้องดำเนินการตามจุดเข้าและการควบคุมความเสี่ยงเท่านั้น"
         if decision.action in {"BUY", "SELL"}
-        else (decision.no_trade_reason or "งดเปิดสถานะใหม่จนกว่าข้อมูลจะพร้อม")
+        else (decision.no_trade_reason or "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญและเงื่อนไขความเสี่ยงจะผ่าน")
     )
 
     reference_lines = _price_reference_lines(decision.price_reference)
-    reference_text = ("\n".join(reference_lines) + "\n\n") if reference_lines else ""
+    price_line = (
+        f"CFD {_fmt(t.get('cfd'))} (basis-equivalent) · Futures {_fmt(t.get('fut'))} · "
+        f"Basis {_fmt(t.get('basis'))} · IV {_fmt(t.get('atm_iv'))}% · DTE {_fmt(t.get('dte'))} วัน"
+    )
     text = (
         f"📊 XAUUSD MARKET ANALYSIS — {decision.as_of_ict} ICT\n"
-        f"สถานะตลาด: {decision.market_state}\n"
-        f"คำสั่งตอนนี้: {_customer_action_label(decision.action)} · ความมั่นใจ: {_customer_confidence_label(decision.confidence)}\n\n"
-        f"CFD {_fmt(t.get('cfd'))} (basis-equivalent) · FUT {_fmt(t.get('fut'))}\n"
-        f"Basis {_fmt(t.get('basis'))} · IV {_fmt(t.get('atm_iv'))}% · DTE {_fmt(t.get('dte'))}d\n"
-        + reference_text + "\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"1️⃣ สภาพตลาด\n{market_read}\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"2️⃣ ออปชันและความผันผวน\n{options_read}\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"3️⃣ ข่าวและตลาดเกี่ยวเนื่อง\n{catalyst_read}\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"4️⃣ ระดับที่ต้องจับตา\n{level_text}\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"5️⃣ ข้อสรุป\n{summary}"
+        f"สถานะ: {decision.market_state} · มุมมอง: {_customer_action_label(decision.action)} "
+        f"· ความมั่นใจ: {_customer_confidence_label(decision.confidence)}\n"
+        f"{price_line}\n"
+        + ("\n".join(reference_lines) + "\n" if reference_lines else "")
+        + "\n"
+        f"ภาพตลาด — {market_read}\n\n"
+        f"Options และความผันผวน — {options_read}\n\n"
+        f"ข่าวและปัจจัยแวดล้อม — {catalyst_read}\n\n"
+        f"ระดับราคาที่ควรติดตาม — {level_text}\n\n"
+        f"มุมมองของระบบ — {summary}"
     )
     return sanitize_customer_card(text, card="analysis")
 
 
 def render_trade_plan_card(decision: DecisionObject) -> str:
+    """Render the execution plan as readable prose while keeping order levels explicit."""
     t = decision.telemetry
     s = decision.primary_scenario
     failure = decision.failure_scenario
 
-    direction = s.get("direction") or "NONE"
+    direction = str(s.get("direction") or "NONE").upper()
     direction_label = "ซื้อ" if direction == "BUY" else "ขาย" if direction == "SELL" else "รอ"
+
+    reference_lines = _price_reference_lines(
+        decision.price_reference,
+        active_trade=decision.active_trade.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"},
+    )
+    reference_block = "\n".join(reference_lines)
+    if reference_block:
+        reference_block += "\n"
 
     if decision.active_trade.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}:
         active = decision.active_trade
-        active_raw_side = str(active.get("side") or "").upper()
-        side = "BUY" if active_raw_side.startswith("LONG") else "SELL" if active_raw_side.startswith("SHORT") else "UNKNOWN"
-        active_status_label = (
-            "ถือ BUY อยู่" if side == "BUY"
-            else "ถือ SELL อยู่" if side == "SELL"
-            else "สถานะเดิมยังระบุฝั่งไม่ได้"
-        )
+        raw_side = str(active.get("side") or "").upper()
+        side = "BUY" if raw_side.startswith("LONG") else "SELL" if raw_side.startswith("SHORT") else "สถานะเดิม"
         targets = list(active.get("targets") or [])[:4]
         hit_tps = {int(x) for x in active.get("hit_tps") or [] if str(x).isdigit()}
-        lines = [
-            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT",
-            *_price_reference_lines(decision.price_reference, active_trade=True),
-            f"\nสถานะ: {active_status_label}",
-            "━━━━━━━━━━━━━━━━━━━━",
-            f"Entry: {_fmt(active.get('entry'))}",
-            f"SL: {_fmt(active.get('active_stop'))}",
-        ]
-        for idx, target in enumerate(targets, 1):
-            lines.append(f"TP{idx}: {_fmt(target)}" + (" ✅ HIT" if idx in hit_tps else ""))
-        lines.extend([
-            "━━━━━━━━━━━━━━━━━━━━",
-            "กฎความเสี่ยง",
-            "ตั้ง SL ทันที และเลื่อน SL ตามกฎเมื่อถึง TP1",
-            f"แผนหมดอายุ: {decision.expires_at_ict}",
-        ])
-        return sanitize_customer_card("\n".join(lines), card="trade")
+        target_text = " · ".join(
+            f"TP{idx} {_fmt(value)}" + (" (ถึงเป้าแล้ว)" if idx in hit_tps else "")
+            for idx, value in enumerate(targets, 1)
+        ) or "ยังไม่มีเป้าหมายที่บันทึกไว้"
+        text = (
+            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
+            + reference_block
+            + f"\nขณะนี้มีสถานะ {side} เปิดอยู่ที่ {_fmt(active.get('entry'))} โดยใช้ Stop Loss ปัจจุบันที่ {_fmt(active.get('active_stop'))}. "
+            f"เป้าหมายของแผนคือ {target_text}. "
+            "ให้คง Stop Loss ตามระบบ และปรับตามกฎเมื่อราคาไปถึงเป้าหมายแรก "
+            f"แผนนี้มีผลถึง {decision.expires_at_ict}."
+        )
+        return sanitize_customer_card(text, card="trade")
 
     if decision.action == "NO TRADE":
         reason = decision.no_trade_reason or (
-            "ข้อมูลสำคัญไม่พร้อมสำหรับการเปิดสถานะใหม่"
+            "ข้อมูลสำคัญยังไม่พร้อมสำหรับการเปิดสถานะใหม่"
             if decision.data_truth in {"STALE", "INVALID"}
-            else "เกณฑ์ความเสี่ยงยังไม่อนุญาต"
+            else "เงื่อนไขความเสี่ยงยังไม่ผ่าน"
         )
-        reference_text = "\n".join(_price_reference_lines(decision.price_reference))
-        reference_block = f"\n{reference_text}\n" if reference_text else ""
         text = (
             f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
-            + reference_block + "\n"
-            + "สถานะ: งดเปิดสถานะใหม่\n\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"เหตุผล:\n{reason}\n\n"
-            "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้\n\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"แผนหมดอายุ: {decision.expires_at_ict}"
+            + reference_block
+            + f"\nขณะนี้ยังไม่เปิดสถานะใหม่ เนื่องจาก{reason}. "
+            "ให้รอจนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้และระบบประเมินแผนใหม่ "
+            f"รายงานรอบนี้มีผลถึง {decision.expires_at_ict}."
         )
         return sanitize_customer_card(text, card="trade")
 
     execution_state = str(s.get("execution_state") or "WAIT").upper()
     state_labels = {
-        "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข",
-        "TRIGGERED": "แตะระดับแล้ว — รอยืนยัน",
-        "TRIGGERED_WAIT_CONFIRMATION": "แตะระดับแล้ว — รอการยืนยัน",
-        "PENDING_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
-        "WAIT_LIQUIDITY_SWEEP": "รอการกวาดสภาพคล่อง",
-        "NO_TRADE": "ไม่มีแผนที่ผ่านเงื่อนไข Risk Gate",
-        "DATA_INSUFFICIENT": "ข้อมูลไม่เพียงพอ — งดเปิดสถานะ",
-        "WAIT": "รอยืนยัน",
+        "ARMED": "ราคาเริ่มเข้าใกล้จุดเข้า แต่ยังไม่ครบเงื่อนไข",
+        "TRIGGERED": "ราคาแตะระดับแล้ว แต่ยังต้องรอการยืนยัน",
+        "TRIGGERED_WAIT_CONFIRMATION": "ราคาแตะระดับแล้ว แต่ยังต้องรอการยืนยัน",
+        "PENDING_LIQUIDITY_SWEEP": "กำลังรอการกวาดสภาพคล่อง",
+        "WAIT_LIQUIDITY_SWEEP": "กำลังรอการกวาดสภาพคล่อง",
+        "NO_TRADE": "แผนยังไม่ผ่านเกณฑ์ความเสี่ยง",
+        "DATA_INSUFFICIENT": "ข้อมูลไม่เพียงพอสำหรับเปิดสถานะ",
+        "WAIT": "ยังไม่ถึงจังหวะเข้า",
     }
     status_label = state_labels.get(execution_state, _customer_action_label(decision.action))
-
-    conds = list(s.get("conditions") or [])
-    condition_lines = [f"{idx}. {item}" for idx, item in enumerate(conds[:3], 1)]
-    if not condition_lines:
-        condition_lines = ["ยังไม่มีเงื่อนไขเปิดสถานะที่พร้อมใช้งาน"]
-
-    entry_note = s.get("entry_note") or "ยังไม่มีจุดเข้า"
+    conditions = [str(x).strip() for x in list(s.get("conditions") or [])[:3] if str(x).strip()]
+    condition_text = " จากนั้น ".join(conditions) if conditions else "รอให้ราคาแสดงสัญญาณยืนยันตามแผน"
+    entry_note = s.get("entry_note") or "หลังเงื่อนไขครบ"
     entry_price = s.get("entry_price")
-    entry_text = (
-        f"{_fmt(entry_price)} ({entry_note})"
-        if entry_price is not None
-        else entry_note
-    )
+    entry_text = f"{_fmt(entry_price)} ({entry_note})" if entry_price is not None else str(entry_note)
     max_chase = s.get("max_chase")
     sl = s.get("sl")
     tp_values = [s.get("tp1"), s.get("tp2"), s.get("tp3"), s.get("tp4")]
     plan_complete = bool(s.get("plan_complete"))
-    if plan_complete:
-        order_lines = (
-            f"Entry: {entry_text}\n"
-            + f"SL: {_fmt(sl)}\n"
-            + "".join(f"TP{i}: {_fmt(value)}\n" for i, value in enumerate(tp_values, 1) if value is not None)
-            + (f"ห้ามไล่ราคา: เกิน {_fmt(max_chase)}\n" if max_chase is not None else "")
-        )
-    else:
-        order_lines = (
-            "ระดับราคา Entry / SL / TP ยังไม่ครบตามสัญญาของแผน "
-            "จึงยังไม่แสดงราคาเพื่อป้องกันการนำไปตั้งคำสั่งที่ไม่สมบูรณ์\n"
-        )
 
-    watch = list(failure.get("watch_levels") or [])[:2]
-    watch_lines = "\n".join(f"{_fmt(x)}" for x in watch) if watch else "ยังไม่มีระดับรองรับ"
+    if plan_complete:
+        target_text = " · ".join(
+            f"TP{idx} {_fmt(value)}"
+            for idx, value in enumerate(tp_values, 1)
+            if value is not None
+        ) or "ยังไม่มีเป้าหมายที่ยืนยัน"
+        level_text = f"Entry {_fmt(entry_price)} · SL {_fmt(sl)} · {target_text}"
+        if max_chase is not None:
+            level_text += f" · ไม่ไล่ราคาเมื่อเกิน {_fmt(max_chase)}"
+    else:
+        level_text = (
+            "ระดับ Entry, Stop Loss และเป้าหมายยังไม่ครบ "
+            "จึงยังไม่ควรนำไปตั้งคำสั่งล่วงหน้า"
+        )
 
     alternative = decision.alternative_scenario or {}
-    alternative_lines: list[str] = []
+    alternative_text = ""
     if alternative and alternative.get("direction") in {"BUY", "SELL"}:
-        alternative_side = "LONG" if alternative.get("direction") == "BUY" else "SHORT"
-        alternative_lines.extend([
-            "แผนทางเลือก — " + alternative_side + " (Contingency only)",
-            f"เส้นทาง: {alternative.get('route') or '-'}",
-            "ใช้เมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน",
-        ])
+        alt_side = "ซื้อ" if alternative.get("direction") == "BUY" else "ขาย"
+        alt_conditions = [
+            str(x).strip() for x in list(alternative.get("conditions") or [])[:2] if str(x).strip()
+        ]
+        alternative_text = (
+            f"\n\nส่วนแผนสำรองเป็นฝั่ง{alt_side} ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น "
+            "ไม่ใช่การเปิดสองฝั่งพร้อมกัน"
+        )
         if alternative.get("plan_complete"):
-            alternative_lines.extend([
-                f"Entry: {_fmt(alternative.get('entry_price'))}",
-                f"SL: {_fmt(alternative.get('sl'))}",
-            ])
-            for idx in range(1, 5):
-                value = alternative.get(f"tp{idx}")
-                if value is not None:
-                    alternative_lines.append(f"TP{idx}: {_fmt(value)}")
+            alt_targets = " · ".join(
+                f"TP{idx} {_fmt(alternative.get(f'tp{idx}'))}"
+                for idx in range(1, 5)
+                if alternative.get(f"tp{idx}") is not None
+            )
+            alternative_text += (
+                f" ระดับอ้างอิงคือ Entry {_fmt(alternative.get('entry_price'))} "
+                f"และ SL {_fmt(alternative.get('sl'))}"
+                + (f" โดยมีเป้าหมาย {alt_targets}" if alt_targets else "")
+                + "."
+            )
         else:
-            alternative_lines.append("ระดับ Entry / SL / TP ยังไม่ครบ — รอข้อมูลและการยืนยันเพิ่ม")
-            if alternative.get("entry_price") is not None:
-                alternative_lines.append(f"ระดับอ้างอิง: {_fmt(alternative.get('entry_price'))}")
-        alt_conditions = list(alternative.get("conditions") or [])[:2]
+            alternative_text += " ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้."
         if alt_conditions:
-            alternative_lines.append("เงื่อนไข: " + " · ".join(alt_conditions))
+            alternative_text += " เงื่อนไขคือ " + " จากนั้น ".join(alt_conditions) + "."
 
-    alternative_block = (
-        "\n\n━━━━━━━━━━━━━━━━━━━━\n\n" + "\n".join(alternative_lines)
-        if alternative_lines else ""
+    watch = list(failure.get("watch_levels") or [])[:2]
+    watch_text = " และ ".join(_fmt(x) for x in watch) if watch else "ระดับที่ระบุในแผนหลัก"
+    failure_text = (
+        f"{failure.get('trigger_text') or 'หากเงื่อนไขหลักไม่เกิดขึ้น'} "
+        f"{failure.get('outcome_action') or 'ให้ยกเลิกแผนและประเมินใหม่'}"
     )
 
-    reference_text = "\n".join(_price_reference_lines(decision.price_reference))
-    reference_block = f"\n{reference_text}\n" if reference_text else ""
-    basis_note = (
-        "ระดับ Entry/SL/TP ในแผนใช้ CFD-equivalent basis; เส้นแผนบนกราฟแปลงเทียบ Spot reference เพื่อการแสดงผลเท่านั้น"
+    price_basis_note = (
+        "ระดับ Entry, SL และ TP ใช้ CFD-equivalent basis ส่วนเส้นบนกราฟแปลงเป็น Spot reference เพื่อแสดงผลเท่านั้น"
         if decision.price_reference else ""
     )
-    basis_note_block = f"\n{basis_note}\n" if basis_note else ""
-    text = (
-        f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
-        + reference_block + basis_note_block + "\n"
-        + f"สถานะ: {status_label} · {_customer_action_label(decision.action)}\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"แผนหลัก — {direction_label}\n"
-        + "\nเงื่อนไขเปิดสถานะ:\n"
-        + "\n".join(condition_lines)
-        + "\n\nเมื่อครบเงื่อนไขจึงเปิดสถานะ\n"
-        + order_lines
-        + alternative_block
-        + "\n\n━━━━━━━━━━━━━━━━━━━━\n\n"
-        "เมื่อแผนไม่เป็นไปตามเงื่อนไข\n\n"
-        + f"{failure.get('trigger_text') or 'เมื่อเงื่อนไขหลักไม่เกิดขึ้น'}:\n"
-        + f"{failure.get('outcome_action') or 'ยกเลิกแผน'}\n\n"
-        "จับตา:\n"
-        + watch_lines
-        + "\n\n━━━━━━━━━━━━━━━━━━━━\n\n"
-        "กฎความเสี่ยง\n\n"
-        + f"จุดยกเลิกแผน: {_fmt(decision.risk.get('hard_invalidation'))}\n\n"
-        + "เมื่อเปิดสถานะ: ตั้ง SL ทันที\n"
-        + "เมื่อถึงเป้าหมายแรก: ใช้กฎเลื่อน SL ตามระบบ\n"
-        + "หากข้อมูลสำคัญกลายเป็น STALE / INVALID: ไม่เปิดสถานะใหม่\n\n"
-        + "━━━━━━━━━━━━━━━━━━━━\n\n"
-        + f"แผนหมดอายุ: {decision.expires_at_ict}"
-    )
+    lines = [
+        f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT",
+        reference_block.rstrip() if reference_block else "",
+        f"สถานะ: {status_label} · มุมมองหลัก: {direction_label}",
+        f"แผนหลักจะพิจารณาเมื่อ{condition_text} ครบแล้วเท่านั้น",
+        level_text,
+        alternative_text.strip(),
+        f"หากสถานการณ์ไม่เป็นไปตามแผน {failure_text}. ระดับที่ควรติดตามคือ {watch_text}.",
+        "เมื่อเปิดสถานะให้ตั้ง Stop Loss ทันที และเมื่อถึงเป้าหมายแรกให้เลื่อน Stop Loss ตามกฎของระบบ "
+        "หากข้อมูลสำคัญเป็น STALE หรือ INVALID จะไม่เปิดสถานะใหม่",
+        price_basis_note,
+        f"แผนนี้มีผลถึง {decision.expires_at_ict}",
+    ]
+    text = "\n\n".join(line for line in lines if line)
     return sanitize_customer_card(text, card="trade")
-
 
 __all__ = [
     "DecisionObject",
