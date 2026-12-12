@@ -970,7 +970,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         f"{o.get('summary') or 'โครงสร้าง Options ยังสรุปไม่ได้'} "
         f"IV {_fmt(v.get('iv'))}% · DTE {_fmt(t.get('dte'))}d. "
         f"{oi.get('summary') or ''}. "
-        f"ระดับใกล้ราคา: {oi.get('nearby_strikes_context') or '-'}."
+        f"ΔOI เปลี่ยนแปลงเด่นตาม Strike (จำนวนสัญญา ไม่ใช่ระยะห่างจากราคา): {oi.get('nearby_strikes_context') or '-'}."
     )
     catalyst_read = c.get("summary") or "ยังไม่มีข้อมูลข่าวที่เพียงพอ"
     level_text = "\n".join(rendered_levels) or "ยังไม่มีระดับที่เชื่อถือได้จากข้อมูลรอบนี้"
