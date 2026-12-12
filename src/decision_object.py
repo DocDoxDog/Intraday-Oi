@@ -1250,7 +1250,7 @@ def _price_reference_lines(
         if active_trade:
             lines.append("Spot reference ไม่สด/ยืนยันไม่ได้ — การจัดการสถานะเดิมยังยึด Entry/SL/TP ของออเดอร์เดิม")
         else:
-            lines.append("Spot reference ไม่สด/ยืนยันไม่ได้ — คงแผนเดิมไว้ แต่ห้ามเปิดสถานะใหม่จนกว่าจะมีราคาที่ผ่าน freshness gate")
+            lines.append("ราคาอ้างอิงไม่สด/ยืนยันไม่ได้ — เก็บ Entry/SL/TP เดิมไว้ แต่ต้องยืนยันราคาใหม่ก่อนเปิดสถานะ")
     return lines
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
@@ -1443,6 +1443,25 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             if decision.data_truth in {"STALE", "INVALID", "PARTIAL"}
             else "เงื่อนไขความเสี่ยงยังไม่ผ่าน"
         )
+        reference_quality = str(decision.price_reference.get("quality_status") or "").upper()
+        quote_blocked = bool(decision.price_reference) and reference_quality in {
+            "STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"
+        }
+        if quote_blocked and bool(s.get("plan_complete")):
+            direction = str(s.get("direction") or "NONE").upper()
+            order_type = str(s.get("order_type") or "").upper().replace("_", " ").strip()
+            order_label = order_type if order_type in {"BUY LIMIT", "BUY STOP", "SELL LIMIT", "SELL STOP"} else "WAIT"
+            targets = [s.get(f"tp{idx}") for idx in range(1, 6)]
+            lines = [
+                f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} น.",
+                *reference_lines,
+                f"สถานะ: งดเปิดสถานะใหม่ — {reason}",
+                f"แผนเดิม (ยังไม่อนุญาตให้เปิด) — {order_label}",
+                *level_lines(direction, s.get("entry_price"), s.get("sl"), targets),
+                "คงระดับ Entry/SL/TP เดิมไว้ แต่ต้องยืนยัน Spot Reference ใหม่ก่อนเปิดสถานะ; ห้ามใช้ราคาอ้างอิงที่ STALE หรือ INVALID เป็นราคา execution",
+                f"แผนนี้มีผลถึง {decision.expires_at_ict}",
+            ]
+            return sanitize_customer_card("\n".join(lines), card="trade")
         lines = [
             f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} น.",
             *reference_lines,
