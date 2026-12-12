@@ -1139,9 +1139,14 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
 
     reference_text = "\n".join(_price_reference_lines(decision.price_reference))
     reference_block = f"\n{reference_text}\n" if reference_text else ""
+    basis_note = (
+        "ระดับ Entry/SL/TP ในแผนใช้ CFD-equivalent basis; เส้นแผนบนกราฟแปลงเทียบ Spot reference เพื่อการแสดงผลเท่านั้น"
+        if decision.price_reference else ""
+    )
+    basis_note_block = f"\n{basis_note}\n" if basis_note else ""
     text = (
         f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
-        + reference_block + "\n"
+        + reference_block + basis_note_block + "\n"
         + f"สถานะ: {status_label} · {_customer_action_label(decision.action)}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"แผนหลัก — {direction_label}\n"
