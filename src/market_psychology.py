@@ -187,7 +187,7 @@ def _recent_wall_interactions(
 def _annotate_wall_event_freshness(
     wall_events: list[dict[str, Any]],
     m15_bars: list[dict[str, Any]],
-    max_age_bars: int = 4,
+    max_age_bars: int = 3,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Keep historical wall events visible but use only the last hour for live intent."""
     bar_times = sorted({
@@ -620,7 +620,7 @@ def _positioning_intent_hypotheses(
                     1,
                     "Call OI เพิ่มแต่ราคาไม่เดินตาม ฝั่ง Call จึงอาจทำหน้าที่เป็นโซน supply/hedge มากกว่าจะเป็นแรงพาราคาขึ้น",
                 ))
-            elif not building and price_change is not None:
+            elif not building:
                 candidates.append((
                     "CALL_RISK_REDUCTION",
                     1,
@@ -639,7 +639,7 @@ def _positioning_intent_hypotheses(
                     1,
                     "Put OI เพิ่มแต่ราคายังไม่ลง ฝั่ง Put จึงอาจกำลังทำหน้าที่เป็น support/hedge มากกว่าจะเป็นแรงพาราคาลง",
                 ))
-            elif not building and price_change is not None:
+            elif not building:
                 candidates.append((
                     "PUT_RISK_REDUCTION",
                     1,
@@ -985,7 +985,7 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         "structure_events": structure,
         "wall_events": wall_events[-12:],
         "fresh_wall_events": fresh_wall_events[-12:],
-        "wall_event_freshness_m15_bars": 4,
+        "wall_event_freshness_m15_bars": 3,
         "positioning_events": positioning,
         "dealer": dealer,
         "players": players,
