@@ -660,7 +660,7 @@ def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: fl
         nearest = min(oi_rows, key=lambda item: abs(item[0] - forward))
         atm_strike, atm_call_oi, atm_put_oi = nearest
     moneyness = (
-        f"ATM ใกล้สุด {_fmt(atm_strike)} (Call OI {fmt_or_na(atm_call_oi, 0)} / Put OI {fmt_or_na(atm_put_oi, 0)}) · "
+        f"Strike ใกล้ ATM {_fmt(atm_strike)} (Call OI {fmt_or_na(atm_call_oi, 0)} / Put OI {fmt_or_na(atm_put_oi, 0)}) · "
         f"ITM Call {fmt_or_na(call_itm, 0)} / Put {fmt_or_na(put_itm, 0)} · "
         f"OTM Call {fmt_or_na(call_otm, 0)} / Put {fmt_or_na(put_otm, 0)}"
         if atm_strike is not None else "ATM / ITM / OTM: ยังไม่มี Futures และ OI ราย Strike ครบ"
@@ -682,7 +682,10 @@ def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: fl
             max_pain = min(payouts, key=lambda item: (item[0], item[1]))[1]
 
     pinning_watch = None
-    if atm_strike is not None and forward is not None and dte is not None and dte <= 3.0:
+    if (
+        atm_strike is not None and forward is not None and dte is not None and dte <= 3.0
+        and abs(atm_strike - forward) <= max(5.0, forward * 0.0015)
+    ):
         pinning_watch = {
             "strike": atm_strike,
             "distance": abs(atm_strike - forward),
