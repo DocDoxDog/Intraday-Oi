@@ -2,7 +2,13 @@ from io import BytesIO
 
 from PIL import Image
 
-from src.tv_chart import extract_setups, render_tv_chart
+from src.tv_chart import (
+    _extract_oi_profile,
+    _rebase_market_state_to_spot_reference,
+    _spot_reference_price,
+    extract_setups,
+    render_tv_chart,
+)
 
 
 def _parsed():
@@ -203,3 +209,61 @@ def test_tv_chart_active_range_bounds_are_source_bound():
 
     state = {"range": {"low": 3749.9, "high": 3764.9}}
     assert tv_chart._active_range_bounds(state) == (3749.9, 3764.9)
+
+def test_delivery_spot_snapshot_reanchors_oi_profile_to_live_spot():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "price": 3810.0,
+        "analysis_cfd_price": 3754.4,
+        "quality_status": "FRESH",
+    }
+
+    profile = _extract_oi_profile(parsed, basis=25.1)
+    first_raw_strike = parsed["raw_series"]["strike_rows"][0]["strike"]
+    expected_basis = parsed["future_price"] - 3810.0
+
+    assert profile[0]["strike"] == first_raw_strike - expected_basis
+    assert profile[0]["strike"] != parsed["raw_series"]["strike_rows"][0]["strike_cfd"]
+
+
+def test_delivery_spot_snapshot_rebases_oi_levels_and_gamma_zones():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "price": 3810.0,
+        "analysis_cfd_price": 3754.4,
+        "quality_status": "FRESH",
+    }
+    state = {
+        "levels": {
+            "resistance_current": 3764.9,
+            "support_current": 3749.9,
+            "gamma_wall_up_chain": [3764.9, 3770.0],
+        },
+        "gamma": {
+            "call_wall": 3764.9,
+            "positive_concentrations": [
+                {"strike_futures": 3779.5, "strike_cfd": 3754.4, "aggregate_gex": 10.0}
+            ],
+        },
+    }
+
+    rebased = _rebase_market_state_to_spot_reference(state, parsed)
+
+    assert rebased["levels"]["resistance_current"] == 3820.5
+    assert rebased["levels"]["support_current"] == 3805.5
+    assert rebased["levels"]["gamma_wall_up_chain"][0] == 3820.5
+    assert rebased["gamma"]["call_wall"] == 3820.5
+    assert rebased["gamma"]["positive_concentrations"][0]["strike_cfd"] == 3810.0
+    assert state["levels"]["resistance_current"] == 3764.9
+
+
+def test_stale_delivery_spot_snapshot_is_not_used_as_live_chart_price():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "price": 3810.0,
+        "analysis_cfd_price": 3754.4,
+        "quality_status": "STALE",
+    }
+
+    assert _spot_reference_price(parsed) is None
+    assert render_tv_chart(parsed, "m15", ai_result=_ai())[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
