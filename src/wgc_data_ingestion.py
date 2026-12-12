@@ -13,6 +13,7 @@ from html.parser import HTMLParser
 import json
 import math
 import re
+import uuid
 from typing import Any
 from urllib.parse import urlparse
 
@@ -178,6 +179,7 @@ def parse_wgc_chart_payload(
     page_published_at: str | None = None,
     page_data_as_of: str | None = None,
     retrieved_at: datetime | None = None,
+    snapshot_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Normalize every available quarterly WGC series into auditable rows."""
     chart_data = payload.get("chartData")
@@ -185,6 +187,11 @@ def parse_wgc_chart_payload(
         raise WGCIngestionError("WGC response missing chartData")
 
     api_response_time = (payload.get("system") or {}).get("request_time")
+    snapshot = str(snapshot_id or uuid.uuid4())
+    try:
+        snapshot = str(uuid.UUID(snapshot))
+    except ValueError as exc:
+        raise WGCIngestionError("invalid WGC snapshot id") from exc
     clock = retrieved_at or datetime.now(timezone.utc)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
@@ -232,6 +239,7 @@ def parse_wgc_chart_payload(
                 if value is None:
                     continue
                 output.append({
+                    "snapshot_id": snapshot,
                     "source": WGC_SOURCE,
                     "dataset": DATASET,
                     "metric": metric_name,
@@ -282,12 +290,14 @@ def fetch_wgc_quarterly_observations(
         raise WGCIngestionError("WGC API response timestamp has invalid type")
 
     published_at, page_data_as_of = _page_dates(page_html)
+    snapshot_id = str(uuid.uuid4())
     rows = parse_wgc_chart_payload(
         payload,
         api_url=endpoint,
         page_published_at=published_at,
         page_data_as_of=page_data_as_of,
         retrieved_at=now,
+        snapshot_id=snapshot_id,
     )
     latest = max(row["period"] for row in rows)
     latest_rows = [row for row in rows if row["period"] == latest]
@@ -298,6 +308,7 @@ def fetch_wgc_quarterly_observations(
         "status": "AVAILABLE",
         "source": WGC_SOURCE,
         "dataset": DATASET,
+        "snapshot_id": snapshot_id,
         "source_url": WGC_PAGE_URL,
         "source_api_url": endpoint,
         "published_at": published_at,
@@ -341,6 +352,7 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
     return {
         "source": ingestion.get("source"),
         "dataset": ingestion.get("dataset"),
+        "snapshot_id": ingestion.get("snapshot_id"),
         "period": latest_period,
         "published_at": ingestion.get("published_at"),
         "page_data_as_of": ingestion.get("page_data_as_of"),
