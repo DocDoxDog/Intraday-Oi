@@ -150,6 +150,7 @@ def build_gold_market_economics_context(
         "period_consistent": period_consistent,
         "source": source_packet.get("source"),
         "dataset": source_packet.get("dataset"),
+        "snapshot_id": source_packet.get("snapshot_id"),
         "published_at": source_packet.get("published_at"),
         "page_data_as_of": source_packet.get("page_data_as_of"),
         "source_api_response_time": source_packet.get("source_api_response_time"),
