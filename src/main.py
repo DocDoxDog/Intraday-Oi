@@ -1443,16 +1443,19 @@ def run():
             parsed, market_state, execution_for_context
         )
         market_state["multi_domain"] = multi_domain_context
+        market_state["market_structure"] = multi_domain_context.get("market_structure") or {}
         market_state["microstructure"] = multi_domain_context.get("microstructure") or {}
         market_state["microeconomics"] = multi_domain_context.get("microeconomics") or {}
+        market_state["gold_market_economics"] = multi_domain_context.get("gold_market_economics") or {}
         market_state["psychology"] = multi_domain_context.get("psychology") or {}
         market_state["quant"] = multi_domain_context.get("quant") or {}
         market_state["strategy_candidates"] = multi_domain_context.get("strategy_candidates") or []
         parsed.setdefault("raw_series", {})["multi_domain"] = multi_domain_context
         print(
-            "    multi-domain evidence: macro={} microeconomics={} candidates={}".format(
+            "    multi-domain evidence: macro={} microstructure={} gold_economics={} candidates={}".format(
                 (multi_domain_context.get("macro") or {}).get("regime", "UNKNOWN"),
-                (multi_domain_context.get("microeconomics") or {}).get("status", "UNKNOWN"),
+                (multi_domain_context.get("microstructure") or {}).get("status", "UNKNOWN"),
+                (multi_domain_context.get("gold_market_economics") or {}).get("status", "UNKNOWN"),
                 len(multi_domain_context.get("strategy_candidates") or []),
             )
         )
