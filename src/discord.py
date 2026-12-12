@@ -303,13 +303,13 @@ class _DiscordMarkdownParser(HTMLParser):
         elif tag == "code":
             self.parts.append("`")
         elif tag == "br":
-            self.parts.append("\\n")
+            self.parts.append("\n")
         elif tag in {"p", "div", "ul", "ol", "h1", "h2", "h3"}:
-            if self.parts and not self.parts[-1].endswith("\\n"):
-                self.parts.append("\\n")
+            if self.parts and not self.parts[-1].endswith("\n"):
+                self.parts.append("\n")
         elif tag == "li":
-            if self.parts and not self.parts[-1].endswith("\\n"):
-                self.parts.append("\\n")
+            if self.parts and not self.parts[-1].endswith("\n"):
+                self.parts.append("\n")
             self.parts.append("• ")
 
     def handle_endtag(self, tag: str) -> None:
@@ -321,8 +321,8 @@ class _DiscordMarkdownParser(HTMLParser):
         elif tag == "code":
             self.parts.append("`")
         elif tag in {"p", "div", "li", "ul", "ol", "h1", "h2", "h3"}:
-            if not self.parts or not self.parts[-1].endswith("\\n"):
-                self.parts.append("\\n")
+            if not self.parts or not self.parts[-1].endswith("\n"):
+                self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
         self.parts.append(data)
@@ -334,8 +334,8 @@ def _to_discord_markdown(value: str) -> str:
     parser.feed(str(value or ""))
     parser.close()
     text = "".join(parser.parts)
-    text = text.replace("\\r\\n", "\\n").replace("\\r", "\\n")
-    lines = [line.rstrip() for line in text.split("\\n")]
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
     normalized: list[str] = []
     blank_count = 0
     for line in lines:
@@ -345,7 +345,7 @@ def _to_discord_markdown(value: str) -> str:
         elif blank_count < 2:
             normalized.append("")
             blank_count += 1
-    return "\\n".join(normalized).strip()
+    return "\n".join(normalized).strip()
 
 
 def _split_message(text: str, limit: int = DISCORD_MESSAGE_LIMIT) -> list[str]:
