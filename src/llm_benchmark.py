@@ -13,12 +13,12 @@ import statistics
 import time
 import uuid
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import requests
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
 
 try:
     from .llm_gateway import (
@@ -179,7 +179,7 @@ def _post_json(
         raise _provider_error(response)
     data = response.json()
     if not isinstance(data, dict):
-        raise RuntimeError("PROVIDER_RESPONSE_INVALID")
+        raise TypeError("PROVIDER_RESPONSE_INVALID")
     return data
 
 
@@ -504,7 +504,7 @@ def run_benchmark(
                         try:
                             Draft202012Validator(schema).validate(output)
                             record["schema_valid"] = True
-                        except Exception:
+                        except ValidationError:
                             record["error_code"] = "SCHEMA_VALIDATION_FAILED"
                         if record["schema_valid"]:
                             try:
@@ -535,7 +535,7 @@ def run_benchmark(
                     record["error_code"] = "PROVIDER_TIMEOUT"
                 except requests.RequestException:
                     record["error_code"] = "PROVIDER_REQUEST_FAILED"
-                except Exception as exc:
+                except (RuntimeError, ValueError, TypeError) as exc:
                     safe_code = str(exc).split(":", 1)[0]
                     record["error_code"] = safe_code[:80] or type(exc).__name__
                 records.append(record)
@@ -548,7 +548,7 @@ def run_benchmark(
     return {
         "benchmark_version": BENCHMARK_VERSION,
         "task": TASK,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "case_count": len(cases),
         "replicates": replicates,
         "model_count": len(model_keys),
