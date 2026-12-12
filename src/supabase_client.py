@@ -929,7 +929,8 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
             raise ValueError("WGC API URL rejected")
         row = {key: observation.get(key) for key in (
             "snapshot_id", "snapshot_observation_count", "source", "dataset", "metric", "period", "as_of", "unit",
-            "definition", "source_url", "source_api_url", "published_at",
+            "definition", "historical_methodology", "data_coverage", "revision_policy",
+            "source_url", "source_api_url", "published_at",
             "page_data_as_of", "source_api_response_time", "retrieved_at", "source_series",
             "source_section", "methodology_version",
         )}
@@ -1020,7 +1021,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
         db.table("gold_market_economics_observations")
         .select(
             "snapshot_id,snapshot_observation_count,source,dataset,metric,period,as_of,value,unit,definition,"
-            "source_url,source_api_url,published_at,page_data_as_of,source_api_response_time,retrieved_at"
+            "historical_methodology,data_coverage,revision_policy,source_url,source_api_url,published_at,page_data_as_of,source_api_response_time,retrieved_at"
         )
         .eq("dataset", "wgc_gold_supply_demand_quarterly")
         .eq("snapshot_id", snapshot_id)
@@ -1052,6 +1053,9 @@ def load_latest_gold_economics(client=None) -> dict | None:
             "source_api_response_time": row.get("source_api_response_time"),
             "retrieved_at": row.get("retrieved_at"),
             "definition": row.get("definition"),
+            "historical_methodology": row.get("historical_methodology"),
+            "data_coverage": row.get("data_coverage"),
+            "revision_policy": row.get("revision_policy"),
         }
 
     expected_metrics = {
