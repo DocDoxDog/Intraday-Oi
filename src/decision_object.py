@@ -1090,7 +1090,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             level_text += f" · ไม่ไล่ราคาเมื่อเกิน {_fmt(max_chase)}"
     else:
         level_text = (
-            "ระดับ Entry, Stop Loss และเป้าหมายยังไม่ครบ "
+            "ระดับราคา Entry / SL / TP ยังไม่ครบจากข้อมูลที่ยืนยันได้ "
             "จึงยังไม่ควรนำไปตั้งคำสั่งล่วงหน้า"
         )
 
@@ -1101,9 +1101,10 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         alt_conditions = [
             str(x).strip() for x in list(alternative.get("conditions") or [])[:2] if str(x).strip()
         ]
+        alt_direction = "LONG" if alternative.get("direction") == "BUY" else "SHORT"
         alternative_text = (
-            f"\n\nส่วนแผนสำรองเป็นฝั่ง{alt_side} ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น "
-            "ไม่ใช่การเปิดสองฝั่งพร้อมกัน"
+            f"\n\nแผนทางเลือก — {alt_direction} (Contingency only): "
+            f"ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่การเปิดสองฝั่งพร้อมกัน"
         )
         if alternative.get("plan_complete"):
             alt_targets = " · ".join(
