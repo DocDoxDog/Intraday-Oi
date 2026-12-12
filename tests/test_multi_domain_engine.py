@@ -329,7 +329,7 @@ def test_psychology_packet_carries_observable_events_and_non_directional_hypothe
     assert result["squeeze_hypothesis"]["status"] == "DEVELOPING"
     assert result["dealer_hedging_hypothesis"]["regime"] == "NEGATIVE_GAMMA"
     assert result["positioning_intent"]["market_game"] == "FAILED_BREAKOUT_TRAP"
-    assert result["player_hypotheses"][0]["player"] == "late_breakout_participant"
+    assert result["player_hypotheses"][0]["hypothesis"] == "CALL_BUILD_REJECTED"
     assert result["wall_migration"]["status"] == "STABLE"
     assert result["directional_vote"] == "NONE"
     assert "do not identify participant emotion" in result["interpretation"]
