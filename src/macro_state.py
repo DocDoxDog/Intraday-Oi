@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
+from math import isfinite
 from typing import Any
 import os
 
@@ -44,9 +45,10 @@ def _num(value: Any) -> float | None:
     if value in (None, "", ".") or isinstance(value, bool):
         return None
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return None
+    return number if isfinite(number) else None
 
 
 def _parse_date(value: Any) -> date | None:
