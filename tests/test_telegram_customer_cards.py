@@ -111,7 +111,7 @@ def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert(monkey
 
     assert len(sent) == 1
     assert "MACRO & NEWS ANALYSIS" in sent[0]
-    assert "คาดการณ์: 2.7%" in sent[0]
+    assert "ตลาดคาดการณ์ 2.7%" in sent[0]
 
 
 def test_telegram_news_announcement_does_not_use_customer_card_dedup_state(monkeypatch):
