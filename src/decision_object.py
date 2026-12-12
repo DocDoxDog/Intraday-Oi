@@ -559,7 +559,7 @@ def _levels(
     return tuple(deduped[:5])
 
 
-def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: float | None, iv: float | None, dte: float | None, gamma: dict[str, Any], net_gex: float | None) -> dict[str, Any]:
+def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: float | None, iv: float | None, dte: float | None, gamma: dict[str, Any], net_gex: float | None, gamma_regime: str) -> dict[str, Any]:
     """Build an auditable options-positioning summary from the selected expiry.
 
     Published OI is positioning, not signed aggressor flow. Greek exposures
@@ -579,7 +579,7 @@ def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: fl
 
     def fmt_or_na(value: Any, digits: int = 2) -> str:
         number = _n(value)
-        return _fmt(number, digits) if number is not None else "ยังไม่มีข้อมูล"
+        return f"{number:,.{digits}f}" if number is not None else "ยังไม่มีข้อมูล"
 
     def fmt_signed(value: Any, digits: int = 2) -> str:
         number = _n(value)
@@ -660,9 +660,9 @@ def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: fl
         nearest = min(oi_rows, key=lambda item: abs(item[0] - forward))
         atm_strike, atm_call_oi, atm_put_oi = nearest
     moneyness = (
-        f"ATM ใกล้สุด {_fmt(atm_strike)} (Call OI {_fmt(atm_call_oi, 0)} / Put OI {_fmt(atm_put_oi, 0)}) · "
-        f"ITM Call {_fmt(call_itm, 0)} / Put {_fmt(put_itm, 0)} · "
-        f"OTM Call {_fmt(call_otm, 0)} / Put {_fmt(put_otm, 0)}"
+        f"ATM ใกล้สุด {_fmt(atm_strike)} (Call OI {fmt_or_na(atm_call_oi, 0)} / Put OI {fmt_or_na(atm_put_oi, 0)}) · "
+        f"ITM Call {fmt_or_na(call_itm, 0)} / Put {fmt_or_na(put_itm, 0)} · "
+        f"OTM Call {fmt_or_na(call_otm, 0)} / Put {fmt_or_na(put_otm, 0)}"
         if atm_strike is not None else "ATM / ITM / OTM: ยังไม่มี Futures และ OI ราย Strike ครบ"
     )
 
@@ -753,6 +753,7 @@ def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: fl
 
     detail_lines = [
         delta_gamma_line,
+        gamma_line,
         vega_line,
         theta_line,
         vanna_line,
@@ -853,6 +854,18 @@ def _catalyst(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
             "actual_forecast": delta_text,
         })
 
+    if not items and actions:
+        for action in actions[:3]:
+            headline = str(action.get("headline") or action.get("title") or "").strip() if isinstance(action, dict) else ""
+            if headline:
+                items.append({
+                    "headline": headline,
+                    "source": (action.get("source") if isinstance(action, dict) else None),
+                    "published_at": (action.get("published_at") if isinstance(action, dict) else None),
+                    "impact": "HIGH",
+                    "gold_bias": (action.get("gold_bias") if isinstance(action, dict) else None),
+                    "actual_forecast": "",
+                })
     has_new = bool(items or actions)
     cross = bool((state.get("multi_domain") or {}).get("cross_market_conflict") or state.get("cross_market_conflict"))
     if items:
@@ -1015,7 +1028,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
             nearby.append(f"{_fmt(level)} {_level_relation(level, cfd)} {_fmt_signed_int(delta)}")
     oi_summary = " · ".join(nearby[:3]) if nearby else "ไม่มี Strike ใกล้ราคาที่ข้อมูลพอสำหรับสรุป"
     option_detail = _option_detail(
-        parsed, state, forward=fut, iv=iv, dte=dte, gamma=gamma, net_gex=net_gex
+        parsed, state, forward=fut, iv=iv, dte=dte, gamma=gamma, net_gex=net_gex, gamma_regime=gamma_regime
     )
     oi = {
         "is_daily_snapshot": True,
@@ -1349,6 +1362,8 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     reference_block = "\n".join(reference_lines)
 
     def rr_text(side: str, entry: Any, stop: Any, target: Any) -> str | None:
+        if side not in {"BUY", "SELL"}:
+            return None
         e, sl, tp = _n(entry), _n(stop), _n(target)
         if e is None or sl is None or tp is None:
             return None
