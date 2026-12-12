@@ -103,3 +103,33 @@ def test_insufficient_history_cannot_create_macro_direction(monkeypatch):
     assert result["bias_eligible"] is False
     assert result["macro_bias"] == "UNKNOWN"
     assert result["series"]["real_10y"]["direction_5obs"] == "UNKNOWN"
+
+
+def test_short_horizon_reversal_blocks_unqualified_macro_regime(monkeypatch):
+    data = _healthy_series()
+    end = NOW.date() - timedelta(days=1)
+
+    # The real yield has fallen over the full 20-observation window, but risen
+    # over the latest five observations. The short impulse must not override
+    # the slower regime without being reported as mixed.
+    values = [4.00 - (0.03 * index) for index in range(20)]
+    values.extend([3.45, 3.46, 3.47, 3.48, 3.49])
+    data["DFII10"] = {
+        "observations": [
+            {
+                "date": (end - timedelta(days=24 - index)).isoformat(),
+                "value": value,
+            }
+            for index, value in enumerate(values)
+        ]
+    }
+    _patch_fetch(monkeypatch, data)
+
+    result = macro_state.build_macro_state(now=NOW)
+
+    real = result["series"]["real_10y"]
+    assert real["direction_5obs"] == "UP"
+    assert real["direction_20obs"] == "DOWN"
+    assert result["bias_eligible"] is True
+    assert result["macro_bias"] == "MIXED"
+    assert result["data_quality"]["core_horizon_agreement"]["real_10y"] is False
