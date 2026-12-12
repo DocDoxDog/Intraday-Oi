@@ -186,3 +186,14 @@ def test_wgc_latest_quarter_is_partial_when_one_latest_series_value_is_missing()
     assert result["missing_latest_metrics"] == ["gold_etf_demand_tonnes"]
     assert packet["status"] == "PARTIAL"
     assert "gold_etf_demand_tonnes" not in packet["metrics"]
+
+
+def test_wgc_page_as_of_must_match_latest_chart_quarter():
+    html = _page().replace("30 September, 2026", "30 June, 2026")
+    session = _Session([html, json.dumps(_payload())])
+
+    with pytest.raises(WGCIngestionError, match="does not match latest chart quarter"):
+        fetch_wgc_quarterly_observations(
+            session=session,
+            now=datetime(2026, 12, 12, tzinfo=timezone.utc),
+        )
