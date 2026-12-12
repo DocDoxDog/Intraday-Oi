@@ -129,7 +129,7 @@ def _page_dates(page_html: str) -> tuple[str | None, str | None]:
     modified = re.search(r'"dateModified"\s*:\s*"([^"]+)"', page_html)
     published = re.search(r'"datePublished"\s*:\s*"([^"]+)"', page_html)
     data_as_of = re.search(
-        r"Data\s+as\s+of\s+(\d{1,2}\s+[A-Za-z]+\s+\d{4})",
+        r"Data\s+as\s+of\s+(\d{1,2}\s+[A-Za-z]+),?\s+(\d{4})",
         page_html,
         flags=re.IGNORECASE,
     )
@@ -137,7 +137,7 @@ def _page_dates(page_html: str) -> tuple[str | None, str | None]:
     as_of_date = None
     if data_as_of:
         try:
-            as_of_date = datetime.strptime(data_as_of.group(1), "%d %B %Y").date().isoformat()
+            as_of_date = datetime.strptime(f"{data_as_of.group(1)} {data_as_of.group(2)}", "%d %B %Y").date().isoformat()
         except ValueError:
             as_of_date = None
     if page_date:
