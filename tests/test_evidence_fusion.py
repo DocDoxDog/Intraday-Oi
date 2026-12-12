@@ -135,6 +135,7 @@ def test_fusion_preserves_distinct_microstructure_and_physical_economics_domains
     domains = {
         "microstructure": {
             "status": "AVAILABLE",
+            "instrument_relation": "DIRECT_TARGET",
             "aggressor_flow": {"classification": "NET_AGGRESSIVE_BUYING"},
         },
         "microeconomics": {
