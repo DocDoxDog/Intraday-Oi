@@ -1106,7 +1106,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         route_note = f" โดยใช้เส้นทาง {alt_route}" if alt_route else ""
         alternative_text = (
             f"\n\nแผนทางเลือก — {alt_direction} (Contingency only): "
-            f"ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่การเปิดสองฝั่งพร้อมกัน"
+            f"ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน"
             f"{route_note}"
         )
         if alternative.get("plan_complete"):
