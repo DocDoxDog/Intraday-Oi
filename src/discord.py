@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from html.parser import HTMLParser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -284,6 +285,67 @@ def _context_note(item: dict[str, Any]) -> str:
 DISCORD_MESSAGE_LIMIT = 1900          # webhook hard limit is 2000 chars; keep headroom
 DISCORD_MAX_FILES = 10                # Discord allows up to 10 attachments per message
 _RETRY_CAP_SECONDS = 15.0
+
+
+class _DiscordMarkdownParser(HTMLParser):
+    """Convert the Telegram-oriented HTML subset into native Discord Markdown."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if tag in {"b", "strong"}:
+            self.parts.append("**")
+        elif tag in {"i", "em"}:
+            self.parts.append("*")
+        elif tag == "code":
+            self.parts.append("`")
+        elif tag == "br":
+            self.parts.append("\n")
+        elif tag in {"p", "div", "ul", "ol", "h1", "h2", "h3"}:
+            if self.parts and not self.parts[-1].endswith("\n"):
+                self.parts.append("\n")
+        elif tag == "li":
+            if self.parts and not self.parts[-1].endswith("\n"):
+                self.parts.append("\n")
+            self.parts.append("• ")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag in {"b", "strong"}:
+            self.parts.append("**")
+        elif tag in {"i", "em"}:
+            self.parts.append("*")
+        elif tag == "code":
+            self.parts.append("`")
+        elif tag in {"p", "div", "li", "ul", "ol", "h1", "h2", "h3"}:
+            if not self.parts or not self.parts[-1].endswith("\n"):
+                self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def _to_discord_markdown(value: str) -> str:
+    """Translate shared Telegram HTML card markup before posting to Discord."""
+    parser = _DiscordMarkdownParser()
+    parser.feed(str(value or ""))
+    parser.close()
+    text = "".join(parser.parts)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
+    normalized: list[str] = []
+    blank_count = 0
+    for line in lines:
+        if line.strip():
+            normalized.append(line)
+            blank_count = 0
+        elif blank_count < 2:
+            normalized.append("")
+            blank_count += 1
+    return "\n".join(normalized).strip()
 
 
 def _split_message(text: str, limit: int = DISCORD_MESSAGE_LIMIT) -> list[str]:
@@ -573,8 +635,8 @@ def send_event_updates(
                 "trade_plan": "🟩 CARD 2 — TRADE PLAN",
                 "macro_news": "🟨 CARD 3 — MACRO & NEWS",
             }.get(card_name, card_name)
-            parts.append(f"<b>{card_header}</b>")
-            parts.append(str(card_text).strip())
+            parts.append(f"**{card_header}**")
+            parts.append(_to_discord_markdown(str(card_text)))
 
         chunks = _split_message("\n\n".join(x for x in parts if x))
         sent_chunks = 0
