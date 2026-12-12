@@ -384,7 +384,7 @@ def _render_legacy_market_commentary(parsed: dict[str, Any], ai_result: dict[str
         f"{_f(level)} {side} {d_oi:+,.0} ΔOI"
         for _, level, side, d_oi in nearby[:3]
     ]
-    strike_read = (" Strike เด่น: " + " · ".join(strike_bits) + ".") if strike_bits else ""
+    strike_read = (" ΔOI เด่นตาม Strike (จำนวนสัญญาที่เปลี่ยน ไม่ใช่ระยะห่างจากราคาปัจจุบัน): " + " · ".join(strike_bits) + ".") if strike_bits else ""
 
     fe_metrics = raw_series.get("fe_metrics") or state.get("fe_metrics") or {}
     fe_surface = fe_metrics.get("volatility_surface") or {}
