@@ -63,7 +63,21 @@ def test_time_series_can_detect_reversal():
             }
         }
     }
-    result = build_macro_event_causality(_action(), parsed)
+    result = build_macro_event_causality(
+        _action(external_id="nfp-2026-12", event_time="2026-12-12T13:30:00Z"),
+        {
+            "raw_series": {
+                "time_series": {
+                    "news_event_windows": [{
+                        "external_id": "nfp-2026-12",
+                        "event_time": "2026-12-12T13:30:00Z",
+                        "post_5m_return": 0.006,
+                        "post_30m_return": -0.004,
+                    }]
+                }
+            }
+        },
+    )
     assert result["market_reaction"]["reversal_risk"] == "CONFIRMED"
 
 
@@ -98,3 +112,27 @@ def test_ppi_is_treated_as_inflation_not_generic():
     assert result["event_kind"] == "CPI"
     assert result["policy"]["bias"] == "HAWKISH_PRESSURE"
     assert result["gold"]["fundamental_bias"] == "BEARISH"
+
+
+def test_unmatched_event_does_not_borrow_latest_unrelated_market_reaction():
+    parsed = {
+        "raw_series": {
+            "time_series": {
+                "news_event_windows": [{
+                    "external_id": "different-release",
+                    "event_time": "2026-12-12T13:30:00Z",
+                    "post_5m_return": -0.01,
+                    "post_30m_return": -0.02,
+                }]
+            }
+        }
+    }
+
+    result = build_macro_event_causality(
+        _action(external_id="nfp-release", event_time="2026-12-12T13:30:00Z"),
+        parsed,
+    )
+
+    assert result["market_reaction"]["post_5m_return"] is None
+    assert result["market_reaction"]["post_30m_return"] is None
+    assert result["market_reaction"]["post_5m_direction"] == "UNKNOWN"
