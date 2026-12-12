@@ -1020,6 +1020,8 @@ def build_multi_domain_context(parsed,state,execution):
     fusion=build_evidence_fusion(parsed,state,{
         "macro":macro,
         "microstructure":microstructure,
+        "microeconomics":microeconomics,
+        "gold_market_economics":microeconomics,
         "psychology":psychology,
     })
     state["evidence_fusion"] = fusion
