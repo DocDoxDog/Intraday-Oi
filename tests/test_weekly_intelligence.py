@@ -123,3 +123,33 @@ def test_weekly_oi_fetch_never_reads_git_archive(monkeypatch):
     assert not hasattr(weekly, "_load_oi_archive_rows")
     assert weekly._fetch_snapshots(BrokenClient(), datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 2, tzinfo=timezone.utc)) == []
     assert weekly._fetch_latest_snapshot(BrokenClient()) is None
+
+
+def test_weekly_plan_has_separate_conditional_scenarios_and_no_premature_orders():
+    from src.weekly_intelligence import _upcoming_plan_text
+
+    metrics = {
+        "close": 3729.0,
+        "call_wall": 3785.0,
+        "put_wall": 3715.0,
+        "gamma_flip": 3545.0,
+        "contract": "GCZ6",
+        "dte": 2.4,
+        "latest_captured_at": "2026-12-11T21:00:00+00:00",
+        "oi_close": 120000,
+        "oi_totals": {},
+        "gex_details": {},
+        "strike_count": 40,
+        "expected_ranges": [],
+    }
+    report = _upcoming_plan_text(
+        metrics,
+        [],
+        datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc),
+    )
+    assert "Bull case" in report
+    assert "Bear case" in report
+    assert "Base case" in report
+    assert "Gap case" in report
+    assert "ยังไม่กำหนด Entry / SL / TP" in report
+    assert "ห้ามใช้ระดับเก่าตั้ง pending order ทันที" in report
