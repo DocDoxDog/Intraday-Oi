@@ -69,6 +69,9 @@ def test_one_decision_object_drives_both_cards_without_contradiction():
     assert decision.action == "WAIT"
     assert "คำสั่งตอนนี้: รอ" in analysis
     assert "สถานะ: รอ" in trade
+    assert "\n\nภาพตลาด —" in analysis
+    assert "\n\nOptions และความผันผวน —" in analysis
+    assert "Entry:" in trade and "\nSL:" in trade and "\nTP1:" in trade
     assert "/100" not in analysis
     assert "SL:" not in analysis
     assert "TP1:" not in analysis
@@ -178,6 +181,36 @@ def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
     )
 
     assert order[:4] == ["ANALYSIS", "TRADE", "NEWS", "CHART"]
+
+
+def test_customer_card_sanitizer_preserves_paragraphs_and_collapses_excess_blank_lines():
+    from src.decision_object import sanitize_customer_card
+
+    rendered = sanitize_customer_card(
+        "Header   with   spaces\n\nMarket  paragraph\n\n\nTrade\tlevels",
+        card="trade",
+    )
+    assert rendered == "Header with spaces\n\nMarket paragraph\n\nTrade levels"
+
+
+def test_telegram_routine_bundle_can_skip_triggered_news_card(monkeypatch):
+    import src.telegram as telegram
+
+    order = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(telegram, "build_decision_object", lambda parsed, ai: build_decision_object(parsed, ai))
+    monkeypatch.setattr(telegram, "render_market_analysis_card", lambda decision: "ANALYSIS")
+    monkeypatch.setattr(telegram, "render_trade_plan_card", lambda decision: "TRADE")
+    monkeypatch.setattr(telegram, "render_macro_news", lambda parsed, ai: "NEWS")
+    monkeypatch.setattr(telegram, "_post_with_retry", lambda url, payload, **kwargs: order.append(payload["text"]))
+
+    parsed = _parsed()
+    parsed["raw_series"]["news_event"] = {
+        "customer_card_alert_actions": [{"headline": "Critical event"}]
+    }
+    telegram.send(parsed, {}, chat_ids=["123"], include_news=False)
+
+    assert order == ["ANALYSIS", "TRADE"]
 
 
 def test_runtime_quality_stale_issue_fails_closed_even_when_status_is_pass():
