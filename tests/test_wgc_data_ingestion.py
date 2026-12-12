@@ -168,3 +168,20 @@ def test_wgc_missing_required_series_fails_closed():
             payload,
             api_url="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
         )
+
+
+def test_wgc_latest_quarter_is_partial_when_one_latest_series_value_is_missing():
+    payload = _payload()
+    payload["chartData"]["Demand_Quarterly"]["series"][1]["data"][-1] = None
+    session = _Session([_page(), json.dumps(payload)])
+
+    result = fetch_wgc_quarterly_observations(
+        session=session,
+        now=datetime(2026, 12, 12, tzinfo=timezone.utc),
+    )
+    packet = build_latest_wgc_metrics_packet(result)
+
+    assert result["status"] == "PARTIAL"
+    assert result["missing_latest_metrics"] == ["gold_etf_demand_tonnes"]
+    assert packet["status"] == "PARTIAL"
+    assert "gold_etf_demand_tonnes" not in packet["metrics"]
