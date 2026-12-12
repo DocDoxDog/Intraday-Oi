@@ -69,7 +69,7 @@ def build_evidence_fusion(
     raw = parsed.get("raw_series") or {}
     market_state = raw.get("market_state") or {}
     domains = multi_domain or {}
-    psychology = raw.get("market_psychology") or state.get("psychology") or {}
+    psychology = domains.get("psychology") or raw.get("market_psychology") or state.get("psychology") or {}
     macro_state = raw.get("macro_state") or state.get("macro") or {}
     technical = state.get("technical") or {}
     decision = state.get("decision") or market_state.get("decision") or {}
