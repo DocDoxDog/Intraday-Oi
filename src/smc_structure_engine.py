@@ -6,7 +6,7 @@ This module produces data; chart rendering must not infer new levels.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from math import isfinite
 from typing import Any
 
