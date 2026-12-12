@@ -138,9 +138,10 @@ def build_gold_market_economics_context(
     has_unlabelled_period = any(not item.get("period") for item in usable_records)
     period_consistent = len(declared_periods) <= 1 and not (declared_periods and has_unlabelled_period)
     source_status = str(source_packet.get("status") or "").upper()
+    source_eligible = source_status in {"", "AVAILABLE"}
     status = (
         "AVAILABLE"
-        if both_sides and period_consistent and source_status != "PARTIAL"
+        if both_sides and period_consistent and source_eligible
         else "PARTIAL" if any_available else "UNKNOWN"
     )
     as_of_values = [
