@@ -21,7 +21,8 @@ def _payload():
                 "series": [
                     {"name": "Central banks", "data": [100, 120]},
                     {"name": "Etfs", "data": [50, -20]},
-                    {"name": "Jewellery consumption", "data": [300, 310]},
+                    {"name": "Jewellery consumption", "data": [300, 312.889]},
+                    {"name": "Jewellery fabrication", "data": [330, 340.107]},
                     {"name": "Total bc", "data": [200, 210]},
                     {"name": "Technology", "data": [80, 81]},
                 ],
