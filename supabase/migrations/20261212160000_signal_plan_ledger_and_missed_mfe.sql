@@ -98,6 +98,43 @@ alter table public.trade_plan_paper_execution_runs
       or (recorded_spread_usd >= 0 and recorded_spread_usd < 'Infinity'::numeric)
     );
 
+-- These price/excursion fields are numeric evidence and must never persist NaN/Infinity.
+alter table public.trade_plan_paper_execution_runs
+  add constraint trade_plan_paper_execution_runs_exit_price_finite_chk
+    check (
+      exit_price is null
+      or (exit_price > '-Infinity'::numeric and exit_price < 'Infinity'::numeric)
+    ),
+  add constraint trade_plan_paper_execution_runs_mfe_finite_chk
+    check (
+      mfe is null
+      or (mfe > '-Infinity'::numeric and mfe < 'Infinity'::numeric)
+    ),
+  add constraint trade_plan_paper_execution_runs_mae_finite_chk
+    check (
+      mae is null
+      or (mae > '-Infinity'::numeric and mae < 'Infinity'::numeric)
+    );
+
+-- Replace the legacy self-equality check: PostgreSQL numeric NaN compares equal
+-- to itself, so r_multiple = r_multiple is not a finite-value guard.
+alter table public.trade_plan_journal
+  drop constraint if exists trade_plan_journal_r_multiple_finite_chk;
+
+alter table public.trade_plan_journal
+  add constraint trade_plan_journal_numeric_fields_finite_chk
+  check (
+    (cfd_price is null or (cfd_price > '-Infinity'::numeric and cfd_price < 'Infinity'::numeric))
+    and (futures_price is null or (futures_price > '-Infinity'::numeric and futures_price < 'Infinity'::numeric))
+    and (entry is null or (entry > '-Infinity'::numeric and entry < 'Infinity'::numeric))
+    and (stop is null or (stop > '-Infinity'::numeric and stop < 'Infinity'::numeric))
+    and (confidence is null or (confidence > '-Infinity'::numeric and confidence < 'Infinity'::numeric))
+    and (mfe is null or (mfe > '-Infinity'::numeric and mfe < 'Infinity'::numeric))
+    and (mae is null or (mae > '-Infinity'::numeric and mae < 'Infinity'::numeric))
+    and (r_multiple is null or (r_multiple > '-Infinity'::numeric and r_multiple < 'Infinity'::numeric))
+    and (exit_price is null or (exit_price > '-Infinity'::numeric and exit_price < 'Infinity'::numeric))
+  );
+
 alter table public.trade_plan_paper_execution_runs
   drop constraint if exists trade_plan_paper_execution_runs_plan_model_horizon_uq;
 
