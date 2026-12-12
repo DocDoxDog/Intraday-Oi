@@ -176,6 +176,7 @@ def test_market_structure_and_microstructure_are_separate_domains():
         }
     }
     parsed = {
+        "product_symbol": "XAUUSDm",
         "raw_series": {
             "order_flow_source": {
                 "source": "CME_TEST_FIXTURE",
@@ -204,6 +205,7 @@ def test_market_structure_and_microstructure_are_separate_domains():
     assert "h1:sweep=sell_side_sweep" in structure["liquidity_events"]
     assert structure["interpretation"].startswith("OHLC-derived")
     assert microstructure["status"] == "AVAILABLE"
+    assert microstructure["instrument_relation"] == "CROSS_MARKET_GOLD_FUTURES"
     assert microstructure["aggressor_flow"]["classification"] == "NET_AGGRESSIVE_BUYING"
     assert microstructure["order_book"]["depth_bias"] == "BID_DEPTH_HEAVY"
     assert microstructure["observed_at"] == "2026-12-12T10:00:00Z"
@@ -226,6 +228,7 @@ def test_stale_or_unattributed_order_flow_cannot_become_intraday_evidence():
 
     now = datetime(2026, 12, 12, 10, 10, tzinfo=timezone.utc)
     parsed = {
+        "product_symbol": "XAUUSDm",
         "raw_series": {
             "order_flow_source": {
                 "source": "CME_TEST_FIXTURE",
