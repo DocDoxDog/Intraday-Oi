@@ -79,6 +79,9 @@ def test_append_only_ledger_records_even_when_active_plan_exists():
             "gex": {"net_gex": 1200},
         },
         "technical_context": {"symbol": "XAU/USD"},
+        # Even if a provider payload happens to contain quote-like fields, the
+        # approved research contract remains OHLC-only and records no spread.
+        "quote": {"bid": 99.9, "ask": 100.1, "spread_usd": 0.2},
     }
     ai = {
         "llm_run_id": "run-append-only-123",
@@ -109,6 +112,9 @@ def test_append_only_ledger_records_even_when_active_plan_exists():
     assert row["run_id"] == "run-append-only-123"
     assert row["entry_price"] == 100.0
     assert row["was_notified"] is False
+    assert row["bid_at_signal"] is None
+    assert row["ask_at_signal"] is None
+    assert row["spread_at_signal"] is None
     assert row["regime_label"] == "POS_GEX"
     assert row["expires_at_ts_utc"] == "2026-12-12T14:00:00+00:00"
 
