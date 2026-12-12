@@ -120,7 +120,7 @@ def test_unmatched_event_does_not_borrow_latest_unrelated_market_reaction():
             "time_series": {
                 "news_event_windows": [{
                     "external_id": "different-release",
-                    "event_time": "2026-12-12T13:30:00Z",
+                    "event_time": "2026-12-12T13:45:00Z",
                     "post_5m_return": -0.01,
                     "post_30m_return": -0.02,
                 }]
