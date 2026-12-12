@@ -180,7 +180,9 @@ def _reaction_from_time_series(action: dict[str, Any], parsed: dict[str, Any]) -
             return row
         if event_time and str(row.get("event_time") or "") == event_time:
             return row
-    return windows[-1] if windows else {}
+    # Never attach the latest unrelated release reaction to this event.
+    # Missing identity/time linkage means the observed reaction is UNKNOWN.
+    return {}
 
 
 def _reaction_label(value: float | None) -> str:
