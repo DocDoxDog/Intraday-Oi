@@ -466,6 +466,8 @@ def _render_unified_customer_messages(
     parsed: dict,
     ai_result: dict,
     decision: DecisionObject,
+    *,
+    include_news: bool = True,
 ) -> tuple[str, str, str]:
     """Render all customer text while exposing one canonical object temporarily."""
     ai_result["_decision_object_internal"] = decision
@@ -490,7 +492,7 @@ def _render_unified_customer_messages(
 
         event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
         card3_due = bool(event_state.get("customer_card_alert_actions"))
-        news_message = render_macro_news(parsed, ai_result) if card3_due else ""
+        news_message = render_macro_news(parsed, ai_result) if include_news and card3_due else ""
         return analysis_message, trade_plan_message, news_message
     finally:
         ai_result.pop("_decision_object_internal", None)
@@ -512,6 +514,7 @@ def send(
     smc_chart_bytes: bytes | None = None,
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
     recipient_success_callback: Callable[[str], None] | None = None,
+    include_news: bool = True,
 ) -> None:
     """Send the analyst bundle in deterministic customer order.
 
@@ -535,7 +538,7 @@ def send(
 
     decision = build_decision_object(parsed, ai_result)
     analysis_message, trade_plan_message, news_message = _render_unified_customer_messages(
-        parsed, ai_result, decision
+        parsed, ai_result, decision, include_news=include_news
     )
     errors: list[str] = []
     for cid in chat_ids:
