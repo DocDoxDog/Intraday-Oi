@@ -186,7 +186,12 @@ def parse_wgc_chart_payload(
     if not isinstance(chart_data, dict):
         raise WGCIngestionError("WGC response missing chartData")
 
-    api_response_time = (payload.get("system") or {}).get("request_time")
+    system_metadata = payload.get("system") or {}
+    if not isinstance(system_metadata, dict):
+        raise WGCIngestionError("WGC chart response has invalid system metadata")
+    api_response_time = system_metadata.get("request_time")
+    if api_response_time is not None and not isinstance(api_response_time, str):
+        raise WGCIngestionError("WGC API response timestamp has invalid type")
     snapshot = str(snapshot_id or uuid.uuid4())
     try:
         snapshot = str(uuid.UUID(snapshot))
@@ -301,11 +306,17 @@ def fetch_wgc_quarterly_observations(
     )
     latest = max(row["period"] for row in rows)
     latest_rows = [row for row in rows if row["period"] == latest]
+    latest_as_of = max(row["as_of"] for row in latest_rows)
+    if page_data_as_of and page_data_as_of != latest_as_of:
+        raise WGCIngestionError("WGC page data-as-of date does not match latest chart quarter")
+    latest_metric_names = {row["metric"] for row in latest_rows}
+    missing_latest_metrics = sorted({value[0] for value in SERIES_MAP.values()} - latest_metric_names)
+    ingestion_status = "AVAILABLE" if not missing_latest_metrics else "PARTIAL"
     clock = now or datetime.now(timezone.utc)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
     return {
-        "status": "AVAILABLE",
+        "status": ingestion_status,
         "source": WGC_SOURCE,
         "dataset": DATASET,
         "snapshot_id": snapshot_id,
@@ -319,6 +330,7 @@ def fetch_wgc_quarterly_observations(
         "observation_count": len(rows),
         "metric_count": len({row["metric"] for row in rows}),
         "latest_metric_count": len(latest_rows),
+        "missing_latest_metrics": missing_latest_metrics,
         "observations": rows,
         "limitations": [
             "ETF demand is the quarterly change in physical ETF holdings (tonnes), not USD fund flows.",
@@ -350,6 +362,7 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
             "definition": row["definition"],
         }
     return {
+        "status": ingestion.get("status", "UNKNOWN"),
         "source": ingestion.get("source"),
         "dataset": ingestion.get("dataset"),
         "snapshot_id": ingestion.get("snapshot_id"),
@@ -359,6 +372,7 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
         "source_api_response_time": ingestion.get("source_api_response_time"),
         "retrieved_at": ingestion.get("retrieved_at"),
         "metrics": metrics,
+        "missing_metrics": ingestion.get("missing_latest_metrics") or [],
         "limitations": ingestion.get("limitations") or [],
     }
 
