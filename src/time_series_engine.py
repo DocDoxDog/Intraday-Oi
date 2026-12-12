@@ -285,9 +285,19 @@ def _news_event_windows(
             "next_day": event_time + timedelta(days=1),
         }
 
+        def latest_closed_at_or_before(target: datetime) -> dict[str, Any] | None:
+            # Provider OHLC timestamps label the bar open. Its close is not
+            # observable until open_time + 5m; selecting by open_time alone
+            # leaks up to five minutes of post-event price into the event study.
+            eligible = [
+                row for row in final_bars
+                if row["event_time"] + timedelta(minutes=5) <= target
+            ]
+            return eligible[-1] if eligible else None
+
         points = {
             name: (
-                _latest_at_or_before(final_bars, target)
+                latest_closed_at_or_before(target)
                 if as_of >= target
                 else None
             )
@@ -300,8 +310,7 @@ def _news_event_windows(
             return b["close"] / a["close"] - 1.0
 
         release_bar = points["release"]
-        pre_15_bar = points["pre_15m"]
-        base = release_bar or pre_15_bar
+        base = release_bar
         output.append({
             "external_id": event.get("external_id") or event.get("news_id"),
             "headline": event.get("headline"),
@@ -317,6 +326,9 @@ def _news_event_windows(
             "post_4h_return": ret(base, points["post_4h"]),
             "next_day_return": ret(base, points["next_day"]),
             "release_price": release_bar.get("close") if release_bar else None,
+            "baseline_bar_time": release_bar["event_time"].isoformat() if release_bar else None,
+            "post_5m_bar_time": points["post_5m"]["event_time"].isoformat() if points["post_5m"] else None,
+            "post_30m_bar_time": points["post_30m"]["event_time"].isoformat() if points["post_30m"] else None,
             "post_5m_price": points["post_5m"].get("close") if points["post_5m"] else None,
             "post_15m_price": points["post_15m"].get("close") if points["post_15m"] else None,
             "post_30m_price": points["post_30m"].get("close") if points["post_30m"] else None,
