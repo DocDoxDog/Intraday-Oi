@@ -5,6 +5,7 @@ from PIL import Image
 from src.tv_chart import (
     _extract_oi_profile,
     _rebase_market_state_to_spot_reference,
+    _rebase_setups_to_spot_reference,
     _spot_reference_price,
     extract_setups,
     render_tv_chart,
@@ -275,3 +276,37 @@ def test_stale_delivery_spot_snapshot_is_not_used_as_live_chart_price():
 
     assert _spot_reference_price(parsed) is None
     assert render_tv_chart(parsed, "m15", ai_result=_ai())[:8] == b"\x89PNG\r\n\x1a\n"
+
+def test_chart_trade_plan_overlay_uses_same_delivery_spot_coordinate_system():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "price": 3810.0,
+        "analysis_cfd_price": 3754.4,
+        "quality_status": "MOVED_AFTER_ANALYSIS",
+    }
+    setups = [{
+        "entry": 3758.0,
+        "stop": 3750.0,
+        "targets": [3770.0, 3780.0],
+        "max_chase": 3760.0,
+    }]
+
+    rebased = _rebase_setups_to_spot_reference(setups, parsed)
+
+    assert rebased[0]["entry"] == 3813.6
+    assert rebased[0]["stop"] == 3805.6
+    assert rebased[0]["targets"] == [3825.6, 3835.6]
+    assert rebased[0]["max_chase"] == 3815.6
+    assert setups[0]["entry"] == 3758.0
+
+
+def test_chart_trade_plan_overlay_does_not_rebase_against_stale_spot():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "price": 3810.0,
+        "analysis_cfd_price": 3754.4,
+        "quality_status": "STALE",
+    }
+    setups = [{"entry": 3758.0, "stop": 3750.0, "targets": [3770.0]}]
+
+    assert _rebase_setups_to_spot_reference(setups, parsed) == setups
