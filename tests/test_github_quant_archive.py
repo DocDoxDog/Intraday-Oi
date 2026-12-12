@@ -104,3 +104,89 @@ def test_news_archive_appends_later_actual_and_m15_reaction(tmp_path, monkeypatc
     assert rows[1]["record_type"] == "news_update"
     assert rows[1]["actual"] == "2.9"
     assert rows[1]["m15_range_pts"] == 18.5
+
+def test_trade_plan_archive_keeps_delivery_price_provenance_and_both_scenarios(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    parsed = {
+        "observed_at": "2026-12-12T05:00:00+00:00",
+        "cfd_price": 3754.4,
+        "future_price": 3779.5,
+        "basis_diff": 25.1,
+        "price_conversion": {
+            "source": "futures_minus_stabilized_basis",
+            "source_timestamp": "2026-12-12T04:55:00+00:00",
+            "used_diff": 25.1,
+            "delivery_reference": {
+                "source": "twelve_data",
+                "source_timestamp": "2026-12-12T05:00:00+00:00",
+            },
+        },
+        "delivery_price_snapshot": {
+            "snapshot_id": "spot-snapshot-123",
+            "instrument": "XAUUSD_SPOT_REFERENCE",
+            "symbol": "XAU/USD",
+            "source": "twelve_data",
+            "source_endpoint": "quote",
+            "price": 3755.2,
+            "analysis_cfd_price": 3754.4,
+            "market_timestamp": "2026-12-12T05:00:00+00:00",
+            "received_at": "2026-12-12T05:00:02+00:00",
+            "quality_status": "FRESH",
+            "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+            "private_unneeded_field": "must_not_be_archived",
+        },
+        "raw_series": {
+            "late_price_refresh": {"status": "REFRESHED"},
+        },
+    }
+    execution = {
+        "plan_id": "plan-123",
+        "state": "WAIT",
+        "trade_permission": "WAIT_CONFIRMATION",
+        "structural_bias": "BULLISH",
+        "publication_reason": "PRIMARY_SELECTED_SINGLE_DIRECTION",
+        "primary_setup": {
+            "route": "LONG_RECLAIM",
+            "side": "LONG",
+            "state": "ARMED",
+            "order_type": "BUY_STOP",
+            "trigger": 3764.9,
+            "stop": 3757.4,
+            "targets": [3774.9, 3784.9],
+            "pending_order_ready": True,
+            "execution_ready": False,
+            "conditions": ["M15 close above trigger"],
+            "raw_open_interest": 123456,
+        },
+        "alternative_setup": {
+            "route": "SHORT_REJECTION",
+            "side": "SHORT",
+            "state": "ARMED",
+            "order_type": "SELL_LIMIT",
+            "trigger": 3749.9,
+            "stop": 3757.4,
+            "targets": [3739.9],
+            "pending_order_ready": False,
+            "execution_ready": False,
+        },
+        "routes": [
+            {"route": "LONG_RECLAIM", "side": "LONG", "trigger": 3764.9},
+            {"route": "SHORT_REJECTION", "side": "SHORT", "trigger": 3749.9},
+        ],
+    }
+
+    archive_trade_plan(parsed, execution)
+
+    row = json.loads(Path("data/plans/latest_plan.json").read_text(encoding="utf-8"))
+    assert row["schema_version"] == 2
+    assert row["cfd_equivalent_at_delivery"] == 3754.4
+    assert row["spot_reference_price_at_delivery"] == 3755.2
+    assert row["spot_reference_timestamp"] == "2026-12-12T05:00:00+00:00"
+    assert row["market_price_snapshot_id"] == "spot-snapshot-123"
+    assert row["primary_setup"]["route"] == "LONG_RECLAIM"
+    assert row["alternative_setup"]["route"] == "SHORT_REJECTION"
+    assert len(row["routes"]) == 2
+    serialized = json.dumps(row)
+    assert "must_not_be_archived" not in serialized
+    assert "raw_open_interest" not in serialized
+    assert "123456" not in serialized

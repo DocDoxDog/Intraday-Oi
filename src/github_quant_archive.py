@@ -48,6 +48,31 @@ def _append_gzip_jsonl(path: Path, row: dict[str, Any]) -> None:
         handle.write(json.dumps(_safe_json(row), ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
+def _archive_plan_setup(setup: Any) -> dict[str, Any] | None:
+    if not isinstance(setup, dict):
+        return None
+    fields = (
+        "route", "side", "state", "strategy", "order_type",
+        "entry", "trigger", "entry_reference", "stop", "invalidation",
+        "targets", "max_chase", "rr", "risk_status", "risk_plan_status",
+        "pending_order_ready", "execution_ready", "conditions",
+    )
+    return {key: _safe_json(setup[key]) for key in fields if key in setup}
+
+
+def _archive_delivery_price_snapshot(parsed: dict[str, Any]) -> dict[str, Any] | None:
+    raw = parsed.get("raw_series") or {}
+    snapshot = parsed.get("delivery_price_snapshot") or raw.get("delivery_price_snapshot")
+    if not isinstance(snapshot, dict):
+        return None
+    fields = (
+        "snapshot_id", "instrument", "symbol", "source", "source_endpoint",
+        "price", "analysis_cfd_price", "market_timestamp", "received_at",
+        "quality_status", "price_role",
+    )
+    return {key: _safe_json(snapshot[key]) for key in fields if key in snapshot}
+
+
 def archive_trade_plan(
     parsed: dict[str, Any],
     execution: dict[str, Any],
@@ -56,12 +81,36 @@ def archive_trade_plan(
 ) -> None:
     observed = _utc_now(parsed.get("observed_at") or parsed.get("retrieved_at"))
     targets = execution.get("targets") or execution.get("take_profits") or []
+    conversion = parsed.get("price_conversion") or {}
+    delivery_reference = conversion.get("delivery_reference") or {}
+    delivery_snapshot = _archive_delivery_price_snapshot(parsed)
+    primary_setup = _archive_plan_setup(execution.get("primary_setup"))
+    alternative_setup = _archive_plan_setup(execution.get("alternative_setup"))
+    archived_routes = [
+        item for item in (_archive_plan_setup(route) for route in (execution.get("routes") or []))
+        if item is not None
+    ]
     row = {
+        "record_type": "trade_plan_snapshot",
+        "schema_version": 2,
         "recorded_at_utc": observed.isoformat(),
         "source_observed_at": parsed.get("observed_at"),
         "source_retrieved_at": parsed.get("retrieved_at"),
-        "price_source_timestamp": (parsed.get("price_conversion") or {}).get("source_timestamp"),
+        "price_source_timestamp": conversion.get("source_timestamp"),
+        "cfd_equivalent_source": conversion.get("source") or "futures_minus_stabilized_basis",
+        "cfd_equivalent_at_delivery": parsed.get("cfd_price"),
+        "cfd_basis_at_analysis": conversion.get("used_diff") or parsed.get("basis_diff"),
         "price_refresh_status": ((parsed.get("raw_series") or {}).get("late_price_refresh") or {}).get("status"),
+        "delivery_price_snapshot": delivery_snapshot,
+        "spot_reference_price_at_delivery": (delivery_snapshot or {}).get("price"),
+        "spot_reference_timestamp": (
+            (delivery_snapshot or {}).get("market_timestamp")
+            or delivery_reference.get("source_timestamp")
+        ),
+        "spot_reference_source": (delivery_snapshot or {}).get("source") or delivery_reference.get("source"),
+        "spot_reference_quality": (delivery_snapshot or {}).get("quality_status") or "UNAVAILABLE",
+        "market_price_snapshot_id": (delivery_snapshot or {}).get("snapshot_id"),
+        # Preserve the old key for older performance/report consumers.
         "live_cfd_at_delivery": parsed.get("cfd_price"),
         "future_price_at_snapshot": parsed.get("future_price"),
         "contract": parsed.get("contract"),
@@ -78,7 +127,12 @@ def archive_trade_plan(
         "tp4": targets[3] if len(targets) > 3 else execution.get("tp4"),
         "rr": execution.get("rr") or execution.get("risk_reward"),
         "skip_reason": execution.get("skip_reason") or execution.get("pending_order_block_reason"),
-        
+        "market_bias": execution.get("structural_bias") or execution.get("route_bias"),
+        "trade_permission": execution.get("trade_permission"),
+        "publication_reason": execution.get("publication_reason"),
+        "primary_setup": primary_setup,
+        "alternative_setup": alternative_setup,
+        "routes": archived_routes,
         "active_trade_status": (active_trade_state or {}).get("status"),
     }
     _append_jsonl(Path("data/plans/all_plans.jsonl"), row)

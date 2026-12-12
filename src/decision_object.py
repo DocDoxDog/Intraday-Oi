@@ -48,6 +48,8 @@ class DecisionObject:
     expires_at_ict: str
     active_trade: dict[str, Any] = field(default_factory=dict)
     no_trade_reason: str = ""
+    price_reference: dict[str, Any] = field(default_factory=dict)
+    alternative_scenario: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.data_truth not in TRUTH_VALUES:
@@ -383,8 +385,18 @@ def _action(
     return "WAIT", ""
 
 
-def _confidence(action: str, truth: str, state: dict[str, Any], execution: dict[str, Any]) -> str:
-    if action == "NO TRADE" or truth != "FRESH":
+def _confidence(
+    action: str,
+    truth: str,
+    state: dict[str, Any],
+    execution: dict[str, Any],
+    price_reference_quality: str = "FRESH",
+) -> str:
+    if (
+        action == "NO TRADE"
+        or truth != "FRESH"
+        or str(price_reference_quality or "").upper() in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS"}
+    ):
         return "LOW"
     audit = ((state.get("analysis_audit") or {}).get("status") or "").upper()
     if action in {"BUY", "SELL"} and truth == "FRESH" and audit in {"", "PASS", "OK"}:
@@ -572,6 +584,21 @@ def _catalyst(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
 def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | None = None) -> DecisionObject:
     ai_result = ai_result or {}
     raw = parsed.get("raw_series") or {}
+    snapshot = parsed.get("delivery_price_snapshot") or raw.get("delivery_price_snapshot")
+    refresh_result = ai_result.get("price_refresh") or raw.get("late_price_refresh") or {}
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    price_reference = dict(snapshot)
+    if not price_reference and str(refresh_result.get("status") or "").upper() == "FAILED":
+        price_reference = {
+            "price": None,
+            "symbol": "XAU/USD",
+            "source": refresh_result.get("source") or "twelve_data",
+            "quality_status": "STALE",
+            "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+            "reason": refresh_result.get("reason") or "PRICE_REFRESH_UNAVAILABLE",
+        }
+    price_reference_quality = str(price_reference.get("quality_status") or "FRESH").upper()
     state = _state(parsed)
     execution = _execution(parsed, ai_result)
     truth, freshness = _truth(parsed)
@@ -600,7 +627,13 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         str(ai_result.get("structural_bias") or ai_result.get("bias") or ""),
     )
     market_state = _market_state_label(state, cfd, low, high, truth)
-    confidence = _confidence(action, truth, state, execution)
+    confidence = _confidence(
+        action,
+        truth,
+        state,
+        execution,
+        price_reference_quality=price_reference_quality,
+    )
 
     volatility = state.get("volatility") or {}
     rv_state = str(
@@ -679,6 +712,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         "summary": "OI เป็นยอดสะสมที่เผยแพร่ ใช้ดูโครงสร้างและระดับสำคัญ ไม่ใช้เป็นคำสั่งซื้อหรือขายโดยตรง",
     }
 
+    bias_hint = str(ai_result.get("structural_bias") or ai_result.get("bias") or "")
     scenario = _scenario(
         execution,
         state,
@@ -686,8 +720,31 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         low,
         high,
         action,
-        str(ai_result.get("structural_bias") or ai_result.get("bias") or ""),
+        bias_hint,
     )
+    alternative_setup = execution.get("alternative_setup")
+    alternative_scenario: dict[str, Any] = {}
+    if isinstance(alternative_setup, dict) and alternative_setup:
+        primary_route = str(scenario.get("route") or "").upper()
+        alternative_route = str(alternative_setup.get("route") or "").upper()
+        if alternative_route and alternative_route != primary_route:
+            alternative_execution = {
+                "primary_setup": alternative_setup,
+                "pending_orders": [],
+                "trade_permission": "CONTINGENCY_ONLY",
+                "hard_invalidation": execution.get("hard_invalidation"),
+            }
+            alternative_scenario = _scenario(
+                alternative_execution,
+                state,
+                cfd,
+                low,
+                high,
+                "WAIT",
+                bias_hint,
+            )
+            alternative_scenario["trade_permission"] = "CONTINGENCY_ONLY"
+            alternative_scenario["publication_role"] = "ALTERNATIVE_NOT_SIMULTANEOUS_ORDER"
     watch = scenario.pop("watch_levels", ())
     failure = {
         "trigger_text": (
@@ -740,6 +797,8 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     source_freshness.setdefault("price", truth)
     source_freshness.setdefault("options", truth)
     source_freshness.setdefault("news", truth)
+    if price_reference:
+        source_freshness["spot_reference"] = price_reference_quality
 
     return DecisionObject(
         as_of_ict=_observed_ict(parsed.get("observed_at") or parsed.get("retrieved_at")),
@@ -779,6 +838,8 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         expires_at_ict=expires,
         active_trade=dict(active),
         no_trade_reason=no_trade_reason,
+        price_reference=price_reference,
+        alternative_scenario=alternative_scenario,
     )
 
 
@@ -817,6 +878,38 @@ def _customer_confidence_label(confidence: str) -> str:
         "MODERATE": "ปานกลาง",
         "HIGH": "สูง",
     }.get(str(confidence or "").upper(), "ต่ำ")
+
+
+def _price_reference_lines(
+    price_reference: dict[str, Any],
+    *,
+    active_trade: bool = False,
+) -> list[str]:
+    if not isinstance(price_reference, dict) or not price_reference:
+        return []
+    price = _n(price_reference.get("price"))
+    symbol = str(price_reference.get("symbol") or "XAU/USD")
+    source = str(price_reference.get("source") or "unknown")
+    timestamp = _observed_ict(price_reference.get("market_timestamp"))
+    received_at = _observed_ict(price_reference.get("received_at"))
+    snapshot_id = str(price_reference.get("snapshot_id") or "UNAVAILABLE")[:10]
+    quality = str(price_reference.get("quality_status") or "UNKNOWN").upper()
+    price_label = _fmt(price) if price is not None else "unavailable"
+    role = (
+        "Spot reference — not Exness XAUUSDm execution price"
+        if "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE" in str(price_reference.get("price_role") or "")
+        else "reference quote"
+    )
+    lines = [
+        f"ราคาอ้างอิง {symbol}: {price_label} · {source} · ตลาด {timestamp} ICT",
+        f"รับข้อมูล {received_at} ICT · Snapshot: {snapshot_id} · {quality} · {role}",
+    ]
+    if quality in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS"}:
+        if active_trade:
+            lines.append("ราคาอ้างอิงไม่พร้อม/เปลี่ยนหลังวิเคราะห์ — การจัดการสถานะเดิมยังยึด Entry/SL/TP ของออเดอร์เดิม")
+        else:
+            lines.append("ราคาอ้างอิงไม่พร้อม/เปลี่ยนหลังวิเคราะห์ — เก็บแผน Entry/SL/TP เดิมไว้ แต่ต้องยืนยันราคาใหม่ก่อนเปิดสถานะ")
+    return lines
 
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
@@ -889,12 +982,15 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         else (decision.no_trade_reason or "งดเปิดสถานะใหม่จนกว่าข้อมูลจะพร้อม")
     )
 
+    reference_lines = _price_reference_lines(decision.price_reference)
+    reference_text = ("\n".join(reference_lines) + "\n\n") if reference_lines else ""
     text = (
         f"📊 XAUUSD MARKET ANALYSIS — {decision.as_of_ict} ICT\n"
         f"สถานะตลาด: {decision.market_state}\n"
         f"คำสั่งตอนนี้: {_customer_action_label(decision.action)} · ความมั่นใจ: {_customer_confidence_label(decision.confidence)}\n\n"
-        f"CFD {_fmt(t.get('cfd'))} · FUT {_fmt(t.get('fut'))}\n"
-        f"Basis {_fmt(t.get('basis'))} · IV {_fmt(t.get('atm_iv'))}% · DTE {_fmt(t.get('dte'))}d\n\n"
+        f"CFD {_fmt(t.get('cfd'))} (basis-equivalent) · FUT {_fmt(t.get('fut'))}\n"
+        f"Basis {_fmt(t.get('basis'))} · IV {_fmt(t.get('atm_iv'))}% · DTE {_fmt(t.get('dte'))}d\n"
+        + reference_text + "\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"1️⃣ สภาพตลาด\n{market_read}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -930,6 +1026,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         hit_tps = {int(x) for x in active.get("hit_tps") or [] if str(x).isdigit()}
         lines = [
             f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT",
+            *_price_reference_lines(decision.price_reference, active_trade=True),
             f"\nสถานะ: {active_status_label}",
             "━━━━━━━━━━━━━━━━━━━━",
             f"Entry: {_fmt(active.get('entry'))}",
@@ -951,9 +1048,12 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             if decision.data_truth in {"STALE", "INVALID"}
             else "เกณฑ์ความเสี่ยงยังไม่อนุญาต"
         )
+        reference_text = "\n".join(_price_reference_lines(decision.price_reference))
+        reference_block = f"\n{reference_text}\n" if reference_text else ""
         text = (
-            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n\n"
-            "สถานะ: งดเปิดสถานะใหม่\n\n"
+            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
+            + reference_block + "\n"
+            + "สถานะ: งดเปิดสถานะใหม่\n\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             f"เหตุผล:\n{reason}\n\n"
             "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้\n\n"
@@ -1007,16 +1107,56 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     watch = list(failure.get("watch_levels") or [])[:2]
     watch_lines = "\n".join(f"{_fmt(x)}" for x in watch) if watch else "ยังไม่มีระดับรองรับ"
 
+    alternative = decision.alternative_scenario or {}
+    alternative_lines: list[str] = []
+    if alternative and alternative.get("direction") in {"BUY", "SELL"}:
+        alternative_side = "LONG" if alternative.get("direction") == "BUY" else "SHORT"
+        alternative_lines.extend([
+            "แผนทางเลือก — " + alternative_side + " (Contingency only)",
+            f"เส้นทาง: {alternative.get('route') or '-'}",
+            "ใช้เมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน",
+        ])
+        if alternative.get("plan_complete"):
+            alternative_lines.extend([
+                f"Entry: {_fmt(alternative.get('entry_price'))}",
+                f"SL: {_fmt(alternative.get('sl'))}",
+            ])
+            for idx in range(1, 5):
+                value = alternative.get(f"tp{idx}")
+                if value is not None:
+                    alternative_lines.append(f"TP{idx}: {_fmt(value)}")
+        else:
+            alternative_lines.append("ระดับ Entry / SL / TP ยังไม่ครบ — รอข้อมูลและการยืนยันเพิ่ม")
+            if alternative.get("entry_price") is not None:
+                alternative_lines.append(f"ระดับอ้างอิง: {_fmt(alternative.get('entry_price'))}")
+        alt_conditions = list(alternative.get("conditions") or [])[:2]
+        if alt_conditions:
+            alternative_lines.append("เงื่อนไข: " + " · ".join(alt_conditions))
+
+    alternative_block = (
+        "\n\n━━━━━━━━━━━━━━━━━━━━\n\n" + "\n".join(alternative_lines)
+        if alternative_lines else ""
+    )
+
+    reference_text = "\n".join(_price_reference_lines(decision.price_reference))
+    reference_block = f"\n{reference_text}\n" if reference_text else ""
+    basis_note = (
+        "ระดับ Entry/SL/TP ในแผนใช้ CFD-equivalent basis; เส้นแผนบนกราฟแปลงเทียบ Spot reference เพื่อการแสดงผลเท่านั้น"
+        if decision.price_reference else ""
+    )
+    basis_note_block = f"\n{basis_note}\n" if basis_note else ""
     text = (
-        f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n\n"
-        f"สถานะ: {status_label} · {_customer_action_label(decision.action)}\n\n"
+        f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
+        + reference_block + basis_note_block + "\n"
+        + f"สถานะ: {status_label} · {_customer_action_label(decision.action)}\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"แผนหลัก — {direction_label}\n"
         + "\nเงื่อนไขเปิดสถานะ:\n"
         + "\n".join(condition_lines)
         + "\n\nเมื่อครบเงื่อนไขจึงเปิดสถานะ\n"
         + order_lines
-        + "\n━━━━━━━━━━━━━━━━━━━━\n\n"
+        + alternative_block
+        + "\n\n━━━━━━━━━━━━━━━━━━━━\n\n"
         "เมื่อแผนไม่เป็นไปตามเงื่อนไข\n\n"
         + f"{failure.get('trigger_text') or 'เมื่อเงื่อนไขหลักไม่เกิดขึ้น'}:\n"
         + f"{failure.get('outcome_action') or 'ยกเลิกแผน'}\n\n"

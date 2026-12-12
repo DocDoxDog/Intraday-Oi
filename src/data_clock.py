@@ -36,20 +36,40 @@ def build_data_clock(parsed: dict[str, Any]) -> dict[str, Any]:
     macro_status = "OK" if (raw.get("macro_state") or {}).get("status") == "OK" else "UNKNOWN"
     flow_status = "OK" if (raw.get("order_flow") or {}).get("status") == "OK" else "UNKNOWN"
     conversion = parsed.get("price_conversion") or {}
+    delivery_snapshot = parsed.get("delivery_price_snapshot") or raw.get("delivery_price_snapshot") or {}
+    delivery_reference = conversion.get("delivery_reference") or {}
+    reference_quality = str(delivery_snapshot.get("quality_status") or "").upper()
+    reference_status = (
+        "OK" if reference_quality in {"FRESH", "MOVED_AFTER_ANALYSIS"}
+        else "STALE" if reference_quality in {"STALE", "INVALID"}
+        else "UNKNOWN"
+    )
     return {
         "version": "data-clock-v1",
         "entries": [
             entry("futures_price", REALTIME, "quikstrike_snapshot", observed_at=observed,
                   status="OK" if parsed.get("future_price") is not None else "UNKNOWN"),
-            entry("cfd_spot", REALTIME, str(parsed.get("spot_source") or "twelve_data"),
+            entry("cfd_equivalent", REALTIME, str(conversion.get("source") or "futures_minus_stabilized_basis"),
                   observed_at=(conversion.get("source_timestamp") or observed),
                   as_of=conversion.get("source_timestamp"),
                   status="OK" if parsed.get("cfd_price") is not None else "UNKNOWN",
                   freshness_seconds=conversion.get("age_seconds"),
                   provenance={
                       "endpoint": conversion.get("source_endpoint"),
-                      "refresh_stage": conversion.get("refresh_stage"),
-                      "max_age_seconds": conversion.get("max_age_seconds"),
+                      "basis": conversion.get("used_diff"),
+                      "note": "CFD-equivalent reference; not the delivery spot quote",
+                  }),
+            entry("spot_reference", REALTIME, str(delivery_snapshot.get("source") or delivery_reference.get("source") or "unavailable"),
+                  observed_at=delivery_snapshot.get("market_timestamp") or delivery_reference.get("source_timestamp"),
+                  as_of=delivery_snapshot.get("market_timestamp") or delivery_reference.get("source_timestamp"),
+                  status=reference_status,
+                  freshness_seconds=delivery_reference.get("age_seconds"),
+                  provenance={
+                      "symbol": delivery_snapshot.get("symbol") or "XAU/USD",
+                      "snapshot_id": delivery_snapshot.get("snapshot_id"),
+                      "quality_status": reference_quality or "UNKNOWN",
+                      "price_role": delivery_snapshot.get("price_role"),
+                      "endpoint": delivery_reference.get("source_endpoint") or delivery_snapshot.get("source_endpoint"),
                   }),
             entry("options_oi_gamma", EOD_DELAYED, "cme_quikstrike",
                   observed_at=observed, as_of=raw.get("oi_as_of"),
