@@ -94,6 +94,21 @@ def _enable(monkeypatch, state_file):
     monkeypatch.setattr(discord.time, "sleep", lambda s: None)
 
 
+def test_telegram_html_is_converted_to_discord_markdown():
+    rendered = discord._to_discord_markdown(
+        "<b>TRADE PLAN</b><br>Entry <code>3,729.06</code>"
+        "<p><strong>Risk &amp; invalidation</strong></p>"
+        "<ul><li>Wait for M15 close</li><li>Confirm rejection</li></ul>"
+    )
+
+    assert rendered.startswith("**TRADE PLAN**\\nEntry `3,729.06`")
+    assert "**Risk & invalidation**" in rendered
+    assert "• Wait for M15 close" in rendered
+    assert "• Confirm rejection" in rendered
+    assert "<b>" not in rendered and "</b>" not in rendered
+    assert "<code>" not in rendered and "&amp;" not in rendered
+
+
 def test_split_message_never_loses_text_and_respects_limit():
     para = "ย่อหน้า " * 120                      # ~960 chars
     text = "\n\n".join([para] * 6) + "\n" + "x" * 5000    # includes one unbroken token
@@ -169,7 +184,7 @@ def _run_event(monkeypatch, post, images=None, state=None):
     monkeypatch.setattr(discord, "build_decision_object", lambda p, a: object())
     monkeypatch.setattr(discord, "render_market_analysis_card", lambda decision: "CARD1 " + ("บทวิเคราะห์ " * 120))
     monkeypatch.setattr(discord, "render_trade_plan_card", lambda decision: "CARD2 TRADE PLAN")
-    monkeypatch.setattr(discord, "render_macro_news", lambda p, a: "CARD3 MACRO NEWS")
+    monkeypatch.setattr(discord, "render_macro_news", lambda p, a: "<b>CARD3 MACRO NEWS</b>")
     monkeypatch.setattr(discord, "_scenario_block", lambda p, a: "**LEGACY SCENARIOS SHOULD NOT BE SENT**")
     parsed = _parsed()
     parsed["observed_at"] = "2026-12-08T00:10:00+00:00"           # Asia open is due
@@ -201,7 +216,9 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
     assert len(texts) >= 3
     assert all(len(t) <= 2000 for t in texts)
     joined_text = "\n".join(texts)
-    assert "CARD1" in joined_text and "CARD2 TRADE PLAN" in joined_text and "CARD3 MACRO NEWS" in joined_text
+    assert "CARD1" in joined_text and "CARD2 TRADE PLAN" in joined_text and "**CARD3 MACRO NEWS**" in joined_text
+    assert "**🟦 CARD 1 — MARKET COMMENTARY**" in joined_text
+    assert "<b>" not in joined_text and "</b>" not in joined_text
     assert "LEGACY SCENARIOS SHOULD NOT BE SENT" not in joined_text
     assert [bool(k.get("files")) for k in sent] == [False] * (len(sent) - 6) + [True] * 6
     assert all(set(k["files"]) == {"files[0]"} for k in sent[-6:])
