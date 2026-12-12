@@ -90,11 +90,14 @@ def build_gold_market_economics_context(
         as_of = _as_date(record.get("as_of"))
         source = str(record.get("source") or "").strip()
         unit = str(record.get("unit") or "").strip().lower()
-        if value is None or as_of is None or not source or unit not in {"tonne", "tonnes", "metric_tonne", "metric_tonnes"}:
+        if value is None or as_of is None or not source or unit not in {"tonne", "tonnes", "metric_tonne", "metric_tonnes", "metric tonne", "metric tonnes"}:
             invalid.append(name)
             continue
 
         age_days = (today - as_of).days
+        if age_days < 0:
+            invalid.append(name)
+            continue
         max_age = METRIC_MAX_AGE_DAYS[name]
         freshness = "FRESH" if 0 <= age_days <= max_age else "STALE"
         if freshness == "STALE":
