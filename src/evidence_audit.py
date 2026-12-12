@@ -342,7 +342,11 @@ def evaluate_promotion(
         else None
     )
     valid_strategy_trials = trial_count is not None
-    dsr = deflated_sharpe_ratio(xs, trials=trial_count) if trial_count is not None else None
+    dsr = (
+        deflated_sharpe_ratio(xs, trials=trial_count)
+        if trial_count is not None
+        else None
+    )
     checks = {
         "min_trades_oos": len(xs) >= policy.min_trades_oos,
         "min_oos_months": oos_months >= policy.min_oos_months,
