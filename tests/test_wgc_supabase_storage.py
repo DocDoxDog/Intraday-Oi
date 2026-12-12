@@ -1,6 +1,7 @@
 import pytest
 
 from src.supabase_client import (
+    complete_wgc_snapshot,
     load_latest_gold_economics,
     upsert_wgc_gold_economics,
     verify_wgc_snapshot,
@@ -27,6 +28,10 @@ class _Query:
     def upsert(self, rows, on_conflict=None):
         self.rows = rows
         self.client.upserts.append((self.table_name, rows, on_conflict))
+        return self
+
+    def update(self, values):
+        self.update_values = values
         return self
 
     def select(self, fields, count=None, head=False):
@@ -58,6 +63,10 @@ class _Query:
             filtered.sort(key=lambda row: str(row.get(key) or ""), reverse=desc)
         if self.count_mode:
             return _Response([], count=len(filtered))
+        if getattr(self, "update_values", None):
+            for row in filtered:
+                row.update(self.update_values)
+            return _Response(filtered)
         if self.max_rows is not None:
             filtered = filtered[:self.max_rows]
         return _Response(filtered)
@@ -78,6 +87,7 @@ def _observation(metric="mine_production_tonnes", value=900, as_of="2026-09-30",
     return {
         "snapshot_id": "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1",
         "snapshot_observation_count": 3,
+        "snapshot_complete": True,
         "source": "World Gold Council",
         "dataset": "wgc_gold_supply_demand_quarterly",
         "metric": metric,
@@ -112,6 +122,7 @@ def test_upsert_wgc_observations_uses_snapshot_aware_unique_key():
     assert len(saved) == 2
     assert conflict == "source,dataset,metric,period,snapshot_id"
     assert saved[0]["source_api_response_time"] == "2026-12-05 11:28:26"
+    assert saved[0]["snapshot_complete"] is False
 
 
 def test_upsert_rejects_unknown_metric_and_non_tonne_units():
@@ -150,7 +161,7 @@ def test_load_latest_wgc_packet_reads_only_latest_quarter_metrics():
     assert packet["latest_period_complete"] is False
     assert "central_bank_net_purchases_tonnes" in packet["missing_metrics"]
     assert packet["snapshot_id"] == "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1"
-    assert packet["snapshot_complete"] is None
+    assert packet["snapshot_complete"] is True
     assert packet["snapshot_observation_count"] == 3
     assert set(packet["metrics"]) == {"mine_production_tonnes", "gold_etf_demand_tonnes"}
     assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
@@ -167,3 +178,6 @@ def test_snapshot_verifier_detects_complete_and_incomplete_persistence():
 
     assert verify_wgc_snapshot(snapshot_id, 3, client=_Client(complete_rows)) is True
     assert verify_wgc_snapshot(snapshot_id, 3, client=_Client(incomplete_rows)) is False
+    complete_client = _Client(complete_rows)
+    assert complete_wgc_snapshot(snapshot_id, 3, client=complete_client) is True
+    assert all(row["snapshot_complete"] is True for row in complete_client.rows)
