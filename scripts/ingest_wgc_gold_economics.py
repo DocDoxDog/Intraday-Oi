@@ -21,7 +21,11 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 from src.wgc_data_ingestion import WGCIngestionError, fetch_wgc_quarterly_observations
-from src.supabase_client import load_latest_gold_economics, upsert_wgc_gold_economics
+from src.supabase_client import (
+    load_latest_gold_economics,
+    upsert_wgc_gold_economics,
+    verify_wgc_snapshot,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -70,6 +74,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.apply:
         try:
             written = upsert_wgc_gold_economics(result["observations"])
+            snapshot_complete = verify_wgc_snapshot(
+                result["snapshot_id"], result["snapshot_observation_count"]
+            )
             latest = load_latest_gold_economics()
         except Exception as exc:
             print(json.dumps({
@@ -82,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
             not latest
             or latest.get("period") != result["latest_period"]
             or latest.get("snapshot_id") != result["snapshot_id"]
-            or latest.get("snapshot_complete") is not True
+            or latest.get("latest_period_complete") is not True
+            or snapshot_complete is not True
         ):
             print(json.dumps({
                 **summary,
@@ -93,7 +101,8 @@ def main(argv: list[str] | None = None) -> int:
         summary["written"] = written
         summary["verified_latest_period"] = latest["period"]
         summary["verified_snapshot_id"] = latest["snapshot_id"]
-        summary["verified_snapshot_complete"] = latest["snapshot_complete"]
+        summary["verified_snapshot_complete"] = snapshot_complete
+        summary["verified_latest_period_complete"] = latest["latest_period_complete"]
         summary["verified_metric_count"] = len(latest.get("metrics") or {})
 
     print(json.dumps(summary, ensure_ascii=False, indent=2))
