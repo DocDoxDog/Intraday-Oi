@@ -62,6 +62,7 @@ class PaperOrder:
     stop: float | None = None
     target: float | None = None
     limit_price: float | None = None
+    order_type: str = "MARKET"
 
 
 @dataclass(frozen=True)
