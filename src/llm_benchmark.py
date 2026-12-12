@@ -22,7 +22,6 @@ from jsonschema import Draft202012Validator
 
 try:
     from .llm_gateway import (
-        LLMGatewayError,
         _schema_for_task,
         _schema_version_for_task,
         build_system_instruction,
@@ -32,7 +31,6 @@ try:
     from .llm_verifier import LLMVerificationError, verify_output
 except ImportError:
     from llm_gateway import (
-        LLMGatewayError,
         _schema_for_task,
         _schema_version_for_task,
         build_system_instruction,
