@@ -166,6 +166,7 @@ def test_macro_status_alone_cannot_be_misread_as_market_regime():
 
 
 def test_market_structure_and_microstructure_are_separate_domains():
+    from datetime import datetime, timezone
     from src.multi_domain_engine import _market_microstructure, _market_structure
 
     state = {
@@ -177,6 +178,7 @@ def test_market_structure_and_microstructure_are_separate_domains():
     parsed = {
         "raw_series": {
             "order_flow_source": {
+                "source": "CME_TEST_FIXTURE",
                 "observed_at": "2026-12-12T10:00:00Z",
                 "trades": [
                     {"aggressor_side": "BUY", "price": 4200.0, "size": 3},
@@ -193,7 +195,9 @@ def test_market_structure_and_microstructure_are_separate_domains():
     }
 
     structure = _market_structure(state)
-    microstructure = _market_microstructure(state, parsed)
+    microstructure = _market_microstructure(
+        state, parsed, now=datetime(2026, 12, 12, 10, 1, tzinfo=timezone.utc)
+    )
 
     assert "h1:bos=bullish_bos" in structure["structure_events"]
     assert "h1:sweep=sell_side_sweep" in structure["liquidity_events"]
@@ -213,6 +217,51 @@ def test_microstructure_stays_unknown_without_real_trades_or_book():
     assert result["aggressor_flow"]["classification"] == "UNKNOWN"
     assert result["order_book"]["depth_bias"] == "UNKNOWN"
     assert any("not currently supplied" in item for item in result["limitations"])
+
+
+def test_stale_or_unattributed_order_flow_cannot_become_intraday_evidence():
+    from datetime import datetime, timezone
+    from src.multi_domain_engine import _market_microstructure
+
+    now = datetime(2026, 12, 12, 10, 10, tzinfo=timezone.utc)
+    parsed = {
+        "raw_series": {
+            "order_flow_source": {
+                "source": "CME_TEST_FIXTURE",
+                "observed_at": "2026-12-12T10:00:00Z",
+                "trades": [{"aggressor_side": "BUY", "price": 4200, "size": 5}],
+            }
+        }
+    }
+
+    stale = _market_microstructure({}, parsed, now=now)
+    assert stale["status"] == "UNKNOWN"
+    assert stale["availability"] == "SOURCE_STALE"
+    assert stale["aggressor_flow"]["classification"] == "UNKNOWN"
+
+    parsed["raw_series"]["order_flow_source"]["observed_at"] = "2026-12-12T10:09:00Z"
+    parsed["raw_series"]["order_flow_source"].pop("source")
+    unattributed = _market_microstructure({}, parsed, now=now)
+    assert unattributed["status"] == "UNKNOWN"
+    assert unattributed["availability"] == "SOURCE_PROVENANCE_MISSING"
+
+
+def test_market_structure_price_events_do_not_create_order_flow_votes():
+    from src.evidence_fusion import build_evidence_fusion
+    from src.multi_domain_engine import _market_microstructure
+
+    microstructure = _market_microstructure(
+        {"technical": {"m5": {"sweep": "sell_side_sweep"}}},
+        {"raw_series": {}},
+    )
+    result = build_evidence_fusion(
+        {"raw_series": {"market_psychology": {"price_journey": {"timeframes": {"m15": {"direction": "UP"}}}}}},
+        {"decision": {"structural_bias": "BULLISH"}},
+        {"microstructure": microstructure},
+    )
+
+    assert microstructure["status"] == "UNKNOWN"
+    assert not any(row["domain"] == "classified_trade_flow" for row in result["directional_evidence"])
 
 
 def test_physical_gold_economics_is_separate_from_cftc_futures_positioning():
