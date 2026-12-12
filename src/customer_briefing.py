@@ -749,6 +749,7 @@ def _normalize_news_number(value: Any, headline: str) -> str:
 
 
 def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
+    """Turn current high-impact events into a short, connected market article."""
     event_state = ((parsed.get("raw_series") or {}).get("news_event") or {})
     action_rows = [
         item for item in (event_state.get("customer_card_alert_actions") or [])
@@ -762,12 +763,16 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     rows = []
     seen_news: set[tuple[str, str]] = set()
     for item in source_rows:
-        impact = str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "").upper()
+        impact = str(
+            item.get("impact_tier") or item.get("impact") or item.get("event_priority") or ""
+        ).upper()
         if impact not in {"HIGH", "MEDIUM", "CRITICAL"}:
             continue
         if not action_rows and not _news_fresh(item):
             continue
-        currency = str(item.get("currency") or item.get("ccy") or item.get("country") or "").strip().upper()
+        currency = str(
+            item.get("currency") or item.get("ccy") or item.get("country") or ""
+        ).strip().upper()
         headline = str(item.get("headline") or item.get("title") or "").strip()
         normalized_headline = re.sub(r"[^a-z0-9ก-๙]+", " ", headline.lower()).strip()
         news_key = (currency, normalized_headline)
@@ -780,80 +785,92 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     if not rows:
         return ""
 
-    lines = ["<b>📰 MACRO & NEWS ANALYSIS — ปัจจัยฝั่งสหรัฐฯ (USD)</b>"]
+    impact_labels = {"CRITICAL": "สำคัญมาก", "HIGH": "สูง", "MEDIUM": "ปานกลาง"}
+    stage_labels = {
+        "NEW": "เป็นข่าวใหม่",
+        "PRE_EVENT": "ใกล้ถึงกำหนดประกาศ",
+        "RELEASED": "ประกาศแล้ว",
+    }
+    paragraphs = ["📰 ข่าวเศรษฐกิจสหรัฐฯ ที่อาจส่งผลต่อทองคำ"]
     for item in rows:
-        headline = str(item.get("headline") or item.get("title") or "US event").strip()
-        impact = str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "MEDIUM").upper()
-        phase = str(item.get("event_phase") or item.get("phase") or "ติดตามราคา").strip()
+        headline = str(item.get("headline") or item.get("title") or "ข่าวเศรษฐกิจสหรัฐฯ").strip()
+        impact = str(
+            item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "MEDIUM"
+        ).upper()
+        phase = str(item.get("event_phase") or item.get("phase") or "").strip().upper()
         actual = item.get("actual")
         forecast = item.get("forecast")
         previous = item.get("previous")
         actual = _normalize_news_number(actual, headline) if actual not in (None, "") else actual
         forecast = _normalize_news_number(forecast, headline) if forecast not in (None, "") else forecast
         previous = _normalize_news_number(previous, headline) if previous not in (None, "") else previous
-        bias = str(item.get("gold_bias") or item.get("direction") or "").upper()
         headline_l = headline.lower()
 
         if actual not in (None, ""):
-            numbers = f"ตัวเลขจริง: {actual}"
+            data_text = f"ประกาศจริง {actual}"
             if forecast not in (None, ""):
-                numbers += f" (คาดการณ์: {forecast}"
-                if previous not in (None, ""):
-                    numbers += f" | ก่อนหน้า: {previous}"
-                numbers += ")"
-            elif previous not in (None, ""):
-                numbers += f" | ก่อนหน้า: {previous}"
-        elif forecast not in (None, ""):
-            numbers = f"คาดการณ์: {forecast}"
+                data_text += f" เทียบกับคาดการณ์ {forecast}"
             if previous not in (None, ""):
-                numbers += f" | ก่อนหน้า: {previous}"
-            numbers += " (รอประกาศจริง)"
+                data_text += f" และครั้งก่อน {previous}"
+        elif forecast not in (None, ""):
+            data_text = f"ตลาดคาดการณ์ {forecast}"
+            if previous not in (None, ""):
+                data_text += f" เทียบกับครั้งก่อน {previous}"
+            data_text += " โดยยังรอผลประกาศจริง"
         elif previous not in (None, ""):
-            numbers = f"ก่อนหน้า: {previous} (รอประกาศจริง)"
+            data_text = f"ตัวเลขครั้งก่อนอยู่ที่ {previous} และยังไม่มีค่าคาดการณ์รอบใหม่"
         else:
-            numbers = "ประเภท: ถ้อยแถลง/รายงาน ไม่มีตัวเลขคาดการณ์ล่วงหน้า"
+            data_text = "เป็นถ้อยแถลงหรือรายงานที่ไม่มีตัวเลขคาดการณ์ล่วงหน้า"
 
         if re.search(r"speaks|speech|bessent|powell|federal reserve|treasury", headline_l):
-            effect = "เป็นถ้อยแถลงหรือสัญญาณนโยบาย ตลาดจะตอบสนองต่อน้ำเสียงและทิศทางบอนด์ยีลด์มากกว่าตัวเลขเศรษฐกิจ."
-            guidance = "หลีกเลี่ยงการเปิดสถานะระหว่างแถลง และรอให้ราคา/ยีลด์ยืนยันหลังตลาดรับข้อมูล."
+            implication = (
+                "ตลาดจะให้น้ำหนักกับน้ำเสียงของผู้กล่าวและทิศทาง Treasury yields มากกว่าตัวเลข "
+                "จึงควรรอให้การแถลงจบและดูว่าราคาเคลื่อนไหวสอดคล้องกับ yields หรือไม่"
+            )
         elif re.search(r"adp|nonfarm|payroll|employment|unemployment|cpi|ppi|pce|inflation", headline_l):
-            effect = "ตัวเลขสูงกว่าคาดมักหนุน USD และกดดันทองคำระยะสั้น; ตัวเลขต่ำกว่าคาดมักเป็นแรงหนุนให้ทองคำ."
-            guidance = "เทียบตัวเลขจริงกับคาดการณ์ แล้วใช้การตอบสนองของราคาและ Treasury yields เป็นตัวกรอง."
+            implication = (
+                "ตัวเลขที่สูงกว่าคาดมักหนุน USD และกดดันทองคำในระยะสั้น ส่วนตัวเลขต่ำกว่าคาดอาจให้ผลตรงกันข้าม "
+                "แต่ควรใช้การตอบสนองของ USD และ Treasury yields ยืนยันอีกชั้น"
+            )
         elif re.search(r"existing home sales|home sales|housing|building permits|housing starts", headline_l):
-            effect = "สะท้อนความแข็งแรงของภาคที่อยู่อาศัยและกำลังซื้อในช่วงดอกเบี้ยสูง; ตัวเลขต่ำกว่าคาดมักกด USD และเป็นบวกต่อทองคำ ขณะที่ตัวเลขแข็งแรงกว่าคาดให้ผลตรงข้าม."
-            guidance = "เทียบ Actual กับ Forecast แล้วรอให้ราคาและ Treasury yields ยืนยัน ไม่ไล่ราคาในวินาทีแรก."
+            implication = (
+                "ข้อมูลนี้สะท้อนภาคที่อยู่อาศัยและกำลังซื้อ ผลต่อทองคำจะมีน้ำหนักขึ้นเมื่อเบี่ยงจากคาดการณ์มาก "
+                "และส่งผลต่อมุมมองดอกเบี้ยหรือ Treasury yields"
+            )
         elif re.search(r"wholesale inventories|inventories|inventory", headline_l):
-            effect = "เป็นข้อมูลด้านสต็อกสินค้า ผลต่อทองคำโดยตรงมักต่ำกว่าข่าวเงินเฟ้อหรือตลาดแรงงาน และจะมีน้ำหนักเมื่อเบี่ยงจากคาดมาก."
-            guidance = "ใช้เป็นตัวประกอบกับ USD/yields; ถ้าตลาดไม่ตอบสนอง ให้ยึดโครงสร้างราคาเดิม."
+            implication = (
+                "ข้อมูลสต็อกสินค้ามักมีผลต่อทองคำน้อยกว่าข่าวเงินเฟ้อและแรงงาน "
+                "เว้นแต่ผลจริงจะเบี่ยงจากคาดการณ์มากหรือเปลี่ยนมุมมองการเติบโต"
+            )
         elif re.search(r"gdp|gross domestic product", headline_l):
-            effect = "สะท้อนการเติบโตของเศรษฐกิจโดยตรง; GDP แข็งกว่าคาดอาจหนุน USD/yields และกดทองคำ ขณะที่อ่อนกว่าคาดมีโอกาสให้ผลกลับด้าน."
-            guidance = "รอการตอบสนองหลังตัวเลขและดูว่าราคายืนเหนือ/ใต้ระดับสำคัญได้หรือไม่."
+            implication = (
+                "GDP ที่แข็งกว่าคาดอาจหนุน USD และ yields ขณะที่ตัวเลขอ่อนกว่าคาดอาจกดดันทั้งสองปัจจัย "
+                "ทั้งนี้ต้องดูปฏิกิริยาของตลาดหลังประกาศ"
+            )
         elif re.search(r"manufacturing|ism|pmi", headline_l):
-            effect = "สะท้อนภาคการผลิตและกิจกรรมเศรษฐกิจ; surprise ที่แรงอาจทำให้ USD/yields ขยับและส่งผ่านมายังทองคำ."
-            guidance = "อย่าใช้ข่าวเป็นสัญญาณเดี่ยว ให้ใช้ Actual-vs-Forecast ร่วมกับ price reaction."
-        elif re.search(r"api|crude|oil|inventory|statistical bulletin|energy", headline_l):
-            effect = "สะท้อนอุปทานพลังงานและเงินเฟ้อทางอ้อม ผลต่อทองคำมักจำกัด เว้นแต่ข้อมูลจะเปลี่ยนมุมมองเงินเฟ้อหรือทิศทาง USD อย่างมีนัยสำคัญ."
-            guidance = "ให้น้ำหนัก USD และ yields หลังตัวเลขมากกว่าข่าวน้ำมันโดยตรง."
-        elif "BULL" in bias:
-            effect = "หาก USD และ Treasury yields อ่อนลง จะเป็นแรงหนุนต่อทองคำ; ต้องดูการยืนของราคาหลังข่าว."
-            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
-        elif "BEAR" in bias:
-            effect = "หาก USD และ Treasury yields แข็งขึ้น จะกดดันทองคำ; ต้องดูการยอมรับของราคาหลังข่าว."
-            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
+            implication = (
+                "ข้อมูลนี้สะท้อนกิจกรรมเศรษฐกิจและจะมีน้ำหนักมากขึ้นเมื่อ surprise สูง "
+                "จึงควรเทียบผลจริงกับคาดการณ์ก่อนประเมินผลต่อ USD และทองคำ"
+            )
+        elif re.search(r"api|crude|oil|statistical bulletin|energy", headline_l):
+            implication = (
+                "ผลต่อทองคำโดยตรงมักจำกัด เว้นแต่ข้อมูลพลังงานจะเปลี่ยนมุมมองเงินเฟ้อหรือทิศทาง USD อย่างมีนัยสำคัญ"
+            )
         else:
-            effect = "ผลต่อทองคำขึ้นกับ USD และ Treasury yields หลังข้อมูลจริง จึงยังไม่ควรตีความทิศทางจากข่าวเพียงอย่างเดียว."
-            guidance = "ใช้การตอบสนองของราคาเป็นตัวกรองก่อนตามแผน."
+            implication = (
+                "ผลต่อทองคำยังขึ้นกับทิศทาง USD และ Treasury yields หลังตลาดรับข้อมูล "
+                "จึงไม่ควรใช้ข่าวเพียงอย่างเดียวกำหนดทิศทาง"
+            )
 
-        stage_label = {
-            "NEW": "ข่าวใหม่",
-            "PRE_EVENT": "ใกล้ประกาศ",
-            "RELEASED": "ตัวเลขออกแล้ว",
-        }.get(phase.upper(), phase)
-        lines.append(f"• {headline} [{impact} | {stage_label}]")
-        lines.append(f"ข้อมูล: {numbers}")
-        lines.append(f"ผลกระทบ: {effect}")
-        lines.append(f"แนวทาง: {guidance}")
-    return "\n\n".join(lines)
+        stage = stage_labels.get(phase, "")
+        impact_label = impact_labels.get(impact, "ติดตาม")
+        paragraphs.append(
+            f"{headline} เป็นข่าวระดับ{impact_label}"
+            + (f" และ{stage}" if stage else "")
+            + f" {data_text}. {implication} ระหว่างเหตุการณ์ควรหลีกเลี่ยงการไล่ราคา "
+            "และรอให้ราคาแสดงการยืนเหนือหรือใต้ระดับสำคัญก่อนใช้แผน"
+        )
 
+    return "\n\n".join(paragraphs)
 
 __all__ = ["render_market_commentary", "render_trade_plan", "render_macro_news"]
