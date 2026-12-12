@@ -221,7 +221,7 @@ def parse_wgc_chart_payload(
         for series_name, metric_name, definition in required:
             item = by_name.get(series_name)
             if item is None:
-                continue
+                raise WGCIngestionError(f"required WGC series missing: {section}/{series_name}")
             values = item.get("data")
             if not isinstance(values, list) or len(values) != len(parsed_periods):
                 raise WGCIngestionError(
