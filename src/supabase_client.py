@@ -645,7 +645,7 @@ def record_delivery_event(
     status: str,
     message_count: int = 0,
     error: str | None = None,
-    source: str = "analyst",
+    source: str = "judgment",
 ) -> None:
     """Best-effort delivery telemetry; never fail the customer delivery path."""
     try:
@@ -655,7 +655,10 @@ def record_delivery_event(
             safe_error = safe_error[:500]
         client.table("delivery_events").insert(
             {
-                "source": str(source or "analyst")[:80],
+                "source": {
+                    "analyst": "judgment",
+                    "news": "news_digest",
+                }.get(str(source or "judgment").strip(), str(source or "judgment").strip())[:80],
                 "platform": str(platform or "unknown")[:32],
                 "chat_id": str(recipient_id or "")[:128],
                 "ref_id": str(ref_id or "")[:160],
