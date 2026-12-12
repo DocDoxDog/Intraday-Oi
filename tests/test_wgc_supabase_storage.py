@@ -102,6 +102,7 @@ def _observation(metric="mine_production_tonnes", value=900, as_of="2026-09-30",
         "source_url": "https://www.gold.org/goldhub/data/gold-demand-by-country",
         "source_api_url": "https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
         "published_at": "2026-11-03",
+        "page_modified_at": "2026-11-04",
         "page_data_as_of": "2026-09-30",
         "source_api_response_time": "2026-12-05 11:28:26",
         "retrieved_at": "2026-12-12T12:00:00+00:00",
@@ -171,6 +172,7 @@ def test_load_latest_wgc_packet_reads_only_latest_quarter_metrics():
     assert set(packet["metrics"]) == {"mine_production_tonnes", "gold_etf_demand_tonnes"}
     assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
     assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
+    assert packet["page_modified_at"] == "2026-11-04"
     assert packet["snapshot_id"]
     assert packet["status"] == "PARTIAL"
     assert client.limit_value == 20
