@@ -983,7 +983,14 @@ def complete_wgc_snapshot(snapshot_id: str, expected_count: int, client=None) ->
     db.table("gold_market_economics_observations").update(
         {"snapshot_complete": True}
     ).eq("snapshot_id", str(snapshot_id)).execute()
-    return True
+    finalized = (
+        db.table("gold_market_economics_observations")
+        .select("id", count="exact", head=True)
+        .eq("snapshot_id", str(snapshot_id))
+        .eq("snapshot_complete", True)
+        .execute()
+    )
+    return getattr(finalized, "count", None) is not None and int(finalized.count) == int(expected_count)
 
 
 def load_latest_gold_economics(client=None) -> dict | None:
