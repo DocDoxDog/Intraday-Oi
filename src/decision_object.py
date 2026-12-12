@@ -961,7 +961,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         f"📊 XAUUSD MARKET ANALYSIS — {decision.as_of_ict} ICT\n"
         f"สถานะตลาด: {decision.market_state}\n"
         f"คำสั่งตอนนี้: {_customer_action_label(decision.action)} · ความมั่นใจ: {_customer_confidence_label(decision.confidence)}\n\n"
-        f"CFD-EQUIV {_fmt(t.get('cfd'))} · FUT {_fmt(t.get('fut'))}\n"
+        f"CFD {_fmt(t.get('cfd'))} (basis-equivalent) · FUT {_fmt(t.get('fut'))}\n"
         f"Basis {_fmt(t.get('basis'))} · IV {_fmt(t.get('atm_iv'))}% · DTE {_fmt(t.get('dte'))}d\n"
         + reference_text + "\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
