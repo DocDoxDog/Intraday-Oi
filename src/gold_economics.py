@@ -116,6 +116,7 @@ def build_gold_market_economics_context(
             "source_api_url": record.get("source_api_url"),
             "period": record.get("period"),
             "published_at": record.get("published_at"),
+            "source_api_response_time": record.get("source_api_response_time"),
             "retrieved_at": record.get("retrieved_at"),
             "definition": record.get("definition"),
             "usable": freshness == "FRESH",
@@ -151,6 +152,7 @@ def build_gold_market_economics_context(
         "dataset": source_packet.get("dataset"),
         "published_at": source_packet.get("published_at"),
         "page_data_as_of": source_packet.get("page_data_as_of"),
+        "source_api_response_time": source_packet.get("source_api_response_time"),
         "retrieved_at": source_packet.get("retrieved_at"),
         "metrics": metrics,
         "coverage": {
