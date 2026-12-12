@@ -1,7 +1,7 @@
 # Multidisciplinary Market Intelligence V1
 
 **Scope:** XAUUSD / COMEX Gold analysis in Intraday-Oi  
-**Status:** Feature-branch implementation and data-contract stage; not a promoted trading edge  
+**Status:** Merged into `main` on 12 December 2026; production data activation is pending target Supabase confirmation and GitHub Actions configuration. This is not a promoted trading edge  
 **Design rule:** Every component must answer what it measures, why it matters, the horizon it operates on, what evidence it requires, and what would invalidate its interpretation.
 
 ## 1. Objective
@@ -89,9 +89,9 @@ Supply categories:
 
 The new `src/gold_economics.py` accepts normalized metric records only when each record has a numeric value, tonne unit, source name and as-of date. ETF metrics have a shorter freshness tolerance than quarterly categories. Incomplete records remain excluded; stale values remain visible for audit but are not marked usable.
 
-**Ingestion status (feature branch):** `src/wgc_data_ingestion.py` now discovers the public WGC supply/demand chart endpoint from the official page (`fsapi.gold.org/api/v11/charts/supply-and-demand/44` as observed on 12 December 2026), validates its quarter labels and series lengths, and normalizes the latest and historical quarterly observations. It uses the public chart JSON rather than attempting to download the sign-in-gated workbook. Each ingestion receives an immutable `snapshot_id`, so later WGC revisions do not overwrite earlier vintages; this is necessary for point-in-time research and revision-aware backtests. Rows remain `snapshot_complete=false` until the exact expected row count is verified, then one completion update makes that vintage visible. The live bot filters to completed snapshots and fetches only the latest quarter metrics, not the full historical table. `scripts/ingest_wgc_gold_economics.py` is dry-run by default and writes only when passed `--apply`. The private Supabase table is defined in `supabase/migrations/20261212140000_wgc_gold_economics_observations.sql`; the live bot reads only the latest period-aligned quarter from the latest snapshot through `load_latest_gold_economics()`. This is not active in production until the PR is merged and the migration is applied to the target database.
+**Ingestion status (feature branch):** `src/wgc_data_ingestion.py` now discovers the public WGC supply/demand chart endpoint from the official page (`fsapi.gold.org/api/v11/charts/supply-and-demand/44` as observed on 12 December 2026), validates its quarter labels and series lengths, and normalizes the latest and historical quarterly observations. It uses the public chart JSON rather than attempting to download the sign-in-gated workbook. Each ingestion receives an immutable `snapshot_id`, so later WGC revisions do not overwrite earlier vintages; this is necessary for point-in-time research and revision-aware backtests. Rows remain `snapshot_complete=false` until the exact expected row count is verified, then one completion update makes that vintage visible. The live bot filters to completed snapshots and fetches only the latest quarter metrics, not the full historical table. `scripts/ingest_wgc_gold_economics.py` is dry-run by default and writes only when passed `--apply`. The private Supabase table is defined in `supabase/migrations/20261212140000_wgc_gold_economics_observations.sql`; the live bot reads only the latest period-aligned quarter from the latest snapshot through `load_latest_gold_economics()`. The implementation is now merged into `main`; live persistence remains inactive until the additive migration is applied to the correct Intraday-Oi Supabase project and the required GitHub Actions secrets are configured.
 
-**Activation prerequisites:** apply the additive Supabase migration before merging/enabling the scheduled workflow, and configure GitHub Actions secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Manual workflow dispatch is dry-run by default; persistence requires explicitly setting `persist=true`. The weekly schedule persists automatically after the database is ready.
+**Activation prerequisites:** apply the additive Supabase migration to the verified Intraday-Oi Supabase project and configure GitHub Actions secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The weekly schedule is read-only by default; scheduled persistence requires the repository variable `WGC_GOLD_ECONOMICS_PERSIST=true`. Manual workflow dispatch is also dry-run by default; setting `persist=true` explicitly requests a write. Do not enable either persistence path until the target project, migration and secrets are verified.
 
 **Remaining data gaps:** the separate WGC secure ETF holdings/flows API returns `unauthorized` without its authorized access path. The public quarterly chart does expose ETF demand as the change in physical holdings (tonnes), but this is not USD fund flow and does not replace weekly/monthly ETF holdings data. OTC investment demand is not separately exposed in the public chart and is not inferred as a residual. Those metrics remain `UNKNOWN`. Do not fill them with estimates or let them cast a directional vote.
 
@@ -220,11 +220,11 @@ Before any feature becomes a directional vote:
 
 ## 7. Current implementation status
 
-| Area | Implemented on this feature branch | Still missing |
+| Area | Merged into `main` | Still missing |
 |---|---|---|
 | Macro | Freshness, coverage, date-alignment and multi-horizon regime gates; correct macro label mapping | Vintage-safe historical data and calibrated thresholds |
 | Macro event transmission | Existing event engine surfaced into multi-domain context | Full point-in-time cross-asset event study across many events |
-| Gold physical economics | Validated source/date/unit/freshness contract; COT explicitly separated | Live WGC/ETF ingestion and period-normalized history |
+| Gold physical economics | Validated source/date/unit/freshness contract; immutable WGC snapshot ingestion and latest-quarter loader merged; COT explicitly separated | Target-database activation, secure ETF holdings/flows, point-in-time historical macro data |
 | Market structure | Explicitly named OHLC-derived structure | No new source feed required |
 | Market microstructure | Explicit aggressor/quote classification, valid book requirement, timestamp/provenance gate | Licensed live CME trade/book feed and persistent history |
 | Psychology | Existing observable hypothesis layer retained; no emotional/participant-intent claims | Empirical calibration and ablation of each behavioral feature |
