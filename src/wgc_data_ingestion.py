@@ -126,10 +126,10 @@ def _discover_endpoint(page_html: str) -> str:
 
 
 def _page_dates(page_html: str) -> tuple[str | None, str | None]:
-    modified = re.search(r'"dateModified"\\s*:\\s*"([^"]+)"', page_html)
-    published = re.search(r'"datePublished"\\s*:\\s*"([^"]+)"', page_html)
+    modified = re.search(r'"dateModified"\s*:\s*"([^"]+)"', page_html)
+    published = re.search(r'"datePublished"\s*:\s*"([^"]+)"', page_html)
     data_as_of = re.search(
-        r"Data\\s+as\\s+of\\s+(\\d{1,2}\\s+[A-Za-z]+\\s+\\d{4})",
+        r"Data\s+as\s+of\s+(\d{1,2}\s+[A-Za-z]+\s+\d{4})",
         page_html,
         flags=re.IGNORECASE,
     )
@@ -149,7 +149,7 @@ def _page_dates(page_html: str) -> tuple[str | None, str | None]:
 
 
 def _parse_quarter(value: Any) -> tuple[str, date]:
-    match = re.fullmatch(r"\\s*Q([1-4])\\s*['’](\\d{2}|\\d{4})\\s*", str(value))
+    match = re.fullmatch(r"\s*Q([1-4])\s*['’](\d{2}|\d{4})\s*", str(value))
     if not match:
         raise WGCIngestionError(f"unsupported WGC quarter label: {value!r}")
     quarter = int(match.group(1))
