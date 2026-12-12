@@ -36,6 +36,29 @@ def _rows(parsed: dict[str, Any], timeframe: str) -> list[dict[str, Any]]:
         if values["high"] < values["low"]:
             continue
         stamp = row.get("datetime") or row.get("time") or row.get("ts_utc")
+        candle_range = values["high"] - values["low"]
+        if timeframe.lower() == "h1" and candle_range < 0.25:
+            continue
+        if stamp is not None:
+            try:
+                bar_time = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                if bar_time.tzinfo is None:
+                    bar_time = bar_time.replace(tzinfo=timezone.utc)
+                local = bar_time.astimezone(timezone.utc) + timedelta(hours=7)
+                minutes = local.hour * 60 + local.minute
+                weekday = local.weekday()
+                daily_break = 4 * 60 <= minutes < 5 * 60
+                weekend = (
+                    (weekday == 5 and minutes >= 4 * 60)
+                    or weekday == 6
+                    or (weekday == 0 and minutes < 5 * 60)
+                )
+                if (daily_break or weekend) and candle_range < 0.25:
+                    continue
+            except (TypeError, ValueError):
+                pass
+        if candle_range == 0 and values["open"] == values["close"]:
+            continue
         rows.append({
             **values,
             "volume": _num(row.get("volume")),
