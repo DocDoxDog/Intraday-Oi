@@ -289,9 +289,9 @@ def call_provider(
 
 def _parse_output(text: str) -> Any:
     raw = text.strip()
-    if raw.startswith("\`\`\`"):
+    if raw.startswith(chr(96) * 3):
         raw = raw.split("\n", 1)[1] if "\n" in raw else ""
-        if raw.rstrip().endswith("\`\`\`"):
+        if raw.rstrip().endswith(chr(96) * 3):
             raw = raw.rstrip()[:-3].rstrip()
     return json.loads(raw)
 
