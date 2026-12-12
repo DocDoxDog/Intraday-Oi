@@ -152,3 +152,17 @@ def test_wgc_non_finite_values_are_not_ingested():
     assert len(mine) == 1
     assert mine[0]["period"] == "2026-Q3"
     assert mine[0]["value"] == 910
+
+
+def test_wgc_missing_required_series_fails_closed():
+    payload = _payload()
+    payload["chartData"]["Supply_Quarterly"]["series"] = [
+        row for row in payload["chartData"]["Supply_Quarterly"]["series"]
+        if row["name"] != "Recycled gold"
+    ]
+
+    with pytest.raises(WGCIngestionError, match="required WGC series missing"):
+        parse_wgc_chart_payload(
+            payload,
+            api_url="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+        )
