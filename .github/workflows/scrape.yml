@@ -261,7 +261,8 @@ jobs:
           # reserved for the single daily checkpoint selected by the runtime.
           OI_BASIS_MAX_STEP: "0.25"
           OI_BASIS_MAX_DAILY_DRIFT: "1.50"
-          OI_BOT_NOTIFICATION_COOLDOWN_MINUTES: "0"
+          # Full analyst report cadence is hourly; trigger-gated news/event alerts bypass this cooldown.
+          OI_BOT_NOTIFICATION_COOLDOWN_MINUTES: "60"
           OI_BOT_FORCE_NOTIFY: ${{ inputs.force_notify }}
           OI_RUN_MODE: ${{ github.event.client_payload.run_mode != null && format('{0}', github.event.client_payload.run_mode) || inputs.run_mode || 'desk' }}
           OI_REPORT_SLOT: ${{ github.event.client_payload.slot != null && format('{0}', github.event.client_payload.slot) || inputs.slot || '' }}
