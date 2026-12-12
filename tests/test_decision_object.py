@@ -105,7 +105,7 @@ def test_card_two_is_concise_and_does_not_duplicate_analysis():
     assert "โครงสร้างราคาและโมเมนตัม" not in text
     assert "SL:" in text
     assert "TP1:" in text
-    assert "BUY STOP" not in text
+    assert "แผนหลัก — BUY STOP" in text
     assert "{ " not in text
 
 
@@ -619,7 +619,7 @@ def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous
     assert decision.primary_scenario["direction"] == "BUY"
     assert decision.alternative_scenario["direction"] == "SELL"
     assert decision.alternative_scenario["trade_permission"] == "CONTINGENCY_ONLY"
-    assert "แผนหลัก — ซื้อ" in card
+    assert "แผนหลัก — BUY STOP" in card
     assert "แผนทางเลือก — SHORT (Contingency only)" in card
     assert "SHORT_REJECTION" in card
     assert "Entry: 3,776.33" in card
@@ -642,3 +642,143 @@ def test_gamma_regime_prefers_spot_side_of_flip_when_net_gex_conflicts():
     above_flip = build_decision_object(parsed, {})
     assert above_flip.options["gamma_regime"] == "หน่วงการแกว่ง"
     assert "อยู่เหนือ Gamma Flip" in above_flip.options["summary"]
+
+
+def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
+    parsed = _parsed()
+    raw = parsed["raw_series"]
+    state = raw["market_state"]
+    state["gamma"]["net_gex"] = 1250000.0
+    state["gamma"]["gamma_flip"] = 3800.0
+    state["dex"] = {
+        "modeled_dealer_dex_units": 28.5,
+        "modeled_dealer_dex_usd": 108500.0,
+    }
+    state["fe_metrics"] = {
+        "greeks": {
+            "near_spot_vanna_exposure": 1250.5,
+            "near_spot_charm_exposure": -640.25,
+        },
+        "volatility_surface": {
+            "term_regime": "BACKWARDATION",
+            "skew_regime": "PUT_SKEW_DEMAND",
+        },
+        "regimes": {"vanna": "VANNA_TAILWIND", "charm": "CHARM_PINNING"},
+    }
+    state["psychology"] = {
+        "dealer": {"regime": "POSITIVE_GAMMA"},
+        "squeeze": {"status": "DEVELOPING", "direction": "UP"},
+    }
+    raw["strike_rows"] = [
+        {"strike": 3790.0, "oiCall": 120, "oiPut": 80, "vol": 22.0, "callDelta": 0.62, "putDelta": -0.38},
+        {"strike": 3800.0, "oiCall": 240, "oiPut": 160, "vol": 22.3, "callDelta": 0.53, "putDelta": -0.47},
+        {"strike": 3810.0, "oiCall": 300, "oiPut": 220, "vol": 22.6, "callDelta": 0.49, "putDelta": -0.51},
+        {"strike": 3820.0, "oiCall": 190, "oiPut": 260, "vol": 22.9, "callDelta": 0.41, "putDelta": -0.59},
+        {"strike": 3830.0, "oiCall": 100, "oiPut": 320, "vol": 23.2, "callDelta": 0.34, "putDelta": -0.66},
+    ]
+    parsed["news_context"] = [
+        {
+            "headline": "US Inflation Surprise Today",
+            "source": "BLS",
+            "impact_tier": "CRITICAL",
+            "freshness": "FRESH",
+            "published_at": "2026-12-09T18:30:00+00:00",
+            "actual": "2.8%",
+            "forecast": "2.6%",
+            "previous": "2.7%",
+            "gold_bias": "USD/yields supportive for USD",
+        },
+        {
+            "headline": "Yesterday's stale inflation preview",
+            "source": "Archive",
+            "impact_tier": "CRITICAL",
+            "freshness": "FRESH",
+            "published_at": "2026-12-09T12:30:00+00:00",
+        },
+    ]
+
+    decision = build_decision_object(parsed, {})
+    analysis = render_market_analysis_card(decision)
+
+    for token in (
+        "Delta/DEX", "Gamma/GEX", "Vega", "Theta", "Vanna", "Charm",
+        "Gamma Flip", "Dealer Hedge", "Squeeze", "ATM", "ITM", "OTM",
+        "Max Pain", "Pinning Watch",
+    ):
+        assert token in analysis
+    assert "US Inflation Surprise Today" in analysis
+    assert "Actual 2.8% เทียบ Forecast 2.6%" in analysis
+    assert "Yesterday's stale inflation preview" not in analysis
+    assert "not a command" not in analysis.lower()
+
+
+def test_trade_plan_uses_order_type_five_targets_stop_distance_and_rr():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "ARMED",
+        "trade_permission": "WAIT_CONFIRMATION",
+        "primary_setup": {
+            "side": "SHORT",
+            "order_type": "SELL_LIMIT",
+            "state": "ARMED",
+            "entry": 3790.0,
+            "stop": 3798.0,
+            "targets": [3780.0, 3775.0, 3770.0, 3765.0, 3760.0],
+            "conditions": ["ราคาขึ้นทดสอบแนวต้าน", "M15 ปิดกลับต่ำกว่าโซน"],
+        },
+    }
+
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert "แผนหลัก — SELL LIMIT" in card
+    assert "Entry: 3,790.00" in card
+    assert "SL: 3,798.00 (8.00 $)" in card
+    assert "TP1: 3,780.00 (1.25 RR)" in card
+    assert "TP5: 3,760.00 (3.75 RR)" in card
+
+
+def test_confirmed_execution_is_rendered_as_buy_now_not_pending_order():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "CONFIRMED",
+        "trade_permission": "EXECUTE_ALLOWED",
+        "primary_setup": {
+            "side": "LONG",
+            "order_type": "BUY_STOP",
+            "state": "CONFIRMED",
+            "entry": 3791.33,
+            "stop": 3786.33,
+            "targets": [3801.33, 3806.33, 3811.33, 3816.33, 3821.33],
+        },
+    }
+
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.action == "BUY"
+    assert "แผนหลัก — BUY NOW" in card
+    assert "แผนหลัก — BUY STOP" not in card
+    assert "TP5: 3,821.33" in card
+
+
+def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "snapshot_id": "fresh123456789",
+        "symbol": "XAU/USD",
+        "source": "twelve_data",
+        "price": 3785.6,
+        "market_timestamp": "2026-12-09T17:04:00+00:00",
+        "received_at": "2026-12-09T17:04:05+00:00",
+        "quality_status": "FRESH",
+        "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+    }
+
+    decision = build_decision_object(parsed, {})
+    analysis = render_market_analysis_card(decision)
+    trade = render_trade_plan_card(decision)
+
+    assert "ราคาอ้างอิง XAU/USD" not in analysis
+    assert "ราคาอ้างอิง XAU/USD" not in trade
+    assert "CFD 3,785.53 | Futures 3,809.20" in analysis
