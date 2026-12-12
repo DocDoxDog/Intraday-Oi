@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         "retrieved_at": result["retrieved_at"],
         "latest_period": result["latest_period"],
         "observation_count": result["observation_count"],
+        "snapshot_observation_count": result["snapshot_observation_count"],
         "metric_count": result["metric_count"],
         "latest_metric_count": result["latest_metric_count"],
         "missing_latest_metrics": result["missing_latest_metrics"],
