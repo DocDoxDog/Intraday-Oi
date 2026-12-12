@@ -607,14 +607,14 @@ def _positioning_intent_hypotheses(
         evidence: list[str] = []
         candidates: list[tuple[str, int, str]] = []
 
-        if side == "CALL" and price_change is not None:
-            if price_change > 0 and building:
+        if side == "CALL":
+            if price_change is not None and price_change > 0 and building:
                 candidates.append((
                     "UPSIDE_DEMAND_OR_HEDGE",
                     2,
                     "ราคาเดินขึ้นพร้อม Call OI เพิ่ม ฝั่งขึ้นจึงมีหลักฐานเพิ่ม แต่ยังแยกไม่ได้ว่าเป็น Call ซื้อหรือ Call เขียน",
                 ))
-            elif price_change < 0 and building:
+            elif price_change is not None and price_change < 0 and building:
                 candidates.append((
                     "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
                     1,
@@ -626,14 +626,14 @@ def _positioning_intent_hypotheses(
                     1,
                     "Call OI ลดลง สะท้อนการลดสถานะบางส่วน แต่บอกไม่ได้ว่าเป็นการปิด Call short หรือขายทำกำไรของ Call long",
                 ))
-        elif side == "PUT" and price_change is not None:
-            if price_change < 0 and building:
+        elif side == "PUT":
+            if price_change is not None and price_change < 0 and building:
                 candidates.append((
                     "DOWNSIDE_DEMAND_OR_HEDGE",
                     2,
                     "ราคาลงพร้อม Put OI เพิ่ม ฝั่งลงจึงมีหลักฐานเพิ่ม แต่ยังแยกไม่ได้ว่าเป็น Put ซื้อหรือ Put เขียน",
                 ))
-            elif price_change > 0 and building:
+            elif price_change is not None and price_change > 0 and building:
                 candidates.append((
                     "PUT_SUPPORT_OR_HEDGE",
                     1,
