@@ -80,20 +80,20 @@ def _levels_message(
     *,
     decision: object | None = None,
 ) -> str:
-    """Render only the canonical customer level map; no legacy scenario dump."""
+    """Render the canonical level map as one short sentence for LINE."""
     decision = decision or build_decision_object(parsed, ai_result)
-    lines = ["📍 ระดับสำคัญ"]
+    parts = []
     for item in list(decision.key_levels)[:5]:
         price = item.get("price")
         label = str(item.get("label") or "ระดับสำคัญ")
         try:
             price_text = f"{float(price):,.2f}"
         except (TypeError, ValueError):
-            price_text = "-"
-        lines.append(f"• {price_text} — {label}")
-    if len(lines) == 1:
-        lines.append("• ยังไม่มีระดับที่เชื่อถือได้จากข้อมูลรอบนี้")
-    return "\n".join(lines)
+            continue
+        parts.append(f"{label} {price_text}")
+    if not parts:
+        return "ระดับราคาที่ควรติดตามยังไม่ชัดเจนจากข้อมูลรอบนี้"
+    return "ระดับราคาที่ตลาดกำลังจับตา ได้แก่ " + ", ".join(parts) + ".";
 
 
 def _trade_plan_message(
