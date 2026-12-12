@@ -19,9 +19,12 @@
       "status": "stable",
       "temperature": 0,
       "max_output_tokens": 4800,
-      "input_usd_per_million": 1.5,
-      "output_usd_per_million": 7.5,
-      "pricing_source": "https://ai.google.dev/gemini-api/docs/pricing"
+      "input_usd_per_million": 0.75,
+      "output_usd_per_million": 3.75,
+      "pricing_source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "pricing_valid_through": "2026-12-31",
+      "next_input_usd_per_million": "1.50 from 2027-01-01",
+      "next_output_usd_per_million": "7.50 from 2027-01-01"
     },
     "groq_gpt_oss_120b": {
       "provider": "groq",
