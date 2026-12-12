@@ -278,3 +278,18 @@ def test_order_flow_rejects_malformed_book_without_best_bid_and_ask():
     assert result["status"] == "UNKNOWN"
     assert result["book"]["status"] == "UNKNOWN"
     assert result["book"].get("imbalance") is None
+
+
+def test_order_flow_rejects_crossed_top_of_book_snapshot():
+    result = build_order_flow_context(
+        book=[{
+            "bid_price": 4200.25,
+            "ask_price": 4200.00,
+            "bid_size": 10,
+            "ask_size": 8,
+        }]
+    )
+
+    assert result["status"] == "UNKNOWN"
+    assert result["book"]["status"] == "CROSSED"
+    assert result["book"].get("imbalance") is None
