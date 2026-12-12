@@ -961,8 +961,8 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         else f"{location_text} โดยภาวะตลาดขณะนี้อยู่ในช่วง{decision.market_state.lower()}."
     )
     liquidity_labels = {
-        "BUY_SIDE_SWEEP": "มีการกวาดสภาพคล่องเหนือราคาแล้ว แต่ยังต้องรอดูการยืนยัน",
-        "SELL_SIDE_SWEEP": "มีการกวาดสภาพคล่องใต้ราคาแล้ว แต่ยังต้องรอดูการยืนยัน",
+        "BUY_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งซื้อ แต่ยังต้องรอให้ราคายืนยันก่อนเพิ่มความเสี่ยง",
+        "SELL_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งขาย แต่ยังต้องรอให้ราคายืนยันก่อนเพิ่มความเสี่ยง",
     }
     if p.get("liquidity_gate") == "SWEEP_DETECTED":
         liquidity_note = liquidity_labels.get(p.get("liquidity_event"))
@@ -973,7 +973,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         f"{o.get('summary') or 'ข้อมูล Options ยังไม่เพียงพอสำหรับสรุปโครงสร้าง'} "
         f"ความผันผวนโดยนัยอยู่ที่ {_fmt(v.get('iv'))}% และเหลืออายุสัญญา {_fmt(t.get('dte'))} วัน. "
         f"{oi.get('summary') or ''} "
-        f"การเปลี่ยนแปลง OI ตาม Strike: {oi.get('nearby_strikes_context') or 'ยังไม่มีข้อมูลที่ใช้สรุปได้'}."
+        f"ΔOI ตาม Strike (จำนวนสัญญาที่เปลี่ยนแปลง ไม่ใช่ระยะห่างจากราคาปัจจุบัน): {oi.get('nearby_strikes_context') or 'ยังไม่มีข้อมูลที่ใช้สรุปได้'}."
     ).strip()
     catalyst_read = c.get("summary") or "รอบนี้ยังไม่มีข่าวใหม่ที่ยืนยันว่ามีน้ำหนักต่อทองคำโดยตรง"
     summary = (
@@ -1059,7 +1059,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
 
     execution_state = str(s.get("execution_state") or "WAIT").upper()
     state_labels = {
-        "ARMED": "ราคาเริ่มเข้าใกล้จุดเข้า แต่ยังไม่ครบเงื่อนไข",
+        "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข",
         "TRIGGERED": "ราคาแตะระดับแล้ว แต่ยังต้องรอการยืนยัน",
         "TRIGGERED_WAIT_CONFIRMATION": "ราคาแตะระดับแล้ว แต่ยังต้องรอการยืนยัน",
         "PENDING_LIQUIDITY_SWEEP": "กำลังรอการกวาดสภาพคล่อง",
@@ -1081,7 +1081,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
 
     if plan_complete:
         target_text = " · ".join(
-            f"TP{idx} {_fmt(value)}"
+            f"TP{idx}: {_fmt(value)}"
             for idx, value in enumerate(tp_values, 1)
             if value is not None
         ) or "ยังไม่มีเป้าหมายที่ยืนยัน"
@@ -1136,7 +1136,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     lines = [
         f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT",
         reference_block.rstrip() if reference_block else "",
-        f"สถานะ: {status_label} · มุมมองหลัก: {direction_label}",
+        f"สถานะ: {status_label} · แผนหลัก — {direction_label}",
         f"แผนหลักจะพิจารณาเมื่อ{condition_text} ครบแล้วเท่านั้น",
         level_text,
         alternative_text.strip(),
