@@ -94,6 +94,9 @@ def test_failed_price_refresh_blocks_execution_and_keeps_reference_levels():
     execution = ai["trade_plan"]["execution_plan"]
 
     assert result["status"] == "FAILED"
+    assert parsed["cfd_price"] == 3800.0
+    assert parsed["delivery_price_snapshot"]["quality_status"] == "STALE"
+    assert parsed["raw_series"]["delivery_price_snapshot"]["quality_status"] == "STALE"
     assert execution["pending_orders"][0]["entry"] == 3801.0
     assert execution["primary_setup"]["stop"] == 3795.0
     assert execution["trade_permission"] == "WAIT_PRICE_REVALIDATION"
