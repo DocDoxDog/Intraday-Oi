@@ -278,3 +278,28 @@ def test_run_benchmark_fails_closed_when_api_key_is_missing():
             model_keys=["groq_test"],
             api_keys={"groq": ""},
         )
+
+
+
+def test_p95_latency_uses_nearest_rank_percentile():
+    summary = llm_benchmark._summarize_model(
+        "test",
+        {"provider": "gemini", "model": "test-model"},
+        [
+            {"latency_ms": 10},
+            {"latency_ms": 20},
+            {"latency_ms": 30},
+            {"latency_ms": 40},
+            {"latency_ms": 50},
+        ],
+    )
+    assert summary["p95_latency_ms"] == 50.0
+
+
+def test_p95_latency_is_null_when_no_latency_samples():
+    summary = llm_benchmark._summarize_model(
+        "test",
+        {"provider": "gemini", "model": "test-model"},
+        [{"latency_ms": None}],
+    )
+    assert summary["p95_latency_ms"] is None
