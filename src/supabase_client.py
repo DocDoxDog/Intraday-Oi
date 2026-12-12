@@ -888,7 +888,7 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
         raise ValueError("batch_size must be between 1 and 500")
 
     required = {
-        "snapshot_id", "source", "dataset", "metric", "period", "as_of", "value",
+        "snapshot_id", "snapshot_observation_count", "source", "dataset", "metric", "period", "as_of", "value",
         "unit", "source_url", "retrieved_at", "methodology_version",
     }
     rows = []
@@ -899,6 +899,12 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
             uuid.UUID(str(observation["snapshot_id"]))
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("invalid WGC snapshot id") from exc
+        try:
+            expected_count = int(observation["snapshot_observation_count"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid WGC snapshot observation count") from exc
+        if expected_count <= 0:
+            raise ValueError("invalid WGC snapshot observation count")
         if observation["source"] != "World Gold Council":
             raise ValueError("unexpected source for WGC observation")
         if observation["dataset"] != "wgc_gold_supply_demand_quarterly":
@@ -922,7 +928,7 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
         if observation.get("source_api_url") and not str(observation["source_api_url"]).startswith("https://fsapi.gold.org/api/"):
             raise ValueError("WGC API URL rejected")
         row = {key: observation.get(key) for key in (
-            "snapshot_id", "source", "dataset", "metric", "period", "as_of", "unit",
+            "snapshot_id", "snapshot_observation_count", "source", "dataset", "metric", "period", "as_of", "unit",
             "definition", "source_url", "source_api_url", "published_at",
             "page_data_as_of", "source_api_response_time", "retrieved_at", "source_series",
             "source_section", "methodology_version",
@@ -948,7 +954,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
     response = (
         db.table("gold_market_economics_observations")
         .select(
-            "snapshot_id,source,dataset,metric,period,as_of,value,unit,definition,"
+            "snapshot_id,snapshot_observation_count,source,dataset,metric,period,as_of,value,unit,definition,"
             "source_url,source_api_url,published_at,page_data_as_of,source_api_response_time,retrieved_at"
         )
         .eq("dataset", "wgc_gold_supply_demand_quarterly")
@@ -968,6 +974,8 @@ def load_latest_gold_economics(client=None) -> dict | None:
     if not latest_snapshot_id:
         raise ValueError("WGC latest snapshot id is missing")
     snapshot_rows = [row for row in rows if str(row.get("snapshot_id") or "") == latest_snapshot_id]
+    expected_counts = {int(row.get("snapshot_observation_count") or 0) for row in snapshot_rows}
+    snapshot_complete = len(expected_counts) == 1 and next(iter(expected_counts), 0) == len(snapshot_rows)
     latest_as_of = max(str(row.get("as_of") or "") for row in snapshot_rows)
     latest_rows = [row for row in snapshot_rows if str(row.get("as_of") or "") == latest_as_of]
     periods = {str(row.get("period") or "") for row in latest_rows}
@@ -1001,7 +1009,9 @@ def load_latest_gold_economics(client=None) -> dict | None:
     }
     missing_metrics = sorted(expected_metrics - set(metrics))
     return {
-        "status": "AVAILABLE" if not missing_metrics else "PARTIAL",
+        "status": "AVAILABLE" if not missing_metrics and snapshot_complete else "PARTIAL",
+        "snapshot_complete": snapshot_complete,
+        "snapshot_observation_count": next(iter(expected_counts), 0),
         "missing_metrics": missing_metrics,
         "source": first.get("source"),
         "dataset": first.get("dataset"),
