@@ -83,7 +83,9 @@ Supply categories:
 
 The new `src/gold_economics.py` accepts normalized metric records only when each record has a numeric value, tonne unit, source name and as-of date. ETF metrics have a shorter freshness tolerance than quarterly categories. Incomplete records remain excluded; stale values remain visible for audit but are not marked usable.
 
-**Important current gap:** this is a validated input contract, not a live World Gold Council ingestion connector. The production pipeline does not yet fetch and normalize the WGC quarterly files or ETF flows. The expected state is therefore `UNKNOWN` until sourced records are supplied. Do not fill it with estimates or let it cast a directional vote.
+**Ingestion status (feature branch):** `src/wgc_data_ingestion.py` now discovers the public WGC supply/demand chart endpoint from the official page, validates its quarter labels and series lengths, and normalizes the latest and historical quarterly observations. It uses the public chart JSON rather than attempting to download a sign-in-gated workbook. `scripts/ingest_wgc_gold_economics.py` is dry-run by default and writes only when passed `--apply`. The private Supabase table is defined in `supabase/migrations/20261212140000_wgc_gold_economics_observations.sql`; the live bot reads only the latest period-aligned quarter through `load_latest_gold_economics()`. This is not active in production until the PR is merged, the migration is applied, and the ingestion workflow is enabled against that database.
+
+**Remaining data gaps:** the separate WGC secure ETF holdings/flows API returns `unauthorized` without its authorized access path. The public quarterly chart does expose ETF demand as the change in physical holdings (tonnes), but this is not USD fund flow and does not replace weekly/monthly ETF holdings data. OTC investment demand is not separately exposed in the public chart and is not inferred as a residual. Those metrics remain `UNKNOWN`. Do not fill them with estimates or let them cast a directional vote.
 
 **Official sources and cadences verified on 12 December 2026:**
 
@@ -91,7 +93,7 @@ The new `src/gold_economics.py` accepts normalized metric records only when each
 - ETF flows/holdings: [WGC Gold ETFs, Holdings and Flows](https://www.gold.org/goldhub/data/gold-etfs-holdings-and-flows). The page states that website flows/holdings are updated weekly and monthly; the downloadable workbook is monthly, usually within one week of month-end. The currently listed example is [ETF Flows November 2026 XLSX](https://www.gold.org/download/file/21458/ETF_Flows_2026-12-02.xlsx).
 - The ingestion design should discover the current workbook URL from the relevant WGC page rather than hard-code a versioned download URL. The workbook layouts, sheet names, units, revisions and metric definitions must be audited before mapping. Respect WGC proprietary-rights terms and retain source URL, retrieval time, reporting period and data as-of date separately.
 
-**Horizon:** structural/slow context, not M5/M15 execution. Do not net demand and supply when periods, coverage or definitions do not match.
+**Horizon:** structural/slow context, not M5/M15 execution. The ingestion records quarter-end `as_of`, page publication date, API response time and retrieval time separately. The validator requires period alignment before reporting `AVAILABLE`; mismatched periods become `PARTIAL`. Do not net demand and supply when periods, coverage or definitions do not match.
 
 ### 3.3 Futures positioning — CFTC
 
