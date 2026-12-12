@@ -25,9 +25,7 @@ def make_case() -> dict:
             "prompt_version": "benchmark-prompt-v1",
             "input_refs": ["EVIDENCE_PRICE"],
             "input_payload": {
-                "deterministic_levels": [
-                    {"id": "LVL_CURRENT", "price": 4321.25}
-                ]
+                "deterministic_levels": [{"id": "LVL_CURRENT", "price": 4321.25}]
             },
             "evidence": {
                 "EVIDENCE_PRICE": {
@@ -119,13 +117,17 @@ def test_validate_cases_rejects_future_evidence_clock():
     case = make_case()
     future = datetime.now(UTC) + timedelta(minutes=10)
     case["envelope"]["evidence"]["EVIDENCE_PRICE"]["observed_at"] = future.isoformat()
-    with pytest.raises(llm_benchmark.BenchmarkInputError, match="CASE_ENVELOPE_REJECTED"):
+    with pytest.raises(
+        llm_benchmark.BenchmarkInputError, match="CASE_ENVELOPE_REJECTED"
+    ):
         llm_benchmark.validate_cases([case])
 
 
 def test_parse_output_accepts_json_fence():
     fence = chr(96) * 3
-    assert llm_benchmark._parse_output(fence + 'json\n{"ok": true}\n' + fence) == {"ok": True}
+    assert llm_benchmark._parse_output(fence + 'json\n{"ok": true}\n' + fence) == {
+        "ok": True
+    }
 
 
 def test_validate_cases_requires_evidence_availability_clock():
@@ -151,11 +153,13 @@ def test_gemini_provider_request_uses_common_json_prompt(monkeypatch):
 
     def fake_post(url, *, headers, json, timeout):
         calls.append((url, headers, json, timeout))
-        return FakeResponse({
-            "modelVersion": "gemini-test-version",
-            "candidates": [{"content": {"parts": [{"text": '{"ok":true}'}]}}],
-            "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5},
-        })
+        return FakeResponse(
+            {
+                "modelVersion": "gemini-test-version",
+                "candidates": [{"content": {"parts": [{"text": '{"ok":true}'}]}}],
+                "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5},
+            }
+        )
 
     monkeypatch.setattr(llm_benchmark.requests, "post", fake_post)
     result = llm_benchmark.call_provider(
@@ -177,12 +181,14 @@ def test_groq_provider_request_uses_json_mode_and_reports_usage(monkeypatch):
 
     def fake_post(url, *, headers, json, timeout):
         calls.append((url, headers, json, timeout))
-        return FakeResponse({
-            "id": "groq-response",
-            "model": "openai/gpt-oss-120b",
-            "choices": [{"message": {"content": '{"ok":true}'}}],
-            "usage": {"prompt_tokens": 20, "completion_tokens": 7},
-        })
+        return FakeResponse(
+            {
+                "id": "groq-response",
+                "model": "openai/gpt-oss-120b",
+                "choices": [{"message": {"content": '{"ok":true}'}}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 7},
+            }
+        )
 
     monkeypatch.setattr(llm_benchmark.requests, "post", fake_post)
     result = llm_benchmark.call_provider(
