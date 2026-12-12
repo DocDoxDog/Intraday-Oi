@@ -96,6 +96,9 @@ def _observation(metric="mine_production_tonnes", value=900, as_of="2026-09-30",
         "value": value,
         "unit": "tonnes",
         "definition": "Quarterly value.",
+        "historical_methodology": "Metals Focus quarterly series",
+        "data_coverage": "WGC_SECTOR_AGGREGATE",
+        "revision_policy": "SUBJECT_TO_REVISION",
         "source_url": "https://www.gold.org/goldhub/data/gold-demand-by-country",
         "source_api_url": "https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
         "published_at": "2026-11-03",
@@ -122,6 +125,7 @@ def test_upsert_wgc_observations_uses_snapshot_aware_unique_key():
     assert len(saved) == 2
     assert conflict == "source,dataset,metric,period,snapshot_id"
     assert saved[0]["source_api_response_time"] == "2026-12-05 11:28:26"
+    assert saved[0]["historical_methodology"] == "Metals Focus quarterly series"
     assert saved[0]["snapshot_complete"] is False
 
 
