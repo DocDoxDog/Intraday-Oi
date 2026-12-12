@@ -184,6 +184,7 @@ def parse_wgc_chart_payload(
     if not isinstance(chart_data, dict):
         raise WGCIngestionError("WGC response missing chartData")
 
+    api_response_time = (payload.get("system") or {}).get("request_time")
     clock = retrieved_at or datetime.now(timezone.utc)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
@@ -243,6 +244,7 @@ def parse_wgc_chart_payload(
                     "source_api_url": api_url,
                     "published_at": page_published_at,
                     "page_data_as_of": page_data_as_of,
+                    "source_api_response_time": api_response_time,
                     "retrieved_at": retrieved,
                     "source_series": str(item.get("name")),
                     "source_section": section,
@@ -291,6 +293,7 @@ def fetch_wgc_quarterly_observations(
         "source_api_url": endpoint,
         "published_at": published_at,
         "page_data_as_of": page_data_as_of,
+        "source_api_response_time": api_response_time,
         "retrieved_at": (
             now or datetime.now(timezone.utc)
         ).astimezone(timezone.utc).isoformat(),
@@ -324,6 +327,7 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
             "source_url": row["source_url"],
             "source_api_url": row["source_api_url"],
             "published_at": row.get("published_at"),
+            "source_api_response_time": row.get("source_api_response_time"),
             "retrieved_at": row["retrieved_at"],
             "definition": row["definition"],
         }
@@ -333,6 +337,7 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
         "period": latest_period,
         "published_at": ingestion.get("published_at"),
         "page_data_as_of": ingestion.get("page_data_as_of"),
+        "source_api_response_time": ingestion.get("source_api_response_time"),
         "retrieved_at": ingestion.get("retrieved_at"),
         "metrics": metrics,
         "limitations": ingestion.get("limitations") or [],
