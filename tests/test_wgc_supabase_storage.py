@@ -54,6 +54,7 @@ class _Client:
 
 def _observation(metric="mine_production_tonnes", value=900):
     return {
+        "snapshot_id": "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1",
         "source": "World Gold Council",
         "dataset": "wgc_gold_supply_demand_quarterly",
         "metric": metric,
@@ -84,7 +85,7 @@ def test_upsert_wgc_observations_uses_unique_source_dataset_metric_period():
     table, saved, conflict = client.upserts[0]
     assert table == "gold_market_economics_observations"
     assert len(saved) == 2
-    assert conflict == "source,dataset,metric,period"
+    assert conflict == "source,dataset,metric,period,snapshot_id"
     assert saved[0]["source_api_response_time"] == "2026-12-05 11:28:26"
 
 
@@ -134,7 +135,8 @@ def test_load_latest_wgc_packet_returns_one_period_only():
     packet = load_latest_gold_economics(client=client)
 
     assert packet["period"] == "2026-Q3"
+    assert packet["snapshot_id"] == "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1"
     assert set(packet["metrics"]) == {"mine_production_tonnes", "gold_etf_demand_tonnes"}
     assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
     assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
-    assert client.limit_value == 100
+    assert client.limit_value == 1000
