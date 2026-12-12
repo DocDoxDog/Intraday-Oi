@@ -154,7 +154,8 @@ def test_load_latest_wgc_packet_reads_only_latest_quarter_metrics():
         _observation("gold_etf_demand_tonnes", -20),
         _observation("mine_production_tonnes", 900, as_of="2026-06-30", period="2026-Q2"),
     ]
-    packet = load_latest_gold_economics(client=_Client(rows))
+    client = _Client(rows)
+    packet = load_latest_gold_economics(client=client)
 
     assert packet["period"] == "2026-Q3"
     assert packet["status"] == "PARTIAL"
