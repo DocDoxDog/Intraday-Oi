@@ -197,3 +197,30 @@ def test_wgc_page_as_of_must_match_latest_chart_quarter():
             session=session,
             now=datetime(2026, 12, 12, tzinfo=timezone.utc),
         )
+
+
+def test_wgc_redirect_outside_official_hosts_is_rejected():
+    class _RedirectResponse(_Response):
+        def __init__(self, text):
+            super().__init__(text)
+            self.url = "https://attacker.example/redirected"
+
+    class _RedirectSession:
+        def get(self, url, **kwargs):
+            return _RedirectResponse(_page())
+
+    with pytest.raises(WGCIngestionError, match="redirected outside"):
+        fetch_wgc_quarterly_observations(session=_RedirectSession())
+
+
+def test_wgc_numeric_strings_with_thousands_separators_are_normalized():
+    payload = _payload()
+    payload["chartData"]["Supply_Quarterly"]["series"][0]["data"] = ["1,200", "1,250"]
+
+    rows = parse_wgc_chart_payload(
+        payload,
+        api_url="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+    )
+    mine = [row for row in rows if row["metric"] == "mine_production_tonnes"]
+
+    assert [row["value"] for row in mine] == [1200, 1250]
