@@ -622,9 +622,9 @@ def send_event_updates(
             if not str(card_text or "").strip():
                 continue
             card_header = {
-                "analysis": "🟦 CARD 1 — MARKET COMMENTARY",
-                "trade_plan": "🟩 CARD 2 — TRADE PLAN",
-                "macro_news": "🟨 CARD 3 — MACRO & NEWS",
+                "analysis": "🟦 ภาพตลาดทองคำ",
+                "trade_plan": "🟩 แผนการซื้อขาย",
+                "macro_news": "🟨 ข่าวเศรษฐกิจที่ควรติดตาม",
             }.get(card_name, card_name)
             parts.append(f"**{card_header}**")
             parts.append(_to_discord_markdown(str(card_text)))
