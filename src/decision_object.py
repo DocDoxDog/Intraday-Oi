@@ -334,6 +334,7 @@ def _action(
     active: dict[str, Any],
     state: dict[str, Any],
     bias_hint: str = "",
+    price_reference_quality: str | None = None,
 ) -> tuple[str, str]:
     primary = _primary_setup(execution, state, bias_hint)
     risk = str(
@@ -350,7 +351,14 @@ def _action(
         or ""
     ).upper()
     market_risk = str(state.get("risk_state") or state.get("risk_regime") or "").upper()
-    if truth in {"STALE", "INVALID", "PARTIAL"} or "HALT" in market_risk or risk in {"BLOCKED", "FAIL"}:
+    if (
+        truth in {"STALE", "INVALID", "PARTIAL"}
+        or str(price_reference_quality or "").upper() in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}
+        or "HALT" in market_risk
+        or risk in {"BLOCKED", "FAIL"}
+    ):
+        if str(price_reference_quality or "").upper() in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}:
+            return "NO TRADE", "ราคาอ้างอิง Spot ไม่ผ่าน freshness gate"
         return "NO TRADE", "ข้อมูลสำคัญไม่พร้อมหรือเกณฑ์ความเสี่ยงยังไม่ผ่าน"
     active_side = str(active.get("side") or "").upper()
     if active.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}:
@@ -932,6 +940,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         active,
         state,
         str(ai_result.get("structural_bias") or ai_result.get("bias") or ""),
+        price_reference_quality=price_reference_quality if price_reference else None,
     )
     market_state = _market_state_label(state, cfd, low, high, truth)
     confidence = _confidence(
