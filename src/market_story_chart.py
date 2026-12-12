@@ -730,7 +730,7 @@ def _has_live_market_bar(parsed: dict[str, Any], timeframe: str, candles: list[d
     if str(snapshot.get("quality_status") or "").upper() != "FRESH":
         return False
 
-    observed_raw = parsed.get("observed_at") or parsed.get("retrieved_at") or snapshot.get("received_at")
+    observed_raw = snapshot.get("market_timestamp") or snapshot.get("received_at")
     bar_raw = candles[-1].get("datetime") or candles[-1].get("time")
     try:
         observed = datetime.fromisoformat(str(observed_raw).replace("Z", "+00:00"))
