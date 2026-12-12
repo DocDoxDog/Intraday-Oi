@@ -34,7 +34,7 @@ def make_case() -> dict:
                 }
             },
             "model_policy": {"provider": "shadow-benchmark"},
-            "output_schema_version": "market-analyst.v2",
+            "output_schema_version": "market-analyst.canonical.v1",
         },
         "static_prefix": "Analyze the supplied evidence only. Do not invent prices.",
         "dynamic_suffix": {"benchmark_mode": True},
@@ -278,7 +278,6 @@ def test_run_benchmark_fails_closed_when_api_key_is_missing():
             model_keys=["groq_test"],
             api_keys={"groq": ""},
         )
-
 
 
 def test_p95_latency_uses_nearest_rank_percentile():
