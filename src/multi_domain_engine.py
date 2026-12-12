@@ -106,6 +106,10 @@ def _macro(parsed,state):
             "real_10y":(source.get("series") or {}).get("real_10y") or {},
             "broad_usd":(source.get("series") or {}).get("broad_usd") or {},
         },
+        "supporting_series":{
+            name:(source.get("series") or {}).get(name) or {}
+            for name in ("nominal_2y","nominal_10y","breakeven_10y","policy_rate")
+        },
         "high_relevance_events":len(high),
         "channels":channels,
         "event_causality":causal_events[-5:],
