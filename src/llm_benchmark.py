@@ -18,10 +18,11 @@ from pathlib import Path
 from typing import Any
 
 import requests
-from jsonschema import Draft202012Validator, ValidationError
+from jsonschema import Draft202012Validator, SchemaError, ValidationError
 
 try:
     from .llm_gateway import (
+        LLMGatewayError,
         _schema_for_task,
         _schema_version_for_task,
         build_system_instruction,
@@ -32,6 +33,7 @@ try:
     from .point_in_time import validate_snapshot
 except ImportError:
     from llm_gateway import (
+        LLMGatewayError,
         _schema_for_task,
         _schema_version_for_task,
         build_system_instruction,
@@ -115,7 +117,15 @@ def validate_cases(cases: list[dict[str, Any]]) -> None:
         try:
             validate_request(envelope)
             Draft202012Validator.check_schema(schema)
-        except Exception as exc:
+        except (
+            LLMGatewayError,
+            SchemaError,
+            ValidationError,
+            json.JSONDecodeError,
+            ValueError,
+            TypeError,
+            KeyError,
+        ) as exc:
             raise BenchmarkInputError(
                 f"CASE_ENVELOPE_REJECTED:{case_id}:{type(exc).__name__}"
             ) from exc
