@@ -1463,6 +1463,9 @@ def run():
     # The model can explain the evidence, but the ranker still owns the plans.
     try:
         execution_for_context = build_trade_execution_plan(market_state)
+        # Immutable source snapshot for the live analyst authority lock.
+        parsed.setdefault("raw_series", {})["deterministic_execution_plan"] = execution_for_context
+
         multi_domain_context = build_multi_domain_context(
             parsed, market_state, execution_for_context
         )

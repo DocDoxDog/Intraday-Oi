@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from .llm_router import GeminiRouter
+from .llm_router import GeminiRouter, LLMRouterError
 
 
 class LLMGatewayError(RuntimeError):
@@ -44,17 +44,17 @@ def _schemas_equal(left: dict[str, Any], right: dict[str, Any]) -> bool:
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _parse_ts(value: Any, field: str) -> datetime:
     try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(str(value))
     except (TypeError, ValueError) as exc:
         raise LLMGatewayError(f"INVALID_TIMESTAMP:{field}") from exc
     if parsed.tzinfo is None:
         raise LLMGatewayError(f"TIMESTAMP_TIMEZONE_REQUIRED:{field}")
-    return parsed.astimezone(timezone.utc)
+    return parsed.astimezone(UTC)
 
 
 def _task_config(task: str) -> dict[str, Any]:
@@ -187,12 +187,15 @@ class LLMGateway:
 
         requested_route = task_config.route
         requested_model = self.router._route(requested_route).model
-        result = self.router.generate(
-            task,
-            system_instruction=build_system_instruction(static_prefix, task=task),
-            user_payload=build_user_payload(envelope, dynamic_suffix),
-            response_schema=schema,
-        )
+        try:
+            result = self.router.generate(
+                task,
+                system_instruction=build_system_instruction(static_prefix, task=task),
+                user_payload=build_user_payload(envelope, dynamic_suffix),
+                response_schema=schema,
+            )
+        except LLMRouterError as exc:
+            raise LLMGatewayError(f"LLM_ROUTER_FAILED:{exc}") from exc
 
         try:
             raw_text = str(result.get("text") or "").strip()
@@ -223,10 +226,15 @@ class LLMGateway:
             "evidence_refs": output.get("evidence_refs", []) if isinstance(output, dict) else [],
             "model": result["model"], "actual_model": result["model"], "requested_model": requested_model,
             "model_version": result.get("model_version") or result["model"], "provider": "gemini",
-            "prompt_version": envelope["prompt_version"], "schema_version": envelope["output_schema_version"],
+            "prompt_version": envelope["prompt_version"],
+            "schema_version": (
+                result.get("schema_version") or envelope["output_schema_version"]
+            ),
             "data_as_of": envelope["as_of"], "started_at": result.get("started_at"),
             "completed_at": result.get("completed_at"), "created_at": result.get("completed_at") or _utc_now().isoformat(),
-            "requested_route": requested_route, "fallback_used": bool(result.get("fallback_used")),
+            "requested_route": requested_route,
+            "fallback_used": bool(result.get("fallback_used")),
+            "narrative_source": "llm",
             "response_id": result.get("response_id"), "latency_ms": result.get("latency_ms"),
             "input_tokens": result.get("input_tokens"), "output_tokens": result.get("output_tokens"),
             "cached_tokens": result.get("cached_tokens"),
