@@ -54,6 +54,7 @@ def test_microstructure_uses_timestamped_aggressor_and_book_data_only():
         *[{"aggressor_side": "SELL", "price": 4199.75, "size": 5.0} for _ in range(6)],
     ]
     parsed = {
+        "product_symbol": "XAUUSDm",
         "raw_series": {
             "order_flow_source": {
                 "source": "CME_TEST_FIXTURE",
@@ -74,6 +75,8 @@ def test_microstructure_uses_timestamped_aggressor_and_book_data_only():
     out = _market_microstructure({}, parsed, now=now)
 
     assert out["status"] == "AVAILABLE"
+    assert out["instrument_relation"] == "CROSS_MARKET_GOLD_FUTURES"
+    assert out["target_instrument"] == "XAUUSDm"
     assert out["aggressor_flow"]["classification"] == "NET_AGGRESSIVE_BUYING"
     assert out["aggressor_flow"]["buy_volume"] == 70.0
     assert out["aggressor_flow"]["sell_volume"] == 30.0
@@ -152,3 +155,47 @@ def test_multi_domain_context_fuses_physical_gold_economics_as_its_own_domain():
     assert result["microeconomics"]["status"] == "AVAILABLE"
     assert result["evidence_fusion"]["microeconomics"]["status"] == "AVAILABLE"
     assert result["evidence_fusion"]["gold_market_economics"]["period"] == "2026-Q3"
+
+
+def test_microstructure_rejects_unmapped_instrument_for_gold_target():
+    parsed = {
+        "product_symbol": "XAUUSDm",
+        "raw_series": {
+            "order_flow_source": {
+                "source": "TEST_FEED",
+                "instrument": "CLZ6",
+                "observed_at": "2026-12-12T10:00:00Z",
+                "trades": [{"aggressor_side": "BUY", "price": 70.0, "size": 1}],
+            }
+        },
+    }
+    out = _market_microstructure(
+        {}, parsed, now=datetime(2026, 12, 12, 10, 1, tzinfo=timezone.utc)
+    )
+
+    assert out["status"] == "UNKNOWN"
+    assert out["instrument_relation"] == "INSTRUMENT_RELATION_UNMAPPED"
+    assert out["aggressor_flow"]["classification"] == "UNKNOWN"
+
+
+def test_microstructure_accepts_direct_target_instrument():
+    parsed = {
+        "product_symbol": "XAUUSDm",
+        "raw_series": {
+            "order_flow_source": {
+                "source": "BROKER_TEST_FEED",
+                "instrument": "XAUUSDm",
+                "observed_at": "2026-12-12T10:00:00Z",
+                "trades": [
+                    {"aggressor_side": "BUY", "price": 4200.0, "size": 2},
+                    {"aggressor_side": "BUY", "price": 4200.1, "size": 2},
+                ],
+            }
+        },
+    }
+    out = _market_microstructure(
+        {}, parsed, now=datetime(2026, 12, 12, 10, 1, tzinfo=timezone.utc)
+    )
+
+    assert out["status"] == "AVAILABLE"
+    assert out["instrument_relation"] == "DIRECT_TARGET"
