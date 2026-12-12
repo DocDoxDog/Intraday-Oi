@@ -90,7 +90,13 @@ class _ChartEndpointParser(HTMLParser):
             self.endpoint = endpoint
 
 
-def _request_text(session: Any, url: str, *, max_bytes: int) -> str:
+def _request_text(
+    session: Any,
+    url: str,
+    *,
+    max_bytes: int,
+    allowed_hosts: set[str],
+) -> str:
     try:
         response = session.get(
             url,
@@ -98,6 +104,9 @@ def _request_text(session: Any, url: str, *, max_bytes: int) -> str:
             headers={"User-Agent": "Intraday-Oi/1.0 (WGC public data ingestion)"},
         )
         response.raise_for_status()
+        final_url = getattr(response, "url", None)
+        if final_url and urlparse(final_url).hostname not in allowed_hosts:
+            raise WGCIngestionError("source redirected outside the allowed host list")
     except Exception as exc:
         raise WGCIngestionError(f"source request failed: {type(exc).__name__}") from exc
     content = getattr(response, "content", None)
@@ -164,6 +173,8 @@ def _parse_quarter(value: Any) -> tuple[str, date]:
 def _finite_number(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
+    if isinstance(value, str):
+        value = value.replace(",", "").strip()
     try:
         result = float(value)
     except (TypeError, ValueError):
@@ -281,9 +292,19 @@ def fetch_wgc_quarterly_observations(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Discover and fetch the public WGC quarterly chart; fail closed on schema drift."""
-    page_html = _request_text(session, WGC_PAGE_URL, max_bytes=MAX_PAGE_BYTES)
+    page_html = _request_text(
+        session,
+        WGC_PAGE_URL,
+        max_bytes=MAX_PAGE_BYTES,
+        allowed_hosts={"www.gold.org", "gold.org"},
+    )
     endpoint = _discover_endpoint(page_html)
-    api_text = _request_text(session, endpoint, max_bytes=MAX_API_BYTES)
+    api_text = _request_text(
+        session,
+        endpoint,
+        max_bytes=MAX_API_BYTES,
+        allowed_hosts=ALLOWED_API_HOSTS,
+    )
     try:
         payload = json.loads(api_text)
     except json.JSONDecodeError as exc:
