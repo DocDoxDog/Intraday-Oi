@@ -19,9 +19,44 @@ def _normalize_number(value: str) -> str:
     return value.replace(",", "").replace("−", "-")
 
 
-def _numeric_strings(value: Any) -> list[str]:
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    return [_normalize_number(match) for match in _NUMBER_RE.findall(text)]
+_TIMESTAMP_EVIDENCE_KEYS = {
+    "as_of",
+    "observed_at",
+    "captured_at",
+    "retrieved_at",
+    "published_at",
+    "publication_time",
+    "availability_time",
+    "ingestion_time",
+    "timestamp",
+}
+
+
+def _numeric_strings(
+    value: Any, *, ignored_keys: set[str] | None = None
+) -> list[str]:
+    """Extract numbers from scalar values, never from JSON object keys."""
+    ignored = ignored_keys or set()
+    found: list[str] = []
+
+    def visit(item: Any) -> None:
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if str(key).lower() not in ignored:
+                    visit(child)
+        elif isinstance(item, (list, tuple)):
+            for child in item:
+                visit(child)
+        elif isinstance(item, bool) or item is None:
+            return
+        elif isinstance(item, (str, int, float, Decimal)):
+            found.extend(
+                _normalize_number(match)
+                for match in _NUMBER_RE.findall(str(item))
+            )
+
+    visit(value)
+    return found
 
 
 def _cited_evidence_numbers(evidence: dict[str, Any], refs: list[str]) -> set[str]:
@@ -29,7 +64,9 @@ def _cited_evidence_numbers(evidence: dict[str, Any], refs: list[str]) -> set[st
     for ref in refs:
         item = evidence.get(ref)
         if item is not None:
-            numbers.update(_numeric_strings(item))
+            numbers.update(
+                _numeric_strings(item, ignored_keys=_TIMESTAMP_EVIDENCE_KEYS)
+            )
     return numbers
 
 
