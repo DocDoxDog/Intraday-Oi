@@ -259,7 +259,7 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
 
 
 def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypatch):
-    tmp_state = {"sent": {}, "last_signature": "OLD|SIGNATURE"}
+    tmp_state = {"sent": {}, "last_signature": "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"}
 
     def always_fail(url, **kw):
         return _Resp(500)
@@ -275,7 +275,7 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
         state=tmp_state,
     )
     assert delivered == []
-    assert state["last_signature"] == "OLD|SIGNATURE"                   # change not forgotten
+    assert state["last_signature"] == "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"                   # change not forgotten
 
     ok_calls = []
     delivered, state = _run_event(
@@ -289,7 +289,7 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
         state=tmp_state,
     )
     assert any(k.startswith("structure:") for k in delivered)
-    assert state["last_signature"] != "OLD|SIGNATURE"
+    assert state["last_signature"] != "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"
 
 
 def test_format_trade_scenarios_is_deterministic_and_marks_conditional():
