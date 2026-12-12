@@ -933,8 +933,14 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
             "page_data_as_of", "source_api_response_time", "retrieved_at", "source_series",
             "source_section", "methodology_version",
         )}
+        row["snapshot_observation_count"] = expected_count
         row["value"] = value
         rows.append(row)
+
+    snapshot_ids = {row["snapshot_id"] for row in rows}
+    expected_counts = {row["snapshot_observation_count"] for row in rows}
+    if len(snapshot_ids) != 1 or expected_counts != {len(rows)}:
+        raise ValueError("WGC observations must form one complete, internally consistent snapshot")
 
     db = client or get_client()
     written = 0
