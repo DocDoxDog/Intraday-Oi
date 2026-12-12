@@ -135,11 +135,11 @@ def test_multi_domain_context_fuses_physical_gold_economics_as_its_own_domain():
                 "period": "2026-Q3",
                 "metrics": {
                     "central_bank_net_purchases_tonnes": {
-                        "value": 321.224, "unit": "tonnes",
+                        "value": 321.224, "unit": "tonnes", "source": "World Gold Council",
                         "as_of": "2026-09-30", "period": "2026-Q3",
                     },
                     "mine_production_tonnes": {
-                        "value": 1070.87, "unit": "tonnes",
+                        "value": 1070.87, "unit": "tonnes", "source": "World Gold Council",
                         "as_of": "2026-09-30", "period": "2026-Q3",
                     },
                 },
