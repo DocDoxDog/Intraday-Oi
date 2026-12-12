@@ -27,7 +27,7 @@ def test_fusion_reports_conflicts_between_independent_domains():
         },
     }
     state = {"decision": {"structural_bias": "BEARISH"}}
-    multi = {"microeconomics": {"status": "AVAILABLE", "aggressor_flow": {"classification": "NET_AGGRESSIVE_SELLING"}}}
+    multi = {"microstructure": {"status": "AVAILABLE", "aggressor_flow": {"classification": "NET_AGGRESSIVE_SELLING"}}}
     result = build_evidence_fusion(parsed, state, multi)
     assert result["expectation"] == "BEARISH"
     assert result["confidence"] == "STRONG_ALIGNMENT"
