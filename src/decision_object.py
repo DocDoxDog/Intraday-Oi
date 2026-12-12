@@ -1111,7 +1111,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         )
         if alternative.get("plan_complete"):
             alt_targets = " · ".join(
-                f"TP{idx} {_fmt(alternative.get(f'tp{idx}'))}"
+                f"TP{idx}: {_fmt(alternative.get(f'tp{idx}'))}"
                 for idx in range(1, 5)
                 if alternative.get(f"tp{idx}") is not None
             )
