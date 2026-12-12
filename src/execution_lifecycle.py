@@ -34,6 +34,12 @@ _ALLOWED_PAPER_PERMISSIONS = {
 }
 
 
+def _as_float(value: Any) -> float:
+    if value is None:
+        raise ValueError("numeric value is required")
+    return float(value)
+
+
 def arm_paper_order(
     route: dict[str, Any],
     *,
@@ -80,8 +86,8 @@ def arm_paper_order(
 
     try:
         qty = float(quantity)
-        entry = float(route.get("entry_reference", route.get("trigger")))
-        stop = float(route.get("stop"))
+        entry = _as_float(route.get("entry_reference", route.get("trigger")))
+        stop = _as_float(route.get("stop"))
     except (TypeError, ValueError):
         return ExecutionDecision("REJECTED", "MISSING_OR_INVALID_ENTRY_STOP")
     if not all(isfinite(x) and x > 0 for x in (qty, entry, stop)):
@@ -91,7 +97,7 @@ def arm_paper_order(
     target = None
     if targets:
         try:
-            target = float(targets[0])
+            target = _as_float(targets[0])
         except (TypeError, ValueError):
             return ExecutionDecision("REJECTED", "INVALID_TARGET")
         if not isfinite(target) or target <= 0:
@@ -110,7 +116,7 @@ def arm_paper_order(
     if normalized_order_type == "MARKET":
         limit_price = None
     try:
-        normalized_limit = float(limit_price) if limit_price is not None else None
+        normalized_limit = _as_float(limit_price) if limit_price is not None else None
     except (TypeError, ValueError):
         return ExecutionDecision("REJECTED", "INVALID_LIMIT_PRICE")
     if normalized_limit is not None and (
