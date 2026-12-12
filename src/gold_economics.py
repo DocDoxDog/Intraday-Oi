@@ -33,6 +33,7 @@ METRIC_MAX_AGE_DAYS = {
     "gold_etf_holdings_tonnes": 45,
     "central_bank_net_purchases_tonnes": 180,
     "jewellery_demand_tonnes": 180,
+    "jewellery_consumption_tonnes": 180,
     "bar_coin_demand_tonnes": 180,
     "technology_demand_tonnes": 180,
     "otc_investment_demand_tonnes": 180,
