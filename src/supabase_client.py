@@ -7,6 +7,7 @@ Insert record ลง table `options_flow_snapshots`
 
 import os
 import re
+import math
 import time
 import uuid
 from datetime import datetime, timezone
@@ -900,11 +901,22 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
             raise ValueError("unexpected WGC dataset")
         if observation["unit"] != "tonnes":
             raise ValueError("WGC quarterly physical metrics must use tonnes")
-        if not re.fullmatch(r"\\d{4}-Q[1-4]", str(observation["period"])):
+        if not re.fullmatch(r"\d{4}-Q[1-4]", str(observation["period"])):
             raise ValueError("invalid WGC reporting period")
         value = _num(observation["value"])
-        if value is None:
+        if value is None or not math.isfinite(value):
             raise ValueError("WGC observation value must be finite numeric")
+        if not re.fullmatch(r"(central_bank_net_purchases|gold_etf_demand|jewellery_demand|bar_coin_demand|technology_demand|mine_production|producer_hedging|recycling)_tonnes", str(observation["metric"])):
+            raise ValueError("unrecognized WGC metric")
+        try:
+            datetime.fromisoformat(str(observation["as_of"]))
+            datetime.fromisoformat(str(observation["retrieved_at"]).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("invalid WGC observation timestamp/date") from exc
+        if not str(observation["source_url"]).startswith("https://www.gold.org/"):
+            raise ValueError("WGC source URL rejected")
+        if observation.get("source_api_url") and not str(observation["source_api_url"]).startswith("https://fsapi.gold.org/api/"):
+            raise ValueError("WGC API URL rejected")
         row = {key: observation.get(key) for key in (
             "source", "dataset", "metric", "period", "as_of", "unit",
             "definition", "source_url", "source_api_url", "published_at",
