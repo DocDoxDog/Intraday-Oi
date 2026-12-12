@@ -144,6 +144,7 @@ def _market_microstructure(state, parsed, *, now=None):
     clock = clock.astimezone(timezone.utc)
 
     source_name = None
+    source_instrument = None
     source_observed_at = None
     source_age_seconds = None
     freshness = "MISSING"
@@ -151,6 +152,7 @@ def _market_microstructure(state, parsed, *, now=None):
 
     if isinstance(source, dict):
         source_name = str(source.get("source") or source.get("provider") or "").strip() or None
+        source_instrument = str(source.get("instrument") or source.get("symbol") or "").strip() or None
         source_observed_at = source.get("observed_at")
         if source_observed_at:
             try:
@@ -172,6 +174,8 @@ def _market_microstructure(state, parsed, *, now=None):
 
         if not source_name:
             availability = "SOURCE_PROVENANCE_MISSING"
+        elif not source_instrument:
+            availability = "SOURCE_INSTRUMENT_MISSING"
         elif freshness != "FRESH":
             availability = f"SOURCE_{freshness}"
         else:
@@ -231,6 +235,7 @@ def _market_microstructure(state, parsed, *, now=None):
         "source_status": order_flow.get("status", "UNKNOWN"),
         "availability": availability,
         "source": source_name,
+        "instrument": source_instrument,
         "source_fields_used": order_flow.get("source_fields_used") or [],
         "observed_at": source_observed_at,
         "age_seconds": round(source_age_seconds, 3) if source_age_seconds is not None else None,
