@@ -248,22 +248,7 @@ def build_event_plan(
 
 def _format_header(parsed: dict[str, Any], context: str) -> str:
     current = _now_from_parsed(parsed).astimezone(ICT)
-    cfd = parsed.get("cfd_price")
-    fut = parsed.get("future_price")
-    basis = parsed.get("basis_diff") if parsed.get("basis_diff") is not None else parsed.get("basis")
-    iv = parsed.get("vol")
-    dte = parsed.get("dte")
-    def n(value: Any) -> str:
-        try:
-            return f"{float(value):,.2f}"
-        except (TypeError, ValueError):
-            return "—"
-    return (
-        f"**{context}**\n"
-        f"**GOLD MARKET — {current:%H:%M} ICT**\n"
-        f"CFD {n(cfd)} | FUT {n(fut)} | BASIS {n(basis)} | IV {n(iv)}% | DTE {n(dte)}"
-    )
-
+    return f"**{context}** · ทองคำ ณ {current:%H:%M} ICT"
 
 def _context_note(item: dict[str, Any]) -> str:
     action = item.get("action")
@@ -272,15 +257,21 @@ def _context_note(item: dict[str, Any]) -> str:
     headline = str(action.get("headline") or "").strip()
     phase = str(action.get("event_phase") or "").upper()
     event_time = str(action.get("event_time") or "").strip()
-    extra = []
+    if not headline and not event_time:
+        return ""
+    parts = []
     if headline:
-        extra.append(f"**Event:** {headline}")
+        parts.append(f"เหตุการณ์ที่กำลังติดตามคือ {headline}")
     if event_time:
-        extra.append(f"**Event time:** {event_time}")
+        parts.append(f"มีกำหนดเวลา {event_time}")
     if phase:
-        extra.append(f"**Phase:** {phase}")
-    return "\n".join(extra)
-
+        phase_label = {
+            "PRE_T15": "ช่วงก่อนประกาศ",
+            "POST_T5": "ช่วงหลังประกาศ",
+            "BREAKING": "ข่าวด่วน",
+        }.get(phase, phase.replace("_", " ").lower())
+        parts.append(f"ขณะนี้อยู่ในช่วง{phase_label}")
+    return " โดย" + " และ".join(parts) + "."
 
 DISCORD_MESSAGE_LIMIT = 1900          # webhook hard limit is 2000 chars; keep headroom
 DISCORD_MAX_FILES = 10                # Discord allows up to 10 attachments per message
@@ -631,9 +622,9 @@ def send_event_updates(
             if not str(card_text or "").strip():
                 continue
             card_header = {
-                "analysis": "🟦 CARD 1 — MARKET COMMENTARY",
-                "trade_plan": "🟩 CARD 2 — TRADE PLAN",
-                "macro_news": "🟨 CARD 3 — MACRO & NEWS",
+                "analysis": "🟦 ภาพตลาดทองคำ",
+                "trade_plan": "🟩 แผนการซื้อขาย",
+                "macro_news": "🟨 ข่าวเศรษฐกิจที่ควรติดตาม",
             }.get(card_name, card_name)
             parts.append(f"**{card_header}**")
             parts.append(_to_discord_markdown(str(card_text)))

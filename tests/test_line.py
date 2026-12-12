@@ -44,7 +44,9 @@ def test_line_analysis_is_analysis_first_and_plain_language():
     assert "📊 XAUUSD MARKET ANALYSIS" in message
     assert "DTE 0.55" in message
     assert "ราคา" in message
-    assert "1️⃣ สภาพตลาด" in message
+    assert "ภาพตลาด —" in message
     assert "Current OI" not in message
+    assert "━━━━━━━━━━━━━━━━━━━━" not in message
+    assert "1️⃣" not in message
     assert "OI Change" not in message
-    assert "ออปชันและความผันผวน" in message
+    assert "Options และความผันผวน" in message

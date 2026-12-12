@@ -403,6 +403,7 @@ def _week_recap_text(
     now: datetime,
     trade_stats: dict[str, Any] | None = None,
 ) -> str:
+    """Summarize the completed trading week as a connected market article."""
     local_start = _dt(metrics.get("start"))
     local_end = _dt(metrics.get("end"))
     start_label = local_start.astimezone(BANGKOK).strftime("%d %b") if local_start else "—"
@@ -412,70 +413,80 @@ def _week_recap_text(
     oi_open, oi_close = _n(metrics.get("oi_open")), _n(metrics.get("oi_close"))
     gex_open, gex_close = _n(metrics.get("gex_open")), _n(metrics.get("gex_close"))
 
-    high_news = sorted(news, key=_news_rank, reverse=True)[:5]
-    lines = [
-        f"<b>🗓 GOLD WEEKLY RECAP — {start_label} → {end_label}</b>",
-        "",
-        f"<b>ภาพรวม</b> • {trend}",
-        f"เปิด {_show(metrics.get('open'))} | สูง {_show(metrics.get('high'))} | ต่ำ {_show(metrics.get('low'))} | ปิด {_show(metrics.get('close'))}",
-        f"ผลตอบแทนสัปดาห์ <b>{ret:+.2%}</b>" if ret is not None else "ผลตอบแทนสัปดาห์ —",
-        f"IV ช่วงนี้ {_show(metrics.get('vol_low'), 2)}% → {_show(metrics.get('vol_high'), 2)}%",
-        "",
-        "<b>OI / Gamma</b>",
-    ]
+    opening = (
+        f"ระหว่างวันที่ {start_label} ถึง {end_label} ทองคำเคลื่อนไหวในภาพรวมแบบ{trend} "
+        f"โดยเปิดที่ {_show(metrics.get('open'))} ทำจุดสูงสุด {_show(metrics.get('high'))} "
+        f"และต่ำสุด {_show(metrics.get('low'))} ก่อนปิดที่ {_show(metrics.get('close'))}."
+    )
+    if ret is not None:
+        opening += f" คิดเป็นการเปลี่ยนแปลง {ret:+.2%} ตลอดสัปดาห์."
+    vol_low, vol_high = _n(metrics.get("vol_low")), _n(metrics.get("vol_high"))
+    if vol_low is not None and vol_high is not None:
+        opening += f" ความผันผวนโดยนัยเคลื่อนไหวในช่วง {vol_low:.2f}% ถึง {vol_high:.2f}%."
+
+    structure = []
     if oi_open is not None and oi_close is not None:
-        lines.append(f"OI รวม {_show(oi_open, 0)} → {_show(oi_close, 0)}")
-    else:
-        lines.append("OI รวม —")
+        structure.append(f"OI รวมเปลี่ยนจาก {_show(oi_open, 0)} เป็น {_show(oi_close, 0)}")
     if gex_open is not None and gex_close is not None:
-        lines.append(f"Net GEX {_show(gex_open/1_000_000, 2)}M → {_show(gex_close/1_000_000, 2)}M")
-    else:
-        lines.append("Net GEX —")
-    lines.extend([
-        f"Call Wall {_show(metrics.get('call_wall'))} | Put Wall {_show(metrics.get('put_wall'))} | Gamma Flip {_show(metrics.get('gamma_flip'))}",
-        "",
-        "<b>ข่าวที่มีน้ำหนัก</b>",
-    ])
+        structure.append(f"Net Gamma เปลี่ยนจาก {_show(gex_open / 1_000_000, 2)}M เป็น {_show(gex_close / 1_000_000, 2)}M")
+    walls = (
+        f"ระดับอ้างอิงล่าสุดคือ Call Wall {_show(metrics.get('call_wall'))}, "
+        f"Put Wall {_show(metrics.get('put_wall'))} และ Gamma Flip {_show(metrics.get('gamma_flip'))}"
+    )
+    structure_text = (
+        "ด้านโครงสร้าง Options พบว่า " + " ขณะที่ ".join(structure) + ". " + walls + "."
+        if structure else
+        "ข้อมูล OI และ Gamma สำหรับสัปดาห์นี้ยังไม่ครบ จึงยังสรุปการเปลี่ยนแปลงของโครงสร้าง Options ไม่ได้. " + walls + "."
+    )
+
+    high_news = sorted(news, key=_news_rank, reverse=True)[:5]
     if high_news:
-        for idx, row in enumerate(high_news, 1):
-            lines.append(f"{idx}. {_compact_news(row)} · {_news_reaction(row)}")
+        news_text = "ข่าวที่มีน้ำหนักในสัปดาห์นี้ ได้แก่ " + "; ".join(
+            f"{_compact_news(row)} ({_news_reaction(row)})" for row in high_news
+        ) + "."
     else:
-        lines.append("ยังไม่มีข่าวย้อนหลังในฐานข้อมูล")
+        news_text = "ฐานข้อมูลยังไม่มีข่าวย้อนหลังที่เพียงพอสำหรับสรุปปัจจัยเศรษฐกิจของสัปดาห์นี้."
+
     stats = trade_stats or {}
-    lines.extend(["", "<b>ผลลัพธ์แผนเทรด (เฉพาะแผนที่ปิดแล้ว)</b>"])
     if stats.get("available") and stats.get("total"):
         wr = stats.get("win_rate") or 0.0
         pf = stats.get("profit_factor")
         expectancy = stats.get("expectancy_r")
-        lines.append(
-            f"ปิด {stats['total']} แผน | W {stats['wins']} / L {stats['losses']} / BE {stats['breakeven']} "
-            f"| Win rate {wr:.1f}% | Net {stats['net_r']:+.2f}R"
+        performance = (
+            f"ในบรรดาแผนที่ปิดแล้ว มีทั้งหมด {stats['total']} แผน: "
+            f"ชนะ {stats['wins']} แผน แพ้ {stats['losses']} แผน และเสมอหรือหมดอายุ {stats['breakeven']} แผน "
+            f"คิดเป็นอัตราชนะ {wr:.1f}% และผลรวม {stats['net_r']:+.2f}R."
         )
-        lines.append(
-            f"Expectancy {expectancy:+.2f}R/แผน" if expectancy is not None else "Expectancy —"
-        )
-        lines.append(f"Profit factor {pf:.2f}" if pf is not None else "Profit factor —")
+        if expectancy is not None:
+            performance += f" ค่า Expectancy เฉลี่ย {expectancy:+.2f}R ต่อแผน."
+        if pf is not None:
+            performance += f" Profit Factor อยู่ที่ {pf:.2f}."
         setups = sorted(
             ((key, value) for key, value in (stats.get("by_setup") or {}).items() if value["trades"] >= 2),
             key=lambda item: item[1]["net_r"], reverse=True,
         )
         if setups:
             key, best = setups[0]
-            lines.append(
-                f"Setup ที่ Net R สูงสุดใน sample นี้: {key} ({best['trades']} แผน, {best['net_r']:+.2f}R)"
+            performance += (
+                f" กลุ่มแผนที่ให้ผลรวม R สูงสุดในตัวอย่างนี้คือ {key} "
+                f"({best['trades']} แผน, {best['net_r']:+.2f}R)."
             )
-        lines.append("หมายเหตุ: แสดงผลเป็น R; ยังไม่แปลงเป็น THB เพราะไม่มี risk ต่อแผน/ขนาดบัญชีที่ยืนยัน")
+        performance += " ผลลัพธ์แสดงเป็นหน่วย R และยังไม่แปลงเป็นเงินบาท เพราะไม่มีข้อมูลความเสี่ยงต่อแผนและขนาดบัญชีที่ยืนยัน."
     else:
-        lines.append("ยังไม่มี trade-history ที่ยืนยันผลปิดแผนสำหรับสัปดาห์นี้")
-    lines.extend([
-        "",
-        "<b>สิ่งที่ต้องเอาไปต่อ</b>",
-        "• อย่าตีความ OI เพิ่ม/ลดเป็นแรงซื้อขายโดยตรง",
-        "• ใช้ราคาเป็น directional evidence และ Gamma/OI เป็นโครงสร้างกับกลไก",
-        "• สัปดาห์ใหม่ให้เฝ้า gap ของราคา, wall หลัก, IV และข่าวระดับสูงร่วมกัน",
-    ])
-    return "\n".join(lines)
+        performance = "ยังไม่มีประวัติผลปิดแผนที่ยืนยันได้สำหรับสัปดาห์นี้ จึงไม่คำนวณอัตราชนะหรือผลตอบแทนของระบบ."
 
+    conclusion = (
+        "สำหรับสัปดาห์ถัดไป ควรใช้พฤติกรรมราคาที่ระดับสำคัญเป็นหลัก และใช้ OI, Gamma, IV กับข่าวเป็นข้อมูลประกอบ "
+        "การเพิ่มหรือลด OI ไม่ได้บอกโดยตรงว่าเป็นแรงซื้อหรือแรงขาย และควรประเมิน Gap กับระดับ Wall ใหม่ก่อนเริ่มแผนทุกครั้ง."
+    )
+    return "\n\n".join([
+        f"🗓 GOLD WEEKLY RECAP — {start_label} ถึง {end_label}",
+        opening,
+        structure_text,
+        news_text,
+        performance,
+        conclusion,
+    ])
 
 def _upcoming_plan_text(
     metrics: dict[str, Any],
@@ -483,13 +494,20 @@ def _upcoming_plan_text(
     now: datetime,
     previous_news: list[dict[str, Any]] | None = None,
 ) -> str:
+    """Prepare the next trading week as a readable scenario-led article."""
     start, end = _next_week_bounds(now)
     start_label = start.astimezone(BANGKOK).strftime("%d %b")
     end_label = (end - timedelta(seconds=1)).astimezone(BANGKOK).strftime("%d %b")
     trend = _trend_label(metrics)
 
-    events = sorted(upcoming, key=lambda row: _dt(row.get("event_time")) or datetime.max.replace(tzinfo=UTC))
-    events = [e for e in events if str(e.get("relevance") or "").upper() in {"HIGH", "MEDIUM"}][:8]
+    events = sorted(
+        upcoming,
+        key=lambda row: _dt(row.get("event_time")) or datetime.max.replace(tzinfo=UTC),
+    )
+    events = [
+        e for e in events
+        if str(e.get("relevance") or "").upper() in {"HIGH", "MEDIUM"}
+    ][:8]
 
     call_wall = metrics.get("call_wall")
     put_wall = metrics.get("put_wall")
@@ -511,80 +529,121 @@ def _upcoming_plan_text(
     )
     total_oi = metrics.get("oi_close")
     latest_stamp = _dt(metrics.get("latest_captured_at"))
-    captured_label = latest_stamp.astimezone(BANGKOK).strftime("%a %d %b %H:%M ICT") if latest_stamp else "timestamp unknown"
+    captured_label = (
+        latest_stamp.astimezone(BANGKOK).strftime("%a %d %b %H:%M ICT")
+        if latest_stamp else "ไม่ทราบเวลา"
+    )
     age_hours = (
         (now.astimezone(UTC) - latest_stamp).total_seconds() / 3600
         if latest_stamp else None
     )
     snapshot_recent = age_hours is not None and 0 <= age_hours <= 120
     snapshot_label = (
-        "Friday OI snapshot"
+        "ข้อมูล OI ล่าสุดจากวันศุกร์"
         if snapshot_recent and latest_stamp.astimezone(BANGKOK).weekday() == 4
-        else "Latest available OI snapshot — not confirmed Friday"
+        else "ข้อมูล OI ล่าสุดที่มี แต่ยังยืนยันไม่ได้ว่าเป็นของวันศุกร์"
         if snapshot_recent
-        else "STALE / no recent OI snapshot — do not treat levels as current"
+        else "ข้อมูล OI เก่าหรือไม่มี snapshot ล่าสุด จึงห้ามถือระดับเหล่านี้เป็นระดับปัจจุบัน"
     )
-    range_lines = [
-        f"• {item.get('title') or item.get('label') or item.get('percent') or 'Range'}: "
-        f"{_show(item.get('lower_cfd', item.get('lower')))} – "
+
+    ranges = [
+        f"{item.get('title') or item.get('label') or item.get('percent') or 'กรอบราคา'} "
+        f"{_show(item.get('lower_cfd', item.get('lower')))} ถึง "
         f"{_show(item.get('upper_cfd', item.get('upper')))}"
         for item in (metrics.get("expected_ranges") or [])[:4]
         if isinstance(item, dict)
         and (item.get("lower_cfd") is not None or item.get("lower") is not None)
         and (item.get("upper_cfd") is not None or item.get("upper") is not None)
     ]
-    if not range_lines:
-        range_lines = ["• ไม่มี Expected Range ที่ผ่านการ normalize สำหรับ snapshot นี้"]
-    lines = [
-        f"<b>🧭 GOLD WEEKLY PLAN — {start_label} → {end_label}</b>",
-        "",
-        f"<b>Baseline</b> • สัปดาห์ก่อนปิดในภาพ {trend}",
-        f"ราคาล่าสุด {_show(close)} | Call Wall {_show(call_wall)} | Put Wall {_show(put_wall)} | Gamma Flip {_show(gamma_flip)}",
-        "",
-        f"<b>{snapshot_label}</b>",
-        f"ข้อมูล ณ {captured_label} | Contract {metrics.get('contract') or '—'} | DTE {_show(metrics.get('dte'), 1)}",
-        f"Total OI {_show(total_oi, 0)} | Call OI {_show(call_oi, 0)} | Put OI {_show(put_oi, 0)}",
-        f"ΔOI Call {_show(oi_totals.get('oi_change_call'), 0)} | ΔOI Put {_show(oi_totals.get('oi_change_put'), 0)}",
-        f"Net GEX {_show(gex_details.get('net_gex'))} | strike rows {metrics.get('strike_count', 0)}",
-        "OI คือสถานะคงค้าง ไม่ใช่ order flow แบบ real-time; ใช้คู่กับราคา/volume และเวลา snapshot",
-        "",
-        f"<b>Expected Range จาก {snapshot_label}</b>",
-        *range_lines,
-        "",
-        "<b>แผนหลัก</b>",
-        f"1) ถ้ายืนเหนือ Call Wall {_show(call_wall)} ได้ → มอง continuation และใช้ node/ระดับถัดไปเป็นเป้าหมาย",
-        f"2) ถ้ายืนต่ำกว่า Put Wall {_show(put_wall)} → ระวัง downside continuation",
-        f"3) ถ้าแกว่งระหว่าง Wall → ไม่ไล่กลางกรอบ; รอขอบกรอบและพฤติกรรมราคา",
-        "",
-        "<b>Macro / News Watch</b>",
-    ]
-    if events:
-        for idx, row in enumerate(events, 1):
-            event_dt = _dt(row.get("event_time"))
-            stamp = event_dt.astimezone(BANGKOK).strftime("%a %d %H:%M") if event_dt else "เวลา—"
-            lines.append(f"{idx}. {stamp} — {_compact_news(row)}")
-    else:
-        lines.append("ยังไม่มี upcoming calendar ที่เก็บไว้สำหรับสัปดาห์ใหม่")
-    carried = sorted(previous_news or [], key=_news_rank, reverse=True)[:3]
-    lines.extend(["", "<b>ข่าวสัปดาห์ก่อนที่ยังต้อง carry forward</b>"])
-    if carried:
-        for row in carried:
-            lines.append(f"• {_compact_news(row)} · {_news_reaction(row)}")
-    else:
-        lines.append("ไม่มีข่าวย้อนหลังที่บันทึกไว้พอสำหรับ carry forward")
-    lines.extend([
-        "หมายเหตุ: M15 range เป็น reaction metric ไม่ใช่หลักฐานว่าเหตุการณ์นั้นเป็นสาเหตุของการเคลื่อนไหว",
-        "",
-        "<b>Risk / Regime Watch</b>",
-        "• ถ้า IV ขยายพร้อมราคาทะลุระดับสำคัญ ให้ระวังการเร่งตัวและ slippage",
-        "• ถ้า IV ลดลงและราคาอยู่ระหว่าง Wall ให้เน้น mean/reversion มากกว่าไล่ breakout",
-        "• ข่าวระดับสูงต้องแยก shock ระยะสั้นออกจาก policy path ระยะถัดไป",
-        "",
-        "<b>Checklist จันทร์เช้า</b>",
-        "ราคาเปิดเทียบกับกรอบเดิม → Wall/Gamma → IV → ข่าวสำคัญของวัน → ค่อยเลือก setup",
-    ])
-    return "\n".join(lines)
 
+    baseline = (
+        f"สัปดาห์ก่อนทองคำปิดในภาพ{trend} ที่ {_show(close)}. "
+        f"ระดับ Options ที่ใช้เป็นจุดอ้างอิงคือ Call Wall {_show(call_wall)}, "
+        f"Put Wall {_show(put_wall)} และ Gamma Flip {_show(gamma_flip)}."
+    )
+    inventory = (
+        f"{snapshot_label} บันทึกไว้เมื่อ {captured_label} สำหรับสัญญา {metrics.get('contract') or 'ไม่ระบุ'} "
+        f"โดยเหลืออายุสัญญา {_show(metrics.get('dte'), 1)} วัน. "
+        f"OI รวม {_show(total_oi, 0)} แบ่งเป็น Call {_show(call_oi, 0)} และ Put {_show(put_oi, 0)}; "
+        f"การเปลี่ยนแปลงรอบล่าสุดคือ Call {_show(oi_totals.get('oi_change_call'), 0)} และ "
+        f"Put {_show(oi_totals.get('oi_change_put'), 0)}. "
+        f"Net Gamma อยู่ที่ {_show(gex_details.get('net_gex'))} จากข้อมูล {metrics.get('strike_count', 0)} strikes. "
+        "OI เป็นสถานะคงค้าง ไม่ใช่คำสั่งซื้อขายแบบเรียลไทม์ จึงต้องอ่านร่วมกับราคาและปริมาณการซื้อขาย."
+    )
+    range_text = (
+        "Expected Range จาก snapshot นี้อยู่ที่ " + "; ".join(ranges) + "."
+        if ranges else
+        "snapshot นี้ไม่มี Expected Range ที่ผ่านการปรับให้อยู่บนฐานราคาเดียวกัน จึงไม่แสดงกรอบคาดการณ์."
+    )
+
+    scenarios = [
+        (
+            f"กรณีขาขึ้น: หากราคาทะลุและยืนเหนือ Call Wall {_show(call_wall)} ได้ "
+            "พร้อมกลับมาทดสอบแล้วไม่หลุด จึงค่อยประเมินโอกาสต่อเนื่องขึ้น "
+            "แต่หากกลับลงมาต่ำกว่าระดับดังกล่าว ให้ยกเลิกสมมติฐานนี้."
+        ),
+        (
+            f"กรณีขาลง: หากราคาหลุดและยืนต่ำกว่า Put Wall {_show(put_wall)} ได้ "
+            "พร้อมกลับมาทดสอบแล้วไม่ผ่าน จึงค่อยประเมินโอกาสลงต่อ "
+            "แต่หากกลับขึ้นเหนือระดับดังกล่าว ให้ยกเลิกสมมติฐานนี้."
+        ),
+        (
+            f"กรณีแกว่งในกรอบ: หากราคายังอยู่ระหว่าง Put Wall {_show(put_wall)} และ "
+            f"Call Wall {_show(call_wall)} ให้ถือว่าตลาดยังอยู่ในช่วงสมดุล และหลีกเลี่ยงการไล่ราคาแถวกลางกรอบ."
+        ),
+        (
+            "กรณีเปิด Gap: หากราคาเปิดสัปดาห์ด้วยช่องว่างที่ข้าม Wall ใด Wall หนึ่ง "
+            "ให้รอการค้นหาราคาและการยืนยันบนกรอบ M15 หรือ H1 ก่อนเลือกแผน "
+            "ไม่ใช้ระดับเดิมตั้งคำสั่งล่วงหน้าทันที."
+        ),
+    ]
+
+    if events:
+        event_paragraphs = []
+        for row in events:
+            event_dt = _dt(row.get("event_time"))
+            stamp = event_dt.astimezone(BANGKOK).strftime("%a %d %b %H:%M ICT") if event_dt else "เวลาไม่ระบุ"
+            event_paragraphs.append(f"{_compact_news(row)} มีกำหนด {stamp}")
+        news_text = "ปฏิทินเศรษฐกิจที่ควรติดตามในสัปดาห์ใหม่ ได้แก่ " + "; ".join(event_paragraphs) + "."
+    else:
+        news_text = "ยังไม่มีปฏิทินข่าวสำคัญที่บันทึกไว้สำหรับสัปดาห์ใหม่; ควรตรวจสอบกำหนดการอีกครั้งก่อนเริ่มซื้อขาย."
+
+    carried = sorted(previous_news or [], key=_news_rank, reverse=True)[:3]
+    if carried:
+        carry_text = (
+            "ประเด็นจากสัปดาห์ก่อนที่ควรติดตามต่อ ได้แก่ "
+            + "; ".join(
+                f"{_compact_news(row)} ({_news_reaction(row)})"
+                for row in carried
+            )
+            + "."
+        )
+    else:
+        carry_text = "ยังไม่มีข่าวย้อนหลังที่บันทึกไว้เพียงพอสำหรับระบุประเด็นที่ต้องติดตามต่อ."
+
+    risk = (
+        "หาก IV เพิ่มขึ้นพร้อมกับราคาทะลุระดับสำคัญ ความเสี่ยงที่ราคาเร่งตัวและเกิด Slippage จะสูงขึ้น; "
+        "แต่ถ้า IV ลดลงและราคายังอยู่ระหว่าง Wall ให้ระวังการแกว่งกลับเข้ากรอบมากกว่าการไล่ Breakout. "
+        "การเคลื่อนไหวหลังข่าวควรแยกแรงกระแทกระยะสั้นออกจากการเปลี่ยนแปลงแนวโน้มนโยบาย."
+    )
+    execution = (
+        "นี่คือแผนเชิงเงื่อนไขสำหรับเตรียมตัว ไม่ใช่คำสั่งซื้อขายล่วงหน้า จึงยังไม่กำหนด Entry, SL หรือ TP "
+        "จนกว่าจะเห็นราคาเปิดและสัญญาณยืนยันจริงในสัปดาห์ใหม่. ก่อนเปิดสถานะต้องตรวจราคา CFD-equivalent, Basis, "
+        "OI/Gamma และข่าวอีกครั้ง; หาก snapshot เป็น STALE หรือ INVALID ให้ยกเลิกการใช้ระดับนั้น. "
+        "ในเช้าวันจันทร์ให้เริ่มจากตรวจ Gap เทียบกรอบเดิม แล้วจึงประเมิน Wall, Gamma, IV และข่าวก่อนเลือก setup."
+    )
+
+    return "\n\n".join([
+        f"🧭 GOLD WEEKLY PLAN — {start_label} ถึง {end_label}",
+        baseline,
+        inventory,
+        range_text,
+        *scenarios,
+        news_text,
+        carry_text,
+        risk,
+        execution,
+    ])
 
 def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
     from src.supabase_client import get_client
