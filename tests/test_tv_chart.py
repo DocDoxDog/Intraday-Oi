@@ -243,6 +243,7 @@ def test_delivery_spot_snapshot_rebases_oi_levels_and_gamma_zones():
         "quality_status": "FRESH",
     }
     state = {
+        "range": {"low": 3749.9, "high": 3764.9},
         "levels": {
             "resistance_current": 3764.9,
             "support_current": 3749.9,
@@ -253,6 +254,7 @@ def test_delivery_spot_snapshot_rebases_oi_levels_and_gamma_zones():
             "positive_concentrations": [
                 {"strike_futures": 3779.5, "strike_cfd": 3754.4, "aggregate_gex": 10.0}
             ],
+            "rows": [{"strike": 3779.5, "net_gex": 10.0}],
         },
     }
 
@@ -263,7 +265,10 @@ def test_delivery_spot_snapshot_rebases_oi_levels_and_gamma_zones():
     assert rebased["levels"]["gamma_wall_up_chain"][0] == 3820.5
     assert rebased["gamma"]["call_wall"] == 3820.5
     assert rebased["gamma"]["positive_concentrations"][0]["strike_cfd"] == 3810.0
+    assert rebased["range"] == {"low": 3805.5, "high": 3820.5}
+    assert rebased["gamma"]["rows"][0]["strike"] == 3810.0
     assert state["levels"]["resistance_current"] == 3764.9
+    assert state["range"]["low"] == 3749.9
 
 
 def test_stale_delivery_spot_snapshot_is_not_used_as_live_chart_price():
