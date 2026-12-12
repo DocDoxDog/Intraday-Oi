@@ -296,6 +296,8 @@ def test_psychology_packet_carries_observable_events_and_non_directional_hypothe
             "status": "VALID",
             "state": "FAILED_BREAKOUT",
             "wall_events": [{"wall": "CALL_WALL", "reaction": "REJECT_UP", "level": 4200}],
+            "fresh_wall_events": [{"wall": "CALL_WALL", "reaction": "REJECT_UP", "level": 4200}],
+            "wall_event_freshness_m15_bars": 3,
             "squeeze": {
                 "status": "DEVELOPING",
                 "direction": "UP",
