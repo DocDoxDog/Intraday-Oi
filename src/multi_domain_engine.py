@@ -4,6 +4,7 @@ from __future__ import annotations
 from src.evidence_fusion import build_evidence_fusion
 from src.gold_economics import build_gold_market_economics_context
 from src.order_flow import build_order_flow_context
+from datetime import datetime, timezone
 from math import sqrt
 from statistics import mean, pstdev
 from typing import Any
@@ -122,22 +123,64 @@ def _market_structure(state):
     return {"events":events,"liquidity_events":[x for x in events if ":sweep=" in x],
             "structure_events":[x for x in events if ":bos=" in x or ":choch=" in x],
             "interpretation":"OHLC-derived market structure only; no tick-level aggressor or order-book claim"}
-def _market_microstructure(state,parsed):
-    """Summarize real trade/book observations; never infer them from OHLC or OI."""
-    raw=parsed.get("raw_series") or {}
-    source=raw.get("order_flow_source")
-    if source is None:
-        source=state.get("order_flow_source")
+def _market_microstructure(state, parsed, *, now=None):
+    """Summarize timestamped real trade/book observations only.
 
-    if isinstance(source,dict):
-        order_flow=build_order_flow_context(
+    A tick/book packet without provider provenance and a recent observation
+    timestamp is retained as unavailable context, never as an active vote.
+    """
+    raw = parsed.get("raw_series") or {}
+    source = raw.get("order_flow_source")
+    if source is None:
+        source = state.get("order_flow_source")
+
+    clock = now or datetime.now(timezone.utc)
+    if clock.tzinfo is None:
+        clock = clock.replace(tzinfo=timezone.utc)
+    clock = clock.astimezone(timezone.utc)
+
+    source_name = None
+    source_observed_at = None
+    source_age_seconds = None
+    freshness = "MISSING"
+    availability = "NOT_PROVIDED"
+
+    if isinstance(source, dict):
+        source_name = str(source.get("source") or source.get("provider") or "").strip() or None
+        source_observed_at = source.get("observed_at")
+        if source_observed_at:
+            try:
+                observed_dt = datetime.fromisoformat(
+                    str(source_observed_at).replace("Z", "+00:00")
+                )
+                if observed_dt.tzinfo is None:
+                    observed_dt = observed_dt.replace(tzinfo=timezone.utc)
+                observed_dt = observed_dt.astimezone(timezone.utc)
+                source_age_seconds = (clock - observed_dt).total_seconds()
+                if source_age_seconds < -30:
+                    freshness = "FUTURE_TIMESTAMP"
+                elif source_age_seconds <= 300:
+                    freshness = "FRESH"
+                else:
+                    freshness = "STALE"
+            except (TypeError, ValueError):
+                freshness = "INVALID_TIMESTAMP"
+
+        if not source_name:
+            availability = "SOURCE_PROVENANCE_MISSING"
+        elif freshness != "FRESH":
+            availability = f"SOURCE_{freshness}"
+        else:
+            availability = "OBSERVED"
+
+    if availability == "OBSERVED" and isinstance(source, dict):
+        order_flow = build_order_flow_context(
             trades=source.get("trades") or [],
             book=source.get("book") or [],
         )
-        source_observed_at=source.get("observed_at")
     else:
-        order_flow=state.get("order_flow") or build_order_flow_context()
-        source_observed_at=None
+        # Do not accept an unversioned/stale aggregate object as live order flow.
+        order_flow = build_order_flow_context()
 
     aggression = order_flow.get("aggression") or {}
     book = order_flow.get("book") or {}
@@ -180,43 +223,49 @@ def _market_microstructure(state,parsed):
         buy, sell, delta, total, displacement, book_imbalance, spread
     ))
     return {
-        "status": "AVAILABLE" if observed else "UNKNOWN",
-        "source_status": order_flow.get("status","UNKNOWN"),
-        "availability": order_flow.get("availability","NOT_PROVIDED"),
+        "status": "AVAILABLE" if observed and availability == "OBSERVED" else "UNKNOWN",
+        "source_status": order_flow.get("status", "UNKNOWN"),
+        "availability": availability,
+        "source": source_name,
         "source_fields_used": order_flow.get("source_fields_used") or [],
-        "observed_at": source_observed_at or order_flow.get("observed_at"),
+        "observed_at": source_observed_at,
+        "age_seconds": round(source_age_seconds, 3) if source_age_seconds is not None else None,
+        "freshness": freshness,
         "aggressor_flow": {
             "buy_volume": buy,
             "sell_volume": sell,
             "delta": delta,
             "total_classified_volume": total,
             "balance_ratio": round(aggression_balance, 6) if aggression_balance is not None else None,
-            "classification": aggressor_bias,
+            "classification": aggressor_bias if availability == "OBSERVED" else "UNKNOWN",
             "trade_count": aggression.get("trade_count"),
+            "unclassified_trade_count": order_flow.get("unclassified_trade_count"),
         },
         "order_book": {
             "best_bid_depth": _n(book.get("best_bid_depth")),
             "best_ask_depth": _n(book.get("best_ask_depth")),
             "imbalance": book_imbalance,
-            "depth_bias": depth_bias,
+            "depth_bias": depth_bias if availability == "OBSERVED" else "UNKNOWN",
             "spread": spread,
+            "quote_state": book.get("quote_state"),
         },
         "price_impact": {
-            "observed_displacement": displacement,
-            "volume_per_price_unit_proxy": round(volume_per_price_unit, 6) if volume_per_price_unit is not None else None,
-            "interpretation": "descriptive proxy only; not a calibrated elasticity estimate",
+            "observed_trade_price_range": displacement,
+            "volume_per_price_range_proxy": round(volume_per_price_unit, 6) if volume_per_price_unit is not None else None,
+            "interpretation": "descriptive volume/range proxy only; not OFI or a calibrated market-impact coefficient",
         },
         "absorption_hypotheses": [
             x for x in (order_flow.get("hypotheses") or [])
             if isinstance(x, dict) and x.get("type") == "ABSORPTION_CANDIDATE"
-        ],
+        ] if availability == "OBSERVED" else [],
         "limitations": [
             "No tick trades or order-book observations are currently supplied by the production main pipeline.",
             "OHLC structure, OI and GEX are not substitutes for aggressor trades or displayed depth.",
+            "A valid provider name and observation timestamp no older than five minutes are required.",
+            "Generic trade side is not treated as aggressor side without explicit aggressor_side or bid/ask quote test.",
             "No hidden dealer/customer inventory is inferred from OI.",
             "Book depth is a displayed-liquidity snapshot, not guaranteed executable liquidity.",
-            "Aggressor bias is emitted only when classified trade volume is supplied.",
-            "Volume-per-price-unit is not economic elasticity and is not a standalone signal.",
+            "Volume/range is not OFI, economic elasticity or a calibrated price-impact estimate.",
             *(order_flow.get("limitations") or []),
         ],
     }
