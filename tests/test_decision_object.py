@@ -514,3 +514,45 @@ def test_only_structured_liquidity_sweep_is_rendered_as_observed_evidence():
     unverified = render_market_analysis_card(build_decision_object(parsed, unstructured_ai))
     assert "กวาดสภาพคล่องฝั่งซื้อ" not in unverified
     assert "UNKNOWN" not in unverified
+
+def test_spot_snapshot_is_shared_by_analysis_and_trade_cards_and_lowers_confidence():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "snapshot_id": "abcdef1234567890",
+        "symbol": "XAU/USD",
+        "source": "twelve_data",
+        "source_endpoint": "quote",
+        "price": 3802.5,
+        "analysis_cfd_price": parsed["cfd_price"],
+        "market_timestamp": "2026-12-12T04:00:00+00:00",
+        "received_at": "2026-12-12T04:00:05+00:00",
+        "quality_status": "MOVED_AFTER_ANALYSIS",
+        "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+    }
+
+    decision = build_decision_object(parsed, {})
+    analysis = render_market_analysis_card(decision)
+    trade = render_trade_plan_card(decision)
+
+    assert decision.price_reference["snapshot_id"] == "abcdef1234567890"
+    assert decision.confidence == "LOW"
+    assert "3,802.50" in analysis and "3,802.50" in trade
+    assert "abcdef1234" in analysis and "abcdef1234" in trade
+    assert "XAU/USD" in analysis and "XAU/USD" in trade
+    assert "not Exness XAUUSDm execution price" in analysis
+    assert "ต้องยืนยันราคาใหม่ก่อนเปิดสถานะ" in trade
+    assert "Entry:" in trade and "SL:" in trade and "TP1:" in trade
+
+
+def test_failed_delivery_quote_is_labelled_stale_without_dropping_trade_levels():
+    parsed = _parsed()
+    decision = build_decision_object(parsed, {"price_refresh": {"status": "FAILED"}})
+
+    analysis = render_market_analysis_card(decision)
+    trade = render_trade_plan_card(decision)
+
+    assert decision.price_reference["quality_status"] == "STALE"
+    assert decision.confidence == "LOW"
+    assert "unavailable" in analysis
+    assert "STALE" in trade
+    assert "Entry:" in trade and "SL:" in trade and "TP1:" in trade
