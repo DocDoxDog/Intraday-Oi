@@ -954,9 +954,48 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
     return written
 
 
-def load_latest_gold_economics(client=None) -> dict | None:
-    """Load one internally period-aligned WGC quarter for the live analysis context."""
+def verify_wgc_snapshot(snapshot_id: str, expected_count: int, client=None) -> bool:
+    """Verify that every observation in one immutable WGC snapshot was persisted."""
+    try:
+        uuid.UUID(str(snapshot_id))
+        expected = int(expected_count)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("invalid WGC snapshot verification arguments") from exc
+    if expected <= 0:
+        raise ValueError("expected_count must be positive")
     db = client or get_client()
+    response = (
+        db.table("gold_market_economics_observations")
+        .select("id", count="exact", head=True)
+        .eq("snapshot_id", str(snapshot_id))
+        .execute()
+    )
+    actual = getattr(response, "count", None)
+    return actual is not None and int(actual) == expected
+
+
+def load_latest_gold_economics(client=None) -> dict | None:
+    """Load only the latest quarter's metrics; avoid scanning historical snapshots per bot run."""
+    db = client or get_client()
+    pointer_response = (
+        db.table("gold_market_economics_observations")
+        .select("snapshot_id,snapshot_observation_count,as_of,period,retrieved_at")
+        .eq("dataset", "wgc_gold_supply_demand_quarterly")
+        .order("retrieved_at", desc=True)
+        .order("as_of", desc=True)
+        .limit(1)
+        .execute()
+    )
+    pointers = pointer_response.data or []
+    if not pointers:
+        return None
+    pointer = pointers[0]
+    snapshot_id = str(pointer.get("snapshot_id") or "")
+    latest_as_of = str(pointer.get("as_of") or "")
+    latest_period = str(pointer.get("period") or "")
+    if not snapshot_id or not latest_as_of or not latest_period:
+        raise ValueError("WGC latest snapshot pointer is incomplete")
+
     response = (
         db.table("gold_market_economics_observations")
         .select(
@@ -964,30 +1003,17 @@ def load_latest_gold_economics(client=None) -> dict | None:
             "source_url,source_api_url,published_at,page_data_as_of,source_api_response_time,retrieved_at"
         )
         .eq("dataset", "wgc_gold_supply_demand_quarterly")
-        .order("retrieved_at", desc=True)
-        .limit(1000)
+        .eq("snapshot_id", snapshot_id)
+        .eq("as_of", latest_as_of)
+        .limit(20)
         .execute()
     )
-    rows = response.data or []
-    if not rows:
-        return None
+    latest_rows = response.data or []
+    if not latest_rows:
+        raise ValueError("WGC latest snapshot has no observations for its latest quarter")
+    if any(str(row.get("period") or "") != latest_period for row in latest_rows):
+        raise ValueError("WGC latest quarter contains mixed reporting periods")
 
-    latest_snapshot = max(
-        rows,
-        key=lambda row: (str(row.get("retrieved_at") or ""), str(row.get("snapshot_id") or "")),
-    )
-    latest_snapshot_id = str(latest_snapshot.get("snapshot_id") or "")
-    if not latest_snapshot_id:
-        raise ValueError("WGC latest snapshot id is missing")
-    snapshot_rows = [row for row in rows if str(row.get("snapshot_id") or "") == latest_snapshot_id]
-    expected_counts = {int(row.get("snapshot_observation_count") or 0) for row in snapshot_rows}
-    snapshot_complete = len(expected_counts) == 1 and next(iter(expected_counts), 0) == len(snapshot_rows)
-    latest_as_of = max(str(row.get("as_of") or "") for row in snapshot_rows)
-    latest_rows = [row for row in snapshot_rows if str(row.get("as_of") or "") == latest_as_of]
-    periods = {str(row.get("period") or "") for row in latest_rows}
-    if len(periods) != 1 or not next(iter(periods)):
-        raise ValueError("WGC latest observation set has mixed or missing reporting periods")
-    latest_period = next(iter(periods))
     metrics = {}
     for row in latest_rows:
         metric = str(row.get("metric") or "")
@@ -1006,7 +1032,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
             "retrieved_at": row.get("retrieved_at"),
             "definition": row.get("definition"),
         }
-    first = latest_rows[0]
+
     expected_metrics = {
         "central_bank_net_purchases_tonnes", "gold_etf_demand_tonnes",
         "jewellery_demand_tonnes", "bar_coin_demand_tonnes",
@@ -1014,15 +1040,18 @@ def load_latest_gold_economics(client=None) -> dict | None:
         "producer_hedging_tonnes", "recycling_tonnes",
     }
     missing_metrics = sorted(expected_metrics - set(metrics))
+    first = latest_rows[0]
+    latest_period_complete = not missing_metrics
     return {
-        "status": "AVAILABLE" if not missing_metrics and snapshot_complete else "PARTIAL",
-        "snapshot_complete": snapshot_complete,
-        "snapshot_observation_count": next(iter(expected_counts), 0),
+        "status": "AVAILABLE" if latest_period_complete else "PARTIAL",
+        "snapshot_complete": None,
+        "latest_period_complete": latest_period_complete,
+        "snapshot_observation_count": pointer.get("snapshot_observation_count"),
         "missing_metrics": missing_metrics,
         "source": first.get("source"),
         "dataset": first.get("dataset"),
         "period": latest_period,
-        "snapshot_id": latest_snapshot_id,
+        "snapshot_id": snapshot_id,
         "published_at": first.get("published_at"),
         "page_data_as_of": first.get("page_data_as_of"),
         "source_api_response_time": first.get("source_api_response_time"),
@@ -1032,5 +1061,6 @@ def load_latest_gold_economics(client=None) -> dict | None:
             "WGC quarterly values are structural context, not intraday order flow.",
             "ETF demand tonnes is a change in physical holdings, not USD fund flows.",
             "OTC investment demand and separately reported ETF holdings are not ingested by this dataset.",
+            "The live loader reads only the latest quarter; full-snapshot completeness is verified by the ingestion job.",
         ],
     }
