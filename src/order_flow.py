@@ -97,9 +97,8 @@ def build_order_flow_context(trades: list[dict[str, Any]] | None = None,
     if classified and total and displacement is not None:
         # Candidate only: low displacement relative to heavy aggression.
         # The ratio is intentionally exposed as derived evidence, not a signal score.
-        aggression_per_move = total / max(abs(displacement), 1e-9)
         max_disp = float(os.environ.get("ORDER_FLOW_ABSORPTION_MAX_DISPLACEMENT", "0.5"))
-        min_trades = int(__import__("os").environ.get("ORDER_FLOW_ABSORPTION_MIN_TRADES", "5"))
+        min_trades = int(os.environ.get("ORDER_FLOW_ABSORPTION_MIN_TRADES", "5"))
         if len(classified) >= min_trades and abs(displacement) <= max_disp:
             hypotheses.append({
                 "type": "ABSORPTION_CANDIDATE",
