@@ -46,7 +46,9 @@ def _page():
         {"datePublished":"2026-11-03T08:00:00+00:00",
          "dateModified":"2026-11-04T08:00:00+00:00"}
       </script>
-      <p>Data as of 30 September, 2026</p>
+      <p>Data as of <span class="wgc-field wgc-field-publication-date">
+        <time datetime="2026-09-30T12:00:00Z">30 September, 2026</time>
+      </span></p>
       <div class="wgc-chart-container"
            data-chart-data-title="Supply and demand statistics"
            data-chart-data-endpoint="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44"></div>
