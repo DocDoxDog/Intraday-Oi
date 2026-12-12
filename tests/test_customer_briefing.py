@@ -295,6 +295,13 @@ def test_commentary_does_not_infer_dealer_direction_from_oi_or_gamma():
     assert "ข้อมูล OI เป็นยอดสะสมที่เผยแพร่ ใช้ประเมินแนวปะทะร่วมกับพฤติกรรมราคาเท่านั้น" in text
 
 
+def test_commentary_copy_filter_preserves_intended_paragraphs():
+    from src.customer_briefing import _customer_copy_filter
+
+    rendered = _customer_copy_filter("หัวข้อ\n\nย่อหน้าแรก  พร้อมข้อมูล\n\nย่อหน้าที่สอง")
+    assert rendered == "หัวข้อ\n\nย่อหน้าแรก พร้อมข้อมูล\n\nย่อหน้าที่สอง"
+
+
 def test_commentary_strips_raw_state_and_basis_fragments():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["range"] = {"low": 3749.9, "high": 3764.9}
