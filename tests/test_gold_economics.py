@@ -198,3 +198,26 @@ def test_incomplete_source_packet_cannot_be_promoted_to_available():
     assert result["status"] == "PARTIAL"
     assert result["source_status"] == "PARTIAL"
     assert result["missing_metrics"] == ["gold_etf_demand_tonnes"]
+
+
+def test_unknown_source_status_cannot_be_promoted_to_available():
+    demand = _metric(48, "2026-09-30")
+    demand["period"] = "2026-Q3"
+    supply = _metric(900, "2026-09-30")
+    supply["period"] = "2026-Q3"
+    parsed = {
+        "raw_series": {
+            "gold_market_economics": {
+                "status": "UNKNOWN",
+                "metrics": {
+                    "central_bank_net_purchases_tonnes": demand,
+                    "mine_production_tonnes": supply,
+                },
+            }
+        }
+    }
+
+    result = build_gold_market_economics_context(parsed, now=NOW)
+
+    assert result["status"] == "PARTIAL"
+    assert result["source_status"] == "UNKNOWN"
