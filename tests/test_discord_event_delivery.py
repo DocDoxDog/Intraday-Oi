@@ -216,8 +216,8 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
     assert len(texts) >= 3
     assert all(len(t) <= 2000 for t in texts)
     joined_text = "\n".join(texts)
-    assert "CARD1" in joined_text and "CARD2 TRADE PLAN" in joined_text and "**CARD3 MACRO NEWS**" in joined_text
-    assert "**🟦 CARD 1 — MARKET COMMENTARY**" in joined_text
+    assert "CARD1" in joined_text and "CARD2 TRADE PLAN" in joined_text and "**🟨 ข่าวเศรษฐกิจที่ควรติดตาม**" in joined_text
+    assert "**🟦 ภาพตลาดทองคำ**" in joined_text
     assert "<b>" not in joined_text and "</b>" not in joined_text
     assert "LEGACY SCENARIOS SHOULD NOT BE SENT" not in joined_text
     assert [bool(k.get("files")) for k in sent] == [False] * (len(sent) - 6) + [True] * 6
