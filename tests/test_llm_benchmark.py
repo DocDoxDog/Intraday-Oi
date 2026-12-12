@@ -117,7 +117,7 @@ def test_build_case_request_is_stable_and_preserves_level_ids():
 
 def test_validate_cases_rejects_future_evidence_clock():
     case = make_case()
-    future = datetime.now(timezone.utc) + timedelta(minutes=10)
+    future = datetime.now(UTC) + timedelta(minutes=10)
     case["envelope"]["evidence"]["EVIDENCE_PRICE"]["observed_at"] = future.isoformat()
     with pytest.raises(llm_benchmark.BenchmarkInputError, match="CASE_ENVELOPE_REJECTED"):
         llm_benchmark.validate_cases([case])
