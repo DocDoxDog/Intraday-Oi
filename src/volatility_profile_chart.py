@@ -40,16 +40,16 @@ def _n(value: Any) -> float | None:
 
 
 def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 115) -> list[dict[str, Any]]:
-    """Return active CFD bars, removing market-closed artifacts before slicing.
+    """Return the latest valid source bars even while the market is closed.
 
-    Twelve Data can publish tiny synthetic bars around the CME maintenance
-    break/weekend reopen. Those bars are not useful price discovery and can
-    visually compress the live journey, so filtering must happen before the
-    latest-N slice.
+    Weekend/maintenance timestamps are not a reason to discard historical
+    price discovery. Only empty candles and tiny synthetic bars stamped inside
+    known closed windows are removed; valid Friday/Sunday-reopen bars remain
+    available for a last-available chart.
     """
     from datetime import datetime, timedelta, timezone
 
-    ICT = timezone(timedelta(hours=7))
+    ict = timezone(timedelta(hours=7))
     technical = parsed.get("technical_context") or {}
     rows = list(((technical.get("ohlcv") or {}).get(timeframe)) or [])
     active: list[dict[str, Any]] = []
@@ -61,7 +61,7 @@ def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 115) 
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
-            return dt.astimezone(ICT)
+            return dt.astimezone(ict)
         except (TypeError, ValueError):
             return None
 
@@ -73,25 +73,23 @@ def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 115) 
         if None in (close, op, high, low):
             continue
 
+        price_range = high - low
         dt = local_time(row.get("datetime") or row.get("time"))
         if dt is not None:
             weekday = dt.weekday()  # Mon=0 ... Sat=5, Sun=6
             minutes = dt.hour * 60 + dt.minute
-            # Daily CME/spot maintenance break: 04:00–05:00 ICT.
             daily_break = 4 * 60 <= minutes < 5 * 60
-            # Weekend closure: Saturday 04:00 ICT through Monday 05:00 ICT.
-            weekend = (
+            weekend_closed = (
                 (weekday == 5 and minutes >= 4 * 60)
                 or weekday == 6
                 or (weekday == 0 and minutes < 5 * 60)
             )
-            if daily_break or weekend:
+            # Keep material bars with real price movement even if their
+            # timestamp falls in a closed window. Drop only tiny synthetic
+            # maintenance/weekend placeholders.
+            if (daily_break or weekend_closed) and price_range < 0.25:
                 continue
 
-        price_range = high - low
-        # H1 feeds sometimes contain 0.01–0.15 point synthetic ticks around
-        # reopen/roll transitions even when high != low. Remove them only on
-        # H1; legitimate small M15 moves must remain available.
         if timeframe.lower() == "h1" and price_range < 0.25:
             continue
         if high == low and op == close:
