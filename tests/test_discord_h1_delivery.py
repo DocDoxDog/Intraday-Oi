@@ -36,7 +36,7 @@ def test_discord_required_bundle_includes_h1_chart(monkeypatch):
     discord.send_event_updates(
         _parsed(),
         {},
-        event_actions=[{"event_phase": "PRE_T15", "event_key": "test-event", "headline": "Test event"}],
+        event_actions=[{"event_phase": "PRE_T15", "event_key": "test-event", "headline": "Test event", "impact_tier": "CRITICAL"}],
         images=images,
     )
     attached_names = [

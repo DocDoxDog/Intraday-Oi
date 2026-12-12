@@ -113,22 +113,22 @@ def test_customer_news_card_uses_new_pre_event_and_released_stages():
     new_far_event = item(
         now + timedelta(minutes=60),
         external_id="new-far",
-        impact_tier="MEDIUM",
-        severity="MEDIUM",
+        impact_tier="HIGH",
+        severity="HIGH",
         novelty="NEW",
     )
     pre_event = item(
         now + timedelta(minutes=20),
         external_id="pre",
-        impact_tier="MEDIUM",
-        severity="MEDIUM",
+        impact_tier="HIGH",
+        severity="HIGH",
         novelty="UPDATE",
     )
     released = item(
         now + timedelta(minutes=20),
         external_id="released",
-        impact_tier="MEDIUM",
-        severity="MEDIUM",
+        impact_tier="CRITICAL",
+        severity="CRITICAL",
         actual="2.7%",
         forecast="2.6%",
     )
@@ -143,6 +143,17 @@ def test_customer_news_card_uses_new_pre_event_and_released_stages():
     assert any(x["event_phase"] == "RELEASED" and x["external_id"] == "released" for x in actions)
 
 
+def test_medium_customer_news_is_not_an_instant_alert():
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+    medium = item(
+        now + timedelta(minutes=20),
+        impact_tier="MEDIUM",
+        severity="MEDIUM",
+        novelty="NEW",
+    )
+    assert select_customer_news_card_actions([medium], now=now) == []
+
+
 def test_customer_news_card_stage_is_suppressed_but_released_stage_can_fire():
     from src.news_event_memory import filter_unsent_actions, remember_sent_event
 
@@ -150,8 +161,8 @@ def test_customer_news_card_stage_is_suppressed_but_released_stage_can_fire():
     pre_row = item(
         now + timedelta(minutes=20),
         external_id="same-event",
-        impact_tier="MEDIUM",
-        severity="MEDIUM",
+        impact_tier="HIGH",
+        severity="HIGH",
         novelty="UPDATE",
     )
     first = select_customer_news_card_actions([pre_row], now=now)

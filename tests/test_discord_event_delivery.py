@@ -40,10 +40,12 @@ def test_london_and_new_york_open_are_dst_aware():
 def test_discord_news_selects_pre_and_post_only():
     actions = [
         {"event_phase": "PRE_T90", "event_key": "a", "news_score": 99},
-        {"event_phase": "PRE_T15", "event_key": "b", "news_score": 50},
-        {"event_phase": "RELEASE", "event_key": "c", "news_score": 100},
-        {"event_phase": "POST_T5", "event_key": "d", "news_score": 40},
-        {"event_phase": "POST_T30", "event_key": "e", "news_score": 100},
+        {"event_phase": "PRE_T15", "event_key": "b", "news_score": 50, "impact_tier": "CRITICAL"},
+        {"event_phase": "RELEASE", "event_key": "c", "news_score": 100, "impact_tier": "CRITICAL"},
+        {"event_phase": "POST_T5", "event_key": "d", "news_score": 40, "impact_tier": "CRITICAL"},
+        {"event_phase": "POST_T30", "event_key": "e", "news_score": 100, "impact_tier": "CRITICAL"},
+        {"event_phase": "PRE_T15", "event_key": "high", "news_score": 100, "impact_tier": "HIGH"},
+        {"event_phase": "PRE_T15", "event_key": "medium", "news_score": 100, "impact_tier": "MEDIUM"},
     ]
     now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
     events = discord.build_event_plan(_parsed(), {}, actions, now=now, state={"sent": {}, "last_signature": None})
@@ -54,10 +56,33 @@ def test_discord_news_selects_pre_and_post_only():
     assert "POST_T30" not in contexts
 
 
-def test_structure_change_is_only_emitted_when_signature_changes():
-    state = {"sent": {}, "last_signature": "OLD|SIGNATURE"}
+def test_only_critical_news_is_a_discord_alert():
+    actions = [
+        {"event_phase": "PRE_T15", "event_key": "high", "news_score": 100, "impact_tier": "HIGH"},
+        {"event_phase": "POST_T5", "event_key": "medium", "news_score": 100, "impact_tier": "MEDIUM"},
+    ]
     now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
-    events = discord.build_event_plan(_parsed(), {"trade_plan": {"direction": "LONG"}}, now=now, state=state)
+    events = discord.build_event_plan(
+        _parsed(), {}, actions, now=now, state={"sent": {}, "last_signature": None}
+    )
+    assert not any(str(item["key"]).startswith("news:") for item in events)
+
+
+def test_material_structure_change_requires_a_meaningful_transition():
+    assert discord._is_material_structure_change(
+        "BULLISH|BUY|INSIDE|POSITIVE|WAITING|OFF",
+        "BULLISH|BUY|INSIDE|POSITIVE|WAITING|OFF",
+    ) is False
+    assert discord._is_material_structure_change(
+        "BULLISH|BUY|INSIDE|POSITIVE|WAITING|OFF",
+        "BULLISH|BUY|ABOVE|POSITIVE|WAITING|OFF",
+    ) is True
+
+
+def test_structure_change_is_only_emitted_when_signature_changes():
+    state = {"sent": {}, "last_signature": "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"}
+    now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
+    events = discord.build_event_plan(_parsed(), {"trade_plan": {"direction": "BUY"}}, now=now, state=state)
     assert any(x["context"] == "STRUCTURE_CHANGE" for x in events)
 
 
@@ -234,7 +259,7 @@ def test_long_article_is_sent_in_full_and_charts_ride_on_last_message(monkeypatc
 
 
 def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypatch):
-    tmp_state = {"sent": {}, "last_signature": "OLD|SIGNATURE"}
+    tmp_state = {"sent": {}, "last_signature": "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"}
 
     def always_fail(url, **kw):
         return _Resp(500)
@@ -250,7 +275,7 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
         state=tmp_state,
     )
     assert delivered == []
-    assert state["last_signature"] == "OLD|SIGNATURE"                   # change not forgotten
+    assert state["last_signature"] == "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"                   # change not forgotten
 
     ok_calls = []
     delivered, state = _run_event(
@@ -264,7 +289,7 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
         state=tmp_state,
     )
     assert any(k.startswith("structure:") for k in delivered)
-    assert state["last_signature"] != "OLD|SIGNATURE"
+    assert state["last_signature"] != "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"
 
 
 def test_format_trade_scenarios_is_deterministic_and_marks_conditional():

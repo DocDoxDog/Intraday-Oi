@@ -181,6 +181,49 @@ def _market_signature(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     )
 
 
+def _is_material_structure_change(previous: Any, current: Any) -> bool:
+    """Only alert Discord when a state change can materially alter the market thesis."""
+    old = str(previous or "").split("|")
+    new = str(current or "").split("|")
+    if len(old) != 6 or len(new) != 6:
+        return False
+
+    old_bias, new_bias = old[0], new[0]
+    if new_bias in {"BULLISH", "BEARISH"} and new_bias != old_bias:
+        return True
+
+    old_direction, new_direction = old[1], new[1]
+    if new_direction in {"BUY", "SELL", "LONG", "SHORT"} and new_direction != old_direction:
+        return True
+
+    old_zone, new_zone = old[2], new[2]
+    if new_zone in {"ABOVE", "BELOW"} and new_zone != old_zone:
+        return True
+
+    old_gamma, new_gamma = old[3], new[3]
+    if {old_gamma, new_gamma} == {"POSITIVE", "NEGATIVE"}:
+        return True
+
+    old_liquidity, new_liquidity = old[4], new[4]
+    if new_liquidity == "SWEEP_DETECTED" and old_liquidity != new_liquidity:
+        return True
+
+    old_squeeze, new_squeeze = old[5], new[5]
+    if "SQUEEZE" in new_squeeze and "SQUEEZE" not in old_squeeze:
+        return True
+
+    return False
+
+
+def _event_severity(action: dict[str, Any]) -> str:
+    """Read explicit, upstream severity; absent/unknown severity is not a Discord alert."""
+    for key in ("impact_tier", "impact", "event_priority", "severity"):
+        value = str(action.get(key) or "").strip().upper()
+        if value in {"CRITICAL", "HIGH"}:
+            return value
+    return "LOW"
+
+
 def build_event_plan(
     parsed: dict[str, Any],
     ai_result: dict[str, Any],
@@ -210,7 +253,7 @@ def build_event_plan(
     selected: dict[str, dict[str, Any]] = {}
     for action in actions:
         phase = str(action.get("event_phase") or "").upper()
-        if phase not in preferred:
+        if phase not in preferred or _event_severity(action) != "CRITICAL":
             continue
         existing = selected.get(phase)
         if existing is None or float(action.get("news_score") or 0) > float(existing.get("news_score") or 0):
@@ -234,7 +277,7 @@ def build_event_plan(
 
     signature = _market_signature(parsed, ai_result)
     previous = memory.get("last_signature")
-    if previous and previous != signature:
+    if _is_material_structure_change(previous, signature):
         local_date = current.astimezone(ICT).date().isoformat()
         plan.append(
             {

@@ -159,7 +159,10 @@ def _customer_copy_filter(text: str) -> str:
     out = re.sub(r"\b(?:SMC|Wyckoff|CRT|Elliott|MSNR|CISD|BSL|SSL|FVG)\b", "", out, flags=re.IGNORECASE)
     out = re.sub(r"\s*สถานะตลาด:\s*[^.。]+[.。]", "", out)
     out = re.sub(r"\s*ส่วนต่าง\s+Futures-CFD\s+[+\-\d,.]+\s*(?:ใช้เทียบระดับราคาสองตลาด)?[.。]?", "", out)
-    out = re.sub(r"\s+", " ", out)
+    out = out.replace("\r\n", "\n").replace("\r", "\n")
+    out = re.sub(r"[ \t\f\v]+", " ", out)
+    out = re.sub(r" *\n *", "\n", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
     # Braces are a hard regression invariant for Card 1.
     return out.replace("{", "").replace("}", "").strip()
 

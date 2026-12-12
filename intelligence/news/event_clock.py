@@ -227,7 +227,9 @@ def select_customer_news_card_actions(
         if not isinstance(item, dict):
             continue
         priority = _event_priority(item)
-        if priority not in {"CRITICAL", "HIGH", "MEDIUM"}:
+        # MEDIUM events stay in background research/digests; immediate customer
+        # notifications are reserved for high-consequence events.
+        if priority not in {"CRITICAL", "HIGH"}:
             continue
 
         actual = item.get("actual")

@@ -2041,6 +2041,7 @@ def run():
                         sink=pending_delivery_events,
                     ),
                     recipient_success_callback=lambda cid: pending_notified["telegram"].add(cid),
+                    include_news=False,
                 )
                 print("✅ Sent to Telegram (recipient-scoped cooldown)")
             except Exception as e:
@@ -2191,9 +2192,9 @@ def run():
                         file=sys.stderr,
                     )
 
-    # Discord intentionally uses the same 15-minute workflow and the same
-    # customer narrative as Telegram, but only emits session/news/structure
-    # events that are due on this heartbeat.
+    # Discord shares the data heartbeat, not Telegram's report cadence:
+    # session opens are time-gated; news requires CRITICAL severity; structure
+    # alerts require a material market-state transition.
     if delivery_enabled:
         try:
             discord.send_event_updates(
