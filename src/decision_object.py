@@ -991,7 +991,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
     )
     text = (
         f"📊 XAUUSD MARKET ANALYSIS — {decision.as_of_ict} ICT\n"
-        f"สถานะตลาด: {decision.market_state} · มุมมอง: {_customer_action_label(decision.action)} "
+        f"สถานะตลาด: {decision.market_state} · คำสั่งตอนนี้: {_customer_action_label(decision.action)} "
         f"· ความมั่นใจ: {_customer_confidence_label(decision.confidence)}\n"
         f"{price_line}\n"
         + ("\n".join(reference_lines) + "\n" if reference_lines else "")
