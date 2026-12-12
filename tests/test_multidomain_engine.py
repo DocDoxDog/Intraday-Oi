@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from src.multi_domain_engine import build_quant_evidence, rank_trade_candidates, _market_microstructure
+from src.multi_domain_engine import build_multi_domain_context, build_quant_evidence, rank_trade_candidates, _market_microstructure
 
 
 def _bars(base: float, n: int = 60, spread: float = 1.0):
@@ -113,3 +113,42 @@ def test_ranker_deduplicates_same_setup_across_strategy_labels():
         ("LONG", 100.0, 98.0, 104.0),
         ("LONG", 101.0, 98.0, 104.0),
     }
+
+
+def test_multi_domain_context_fuses_physical_gold_economics_as_its_own_domain():
+    tfs = ("d1", "h4", "h1", "m30", "m15", "m5")
+    ohlcv = {tf: _bars(101.24, spread=0.5 + i * 0.25) for i, tf in enumerate(tfs)}
+    state = {
+        "price": {"cfd": 100.0},
+        "decision": {"structural_bias": "UNKNOWN"},
+        "technical": {tf: {"trend": "mixed"} for tf in tfs},
+        "market_map": {},
+        "gamma": {"net_gex": 0.0},
+    }
+    parsed = {
+        "technical_context": {"ohlcv": ohlcv},
+        "cfd_price": 100.0,
+        "raw_series": {
+            "gold_market_economics": {
+                "status": "AVAILABLE",
+                "source": "World Gold Council",
+                "period": "2026-Q3",
+                "metrics": {
+                    "central_bank_net_purchases_tonnes": {
+                        "value": 321.224, "unit": "tonnes",
+                        "as_of": "2026-09-30", "period": "2026-Q3",
+                    },
+                    "mine_production_tonnes": {
+                        "value": 1070.87, "unit": "tonnes",
+                        "as_of": "2026-09-30", "period": "2026-Q3",
+                    },
+                },
+            }
+        },
+    }
+
+    result = build_multi_domain_context(parsed, state, {"routes": []})
+
+    assert result["microeconomics"]["status"] == "AVAILABLE"
+    assert result["evidence_fusion"]["microeconomics"]["status"] == "AVAILABLE"
+    assert result["evidence_fusion"]["gold_market_economics"]["period"] == "2026-Q3"
