@@ -445,7 +445,7 @@ def _psych(state):
         "wall_events":wall_events[-12:],
         "fresh_wall_events":fresh_wall_events[-5:],
         "recent_wall_events":fresh_wall_events[-5:],
-        "wall_event_freshness_m15_bars":source.get("wall_event_freshness_m15_bars", 4),
+        "wall_event_freshness_m15_bars":source.get("wall_event_freshness_m15_bars", 3),
         "players":players_payload,
         "evidence_contract":source.get("evidence_contract") or {},
         "mechanisms": m,
