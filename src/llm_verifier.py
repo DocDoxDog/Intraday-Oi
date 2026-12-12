@@ -122,7 +122,7 @@ _PRICE_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _RR_LABEL_RE = re.compile(
-    r"(?:R\s*:\s*R|R/R|RR|risk[- ]reward)[^0-9]{0,12}(\d+(?:\.\d+)?)(?:\s*:\s*(\d+(?:\.\d+)?))?",
+    r"(?:R\s*:\s*R|R/R|RR[1-4]?|risk[- ]reward)[^0-9]{0,12}(\d+(?:\.\d+)?)(?:\s*:\s*(\d+(?:\.\d+)?))?",
     re.IGNORECASE,
 )
 
@@ -248,6 +248,20 @@ def _verify_decision_authority(
             _lock_number(item) for item in (lock.get("allowed_price_levels") or [])
         ) if number is not None
     ]
+
+    # Check explicitly-labelled price claims anywhere in the narrative, not only
+    # structured trade_plan/levels fields. Unlabelled years, times and statistics
+    # remain covered by the existing evidence-number validator.
+    serialized_claims = json.dumps(output, ensure_ascii=False, default=str)
+    for match in _PRICE_LABEL_RE.finditer(serialized_claims):
+        number = _lock_number(match.group(1))
+        if number is None:
+            continue
+        if not any(abs(number - allowed) <= price_tolerance for allowed in allowed_prices):
+            label = match.group(0)[:80]
+            raise LLMVerificationError(
+                f"DECISION_LOCK_NARRATIVE_PRICE_NOT_ALLOWED:{label}"
+            )
     if isinstance(output, dict):
         level_values = output.get("levels") or {}
         if isinstance(level_values, dict):
