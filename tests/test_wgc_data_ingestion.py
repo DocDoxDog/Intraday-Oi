@@ -43,7 +43,7 @@ def _page():
     <html>
       <script type="application/ld+json">
         {"datePublished":"2026-11-03T08:00:00+00:00",
-         "dateModified":"2026-11-03T08:00:00+00:00"}
+         "dateModified":"2026-11-04T08:00:00+00:00"}
       </script>
       <p>Data as of 30 September, 2026</p>
       <div class="wgc-chart-container"
@@ -115,11 +115,13 @@ def test_wgc_fetch_discovers_public_endpoint_and_builds_latest_packet():
     assert result["snapshot_id"] == packet["snapshot_id"]
     assert result["observation_count"] == 16
     assert result["published_at"] == "2026-11-03"
+    assert result["page_modified_at"] == "2026-11-04"
     assert result["page_data_as_of"] == "2026-09-30"
     assert result["source_api_response_time"] == "2026-12-05 11:28:26"
     assert packet["period"] == "2026-Q3"
     assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
     assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
+    assert packet["page_modified_at"] == "2026-11-04"
     assert "otc_investment_demand_tonnes" not in packet["metrics"]
 
 
