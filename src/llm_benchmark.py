@@ -409,7 +409,10 @@ def _summarize_model(
             round(statistics.median(latencies), 2) if latencies else None
         ),
         "p95_latency_ms": (
-            round(sorted(latencies)[max(0, (95 * len(latencies) + 99) // 100 - 1)], 2)
+            round(
+                sorted(latencies)[max(0, (95 * len(latencies) + 99) // 100 - 1)],
+                2,
+            )
             if latencies
             else None
         ),
