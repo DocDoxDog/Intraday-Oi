@@ -2348,9 +2348,9 @@ def run():
                 get_client(), parsed, ai_result, snapshot_id=snapshot_id
             )
             print(f"    ✅ Trade plan journal persisted: {journal_count}")
-            # Research-only feedback loop: evaluate older OPEN plans against
-            # strictly post-plan M5 bars. The evaluator can never authorize
-            # execution and is allowed to fail without blocking the live path.
+            # Forward OHLC-proxy paper grading is persisted to its own ledger.
+            # It never overwrites the live PENDING/RUNNING/TP/SL lifecycle and
+            # never claims broker fills or authorizes live execution.
             try:
                 try:
                     outcome_horizon_hours = max(
