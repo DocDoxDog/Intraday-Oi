@@ -1,4 +1,4 @@
-from src import line, telegram
+from src import line, main, supabase_client, telegram
 
 
 def test_telegram_success_calls_audit(monkeypatch):
@@ -52,3 +52,58 @@ def test_line_news_does_not_bypass_without_recipient(monkeypatch):
     monkeypatch.setattr(line, "_post_broadcast", lambda *args, **kwargs: calls.append("broadcast"))
     line.send_news("news", recipient_ids=[])
     assert calls == []
+
+
+
+def test_main_delivery_audit_uses_database_source_categories():
+    events = []
+    cases = [
+        ("telegram", "judgment"),
+        ("line", "judgment"),
+        ("telegram_news_daily", "news_digest"),
+        ("telegram_news_card", "news_digest"),
+        ("line_news_event", "news_digest"),
+    ]
+
+    for index, (platform_source, expected_source) in enumerate(cases):
+        callback = main._make_delivery_audit(
+            f"ref-{index}",
+            platform_source,
+            sink=events,
+        )
+        callback("SENT", f"recipient-{index}", 1, None)
+
+    assert [event["source"] for event in events] == [
+        expected for _, expected in cases
+    ]
+
+
+def test_delivery_event_normalizes_legacy_source_aliases(monkeypatch):
+    captured = {}
+
+    class _Table:
+        def insert(self, payload):
+            captured.update(payload)
+            return self
+
+        def execute(self):
+            return None
+
+    class _Client:
+        def table(self, name):
+            assert name == "delivery_events"
+            return _Table()
+
+    monkeypatch.setattr(supabase_client, "get_client", lambda: _Client())
+
+    supabase_client.record_delivery_event(
+        platform="telegram",
+        recipient_id="recipient",
+        ref_id="ref",
+        status="SENT",
+        source="analyst",
+    )
+
+    assert captured["source"] == "judgment"
+    assert captured["platform"] == "telegram"
+    assert captured["status"] == "SENT"
