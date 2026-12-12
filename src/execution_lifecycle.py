@@ -47,7 +47,10 @@ def arm_paper_order(
         return ExecutionDecision("REJECTED", "EXECUTION_GATE_NOT_READY")
 
     permission = route.get("trade_permission")
-    if permission not in (None, "") and str(permission).upper() not in _ALLOWED_PAPER_PERMISSIONS:
+    if (
+        permission not in (None, "")
+        and str(permission).upper() not in _ALLOWED_PAPER_PERMISSIONS
+    ):
         return ExecutionDecision("REJECTED", "TRADE_PERMISSION_NOT_ALLOWED")
 
     risk = route.get("risk") or {}
