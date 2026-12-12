@@ -850,7 +850,10 @@ def _sanitize(text: str) -> str:
         out = re.sub(re.escape(token), "", out, flags=re.IGNORECASE)
     out = re.sub(r"\b\d+(?:\.\d+)?\s*/\s*100\b", "", out)
     out = re.sub(r"\b(?:version|regime|bias|flow_state|raw_series)\s*=", "", out, flags=re.IGNORECASE)
-    out = re.sub(r"\s+", " ", out).strip()
+    out = out.replace("\r\n", "\n").replace("\r", "\n")
+    out = re.sub(r"[ \t\f\v]+", " ", out)
+    out = re.sub(r" *\n *", "\n", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
     return out.replace("{", "").replace("}", "").strip()
 
 
@@ -1028,19 +1031,24 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         side = "BUY" if raw_side.startswith("LONG") else "SELL" if raw_side.startswith("SHORT") else "สถานะเดิม"
         targets = list(active.get("targets") or [])[:4]
         hit_tps = {int(x) for x in active.get("hit_tps") or [] if str(x).isdigit()}
-        target_text = " · ".join(
+        target_lines = [
             f"TP{idx}: {_fmt(value)}" + (" (ถึงเป้าแล้ว)" if idx in hit_tps else "")
             for idx, value in enumerate(targets, 1)
-        ) or "ยังไม่มีเป้าหมายที่บันทึกไว้"
-        text = (
-            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
-            + reference_block
-            + f"\nสถานะ: {'ถือ BUY อยู่' if side == 'BUY' else 'ถือ SELL อยู่' if side == 'SELL' else 'สถานะเดิมยังระบุฝั่งไม่ได้'}. Entry: {_fmt(active.get('entry'))} · SL: {_fmt(active.get('active_stop'))}. "
-            f"เป้าหมายของแผนคือ {target_text}. "
-            "ให้คง Stop Loss ตามระบบ และปรับตามกฎเมื่อราคาไปถึงเป้าหมายแรก "
-            f"แผนนี้มีผลถึง {decision.expires_at_ict}."
-        )
-        return sanitize_customer_card(text, card="trade")
+        ] or ["ยังไม่มีเป้าหมายที่บันทึกไว้"]
+        sections = [
+            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT",
+            reference_block.rstrip() if reference_block else "",
+            "\n".join([
+                f"สถานะ: {'ถือ BUY อยู่' if side == 'BUY' else 'ถือ SELL อยู่' if side == 'SELL' else 'สถานะเดิมยังระบุฝั่งไม่ได้'}",
+                f"Entry: {_fmt(active.get('entry'))}",
+                f"SL: {_fmt(active.get('active_stop'))}",
+                "เป้าหมาย:",
+                *target_lines,
+            ]),
+            "ให้คง Stop Loss ตามระบบ และปรับตามกฎเมื่อราคาไปถึงเป้าหมายแรก",
+            f"แผนนี้มีผลถึง {decision.expires_at_ict}",
+        ]
+        return sanitize_customer_card("\n\n".join(section for section in sections if section), card="trade")
 
     if decision.action == "NO TRADE":
         reason = decision.no_trade_reason or (
@@ -1080,19 +1088,24 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     plan_complete = bool(s.get("plan_complete"))
 
     if plan_complete:
-        target_text = " · ".join(
-            f"TP{idx}: {_fmt(value)}"
-            for idx, value in enumerate(tp_values, 1)
-            if value is not None
-        ) or "ยังไม่มีเป้าหมายที่ยืนยัน"
-        level_text = f"Entry: {_fmt(entry_price)} · SL: {_fmt(sl)} · {target_text}"
+        level_lines = [
+            "ระดับแผนหลัก",
+            f"Entry: {_fmt(entry_price)}",
+            f"SL: {_fmt(sl)}",
+            *[
+                f"TP{idx}: {_fmt(value)}"
+                for idx, value in enumerate(tp_values, 1)
+                if value is not None
+            ],
+        ]
         if max_chase is not None:
-            level_text += f" · ไม่ไล่ราคาเมื่อเกิน {_fmt(max_chase)}"
+            level_lines.append(f"ไม่ไล่ราคาเมื่อเกิน {_fmt(max_chase)}")
     else:
-        level_text = (
-            "ระดับราคา Entry / SL / TP ยังไม่ครบจากข้อมูลที่ยืนยันได้ "
-            "จึงยังไม่ควรนำไปตั้งคำสั่งล่วงหน้า"
-        )
+        level_lines = [
+            "ระดับราคา Entry / SL / TP ยังไม่ครบจากข้อมูลที่ยืนยันได้",
+            "จึงยังไม่ควรนำไปตั้งคำสั่งล่วงหน้า",
+        ]
+    level_text = "\n".join(level_lines)
 
     alternative = decision.alternative_scenario or {}
     alternative_text = ""
