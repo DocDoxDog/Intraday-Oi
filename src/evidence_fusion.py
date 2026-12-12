@@ -87,13 +87,22 @@ def build_evidence_fusion(
 
     macro_label = macro_state.get("macro_bias") or macro_state.get("gold_bias") or macro_state.get("bias")
     macro_direction = _direction(macro_label)
-    if macro_direction != "UNKNOWN":
+    # Macro is a slow-context vote only when the source layer explicitly marks
+    # its core real-yield/USD observations fresh and date-aligned. Missing gate
+    # metadata is treated as ineligible rather than silently trusting a label.
+    macro_bias_eligible = macro_state.get("bias_eligible") is True
+    macro_exclusion_reason = None
+    if not macro_bias_eligible:
+        macro_exclusion_reason = "CORE_MACRO_DATA_NOT_FRESH_ALIGNED_OR_VALID"
+    elif macro_direction == "UNKNOWN":
+        macro_exclusion_reason = "MACRO_DIRECTION_UNCONFIRMED"
+    if macro_bias_eligible and macro_direction != "UNKNOWN":
         votes.append({
             "domain": "macro",
             "direction": macro_direction,
             "weight": 1,
             "horizon": "swing_context",
-            "evidence": "Real-yield/USD macro regime; contextual, not an entry trigger",
+            "evidence": "Fresh, aligned real-yield/USD macro regime; contextual, not an entry trigger",
         })
 
     micro = domains.get("microeconomics") or {}
@@ -257,10 +266,15 @@ def build_evidence_fusion(
             "intraday_institutional_flow": "UNOBSERVED unless exchange trade/order-book data is explicitly supplied",
         },
         "macro_context": {
+            "status": macro_state.get("status", "UNKNOWN"),
             "regime": macro_label or "UNKNOWN",
+            "bias_eligible": macro_bias_eligible,
+            "exclusion_reason": macro_exclusion_reason,
+            "as_of": macro_state.get("as_of"),
+            "data_quality": macro_state.get("data_quality") or {},
             "real_yield": (macro_state.get("series") or {}).get("real_10y") or {},
             "usd": (macro_state.get("series") or {}).get("broad_usd") or {},
-            "role": "Slow explanatory context; require observed gold-price response before assigning a short-term effect.",
+            "role": "Slow explanatory context; require fresh aligned source observations and observed gold-price response before assigning a short-term effect.",
         },
         "microeconomics": micro,
         "market_psychology": psychology_context,
