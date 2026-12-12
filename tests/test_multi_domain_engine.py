@@ -380,7 +380,7 @@ def test_multi_domain_psychology_distinguishes_fresh_wall_reactions_from_history
             "state": "OBSERVE",
             "wall_events": [{"time": "2026-12-12T09:00:00Z", "age_m15_bars": 20}],
             "fresh_wall_events": [{"time": "2026-12-12T12:00:00Z", "age_m15_bars": 1}],
-            "wall_event_freshness_m15_bars": 4,
+            "wall_event_freshness_m15_bars": 3,
             "players": {},
             "positioning_intent": {},
         }
@@ -390,4 +390,4 @@ def test_multi_domain_psychology_distinguishes_fresh_wall_reactions_from_history
 
     assert result["wall_events"][0]["age_m15_bars"] == 20
     assert result["recent_wall_events"][0]["age_m15_bars"] == 1
-    assert result["wall_event_freshness_m15_bars"] == 4
+    assert result["wall_event_freshness_m15_bars"] == 3
