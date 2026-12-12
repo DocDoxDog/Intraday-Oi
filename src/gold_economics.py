@@ -6,7 +6,7 @@ tonnage into an intraday directional score.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from math import isfinite
 from typing import Any
 
