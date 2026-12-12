@@ -110,7 +110,7 @@ def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert(monkey
     telegram.send_customer_news_card(parsed, {}, chat_ids=["123"])
 
     assert len(sent) == 1
-    assert "MACRO & NEWS ANALYSIS" in sent[0]
+    assert "ข่าวเศรษฐกิจสหรัฐฯ ที่อาจส่งผลต่อทองคำ" in sent[0]
     assert "ตลาดคาดการณ์ 2.7%" in sent[0]
 
 
