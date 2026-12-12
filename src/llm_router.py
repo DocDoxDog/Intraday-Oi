@@ -4,15 +4,20 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import requests
 
 
 class LLMRouterError(RuntimeError):
-    pass
+    response: requests.Response | None
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.response = None
 
 
 @dataclass(frozen=True)
@@ -206,14 +211,14 @@ class GeminiRouter:
             if route.model.startswith("gemini-2.5-flash"):
                 body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
     
-            started_at = datetime.now(timezone.utc).isoformat()
+            started_at = datetime.now(UTC).isoformat()
             timer = time.perf_counter()
             try:
                 response = requests.post(
                     f"{self.base_url}/models/{route.model}:generateContent",
                     headers={"x-goog-api-key": self.api_key or "", "Content-Type": "application/json"},
                     json=body,
-                    timeout=self.timeout_seconds,
+                    timeout=(min(self.timeout_seconds, 12) if task.key == "market.narrative" else self.timeout_seconds),
                 )
                 response.raise_for_status()
                 data = response.json()
@@ -281,38 +286,40 @@ class GeminiRouter:
 
         routes = [task.route] + ([task.fallback] if task.fallback else [])
         last_error: Exception | None = None
-        original_timeout = self.timeout_seconds
-        if task_key == "market.narrative":
-            # Live analyst calls have a hard 12-second per-attempt ceiling.
-            self.timeout_seconds = min(original_timeout, 12)
-        try:
-            for index, route_key in enumerate(routes):
-                route = self._route(route_key)
-                attempts = min(2, 1 + task.retry_max) if index == 0 else 1
-                for attempt in range(attempts):
-                    try:
-                        result = self._call_once(
-                            route, task,
-                            system_instruction=system_instruction,
-                            user_payload=user_payload,
-                            response_schema=response_schema,
+        for index, route_key in enumerate(routes):
+            route = self._route(route_key)
+            attempts = min(2, 1 + task.retry_max) if index == 0 else 1
+            for attempt in range(attempts):
+                try:
+                    result = self._call_once(
+                        route,
+                        task,
+                        system_instruction=system_instruction,
+                        user_payload=user_payload,
+                        response_schema=response_schema,
+                    )
+                    if validator:
+                        parsed = (
+                            json.loads(result["text"])
+                            if response_schema
+                            else {"text": result["text"]}
                         )
-                        if validator:
-                            parsed = json.loads(result["text"]) if response_schema else {"text": result["text"]}
-                            validator(parsed)
-                        result["fallback_used"] = index > 0
-                        result["requested_task"] = task_key
-                        result["requested_route"] = task.route
-                        result["attempt_count"] = attempt + 1
-                        return result
-                    except Exception as exc:
-                        last_error = exc
-                        if attempt + 1 < attempts:
-                            continue
-                        if index == 0 and task.fallback and self._transient(exc):
-                            break
-                        raise LLMRouterError(
-                            f"LLM_TASK_FAILED:{task_key}:{last_error}"
-                        ) from last_error
-        finally:
-            self.timeout_seconds = original_timeout
+                        validator(parsed)
+                    result["fallback_used"] = index > 0
+                    result["requested_task"] = task_key
+                    result["requested_route"] = task.route
+                    result["attempt_count"] = attempt + 1
+                    return result
+                except Exception as exc:
+                    last_error = exc
+                    if attempt + 1 < attempts:
+                        continue
+                    if index == 0 and task.fallback and self._transient(exc):
+                        break
+                    raise LLMRouterError(
+                        f"LLM_TASK_FAILED:{task_key}:{last_error}"
+                    ) from last_error
+
+        raise LLMRouterError(
+            f"LLM_TASK_FAILED:{task_key}:{last_error or 'NO_ROUTE_AVAILABLE'}"
+        )
