@@ -1013,7 +1013,8 @@ def run():
             # Re-read enriched rows after the M15 reaction window has elapsed.
             # The Git archive appends an update only when Actual/Δdata/reaction changes.
             try:
-                from src.supabase_client import get_client
+                # Use the module-level get_client import; a local import here would
+                # shadow it throughout main() and break earlier lifecycle sync calls.
                 archive_uids = sorted({
                     str(normalized.get("news_uid"))
                     for item in market_news_items
