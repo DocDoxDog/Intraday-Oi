@@ -111,14 +111,32 @@ def build_evidence_fusion(
     gold_economics = domains.get("microeconomics") or domains.get("gold_market_economics") or {}
     aggression = micro.get("aggressor_flow") or {}
     micro_direction = _direction(aggression.get("classification"))
+    instrument_relation = micro.get("instrument_relation")
     if micro_direction != "UNKNOWN" and micro.get("status") == "AVAILABLE":
-        votes.append({
-            "domain": "classified_trade_flow",
-            "direction": micro_direction,
-            "weight": 2,
-            "horizon": "very_short_term",
-            "evidence": "Classified aggressor volume supplied by source",
-        })
+        if instrument_relation == "DIRECT_TARGET":
+            votes.append({
+                "domain": "classified_trade_flow",
+                "direction": micro_direction,
+                "weight": 2,
+                "horizon": "very_short_term",
+                "evidence": "Classified aggressor volume on the target instrument",
+            })
+        elif instrument_relation == "CROSS_MARKET_GOLD_FUTURES":
+            votes.append({
+                "domain": "cross_market_gold_futures_flow",
+                "direction": micro_direction,
+                "weight": 1,
+                "horizon": "very_short_term",
+                "evidence": "Classified GC/MGC futures aggressor flow; proxy for spot/CFD gold, not target-instrument flow",
+            })
+        elif instrument_relation == "CROSS_MARKET_SPOT_PROXY":
+            votes.append({
+                "domain": "cross_market_spot_flow",
+                "direction": micro_direction,
+                "weight": 1,
+                "horizon": "very_short_term",
+                "evidence": "Classified spot-gold proxy flow; basis and venue differences remain",
+            })
 
     journey = psychology.get("price_journey") or {}
     m15_journey = (journey.get("timeframes") or {}).get("m15") or {}
