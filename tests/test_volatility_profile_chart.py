@@ -162,3 +162,27 @@ def test_market_story_window_is_200_dollars_around_live_price():
     )
     assert low == 3660.0
     assert high == 3860.0
+
+
+def test_volatility_profile_live_quote_requires_fresh_open_session_recent_bar():
+    from src.volatility_profile_chart import _has_live_profile_quote
+
+    candles = [{
+        "datetime": "2026-12-13T03:00:00Z",
+        "open": 3790.0, "high": 3794.0, "low": 3789.0, "close": 3793.0,
+    }]
+    parsed = {
+        "observed_at": "2026-12-13T03:05:00Z",
+        "delivery_price_snapshot": {
+            "price": 3793.5,
+            "market_timestamp": "2026-12-13T03:04:00Z",
+            "received_at": "2026-12-13T03:05:00Z",
+            "quality_status": "FRESH",
+        },
+    }
+    assert _has_live_profile_quote(parsed, "h1", candles) is False
+
+    parsed["observed_at"] = "2026-12-10T04:15:00Z"
+    parsed["delivery_price_snapshot"]["market_timestamp"] = "2026-12-10T04:14:00Z"
+    candles[0]["datetime"] = "2026-12-10T04:00:00Z"
+    assert _has_live_profile_quote(parsed, "h1", candles) is True

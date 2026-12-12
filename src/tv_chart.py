@@ -68,7 +68,7 @@ def _delivery_snapshot(parsed: dict[str, Any]) -> dict[str, Any]:
 def _spot_reference_price(parsed: dict[str, Any]) -> float | None:
     snapshot = _delivery_snapshot(parsed)
     quality = str(snapshot.get("quality_status") or "").upper()
-    if quality in {"STALE", "INVALID", "UNAVAILABLE"}:
+    if quality in {"STALE", "INVALID", "UNAVAILABLE", "CLOSED_SESSION_NO_LIVE_OVERLAY"}:
         return None
     return _n(snapshot.get("price") or parsed.get("spot_reference_price"))
 
@@ -237,6 +237,7 @@ def _extract_candles(
             continue
 
         dt = local_time(row.get("datetime") or row.get("time"))
+        candle_range = h - l
         if dt is not None:
             weekday = dt.weekday()
             minutes = dt.hour * 60 + dt.minute
@@ -246,10 +247,12 @@ def _extract_candles(
                 or weekday == 6
                 or (weekday == 0 and minutes < 5 * 60)
             )
-            if daily_break or weekend:
+            # Retain real Friday/weekend-reopen OHLC price discovery. Only tiny
+            # synthetic maintenance/weekend placeholders are filtered.
+            if (daily_break or weekend) and candle_range < 0.25:
                 continue
 
-        if timeframe.lower() == "h1" and (h - l) < 0.25:
+        if timeframe.lower() == "h1" and candle_range < 0.25:
             continue
         if h == l and o == c:
             continue
@@ -265,6 +268,47 @@ def _extract_candles(
             }
         )
     return out[-limit:]
+
+
+def _has_live_chart_quote(parsed: dict[str, Any], timeframe: str, candles: list[dict[str, Any]]) -> bool:
+    """Require a fresh Spot quote, a recent matching bar, and an open session."""
+    if not candles:
+        return False
+    snapshot = _delivery_snapshot(parsed)
+    if str(snapshot.get("quality_status") or "").upper() != "FRESH" or _spot_reference_price(parsed) is None:
+        return False
+    quote_raw = snapshot.get("market_timestamp") or snapshot.get("received_at")
+    bar_raw = candles[-1].get("datetime") or candles[-1].get("time")
+    try:
+        quote_time = datetime.fromisoformat(str(quote_raw).replace("Z", "+00:00"))
+        bar_time = datetime.fromisoformat(str(bar_raw).replace("Z", "+00:00"))
+        if quote_time.tzinfo is None:
+            quote_time = quote_time.replace(tzinfo=timezone.utc)
+        if bar_time.tzinfo is None:
+            bar_time = bar_time.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    age = (quote_time.astimezone(timezone.utc) - bar_time.astimezone(timezone.utc)).total_seconds()
+    max_lag = 45 * 60 if timeframe.lower() == "m15" else 135 * 60
+    if age < -60 or age > max_lag:
+        return False
+    observed_raw = parsed.get("observed_at") or parsed.get("retrieved_at") or snapshot.get("received_at")
+    try:
+        observed_time = datetime.fromisoformat(str(observed_raw).replace("Z", "+00:00"))
+        if observed_time.tzinfo is None:
+            observed_time = observed_time.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    local = observed_time.astimezone(timezone.utc) + timedelta(hours=7)
+    weekday = local.weekday()
+    minutes = local.hour * 60 + local.minute
+    daily_break = 4 * 60 <= minutes < 5 * 60
+    weekend = (
+        (weekday == 5 and minutes >= 4 * 60)
+        or weekday == 6
+        or (weekday == 0 and minutes < 5 * 60)
+    )
+    return not (daily_break or weekend)
 
 
 def _sync_live_candle(candles: list[dict[str, Any]], live_cfd: float | None) -> list[dict[str, Any]]:
@@ -1308,19 +1352,19 @@ def _draw_structure_lines(
         _gutter_pill(ax, label_level, f"{_PILL_NAMES.get(label, label)} {level:.1f}", color)
 
 
-def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
+def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, *, current_price: float | None = None, last_bar_time: Any = None, live_bar: bool = False) -> None:
     snapshot = _delivery_snapshot(parsed)
     spot_reference = _spot_reference_price(parsed)
     cfd_equivalent = _n(parsed.get("cfd_price"))
-    current = spot_reference if spot_reference is not None else cfd_equivalent
+    current = current_price if current_price is not None else (spot_reference if live_bar else cfd_equivalent)
     future = _n(parsed.get("future_price"))
-    basis = future - current if spot_reference is not None and future is not None else _n(parsed.get("basis_diff"))
+    basis = future - current if live_bar and spot_reference is not None and future is not None else _n(parsed.get("basis_diff"))
     iv = _n(parsed.get("vol"))
     dte = _n(parsed.get("dte"))
     observed = str(
         snapshot.get("market_timestamp")
-        if spot_reference is not None and snapshot.get("market_timestamp")
-        else parsed.get("observed_at") or parsed.get("retrieved_at") or ""
+        if live_bar and spot_reference is not None and snapshot.get("market_timestamp")
+        else last_bar_time or ""
     )
     try:
         dt = datetime.fromisoformat(observed.replace("Z", "+00:00")).astimezone(ICT)
@@ -1341,7 +1385,7 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
     sd = implied_sd(current, iv, dte)
     down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
     oi_label = f"OI 1SD {_fmt(down_1sd, 1)} / {_fmt(up_1sd, 1)}" if down_1sd is not None and up_1sd is not None else f"OI 1SD {_fmt(sd)}"
-    if spot_reference is not None:
+    if live_bar and spot_reference is not None:
         price_line = (
             f"XAU/USD SPOT REF {_fmt(spot_reference)}  ·  CFD-EQUIV {_fmt(cfd_equivalent)}"
             f"  ·  FUT {_fmt(future)}  ·  FUT-SPOT BASIS {_fmt(basis)}"
@@ -1349,20 +1393,22 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
         )
         source = str(snapshot.get("source") or "unknown").upper()
         endpoint = str(snapshot.get("source_endpoint") or "").upper()
-        quality = str(snapshot.get("quality_status") or "UNKNOWN").upper()
         snapshot_id = str(snapshot.get("snapshot_id") or "NO-ID")[:10]
         reference_meta = (
             f"SPOT REF SOURCE {source}/{endpoint}  ·  "
-            f"SNAPSHOT {snapshot_id}  ·  {quality}  ·  NOT BROKER EXECUTION QUOTE"
+            f"SNAPSHOT {snapshot_id}  ·  FRESH  ·  NOT BROKER EXECUTION QUOTE"
         )
-        meta_color = ORANGE if quality != "FRESH" else MUTED
+        meta_color = MUTED
     else:
         price_line = (
-            f"CFD-EQUIV {_fmt(cfd_equivalent)}  ·  FUT {_fmt(future)}"
-            f"  ·  BASIS {_fmt(basis)}  ·  {oi_label}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}"
+            f"LAST AVAILABLE OHLC {_fmt(current)}  ·  CFD-EQUIV {_fmt(cfd_equivalent)}"
+            f"  ·  FUT {_fmt(future)}  ·  BASIS {_fmt(basis)}"
+            f"  ·  {oi_label}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}"
         )
-        reference_meta = "LIVE SPOT REFERENCE UNAVAILABLE — CFD-EQUIVALENT ANCHOR SHOWN"
-        meta_color = ORANGE
+        quality = str(snapshot.get("quality_status") or "UNAVAILABLE").upper()
+        snapshot_id = str(snapshot.get("snapshot_id") or "NO-ID")[:10]
+        reference_meta = f"LAST AVAILABLE BAR  ·  SPOT REF {quality}  ·  SNAPSHOT {snapshot_id}  ·  NO LIVE PRICE OVERLAY"
+        meta_color = GOLD
 
     fig.text(
         0.015, 0.947, price_line,
@@ -1517,10 +1563,16 @@ def render_tv_chart(
         raise ValueError(f"TV_CHART_{timeframe.upper()}_NOT_ENOUGH_CANDLES:{len(candles)}")
 
     spot_reference = _spot_reference_price(parsed)
-    current = spot_reference or _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or candles[-1]["close"]
-    _sync_live_candle(candles, current)
+    live_bar = _has_live_chart_quote(parsed, timeframe, candles)
+    current = (
+        spot_reference
+        if live_bar and spot_reference is not None
+        else _n(candles[-1]["close"])
+    )
+    if live_bar:
+        _sync_live_candle(candles, current)
     futures = _n(parsed.get("future_price"))
-    basis = futures - current if spot_reference is not None and futures is not None else _n((parsed.get("price_conversion") or {}).get("used_diff"))
+    basis = futures - current if live_bar and spot_reference is not None and futures is not None else _n((parsed.get("price_conversion") or {}).get("used_diff"))
     if basis is None:
         basis = _n(parsed.get("basis_diff"))
     if basis is None and futures is not None:
@@ -1560,7 +1612,12 @@ def render_tv_chart(
         axis.set_axisbelow(True)
         axis.grid(axis="y", color=GRID, linewidth=0.48, alpha=0.52)
 
-    _draw_header(fig, parsed, timeframe)
+    _draw_header(
+        fig, parsed, timeframe,
+        current_price=current,
+        last_bar_time=candles[-1].get('datetime') or candles[-1].get('time'),
+        live_bar=live_bar,
+    )
 
     count = len(candles)
     # Reserve a dedicated future lane for the execution plan. Historical candles

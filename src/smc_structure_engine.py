@@ -6,7 +6,7 @@ This module produces data; chart rendering must not infer new levels.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from math import isfinite
 from typing import Any
 
@@ -36,6 +36,29 @@ def _rows(parsed: dict[str, Any], timeframe: str) -> list[dict[str, Any]]:
         if values["high"] < values["low"]:
             continue
         stamp = row.get("datetime") or row.get("time") or row.get("ts_utc")
+        candle_range = values["high"] - values["low"]
+        if timeframe.lower() == "h1" and candle_range < 0.25:
+            continue
+        if stamp is not None:
+            try:
+                bar_time = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                if bar_time.tzinfo is None:
+                    bar_time = bar_time.replace(tzinfo=timezone.utc)
+                local = bar_time.astimezone(timezone.utc) + timedelta(hours=7)
+                minutes = local.hour * 60 + local.minute
+                weekday = local.weekday()
+                daily_break = 4 * 60 <= minutes < 5 * 60
+                weekend = (
+                    (weekday == 5 and minutes >= 4 * 60)
+                    or weekday == 6
+                    or (weekday == 0 and minutes < 5 * 60)
+                )
+                if (daily_break or weekend) and candle_range < 0.25:
+                    continue
+            except (TypeError, ValueError):
+                pass
+        if candle_range == 0 and values["open"] == values["close"]:
+            continue
         rows.append({
             **values,
             "volume": _num(row.get("volume")),
@@ -240,6 +263,45 @@ def _order_blocks(
     return out
 
 
+def _fresh_live_quote(parsed: dict[str, Any], timeframe: str, rows: list[dict[str, Any]]) -> float | None:
+    """Return a Spot quote only when fresh, aligned to recent OHLC, and in-session."""
+    snapshot = parsed.get("delivery_price_snapshot")
+    if not isinstance(snapshot, dict) or str(snapshot.get("quality_status") or "").upper() != "FRESH":
+        return None
+    quote = _num(snapshot.get("price"))
+    quote_raw = snapshot.get("market_timestamp") or snapshot.get("received_at")
+    observed_raw = parsed.get("observed_at") or parsed.get("retrieved_at") or snapshot.get("received_at")
+    bar_raw = rows[-1].get("datetime") if rows else None
+    if quote is None or not quote_raw or not observed_raw or not bar_raw:
+        return None
+    try:
+        quote_time = datetime.fromisoformat(str(quote_raw).replace("Z", "+00:00"))
+        observed_time = datetime.fromisoformat(str(observed_raw).replace("Z", "+00:00"))
+        bar_time = datetime.fromisoformat(str(bar_raw).replace("Z", "+00:00"))
+        if quote_time.tzinfo is None:
+            quote_time = quote_time.replace(tzinfo=timezone.utc)
+        if observed_time.tzinfo is None:
+            observed_time = observed_time.replace(tzinfo=timezone.utc)
+        if bar_time.tzinfo is None:
+            bar_time = bar_time.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    lag = (quote_time.astimezone(timezone.utc) - bar_time.astimezone(timezone.utc)).total_seconds()
+    max_lag = 45 * 60 if timeframe.lower() == "m15" else 135 * 60
+    if lag < -60 or lag > max_lag:
+        return None
+    local = observed_time.astimezone(timezone.utc) + timedelta(hours=7)
+    weekday = local.weekday()
+    minutes = local.hour * 60 + local.minute
+    daily_break = 4 * 60 <= minutes < 5 * 60
+    weekend = (
+        (weekday == 5 and minutes >= 4 * 60)
+        or weekday == 6
+        or (weekday == 0 and minutes < 5 * 60)
+    )
+    return None if daily_break or weekend else quote
+
+
 def build_smc_structure(parsed: dict[str, Any], timeframe: str = "m15") -> dict[str, Any]:
     tf = str(timeframe or "m15").lower()
     # Keep structural indices aligned with the 115 candles displayed by the chart.
@@ -252,8 +314,11 @@ def build_smc_structure(parsed: dict[str, Any], timeframe: str = "m15") -> dict[
             "order_blocks": [], "liquidity_pools": [], "dealing_range": None,
         }
     atr = _atr(rows)
-    current = _num(parsed.get("cfd_price")) or rows[-1]["close"]
-    # Do not rewrite OHLC candles with a live quote: quote and candle clocks differ.
+    live_quote = _fresh_live_quote(parsed, tf, rows)
+    current = live_quote if live_quote is not None else rows[-1]["close"]
+    quote_status = "LIVE" if live_quote is not None else "LAST_AVAILABLE_BAR"
+    # Historical OHLC remains immutable. A Spot overlay is used only when its
+    # quote timestamp is aligned with a recent bar and the market is open.
     external_highs, external_lows = _confirmed_pivots(rows, 4, 3)
     internal_highs, internal_lows = _confirmed_pivots(rows, 2, 2)
     events, bias = _structure_events(rows, external_highs, external_lows, atr)
@@ -267,7 +332,7 @@ def build_smc_structure(parsed: dict[str, Any], timeframe: str = "m15") -> dict[
         "version": "smc-structure-v2", "status": "OK",
         "timeframe": tf.upper(), "candle_count": len(rows),
         "last_candle_at": rows[-1].get("datetime"),
-        "current_quote": current, "atr14": round(atr, 4) if atr is not None else None,
+        "current_quote": current, "quote_status": quote_status, "atr14": round(atr, 4) if atr is not None else None,
         "structure_bias": bias, "internal_bias": internal_bias,
         "events": events[-4:], "internal_events": internal_events[-3:],
         "fvg": _fvg_zones(rows, atr, current),

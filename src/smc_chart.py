@@ -71,6 +71,7 @@ def _rows(parsed: dict[str, Any], timeframe: str, limit: int = 115) -> list[dict
         if None in (o, h, l, close):
             continue
         dt = _time(row.get("datetime") or row.get("time"))
+        candle_range = h - l
         if dt is not None:
             minutes = dt.hour * 60 + dt.minute
             weekend = (
@@ -79,9 +80,9 @@ def _rows(parsed: dict[str, Any], timeframe: str, limit: int = 115) -> list[dict
                 or (dt.weekday() == 0 and minutes < 300)
             )
             daily_break = 240 <= minutes < 300
-            if weekend or daily_break:
+            if (weekend or daily_break) and candle_range < 0.25:
                 continue
-        if timeframe.lower() == "h1" and (h - l) < 0.25:
+        if timeframe.lower() == "h1" and candle_range < 0.25:
             continue
         out.append({
             "datetime": row.get("datetime") or row.get("time") or "",

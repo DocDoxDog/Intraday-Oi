@@ -158,7 +158,7 @@ def test_tv_chart_filters_flat_dead_candles_before_latest_slice():
         "open": 3600.0, "high": 3600.0, "low": 3600.0, "close": 3600.0,
     })
     candles = tv_chart._extract_candles(parsed, "m15", 115)
-    assert len(candles) == 111  # four fixture bars fall in the 04:00–05:00 ICT maintenance break
+    assert len(candles) == 115  # material OHLC bars inside the maintenance window are retained
     assert all(not (c["high"] == c["low"] and c["open"] == c["close"]) for c in candles)
 
 def test_tv_chart_oi_profile_is_right_anchored_and_both_bars_extend_left():
@@ -347,3 +347,51 @@ def test_chart_gutter_and_regime_labels_use_axes_fraction_not_data_margin():
         assert all(0.0 <= x < 1.0 for x in x_positions)
     finally:
         plt.close(fig)
+
+
+def test_tv_chart_retains_material_weekend_bars_and_drops_only_tiny_placeholders():
+    import src.tv_chart as tv_chart
+
+    parsed = _parsed()
+    rows = parsed["technical_context"]["ohlcv"]["m15"]
+    rows.extend([
+        {
+            "datetime": "2026-12-11T21:15:00Z",  # Saturday 04:15 ICT, tiny synthetic bar
+            "open": 3790.0, "high": 3790.1, "low": 3790.0, "close": 3790.1,
+        },
+        {
+            "datetime": "2026-12-11T21:30:00Z",  # Saturday 04:30 ICT, material move
+            "open": 3790.0, "high": 3792.0, "low": 3789.5, "close": 3791.5,
+        },
+        {
+            "datetime": "2026-12-13T03:00:00Z",  # Sunday 10:00 ICT material source candle
+            "open": 3791.5, "high": 3794.0, "low": 3790.5, "close": 3793.0,
+        },
+    ])
+    candles = tv_chart._extract_candles(parsed, "m15", 200)
+    assert candles[-2]["datetime"] == "2026-12-11T21:30:00Z"
+    assert candles[-1]["datetime"] == "2026-12-13T03:00:00Z"
+    assert all(c["datetime"] != "2026-12-11T21:15:00Z" for c in candles)
+
+
+def test_tv_chart_live_overlay_is_blocked_during_weekend_even_with_fresh_snapshot():
+    import src.tv_chart as tv_chart
+
+    parsed = _parsed()
+    parsed["observed_at"] = "2026-12-13T03:05:00Z"
+    parsed["delivery_price_snapshot"] = {
+        "price": 3800.0,
+        "market_timestamp": "2026-12-13T03:04:00Z",
+        "received_at": "2026-12-13T03:04:05Z",
+        "quality_status": "FRESH",
+    }
+    candles = [{
+        "datetime": "2026-12-13T03:00:00Z",
+        "open": 3791.5, "high": 3794.0, "low": 3790.5, "close": 3793.0,
+    }]
+    assert tv_chart._has_live_chart_quote(parsed, "m15", candles) is False
+
+    parsed["observed_at"] = "2026-12-10T04:15:00Z"
+    parsed["delivery_price_snapshot"]["market_timestamp"] = "2026-12-10T04:14:00Z"
+    candles[0]["datetime"] = "2026-12-10T04:00:00Z"
+    assert tv_chart._has_live_chart_quote(parsed, "m15", candles) is True
