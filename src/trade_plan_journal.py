@@ -304,7 +304,6 @@ def _build_path_summary(
         return {}
 
     status = str(plan.get("status") or "PENDING").upper()
-    active = status != "PENDING"
     snapshot = plan.get("outcome_snapshot") or {}
     if not isinstance(snapshot, dict):
         snapshot = {}
@@ -313,6 +312,13 @@ def _build_path_summary(
     tp_hit_times: dict[str, str] = dict(snapshot.get("tp_hit_times") or {})
     entry_touched = bool(plan.get("entry_hit_at") or snapshot.get("entry_hit_at"))
     entry_hit_at: str | None = plan.get("entry_hit_at") or snapshot.get("entry_hit_at")
+    recorded_entry_time = (
+        _bar_time({"ts_utc": entry_hit_at}) if entry_hit_at else None
+    )
+    # Reconstruct the fill bar instead of replaying pre-entry candles as an
+    # already-open position. A RUNNING/secured plan can have several M5 bars
+    # between creation and its actual entry.
+    active = status != "PENDING" and recorded_entry_time is None
     max_favorable_r = 0.0
     max_adverse_r = 0.0
     closed_status: str | None = None
@@ -323,6 +329,13 @@ def _build_path_summary(
         ts = _bar_time(row)
         if ts is None:
             continue
+        if recorded_entry_time is not None and ts < recorded_entry_time:
+            continue
+        replay_entry_bar = recorded_entry_time is not None and ts == recorded_entry_time
+        if recorded_entry_time is not None and ts > recorded_entry_time:
+            active = True
+        if replay_entry_bar:
+            active = False
         o = _num(row.get("open"))
         h = _num(row.get("high"))
         l = _num(row.get("low"))
@@ -386,6 +399,13 @@ def _build_path_summary(
                         break
             if closed_status:
                 break
+
+        if replay_entry_bar and not closed_status:
+            # The persisted lifecycle says this bar contained the entry. If
+            # timestamp precision or a gap-open prevents reconstructing the
+            # exact crossing, keep subsequent bars active but do not score any
+            # part of this fill bar before the recorded entry.
+            active = True
 
         if closed_status:
             break
