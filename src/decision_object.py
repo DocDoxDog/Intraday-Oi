@@ -891,6 +891,7 @@ def _price_reference_lines(
     symbol = str(price_reference.get("symbol") or "XAU/USD")
     source = str(price_reference.get("source") or "unknown")
     timestamp = _observed_ict(price_reference.get("market_timestamp"))
+    received_at = _observed_ict(price_reference.get("received_at"))
     snapshot_id = str(price_reference.get("snapshot_id") or "UNAVAILABLE")[:10]
     quality = str(price_reference.get("quality_status") or "UNKNOWN").upper()
     price_label = _fmt(price) if price is not None else "unavailable"
@@ -900,8 +901,8 @@ def _price_reference_lines(
         else "reference quote"
     )
     lines = [
-        f"ราคาอ้างอิง {symbol}: {price_label} · {source} · {timestamp} ICT",
-        f"Snapshot: {snapshot_id} · {quality} · {role}",
+        f"ราคาอ้างอิง {symbol}: {price_label} · {source} · ตลาด {timestamp} ICT",
+        f"รับข้อมูล {received_at} ICT · Snapshot: {snapshot_id} · {quality} · {role}",
     ]
     if quality in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS"}:
         if active_trade:
