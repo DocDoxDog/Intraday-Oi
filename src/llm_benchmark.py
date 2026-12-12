@@ -55,6 +55,13 @@ class BenchmarkInputError(ValueError):
     pass
 
 
+def _required_schema() -> dict[str, Any]:
+    schema = _required_schema()
+    if not isinstance(schema, dict):
+        raise BenchmarkInputError("MARKET_NARRATIVE_SCHEMA_MISSING")
+    return schema
+
+
 def _canonical_json(value: Any) -> str:
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
@@ -100,7 +107,7 @@ def load_cases(path: str | Path) -> list[dict[str, Any]]:
 
 
 def validate_cases(cases: list[dict[str, Any]]) -> None:
-    schema = _schema_for_task(TASK)
+    schema = _required_schema()
     expected_version = _schema_version_for_task(TASK)
     for index, case in enumerate(cases):
         case_id = str(case.get("case_id") or index)
