@@ -107,3 +107,128 @@ def test_per_strike_oi_effect_is_exposed_and_scores_matching_route():
     psych = _psych(state)
     assert psych["oi_effects"]
     assert psych["oi_effects"][0]["strike"] == 3800.0
+
+
+def test_macro_regime_uses_explicit_bias_and_data_eligibility_not_status():
+    from src.multi_domain_engine import _macro
+
+    parsed = {
+        "raw_series": {
+            "macro_state": {
+                "status": "OK",
+                "macro_bias": "GOLD_SUPPORTIVE",
+                "bias_eligible": True,
+                "as_of": "2026-12-11",
+                "data_quality": {"core_fresh": True},
+                "series": {
+                    "real_10y": {"direction_5obs": "DOWN"},
+                    "broad_usd": {"direction_5obs": "DOWN"},
+                },
+            },
+            "news_event": {
+                "actions": [{
+                    "headline": "US CPI",
+                    "event_time": "2026-12-12T13:30:00Z",
+                    "macro_causality": {
+                        "event_kind": "CPI",
+                        "surprise": {"direction": "HAWKISH", "strength": "STRONG"},
+                        "policy": {"bias": "HAWKISH_PRESSURE"},
+                        "gold": {"fundamental_bias": "BEARISH"},
+                        "market_reaction": {"post_5m_direction": "UP", "reversal_risk": "HIGH"},
+                    },
+                }]
+            },
+        },
+        "news_context": [{"relevance": "HIGH", "market_channels": ["rates", "USD"]}],
+    }
+
+    result = _macro(parsed, {})
+
+    assert result["status"] == "OK"
+    assert result["regime"] == "GOLD_SUPPORTIVE"
+    assert result["bias_eligible"] is True
+    assert result["event_causality"][0]["event_kind"] == "CPI"
+    assert result["event_causality"][0]["policy_bias"] == "HAWKISH_PRESSURE"
+    assert result["channels"] == ["rates", "USD"]
+
+
+def test_macro_status_alone_cannot_be_misread_as_market_regime():
+    from src.multi_domain_engine import _macro
+
+    result = _macro(
+        {"raw_series": {"macro_state": {"status": "OK", "macro_bias": "GOLD_SUPPORTIVE"}}},
+        {},
+    )
+
+    assert result["status"] == "OK"
+    assert result["regime"] == "UNKNOWN"
+    assert result["bias_eligible"] is False
+
+
+def test_market_structure_and_microstructure_are_separate_domains():
+    from src.multi_domain_engine import _market_microstructure, _market_structure
+
+    state = {
+        "technical": {
+            "h1": {"bos": "bullish_bos", "sweep": "sell_side_sweep"},
+            "m5": {"choch": "bearish_choch"},
+        }
+    }
+    parsed = {
+        "raw_series": {
+            "order_flow_source": {
+                "observed_at": "2026-12-12T10:00:00Z",
+                "trades": [
+                    {"aggressor_side": "BUY", "price": 4200.0, "size": 3},
+                    {"aggressor_side": "SELL", "price": 4199.5, "size": 1},
+                ],
+                "book": [{
+                    "bid_price": 4199.5,
+                    "ask_price": 4200.0,
+                    "bid_size": 10,
+                    "ask_size": 5,
+                }],
+            }
+        }
+    }
+
+    structure = _market_structure(state)
+    microstructure = _market_microstructure(state, parsed)
+
+    assert "h1:bos=bullish_bos" in structure["structure_events"]
+    assert "h1:sweep=sell_side_sweep" in structure["liquidity_events"]
+    assert structure["interpretation"].startswith("OHLC-derived")
+    assert microstructure["status"] == "AVAILABLE"
+    assert microstructure["aggressor_flow"]["classification"] == "NET_AGGRESSIVE_BUYING"
+    assert microstructure["order_book"]["depth_bias"] == "BID_DEPTH_HEAVY"
+    assert microstructure["observed_at"] == "2026-12-12T10:00:00Z"
+
+
+def test_microstructure_stays_unknown_without_real_trades_or_book():
+    from src.multi_domain_engine import _market_microstructure
+
+    result = _market_microstructure({}, {"raw_series": {}})
+
+    assert result["status"] == "UNKNOWN"
+    assert result["aggressor_flow"]["classification"] == "UNKNOWN"
+    assert result["order_book"]["depth_bias"] == "UNKNOWN"
+    assert any("not currently supplied" in item for item in result["limitations"])
+
+
+def test_physical_gold_economics_is_separate_from_cftc_futures_positioning():
+    from src.multi_domain_engine import _gold_market_economics
+
+    result = _gold_market_economics({
+        "raw_series": {
+            "cot_state": {
+                "status": "OK",
+                "as_of": "2026-12-08",
+                "managed_money_net": 12345,
+            }
+        }
+    })
+
+    assert result["status"] == "UNKNOWN"
+    assert result["directional_signal"] == "NONE"
+    assert result["futures_positioning_context"]["managed_money_net"] == 12345
+    assert "not physical gold demand" in result["futures_positioning_context"]["note"]
