@@ -293,3 +293,20 @@ def test_order_flow_rejects_crossed_top_of_book_snapshot():
     assert result["status"] == "UNKNOWN"
     assert result["book"]["status"] == "CROSSED"
     assert result["book"].get("imbalance") is None
+
+
+def test_order_flow_quote_test_requires_complete_non_crossed_two_sided_quote():
+    one_sided = build_order_flow_context(
+        trades=[{"price": 4200.25, "ask": 4200.25, "size": 2}]
+    )
+    locked = build_order_flow_context(
+        trades=[{"price": 4200.25, "bid": 4200.25, "ask": 4200.25, "size": 2}]
+    )
+    crossed = build_order_flow_context(
+        trades=[{"price": 4200.25, "bid": 4200.50, "ask": 4200.00, "size": 2}]
+    )
+
+    assert one_sided["aggression"]["delta"] is None
+    assert locked["aggression"]["delta"] is None
+    assert crossed["aggression"]["delta"] is None
+    assert one_sided["unclassified_trade_count"] == 1
