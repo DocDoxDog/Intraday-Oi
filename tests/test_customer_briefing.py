@@ -424,3 +424,19 @@ def test_card1_rejects_zero_or_wrong_side_walls():
     assert "Put Wall 3,724.40" in text
     assert "Call Wall 0.00" not in text
     assert "Put Wall 9,999.00" not in text
+
+
+def test_customer_card_labels_nearby_strike_values_as_delta_oi_not_distance():
+    parsed = _parsed()
+    parsed["raw_series"]["oi_positioning_rows"] = [
+        {"strike": 3750.0, "oiCallChange": 40, "oiPutChange": 10},
+        {"strike": 3745.0, "oiCallChange": 20, "oiPutChange": 39},
+    ]
+    parsed["cfd_price"] = 3754.4
+    parsed["future_price"] = 3779.5
+    decision = build_decision_object(parsed, {})
+    from src.decision_object import render_market_analysis_card
+    report = render_market_analysis_card(decision)
+    assert "ΔOI เปลี่ยนแปลงเด่นตาม Strike" in report
+    assert "ไม่ใช่ระยะห่างจากราคา" in report
+    assert "ระดับใกล้ราคา:" not in report
