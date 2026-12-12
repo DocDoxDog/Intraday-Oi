@@ -85,6 +85,12 @@ The new `src/gold_economics.py` accepts normalized metric records only when each
 
 **Important current gap:** this is a validated input contract, not a live World Gold Council ingestion connector. The production pipeline does not yet fetch and normalize the WGC quarterly files or ETF flows. The expected state is therefore `UNKNOWN` until sourced records are supplied. Do not fill it with estimates or let it cast a directional vote.
 
+**Official sources and cadences verified on 12 December 2026:**
+
+- Historical demand/supply: [WGC Historical Demand and Supply](https://www.gold.org/goldhub/data/gold-demand-by-country). WGC states that the workbook contains quarterly and annual series from 2010 through the latest available quarter and is updated quarterly with Gold Demand Trends. The page currently links the Q3 2026 workbook (data as of 30 September 2026): [GDT Tables Q3 2026 XLSX](https://www.gold.org/download/file/21333/GDT%20Tables_Q326_EN.xlsx).
+- ETF flows/holdings: [WGC Gold ETFs, Holdings and Flows](https://www.gold.org/goldhub/data/gold-etfs-holdings-and-flows). The page states that website flows/holdings are updated weekly and monthly; the downloadable workbook is monthly, usually within one week of month-end. The currently listed example is [ETF Flows November 2026 XLSX](https://www.gold.org/download/file/21458/ETF_Flows_2026-12-02.xlsx).
+- The ingestion design should discover the current workbook URL from the relevant WGC page rather than hard-code a versioned download URL. The workbook layouts, sheet names, units, revisions and metric definitions must be audited before mapping. Respect WGC proprietary-rights terms and retain source URL, retrieval time, reporting period and data as-of date separately.
+
 **Horizon:** structural/slow context, not M5/M15 execution. Do not net demand and supply when periods, coverage or definitions do not match.
 
 ### 3.3 Futures positioning — CFTC
