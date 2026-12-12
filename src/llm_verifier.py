@@ -118,11 +118,11 @@ def _number_is_supported(claim_number: str, evidence_numbers: set[str]) -> bool:
 
 
 _PRICE_LABEL_RE = re.compile(
-    r"(?:entry(?:_price)?|stop(?:_loss)?|stop loss|SL|TP[1-4]|take profit(?:[ _-]?[1-4])?|trigger|support|resistance|แนวรับ|แนวต้าน|ราคาเข้า|ราคาอ้างอิง)[^0-9]{0,24}([+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)",
+    r"(?:entry(?:_price)?|stop(?:_loss)?|stop loss|SL|TP[1-4]|take profit(?:[ _-]?[1-4])?|trigger|support|resistance|แนวรับ|แนวต้าน|ราคาเข้า|ราคาอ้างอิง)[^0-9]{0,24}([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)",
     re.IGNORECASE,
 )
 _RR_LABEL_RE = re.compile(
-    r"(?:R\\s*:\\s*R|R/R|RR|risk[- ]reward)[^0-9]{0,12}(\\d+(?:\\.\\d+)?)(?:\\s*:\\s*(\\d+(?:\\.\\d+)?))?",
+    r"(?:R\s*:\s*R|R/R|RR|risk[- ]reward)[^0-9]{0,12}(\d+(?:\.\d+)?)(?:\s*:\s*(\d+(?:\.\d+)?))?",
     re.IGNORECASE,
 )
 
@@ -219,7 +219,7 @@ def _verify_decision_authority(
         ratios: list[Decimal] = []
         text_value = str(rr_text)
         colon_matches = list(re.finditer(
-            r"(?<!\\d)(\\d+(?:\\.\\d+)?)\\s*:\\s*(\\d+(?:\\.\\d+)?)(?!\\d)",
+            r"(?<!\d)(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)(?!\d)",
             text_value,
         ))
         if colon_matches:
@@ -274,11 +274,11 @@ def _verify_decision_authority(
             default=str,
         ).lower()
         positive_entry_claim = bool(re.search(
-            r"\\b(?:buy now|sell now|enter now|open (?:a )?(?:long|short|position)|execute now)\\b|เข้า(?:ซื้อ|ขาย)?\\s*เลย|เปิด(?:ออเดอร์|สถานะ)",
+            r"\b(?:buy now|sell now|enter now|open (?:a )?(?:long|short|position)|execute now)\b|เข้า(?:ซื้อ|ขาย)?\s*เลย|เปิด(?:ออเดอร์|สถานะ)",
             narrative,
         ))
         negative_context = bool(re.search(
-            r"\\b(?:do not|don't|never|avoid|not)\\s+(?:enter|buy|sell|open)\\b|(?:ไม่|ห้าม|อย่า)\\s*(?:เข้า|ซื้อ|ขาย|เปิด)",
+            r"\b(?:do not|don't|never|avoid|not)\s+(?:enter|buy|sell|open)\b|(?:ไม่|ห้าม|อย่า)\s*(?:เข้า|ซื้อ|ขาย|เปิด)",
             narrative,
         ))
         if risk_gate == "BLOCKED" and (
@@ -363,6 +363,18 @@ def verify_output(
     cited_evidence_numbers = _cited_evidence_numbers(
         envelope["evidence"], evidence_refs
     )
+
+    decision_candidate = decision_object
+    if decision_candidate is None:
+        decision_candidate = (envelope.get("input_payload") or {}).get("decision_authority_lock")
+    decision_snapshot = _lock_mapping(decision_candidate)
+    if decision_snapshot is not None:
+        cited_evidence_numbers.update(
+            _numeric_strings(decision_snapshot.get("allowed_price_levels") or [])
+        )
+        cited_evidence_numbers.update(
+            _numeric_strings(decision_snapshot.get("rr_ratio") or [])
+        )
 
     # Deterministic levels are explicit governed inputs. They remain valid
     # price references even when the model cites a broader evidence ref.
