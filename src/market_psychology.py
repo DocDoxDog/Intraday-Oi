@@ -580,6 +580,7 @@ def _positioning_intent_hypotheses(
     dealer_regime = (
         "POSITIVE_GAMMA" if net_gex is not None and net_gex > 0
         else "NEGATIVE_GAMMA" if net_gex is not None and net_gex < 0
+        else "NEAR_ZERO_GAMMA" if net_gex == 0
         else "UNKNOWN"
     )
 
