@@ -48,14 +48,25 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         issues.append("CFD_PRICE_MISSING")
 
     price_conversion = parsed.get("price_conversion") or {}
-    price_timestamp = _ts(price_conversion.get("source_timestamp"))
+    delivery_snapshot = parsed.get("delivery_price_snapshot") or (parsed.get("raw_series") or {}).get("delivery_price_snapshot") or {}
+    delivery_reference = price_conversion.get("delivery_reference") or {}
+    reference_quality = str(delivery_snapshot.get("quality_status") or "").upper()
+    price_timestamp = _ts(
+        delivery_snapshot.get("market_timestamp")
+        or delivery_reference.get("source_timestamp")
+        or price_conversion.get("source_timestamp")
+    )
     price_age_seconds: float | None = None
     if price_timestamp is not None:
         price_age_seconds = max(0.0, (reference_now - price_timestamp).total_seconds())
-        if price_age_seconds > max_price_age_seconds:
+        if price_age_seconds > max_price_age_seconds or reference_quality in {"STALE", "INVALID"}:
             warnings.append("DELIVERY_PRICE_STALE")
+        elif reference_quality == "MOVED_AFTER_ANALYSIS":
+            warnings.append("PRICE_MOVED_AFTER_ANALYSIS")
     elif parsed.get("cfd_price") is not None:
         warnings.append("DELIVERY_PRICE_SOURCE_TIMESTAMP_MISSING")
+    if delivery_snapshot and reference_quality in {"STALE", "INVALID"}:
+        warnings.append("SPOT_REFERENCE_NOT_CURRENT")
 
     age_minutes: float | None = None
     if observed is None:
@@ -103,6 +114,12 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         "critical_fields": {
             "future_price": future is not None,
             "cfd_price": cfd is not None,
+            "spot_reference": (
+                reference_quality in {"FRESH", "MOVED_AFTER_ANALYSIS"}
+                and price_timestamp is not None
+                and price_age_seconds is not None
+                and price_age_seconds <= max_price_age_seconds
+            ) if delivery_snapshot else None,
             "observed_at": observed is not None,
         },
         "issues": issues,
