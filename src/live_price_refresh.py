@@ -87,6 +87,7 @@ def _build_snapshot(
     *,
     price: float,
     received_at: str,
+    analysis_cfd_price: float | None,
 ) -> dict[str, Any]:
     source = str(quote.get("source") or "unknown")
     symbol = str(quote.get("symbol") or "XAU/USD")
@@ -107,6 +108,7 @@ def _build_snapshot(
         "source": source,
         "source_endpoint": quote.get("source_endpoint"),
         "price": price,
+        "analysis_cfd_price": analysis_cfd_price,
         "market_timestamp": timestamp,
         "received_at": received_at,
         "quality_status": "FRESH",
@@ -150,27 +152,30 @@ def refresh_delivery_price(
             quote,
             price=new_price,
             received_at=received_at,
+            analysis_cfd_price=old_price,
         )
         move = new_price - old_price if old_price is not None else None
         atr = _m15_atr(parsed)
         tolerance = max((atr or 0.0) * drift_atr_multiple, minimum_drift_points)
 
-        parsed["cfd_price"] = new_price
+        # Keep the CFD-equivalent price and its stabilized basis immutable.
+        # The fresh XAU/USD quote is a separate spot reference, not an Exness
+        # XAUUSDm execution quote and not a replacement for the basis anchor.
         parsed["spot_price"] = new_price
+        parsed["spot_reference_price"] = new_price
         parsed["spot_source"] = snapshot["source"]
         parsed["delivery_price_snapshot"] = snapshot
         conversion = parsed.setdefault("price_conversion", {})
-        conversion.update({
+        conversion["delivery_reference"] = {
             "source_timestamp": timestamp,
             "age_seconds": age,
             "max_age_seconds": max_age_seconds,
             "source": snapshot["source"],
             "source_endpoint": quote.get("source_endpoint"),
-            "refresh_stage": "PRE_DELIVERY",
             "snapshot_id": snapshot["snapshot_id"],
             "instrument": snapshot["instrument"],
             "price_role": snapshot["price_role"],
-        })
+        }
 
         status = "REFRESHED"
         reason = None
@@ -185,7 +190,9 @@ def refresh_delivery_price(
             "status": status,
             "snapshot_id": snapshot["snapshot_id"],
             "old_price": old_price,
+            "analysis_cfd_price": old_price,
             "current_price": new_price,
+            "spot_reference_price": new_price,
             "move_points": round(move, 3) if move is not None else None,
             "atr14_m15": round(atr, 3) if atr is not None else None,
             "drift_tolerance_points": round(tolerance, 3),
@@ -203,8 +210,23 @@ def refresh_delivery_price(
     except Exception as exc:
         _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
         previous_snapshot = parsed.get("delivery_price_snapshot")
-        if isinstance(previous_snapshot, dict):
+        if not isinstance(previous_snapshot, dict):
+            previous_snapshot = {
+                "snapshot_id": None,
+                "instrument": "XAUUSD_SPOT_REFERENCE",
+                "symbol": "XAU/USD",
+                "source": "twelve_data",
+                "price": None,
+                "analysis_cfd_price": old_price,
+                "market_timestamp": None,
+                "received_at": datetime.now(timezone.utc).isoformat(),
+                "quality_status": "STALE",
+                "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+            }
+            parsed["delivery_price_snapshot"] = previous_snapshot
+        else:
             previous_snapshot["quality_status"] = "STALE"
+        parsed["spot_reference_quality"] = "STALE"
         result = {
             "version": "delivery-price-v2",
             "status": "FAILED",
