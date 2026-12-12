@@ -108,3 +108,21 @@ def test_fresh_core_macro_vote_survives_optional_feed_partial_status():
     assert result["expectation"] == "BULLISH"
     assert result["weighted_votes"]["BULLISH"] == 1
     assert any(row["domain"] == "macro" for row in result["directional_evidence"])
+
+
+def test_physical_gold_economics_cannot_cast_an_intraday_order_flow_vote():
+    parsed = {
+        "observed_at": "2026-12-11T10:00:00+00:00",
+        "raw_series": {},
+    }
+    domains = {
+        "microeconomics": {
+            "status": "AVAILABLE",
+            "aggressor_flow": {"classification": "NET_AGGRESSIVE_BUYING"},
+        }
+    }
+
+    result = build_evidence_fusion(parsed, {}, domains)
+
+    assert result["expectation"] == "UNCONFIRMED"
+    assert not any(row["domain"] == "classified_trade_flow" for row in result["directional_evidence"])
