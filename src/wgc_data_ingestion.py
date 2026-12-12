@@ -285,6 +285,9 @@ def fetch_wgc_quarterly_observations(
     )
     latest = max(row["period"] for row in rows)
     latest_rows = [row for row in rows if row["period"] == latest]
+    clock = now or datetime.now(timezone.utc)
+    if clock.tzinfo is None:
+        clock = clock.replace(tzinfo=timezone.utc)
     return {
         "status": "AVAILABLE",
         "source": WGC_SOURCE,
@@ -294,9 +297,7 @@ def fetch_wgc_quarterly_observations(
         "published_at": published_at,
         "page_data_as_of": page_data_as_of,
         "source_api_response_time": api_response_time,
-        "retrieved_at": (
-            now or datetime.now(timezone.utc)
-        ).astimezone(timezone.utc).isoformat(),
+        "retrieved_at": clock.astimezone(timezone.utc).isoformat(),
         "latest_period": latest,
         "observation_count": len(rows),
         "metric_count": len({row["metric"] for row in rows}),
