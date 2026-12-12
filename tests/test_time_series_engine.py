@@ -162,6 +162,8 @@ def test_event_study_uses_completed_bar_close_not_bar_open_timestamp():
     assert window["baseline_bar_time"] == (start + timedelta(minutes=10)).isoformat()
     assert window["post_5m_bar_time"] == (start + timedelta(minutes=15)).isoformat()
     assert window["post_5m_bar_time"] != (event + timedelta(minutes=5)).isoformat()
+    assert window["measurement_resolution_minutes"] == 5
+    assert "completed by each event-window cutoff" in window["measurement_method"]
 
 
 def test_event_study_does_not_fallback_to_stale_pre_release_baseline():
