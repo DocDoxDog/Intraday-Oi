@@ -45,7 +45,7 @@ def build_data_clock(parsed: dict[str, Any]) -> dict[str, Any]:
         else "UNKNOWN"
     )
     return {
-        "version": "data-clock-v2",
+        "version": "data-clock-v1",
         "entries": [
             entry("futures_price", REALTIME, "quikstrike_snapshot", observed_at=observed,
                   status="OK" if parsed.get("future_price") is not None else "UNKNOWN"),
