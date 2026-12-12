@@ -219,11 +219,18 @@ def test_delivery_spot_snapshot_reanchors_oi_profile_to_live_spot():
     }
 
     profile = _extract_oi_profile(parsed, basis=25.1)
-    first_raw_strike = parsed["raw_series"]["strike_rows"][0]["strike"]
     expected_basis = parsed["future_price"] - 3810.0
+    expected_strikes = {
+        round(row["strike"] - expected_basis, 5)
+        for row in parsed["raw_series"]["strike_rows"]
+    }
+    actual_strikes = {round(row["strike"], 5) for row in profile}
 
-    assert profile[0]["strike"] == first_raw_strike - expected_basis
-    assert profile[0]["strike"] != parsed["raw_series"]["strike_rows"][0]["strike_cfd"]
+    assert actual_strikes == expected_strikes
+    assert actual_strikes != {
+        round(row["strike_cfd"], 5)
+        for row in parsed["raw_series"]["strike_rows"]
+    }
 
 
 def test_delivery_spot_snapshot_rebases_oi_levels_and_gamma_zones():
@@ -266,4 +273,4 @@ def test_stale_delivery_spot_snapshot_is_not_used_as_live_chart_price():
     }
 
     assert _spot_reference_price(parsed) is None
-    assert render_tv_chart(parsed, "m15", ai_result=_ai())[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+    assert render_tv_chart(parsed, "m15", ai_result=_ai())[:8] == b"\x89PNG\r\n\x1a\n"
