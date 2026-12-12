@@ -323,6 +323,8 @@ def test_psychology_packet_carries_observable_events_and_non_directional_hypothe
 
     assert result["status"] == "VALID"
     assert result["observed_state"] == "FAILED_BREAKOUT"
+    assert result["state"] == "FAILED_BREAKOUT"
+    assert result["players"]["trapped_side"] == "UNKNOWN"
     assert result["recent_wall_events"][0]["reaction"] == "REJECT_UP"
     assert result["squeeze_hypothesis"]["status"] == "DEVELOPING"
     assert result["dealer_hedging_hypothesis"]["regime"] == "NEGATIVE_GAMMA"
