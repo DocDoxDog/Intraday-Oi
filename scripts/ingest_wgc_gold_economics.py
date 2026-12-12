@@ -78,7 +78,12 @@ def main(argv: list[str] | None = None) -> int:
                 "error": type(exc).__name__,
             }, ensure_ascii=False))
             return 2
-        if not latest or latest.get("period") != result["latest_period"]:
+        if (
+            not latest
+            or latest.get("period") != result["latest_period"]
+            or latest.get("snapshot_id") != result["snapshot_id"]
+            or latest.get("snapshot_complete") is not True
+        ):
             print(json.dumps({
                 **summary,
                 "status": "PERSISTENCE_VERIFY_FAILED",
@@ -87,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
             return 3
         summary["written"] = written
         summary["verified_latest_period"] = latest["period"]
+        summary["verified_snapshot_id"] = latest["snapshot_id"]
+        summary["verified_snapshot_complete"] = latest["snapshot_complete"]
         summary["verified_metric_count"] = len(latest.get("metrics") or {})
 
     print(json.dumps(summary, ensure_ascii=False, indent=2))
