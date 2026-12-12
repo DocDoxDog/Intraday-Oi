@@ -314,7 +314,11 @@ def test_psychology_packet_carries_observable_events_and_non_directional_hypothe
                 "hypotheses": [{"hypothesis": "CALL_BUILD_REJECTED", "strike": 4200}],
                 "interpretation_contract": {"what_we_cannot_say": ["Who bought or wrote the option."]},
             },
-            "players": {"trapped_side": "UNKNOWN", "call": {}, "put": {}},
+            "players": {
+                "trapped_side": "UNKNOWN",
+                "call": {"read": "Call-side rejection hypothesis.", "limitations": ["No participant identity."]},
+                "put": {"read": "Put-side support hypothesis."},
+            },
             "wall_migration": {"status": "STABLE"},
         },
     }
@@ -330,7 +334,7 @@ def test_psychology_packet_carries_observable_events_and_non_directional_hypothe
     assert result["dealer_hedging_hypothesis"]["regime"] == "NEGATIVE_GAMMA"
     assert result["positioning_intent"]["market_game"] == "FAILED_BREAKOUT_TRAP"
     assert result["option_side_hypotheses"][0]["side"] == "CALL"
-    assert result["option_side_hypotheses"][0]["read"] == "Call-side hypothesis read is not provided."
+    assert result["option_side_hypotheses"][0]["read"] == "Call-side rejection hypothesis."
     assert result["wall_migration"]["status"] == "STABLE"
     assert result["directional_vote"] == "NONE"
     assert "do not identify participant emotion" in result["interpretation"]
