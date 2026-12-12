@@ -165,3 +165,26 @@ def test_stale_wall_history_is_not_reported_as_latest_psychology_reaction():
     result = build_evidence_fusion(parsed, {}, {})
 
     assert result["market_psychology"]["last_wall_reaction"] is None
+
+
+def test_fusion_prefers_current_domain_psychology_over_stale_raw_snapshot():
+    parsed = {
+        "observed_at": "2026-12-11T10:00:00+00:00",
+        "raw_series": {
+            "market_psychology": {
+                "wall_events": [{"reaction": "REJECT_UP"}],
+                "fresh_wall_events": [{"reaction": "REJECT_UP"}],
+            }
+        },
+    }
+    domains = {
+        "psychology": {
+            "state": "OBSERVE",
+            "wall_events": [{"reaction": "ACCEPT_UP", "age_m15_bars": 0}],
+            "fresh_wall_events": [{"reaction": "ACCEPT_UP", "age_m15_bars": 0}],
+        }
+    }
+
+    result = build_evidence_fusion(parsed, {}, domains)
+
+    assert result["market_psychology"]["last_wall_reaction"] == "ACCEPT_UP"
