@@ -107,6 +107,8 @@ def _request_text(
         final_url = getattr(response, "url", None)
         if final_url and urlparse(final_url).hostname not in allowed_hosts:
             raise WGCIngestionError("source redirected outside the allowed host list")
+    except WGCIngestionError:
+        raise
     except Exception as exc:
         raise WGCIngestionError(f"source request failed: {type(exc).__name__}") from exc
     content = getattr(response, "content", None)
