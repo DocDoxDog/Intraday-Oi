@@ -172,3 +172,29 @@ def test_wgc_same_quarter_context_preserves_publication_and_retrieval_metadata()
     assert result["published_at"] == "2026-11-03"
     assert result["page_data_as_of"] == "2026-09-30"
     assert "not USD fund flows" in result["metrics"]["gold_etf_demand_tonnes"]["definition"]
+
+
+def test_incomplete_source_packet_cannot_be_promoted_to_available():
+    demand = _metric(48, "2026-09-30")
+    demand["period"] = "2026-Q3"
+    supply = _metric(900, "2026-09-30")
+    supply["period"] = "2026-Q3"
+    parsed = {
+        "raw_series": {
+            "gold_market_economics": {
+                "status": "PARTIAL",
+                "period": "2026-Q3",
+                "missing_metrics": ["gold_etf_demand_tonnes"],
+                "metrics": {
+                    "central_bank_net_purchases_tonnes": demand,
+                    "mine_production_tonnes": supply,
+                },
+            }
+        }
+    }
+
+    result = build_gold_market_economics_context(parsed, now=NOW)
+
+    assert result["status"] == "PARTIAL"
+    assert result["source_status"] == "PARTIAL"
+    assert result["missing_metrics"] == ["gold_etf_demand_tonnes"]
