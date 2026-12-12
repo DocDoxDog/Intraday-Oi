@@ -867,10 +867,13 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         paragraphs.append(
             f"{headline} เป็นข่าวระดับ{impact_label}"
             + (f" และ{stage}" if stage else "")
-            + f" {data_text}. {implication} ระหว่างเหตุการณ์ควรหลีกเลี่ยงการไล่ราคา "
-            "และรอให้ราคาแสดงการยืนเหนือหรือใต้ระดับสำคัญก่อนใช้แผน"
+            + f" {data_text}. {implication}"
         )
 
+    paragraphs.append(
+        "ในภาพรวม ควรหลีกเลี่ยงการเปิดสถานะระหว่างช่วงประกาศข่าว "
+        "และรอให้ราคาแสดงการยืนเหนือหรือใต้ระดับสำคัญ พร้อมดูทิศทาง USD และ Treasury yields ก่อนใช้แผน"
+    )
     return "\n\n".join(paragraphs)
 
 __all__ = ["render_market_commentary", "render_trade_plan", "render_macro_news"]
