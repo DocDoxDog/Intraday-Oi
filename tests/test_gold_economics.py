@@ -54,8 +54,8 @@ def test_stale_metrics_are_retained_for_audit_but_not_counted_as_available():
         "raw_series": {
             "gold_market_economics": {
                 "metrics": {
-                    "gold_etf_net_flows_tonnes": _metric(48, "2026-10-01"),
-                    "mine_production_tonnes": _metric(900, "2026-10-01"),
+                    "gold_etf_net_flows_tonnes": _metric(48, "2026-06-01"),
+                    "mine_production_tonnes": _metric(900, "2026-06-01"),
                 }
             }
         }
