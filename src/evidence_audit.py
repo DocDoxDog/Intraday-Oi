@@ -214,7 +214,7 @@ def event_bootstrap_test(
         total = 0.0
         for _ in range(n):
             state ^= (state << 13) & 0xFFFFFFFF
-            state ^= (state >> 17)
+            state ^= state >> 17
             state ^= (state << 5) & 0xFFFFFFFF
             total += centered[state % n]
         sample = total / n
