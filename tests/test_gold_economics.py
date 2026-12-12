@@ -30,7 +30,7 @@ def test_fresh_demand_and_supply_records_are_available_but_not_intraday_signal()
         "raw_series": {
             "gold_market_economics": {
                 "metrics": {
-                    "gold_etf_net_flows_tonnes": _metric(48, "2026-12-10"),
+                    "gold_etf_demand_tonnes": _metric(48, "2026-12-10"),
                     "jewellery_demand_tonnes": _metric(320, "2026-11-30"),
                     "mine_production_tonnes": _metric(900, "2026-11-30"),
                     "recycling_tonnes": _metric(350, "2026-11-30"),
@@ -44,7 +44,7 @@ def test_fresh_demand_and_supply_records_are_available_but_not_intraday_signal()
     assert result["status"] == "AVAILABLE"
     assert result["coverage"]["demand_coverage"] == 2
     assert result["coverage"]["supply_coverage"] == 2
-    assert result["metrics"]["gold_etf_net_flows_tonnes"]["usable"] is True
+    assert result["metrics"]["gold_etf_demand_tonnes"]["usable"] is True
     assert result["directional_signal"] == "NONE"
     assert result["horizon"] == "STRUCTURAL_SLOW_CONTEXT"
 
@@ -109,3 +109,66 @@ def test_future_dated_physical_metric_is_rejected_not_marked_stale():
     assert result["status"] == "UNKNOWN"
     assert result["invalid_metrics"] == ["central_bank_net_purchases_tonnes"]
     assert result["stale_metrics"] == []
+
+
+def test_wgc_metrics_from_different_reporting_periods_are_partial():
+    demand = _metric(48, "2026-09-30")
+    demand["period"] = "2026-Q3"
+    supply = _metric(900, "2026-06-30")
+    supply["period"] = "2026-Q2"
+    parsed = {
+        "raw_series": {
+            "gold_market_economics": {
+                "source": "World Gold Council",
+                "dataset": "wgc_gold_supply_demand_quarterly",
+                "period": "2026-Q3",
+                "metrics": {
+                    "gold_etf_demand_tonnes": demand,
+                    "mine_production_tonnes": supply,
+                },
+            }
+        }
+    }
+
+    result = build_gold_market_economics_context(parsed, now=NOW)
+
+    assert result["status"] == "PARTIAL"
+    assert result["period_consistent"] is False
+    assert result["period"] is None
+
+
+def test_wgc_same_quarter_context_preserves_publication_and_retrieval_metadata():
+    demand = _metric(48, "2026-09-30")
+    demand.update({
+        "period": "2026-Q3",
+        "published_at": "2026-11-03",
+        "retrieved_at": "2026-12-12T12:00:00+00:00",
+        "definition": "Quarterly change in physically-backed ETF holdings, tonnes; not USD fund flows.",
+        "source_api_url": "https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+    })
+    supply = _metric(900, "2026-09-30")
+    supply["period"] = "2026-Q3"
+    parsed = {
+        "raw_series": {
+            "gold_market_economics": {
+                "source": "World Gold Council",
+                "dataset": "wgc_gold_supply_demand_quarterly",
+                "period": "2026-Q3",
+                "published_at": "2026-11-03",
+                "page_data_as_of": "2026-09-30",
+                "retrieved_at": "2026-12-12T12:00:00+00:00",
+                "metrics": {
+                    "gold_etf_demand_tonnes": demand,
+                    "mine_production_tonnes": supply,
+                },
+            }
+        }
+    }
+
+    result = build_gold_market_economics_context(parsed, now=NOW)
+
+    assert result["status"] == "AVAILABLE"
+    assert result["period"] == "2026-Q3"
+    assert result["published_at"] == "2026-11-03"
+    assert result["page_data_as_of"] == "2026-09-30"
+    assert "not USD fund flows" in result["metrics"]["gold_etf_demand_tonnes"]["definition"]
