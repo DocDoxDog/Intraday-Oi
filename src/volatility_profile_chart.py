@@ -434,6 +434,7 @@ def render_volatility_profile(
         _n(parsed.get("cfd_price"))
         if live_bar else _n(candles[-1].get("close"))
     )
+    price_marker_color = GREEN if live_bar else GOLD
     last_bar_label = _ict_bar_label(candles[-1].get("datetime"))
     profile = _profile(parsed, anchor)
     oi_sd = _oi_weighted_sd_levels(profile)
