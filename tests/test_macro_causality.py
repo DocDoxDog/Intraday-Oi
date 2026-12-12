@@ -136,3 +136,25 @@ def test_unmatched_event_does_not_borrow_latest_unrelated_market_reaction():
     assert result["market_reaction"]["post_5m_return"] is None
     assert result["market_reaction"]["post_30m_return"] is None
     assert result["market_reaction"]["post_5m_direction"] == "UNKNOWN"
+
+
+def test_event_reaction_matches_equivalent_utc_timestamp_formats():
+    parsed = {
+        "raw_series": {
+            "time_series": {
+                "news_event_windows": [{
+                    "event_time": "2026-12-12T13:30:00+00:00",
+                    "post_5m_return": 0.003,
+                    "post_30m_return": 0.005,
+                }]
+            }
+        }
+    }
+
+    result = build_macro_event_causality(
+        _action(event_time="2026-12-12T13:30:00Z"),
+        parsed,
+    )
+
+    assert result["market_reaction"]["post_5m_return"] == 0.003
+    assert result["market_reaction"]["post_30m_return"] == 0.005
