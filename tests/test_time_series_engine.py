@@ -181,3 +181,4 @@ def test_event_study_does_not_fallback_to_stale_pre_release_baseline():
 
     assert window["release_price"] is None
     assert window["post_5m_return"] is None
+    assert window["response_ready"] is False
