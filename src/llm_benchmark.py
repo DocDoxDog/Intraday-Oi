@@ -56,7 +56,7 @@ class BenchmarkInputError(ValueError):
 
 
 def _required_schema() -> dict[str, Any]:
-    schema = _required_schema()
+    schema = _schema_for_task(TASK)
     if not isinstance(schema, dict):
         raise BenchmarkInputError("MARKET_NARRATIVE_SCHEMA_MISSING")
     return schema
@@ -163,7 +163,7 @@ def _schema_instruction(schema: dict[str, Any]) -> str:
 
 def build_case_request(case: dict[str, Any]) -> tuple[str, dict[str, Any], str]:
     envelope = case["envelope"]
-    schema = _schema_for_task(TASK)
+    schema = _required_schema()
     system_instruction = build_system_instruction(
         case["static_prefix"], task=TASK
     ) + _schema_instruction(schema)
@@ -455,7 +455,7 @@ def run_benchmark(
         if not api_keys.get(provider):
             raise BenchmarkInputError(f"API_KEY_MISSING:{provider}")
 
-    schema = _schema_for_task(TASK)
+    schema = _required_schema()
     records_by_model: dict[str, list[dict[str, Any]]] = {}
     for model_key in model_keys:
         model_config = models[model_key]
