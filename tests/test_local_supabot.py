@@ -1,34 +1,30 @@
 from __future__ import annotations
 
+import pytest
+
 from src import local_supabot
+from src.local_supabot import LocalSupaBOTError
 
 
-def test_numeric_verifier_repair_forbids_derived_numbers(monkeypatch):
+def test_numeric_verifier_rejects_derived_numbers_without_llm_repair(monkeypatch):
     calls = []
 
     class FakeGateway:
         def generate(self, envelope, *, static_prefix, dynamic_suffix):
             calls.append(static_prefix)
-            if len(calls) == 1:
-                return {
-                    "status": "SUCCESS",
-                    "claims": {
-                        "evidence_refs": ["E1"],
-                        "narrative": {"summary": "risk/reward 1.5"},
-                    },
-                    "run_id": "r1",
-                }
             return {
                 "status": "SUCCESS",
                 "claims": {
                     "evidence_refs": ["E1"],
-                    "narrative": {"summary": "risk/reward remains conditional"},
+                    "narrative": {"summary": "risk/reward 1.5"},
                 },
-                "run_id": "r2",
+                "run_id": "r1",
             }
 
     monkeypatch.setattr(local_supabot, "LLMGateway", FakeGateway)
-    monkeypatch.setattr(local_supabot, "_persist_non_blocking", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        local_supabot, "_persist_non_blocking", lambda *args, **kwargs: None
+    )
 
     envelope = {
         "product": "GC",
@@ -41,13 +37,16 @@ def test_numeric_verifier_repair_forbids_derived_numbers(monkeypatch):
         },
     }
 
-    result = local_supabot.generate_market_narrative(
-        envelope,
-        static_prefix="analyst contract",
-        dynamic={"derived_numeric_policy": "deterministic engine owns derived numbers"},
-    )
+    with pytest.raises(
+        LocalSupaBOTError,
+        match="LLM_VERIFICATION_REJECTED:UNSUPPORTED_NUMERIC_CLAIMS:1.5",
+    ):
+        local_supabot.generate_market_narrative(
+            envelope,
+            static_prefix="analyst contract",
+            dynamic={"derived_numeric_policy": "deterministic engine owns derived numbers"},
+        )
 
-    assert len(calls) == 2
-    assert "Unsupported values reported by verifier MUST disappear" in calls[1]
-    assert "Do not calculate RR yourself" in calls[1]
-    assert result["verification"]["verdict"] == "PASS"
+    # The verifier rejection is final for the LLM path. The caller must use
+    # deterministic_analyst fallback rather than invoking a repair completion.
+    assert len(calls) == 1
