@@ -33,7 +33,7 @@ MAX_API_BYTES = 5_000_000
 SERIES_MAP = {
     ("demand_quarterly", "central banks"): (
         "central_bank_net_purchases_tonnes",
-        "Quarterly central-bank net purchases, tonnes.",
+        "Quarterly net purchases by central banks and other official institutions, including estimated unreported activity; tonnes; subject to revision.",
     ),
     ("demand_quarterly", "etfs"): (
         "gold_etf_demand_tonnes",
@@ -256,6 +256,18 @@ def parse_wgc_chart_payload(
                 value = _finite_number(raw_value)
                 if value is None:
                     continue
+                period_year = int(period[:4])
+                historical_methodology = (
+                    "WGC historical synthesis of Metals Focus and GFMS data using statistical techniques"
+                    if period_year <= 2013 else "Metals Focus quarterly series"
+                )
+                data_coverage = (
+                    "REPORTED_PLUS_ESTIMATED_UNREPORTED"
+                    if metric_name == "central_bank_net_purchases_tonnes"
+                    else "CHANGE_IN_PHYSICAL_HOLDINGS_TONNES"
+                    if metric_name == "gold_etf_demand_tonnes"
+                    else "WGC_SECTOR_AGGREGATE"
+                )
                 output.append({
                     "snapshot_id": snapshot,
                     "source": WGC_SOURCE,
@@ -266,6 +278,9 @@ def parse_wgc_chart_payload(
                     "value": value,
                     "unit": "tonnes",
                     "definition": definition,
+                    "historical_methodology": historical_methodology,
+                    "data_coverage": data_coverage,
+                    "revision_policy": "SUBJECT_TO_REVISION",
                     "source_url": source_url,
                     "source_api_url": api_url,
                     "published_at": page_published_at,
@@ -362,6 +377,8 @@ def fetch_wgc_quarterly_observations(
         "limitations": [
             "ETF demand is the quarterly change in physical ETF holdings (tonnes), not USD fund flows.",
             "The WGC secure ETF holdings/flows endpoints are not part of this public ingestion.",
+            "Quarterly central-bank demand includes estimated unreported activity; it is not comparable to WGC monthly reported-only statistics and may be revised.",
+            "WGC historical data from 2010-Q1 through 2013-Q4 is a synthesized series; from 2014-Q1 onward the series is provided by Metals Focus.",
             "OTC investment demand is not separately exposed by this chart and is not inferred as a residual.",
             "Quarterly observations are structural context and must not be treated as intraday order flow.",
         ],
@@ -387,6 +404,9 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
             "source_api_response_time": row.get("source_api_response_time"),
             "retrieved_at": row["retrieved_at"],
             "definition": row["definition"],
+            "historical_methodology": row["historical_methodology"],
+            "data_coverage": row["data_coverage"],
+            "revision_policy": row["revision_policy"],
         }
     return {
         "status": ingestion.get("status", "UNKNOWN"),
