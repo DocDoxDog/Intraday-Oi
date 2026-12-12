@@ -175,6 +175,8 @@ def test_load_latest_wgc_packet_reads_only_latest_quarter_metrics():
 def test_snapshot_verifier_detects_complete_and_incomplete_persistence():
     snapshot_id = "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1"
     complete_rows = [_observation(), _observation("gold_etf_demand_tonnes", -20), _observation("recycling_tonnes", 305)]
+    for row in complete_rows:
+        row["snapshot_complete"] = False
     incomplete_rows = complete_rows[:2]
 
     assert verify_wgc_snapshot(snapshot_id, 3, client=_Client(complete_rows)) is True
