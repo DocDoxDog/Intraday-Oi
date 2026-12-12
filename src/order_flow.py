@@ -15,7 +15,9 @@ def _num(v: Any) -> float | None:
         return None
 
 def _classify_trade(t: dict[str, Any]) -> tuple[str | None, float | None]:
-    side = str(t.get("aggressor_side") or t.get("side") or "").upper()
+    # Only an explicit aggressor label is accepted. A generic "side" field
+    # may describe the buyer/seller of record rather than the initiator.
+    side = str(t.get("aggressor_side") or "").upper()
     price = _num(t.get("price"))
     bid = _num(t.get("bid"))
     ask = _num(t.get("ask"))
@@ -32,21 +34,38 @@ def _classify_trade(t: dict[str, Any]) -> tuple[str | None, float | None]:
 def _book_metrics(book: list[dict[str, Any]]) -> dict[str, Any]:
     if not book:
         return {"status": "UNKNOWN"}
-    rows = [x for x in book if isinstance(x, dict)]
-    bids = [_num(x.get("bid_size")) for x in rows]
-    asks = [_num(x.get("ask_size")) for x in rows]
-    bids = [x for x in bids if x is not None and x >= 0]
-    asks = [x for x in asks if x is not None and x >= 0]
-    bid = bids[0] if bids else None
-    ask = asks[0] if asks else None
-    denom = (bid + ask) if bid is not None and ask is not None else None
-    imbalance = ((bid - ask) / denom) if denom else None
-    bid_px = _num(rows[0].get("bid_price"))
-    ask_px = _num(rows[0].get("ask_price"))
-    spread = ask_px - bid_px if bid_px is not None and ask_px is not None else None
-    return {"status": "OK", "best_bid_depth": bid, "best_ask_depth": ask,
-            "imbalance": round(imbalance, 6) if imbalance is not None else None,
-            "spread": round(spread, 6) if spread is not None else None}
+
+    rows = [row for row in book if isinstance(row, dict)]
+    if not rows:
+        return {"status": "UNKNOWN"}
+
+    # A usable Level-I snapshot needs both best prices and both displayed sizes.
+    # Never mark a partial/malformed book as a valid bid/ask observation.
+    row = rows[0]
+    bid = _num(row.get("bid_size"))
+    ask = _num(row.get("ask_size"))
+    bid_px = _num(row.get("bid_price"))
+    ask_px = _num(row.get("ask_price"))
+    if (
+        bid is None or ask is None or bid < 0 or ask < 0
+        or bid_px is None or ask_px is None
+        or bid_px <= 0 or ask_px <= 0
+    ):
+        return {"status": "UNKNOWN"}
+
+    denom = bid + ask
+    imbalance = (bid - ask) / denom if denom > 0 else None
+    spread = ask_px - bid_px
+    return {
+        "status": "OK",
+        "best_bid_depth": bid,
+        "best_ask_depth": ask,
+        "best_bid_price": bid_px,
+        "best_ask_price": ask_px,
+        "imbalance": round(imbalance, 6) if imbalance is not None else None,
+        "spread": round(spread, 6),
+        "quote_state": "CROSSED" if spread < 0 else "LOCKED" if spread == 0 else "NORMAL",
+    }
 
 def build_order_flow_context(trades: list[dict[str, Any]] | None = None,
                              book: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -58,7 +77,7 @@ def build_order_flow_context(trades: list[dict[str, Any]] | None = None,
             continue
         side, price = _classify_trade(t)
         size = _num(t.get("size") if t.get("size") is not None else t.get("quantity"))
-        if side and size is not None and size >= 0:
+        if side and size is not None and size > 0:
             classified.append((side, price, size))
     if not trades and not book:
         return {
@@ -95,7 +114,7 @@ def build_order_flow_context(trades: list[dict[str, Any]] | None = None,
         "availability": "OBSERVED",
         "source_fields_used": sorted({
             key for t in trades if isinstance(t, dict) for key in t.keys()
-            if key in {"aggressor_side","side","price","bid","ask","size","quantity"}
+            if key in {"aggressor_side","price","bid","ask","size","quantity"}
         }),
         "aggression": {
             "buy": buy if classified else None,
@@ -106,6 +125,7 @@ def build_order_flow_context(trades: list[dict[str, Any]] | None = None,
             "price_displacement": displacement,
         },
         "book": book_metrics,
+        "unclassified_trade_count": max(0, len([t for t in trades if isinstance(t, dict)]) - len(classified)),
         "hypotheses": hypotheses,
         "limitations": [
             "Aggressor classification falls back to quote test only when bid/ask are supplied.",
