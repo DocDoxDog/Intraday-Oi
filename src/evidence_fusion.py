@@ -108,6 +108,7 @@ def build_evidence_fusion(
     # Directional intraday flow belongs to market microstructure, not to the
     # slower physical gold supply/demand economics layer.
     micro = domains.get("microstructure") or {}
+    gold_economics = domains.get("microeconomics") or domains.get("gold_market_economics") or {}
     aggression = micro.get("aggressor_flow") or {}
     micro_direction = _direction(aggression.get("classification"))
     if micro_direction != "UNKNOWN" and micro.get("status") == "AVAILABLE":
@@ -222,7 +223,12 @@ def build_evidence_fusion(
         "note": "COT is weekly, based on Tuesday positions and normally released Friday; use as slow positioning context, not intraday flow.",
     }
 
-    wall_events = psychology.get("wall_events") or []
+    wall_events = psychology.get("fresh_wall_events")
+    if wall_events is None:
+        wall_events = [
+            row for row in (psychology.get("wall_events") or [])
+            if isinstance(row, dict) and row.get("fresh_for_intraday") is True
+        ]
     last_wall_event = wall_events[-1] if wall_events else None
     psychology_context = {
         "observed_state": psychology.get("state", "UNKNOWN"),
@@ -279,7 +285,9 @@ def build_evidence_fusion(
             "usd": (macro_state.get("series") or {}).get("broad_usd") or {},
             "role": "Slow explanatory context; require fresh aligned source observations and observed gold-price response before assigning a short-term effect.",
         },
-        "microeconomics": micro,
+        "microstructure": micro,
+        "microeconomics": gold_economics,
+        "gold_market_economics": gold_economics,
         "market_psychology": psychology_context,
         "event_risk": _event_risk(parsed, now),
         "method": "Evidence fusion; OI is contextual only; no probability claim and no hidden participant-intent inference.",
