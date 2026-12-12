@@ -128,6 +128,16 @@ def test_parse_output_accepts_json_fence():
     assert llm_benchmark._parse_output(fence + 'json\n{"ok": true}\n' + fence) == {"ok": True}
 
 
+def test_validate_cases_requires_evidence_availability_clock():
+    case = make_case()
+    case["envelope"]["evidence"]["EVIDENCE_PRICE"].pop("observed_at")
+    with pytest.raises(
+        llm_benchmark.BenchmarkInputError,
+        match="CASE_PIT_REJECTED:.*missing_availability_clock",
+    ):
+        llm_benchmark.validate_cases([case])
+
+
 def test_estimated_cost_uses_configured_token_rates():
     model = {
         "input_usd_per_million": 0.33,
