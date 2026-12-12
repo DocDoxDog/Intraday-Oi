@@ -91,3 +91,21 @@ def test_metrics_without_source_date_or_tonnage_units_are_rejected():
 
     assert result["status"] == "UNKNOWN"
     assert result["invalid_metrics"] == ["central_bank_net_purchases_tonnes"]
+
+
+def test_future_dated_physical_metric_is_rejected_not_marked_stale():
+    parsed = {
+        "raw_series": {
+            "gold_market_economics": {
+                "metrics": {
+                    "central_bank_net_purchases_tonnes": _metric(300, "2026-12-20"),
+                }
+            }
+        }
+    }
+
+    result = build_gold_market_economics_context(parsed, now=NOW)
+
+    assert result["status"] == "UNKNOWN"
+    assert result["invalid_metrics"] == ["central_bank_net_purchases_tonnes"]
+    assert result["stale_metrics"] == []
