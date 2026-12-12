@@ -55,6 +55,7 @@ class _Client:
 def _observation(metric="mine_production_tonnes", value=900):
     return {
         "snapshot_id": "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1",
+        "snapshot_observation_count": 3,
         "source": "World Gold Council",
         "dataset": "wgc_gold_supply_demand_quarterly",
         "metric": metric,
@@ -78,6 +79,8 @@ def _observation(metric="mine_production_tonnes", value=900):
 def test_upsert_wgc_observations_uses_unique_source_dataset_metric_period():
     client = _Client()
     rows = [_observation(), _observation("gold_etf_demand_tonnes", -20)]
+    for row in rows:
+        row["snapshot_observation_count"] = len(rows)
 
     written = upsert_wgc_gold_economics(rows, client=client)
 
@@ -138,6 +141,8 @@ def test_load_latest_wgc_packet_returns_one_period_only():
     assert packet["status"] == "PARTIAL"
     assert "central_bank_net_purchases_tonnes" in packet["missing_metrics"]
     assert packet["snapshot_id"] == "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1"
+    assert packet["snapshot_complete"] is True
+    assert packet["snapshot_observation_count"] == 3
     assert set(packet["metrics"]) == {"mine_production_tonnes", "gold_etf_demand_tonnes"}
     assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
     assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
