@@ -12,11 +12,13 @@ def _client():
 
 
 def persist_llm_run(result: dict[str, Any], envelope: dict[str, Any]) -> None:
-    claims = result.get("claims") if isinstance(result.get("claims"), dict) else {}
-    verification = (
-        result.get("verification")
-        if isinstance(result.get("verification"), dict)
-        else {}
+    raw_claims = result.get("claims")
+    claims: dict[str, Any] = (
+        raw_claims if isinstance(raw_claims, dict) else {}
+    )
+    raw_verification = result.get("verification")
+    verification: dict[str, Any] = (
+        raw_verification if isinstance(raw_verification, dict) else {}
     )
     latency = result.get("latency_ms")
     payload = {
