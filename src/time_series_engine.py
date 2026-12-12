@@ -335,8 +335,8 @@ def _news_event_windows(
             "post_60m_price": points["post_60m"].get("close") if points["post_60m"] else None,
             "post_4h_price": points["post_4h"].get("close") if points["post_4h"] else None,
             "next_day_price": points["next_day"].get("close") if points["next_day"] else None,
-            "response_ready": bool(points["post_5m"]),
-            "long_horizon_ready": bool(points["post_4h"] or points["next_day"]),
+            "response_ready": bool(base and points["post_5m"]),
+            "long_horizon_ready": bool(base and (points["post_4h"] or points["next_day"])),
         })
     return output
 def _oi_series_summary(points: list[dict[str, Any]]) -> dict[str, Any]:
