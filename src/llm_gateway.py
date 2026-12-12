@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,17 +44,17 @@ def _schemas_equal(left: dict[str, Any], right: dict[str, Any]) -> bool:
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _parse_ts(value: Any, field: str) -> datetime:
     try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(str(value))
     except (TypeError, ValueError) as exc:
         raise LLMGatewayError(f"INVALID_TIMESTAMP:{field}") from exc
     if parsed.tzinfo is None:
         raise LLMGatewayError(f"TIMESTAMP_TIMEZONE_REQUIRED:{field}")
-    return parsed.astimezone(timezone.utc)
+    return parsed.astimezone(UTC)
 
 
 def _task_config(task: str) -> dict[str, Any]:
