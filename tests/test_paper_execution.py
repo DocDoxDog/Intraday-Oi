@@ -93,7 +93,6 @@ def test_invalid_tick_size_is_rejected():
         simulate_fill(order, quote, latency_ms=100, tick_size=0)
 
 
-
 def test_reference_price_drift_is_counted_as_slippage_not_ignored():
     order = PaperOrder(
         "gap-1",
