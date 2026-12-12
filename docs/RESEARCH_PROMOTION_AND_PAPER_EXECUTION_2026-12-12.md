@@ -28,6 +28,7 @@ These are evidence stages, not recommendations or guarantees of future profitabi
 ## Paper execution assumptions
 
 - Paper orders require `execution_ready`, risk status PASS and no explicit blocking `trade_permission`.
+- Paper orders require an explicit supported `order_type` (`MARKET` or `LIMIT`); stop/stop-limit execution is rejected until trigger-path simulation is implemented.
 - An explicit permission such as `WAIT_CONFIRMATION` overrides an `execution_ready` flag. Legacy routes without a permission field may use the old readiness/risk fallback, but remain paper-only.
 - A quote must be timestamped at or after order submission plus modeled latency.
 - A non-marketable limit order returns `NO_FILL`; it is never filled at its requested limit merely because no newer quote is supplied.
