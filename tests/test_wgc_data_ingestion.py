@@ -116,7 +116,7 @@ def test_wgc_fetch_discovers_public_endpoint_and_builds_latest_packet():
     ]
     assert result["latest_period"] == "2026-Q3"
     assert result["snapshot_id"] == packet["snapshot_id"]
-    assert result["observation_count"] == 16
+    assert result["observation_count"] == 18
     assert result["published_at"] == "2026-11-03"
     assert result["page_modified_at"] == "2026-11-04"
     assert result["page_data_as_of"] == "2026-09-30"
