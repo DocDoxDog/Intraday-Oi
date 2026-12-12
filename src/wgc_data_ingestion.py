@@ -39,9 +39,13 @@ SERIES_MAP = {
         "gold_etf_demand_tonnes",
         "Quarterly change in physically-backed ETF holdings, tonnes; not USD fund flows.",
     ),
-    ("demand_quarterly", "jewellery consumption"): (
+    ("demand_quarterly", "jewellery fabrication"): (
         "jewellery_demand_tonnes",
-        "Jewellery consumption, tonnes; not jewellery fabrication.",
+        "Jewellery fabrication, the WGC Gold Demand Trends demand measure, tonnes; distinct from end-use consumption.",
+    ),
+    ("demand_quarterly", "jewellery consumption"): (
+        "jewellery_consumption_tonnes",
+        "End-use jewellery consumption, tonnes; distinct from fabrication and inventory changes.",
     ),
     ("demand_quarterly", "total bc"): (
         "bar_coin_demand_tonnes",
@@ -274,6 +278,10 @@ def parse_wgc_chart_payload(
                     if metric_name == "central_bank_net_purchases_tonnes"
                     else "CHANGE_IN_PHYSICAL_HOLDINGS_TONNES"
                     if metric_name == "gold_etf_demand_tonnes"
+                    else "JEWELLERY_FABRICATION_DEMAND"
+                    if metric_name == "jewellery_demand_tonnes"
+                    else "JEWELLERY_END_USE_CONSUMPTION"
+                    if metric_name == "jewellery_consumption_tonnes"
                     else "WGC_SECTOR_AGGREGATE"
                 )
                 output.append({
