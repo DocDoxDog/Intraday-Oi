@@ -269,7 +269,8 @@ def build_evidence_fusion(
         },
         "macro_context": {
             "status": macro_state.get("status", "UNKNOWN"),
-            "regime": macro_label or "UNKNOWN",
+            "regime": macro_label if macro_bias_eligible and macro_direction != "UNKNOWN" else "UNKNOWN",
+            "source_label": macro_label or "UNKNOWN",
             "bias_eligible": macro_bias_eligible,
             "exclusion_reason": macro_exclusion_reason,
             "as_of": macro_state.get("as_of"),
