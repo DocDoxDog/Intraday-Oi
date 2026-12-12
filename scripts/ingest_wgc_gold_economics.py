@@ -22,9 +22,9 @@ except ImportError:  # pragma: no cover
 
 from src.wgc_data_ingestion import WGCIngestionError, fetch_wgc_quarterly_observations
 from src.supabase_client import (
+    complete_wgc_snapshot,
     load_latest_gold_economics,
     upsert_wgc_gold_economics,
-    verify_wgc_snapshot,
 )
 
 
@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.apply:
         try:
             written = upsert_wgc_gold_economics(result["observations"])
-            snapshot_complete = verify_wgc_snapshot(
+            snapshot_complete = complete_wgc_snapshot(
                 result["snapshot_id"], result["snapshot_observation_count"]
             )
             latest = load_latest_gold_economics()
