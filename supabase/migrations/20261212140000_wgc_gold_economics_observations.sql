@@ -14,6 +14,7 @@ create table if not exists public.gold_market_economics_observations (
   source_api_url text,
   published_at date,
   page_data_as_of date,
+  source_api_response_time text,
   retrieved_at timestamptz not null,
   source_series text,
   source_section text,
