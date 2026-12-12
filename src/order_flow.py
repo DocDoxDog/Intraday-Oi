@@ -25,10 +25,19 @@ def _classify_trade(t: dict[str, Any]) -> tuple[str | None, float | None]:
         return "BUY", price
     if side in {"SELL", "S"}:
         return "SELL", price
-    if price is not None and ask is not None and price >= ask:
-        return "BUY", price
-    if price is not None and bid is not None and price <= bid:
-        return "SELL", price
+    # Quote-test classification requires a complete, non-locked, non-crossed
+    # two-sided quote. A one-sided or locked/crossed snapshot is ambiguous.
+    if (
+        price is not None
+        and bid is not None
+        and ask is not None
+        and bid > 0
+        and ask > bid
+    ):
+        if price >= ask:
+            return "BUY", price
+        if price <= bid:
+            return "SELL", price
     return None, price
 
 def _book_metrics(book: list[dict[str, Any]]) -> dict[str, Any]:
