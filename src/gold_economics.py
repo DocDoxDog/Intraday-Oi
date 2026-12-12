@@ -137,7 +137,12 @@ def build_gold_market_economics_context(
     declared_periods = {item.get("period") for item in usable_records if item.get("period")}
     has_unlabelled_period = any(not item.get("period") for item in usable_records)
     period_consistent = len(declared_periods) <= 1 and not (declared_periods and has_unlabelled_period)
-    status = "AVAILABLE" if both_sides and period_consistent else "PARTIAL" if any_available else "UNKNOWN"
+    source_status = str(source_packet.get("status") or "").upper()
+    status = (
+        "AVAILABLE"
+        if both_sides and period_consistent and source_status != "PARTIAL"
+        else "PARTIAL" if any_available else "UNKNOWN"
+    )
     as_of_values = [
         item["as_of"] for item in metrics.values() if item["usable"]
     ]
@@ -148,6 +153,7 @@ def build_gold_market_economics_context(
         "as_of": max(as_of_values) if as_of_values else None,
         "period": next(iter(declared_periods)) if len(declared_periods) == 1 and period_consistent else None,
         "period_consistent": period_consistent,
+        "source_status": source_status or "UNKNOWN",
         "source": source_packet.get("source"),
         "dataset": source_packet.get("dataset"),
         "snapshot_id": source_packet.get("snapshot_id"),
@@ -156,6 +162,7 @@ def build_gold_market_economics_context(
         "source_api_response_time": source_packet.get("source_api_response_time"),
         "retrieved_at": source_packet.get("retrieved_at"),
         "metrics": metrics,
+        "missing_metrics": source_packet.get("missing_metrics") or [],
         "coverage": {
             "demand_available": demand_available,
             "supply_available": supply_available,
