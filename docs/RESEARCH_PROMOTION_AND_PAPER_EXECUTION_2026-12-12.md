@@ -42,3 +42,10 @@ This change intentionally does not include or apply a Supabase migration. The co
 ## Validation
 
 The workflow adds a blocking job for Ruff lint/format, Pyright and focused evidence/PIT/paper-execution tests. A successful job confirms code contracts only; it does not establish a profitable trading edge.
+
+
+## Active-trade replay invariant
+
+When a plan has transitioned from `PENDING` to `RUNNING` (or a secured/trailing state), the persisted `entry_hit_at` is the boundary between an unfilled pending order and an active position. Historical M5 bars earlier than that timestamp must never contribute to stop/target outcomes, MFE or MAE. The entry bar itself is replayed from its conservative OHLC path so a stop touched before the entry trigger is not counted as a trade loss, while a stop touched after the trigger in the same bar remains countable. If timestamp precision prevents reconstructing the fill segment, the remainder of the fill bar is excluded and later bars remain eligible.
+
+If an active-state row has no `entry_hit_at`, the replay must reconstruct an entry from post-plan OHLC data; it must not assume the position was open from the first available bar. If no fill can be reconstructed, the path remains unscored rather than manufacturing an outcome.
