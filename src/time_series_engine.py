@@ -318,7 +318,7 @@ def _news_event_windows(
             "impact_tier": event.get("impact_tier"),
             "phase": event.get("event_phase"),
             "pre_90m_return": ret(points["pre_90m"], release_bar),
-            "pre_15m_return": ret(pre_15_bar, release_bar),
+            "pre_15m_return": ret(points["pre_15m"], release_bar),
             "post_5m_return": ret(base, points["post_5m"]),
             "post_15m_return": ret(base, points["post_15m"]),
             "post_30m_return": ret(base, points["post_30m"]),
