@@ -16,6 +16,11 @@ from typing import Any
 
 from .deep_reasoning import build_deep_reasoning_context
 from .market_state import desk_note_schedule
+from .decision_object import ImmutableDecisionObject
+from .deterministic_analyst import build_deterministic_fallback
+from .llm_gateway import _schema_version_for_task
+from .llm_telemetry import persist_llm_run
+from .trade_plan_engine import build_trade_execution_plan
 
 try:
     from .local_supabot import LocalSupaBOTError, generate_market_narrative
@@ -855,6 +860,29 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
     payload["desk_note_context"] = desk_context
     payload["deep_reasoning"] = build_deep_reasoning_context(parsed, history)
 
+    raw_series = parsed.get("raw_series") or {}
+    market_state = raw_series.get("market_state") or {}
+    deterministic_plan = raw_series.get("deterministic_execution_plan")
+    if not isinstance(deterministic_plan, dict) or not deterministic_plan:
+        try:
+            deterministic_plan = build_trade_execution_plan(market_state)
+        except Exception:
+            deterministic_plan = {}
+    allowed_level_prices = [
+        item.get("price")
+        for item in payload["deterministic_levels"]
+        if isinstance(item, dict) and item.get("price") is not None
+    ]
+    decision_object = ImmutableDecisionObject.from_execution_plan(
+        deterministic_plan,
+        allowed_price_levels=allowed_level_prices,
+    )
+    decision_lock = decision_object.to_dict()
+    payload["decision_authority_lock"] = decision_lock
+    schema_version = (
+        _schema_version_for_task(TASK) or "market-analyst.canonical.v1"
+    )
+
     input_refs = [
         "itb:oi:deterministic",
         "itb:oi:history",
@@ -894,7 +922,7 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
         "repo": "DocDoxDog/Intraday-Oi",
         "product": product,
         "as_of": as_of,
-        "data_status": "VALID",
+        "data_status": str(parsed.get("data_status") or "VALID").upper(),
         "dataset_version": DATASET_VERSION,
         "calculation_version": CALCULATION_VERSION,
         "prompt_version": PROMPT_VERSION,
@@ -907,15 +935,25 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
             "deep_reasoning_context": payload["deep_reasoning"],
             "deterministic_levels": payload["deterministic_levels"],
             "data_limitations": payload["data_limitations"],
+            "decision_authority_lock": decision_lock,
         },
         "evidence": evidence,
         "model_policy": {
             "provider": "gemini",
             "selection": "local_supaBOT_task_router",
-            "execution_authority": "deterministic_engine_only",
+            "execution_authority": "immutable_deterministic_decision_object",
+            "llm_can_modify_entry_stop_targets_rr": False,
+            "risk_gate_authority": "deterministic_engine_only",
         },
-        "output_schema_version": "market-analyst.v2",
+        "output_schema_version": schema_version,
     }
+
+    if envelope["data_status"] not in {"VALID", "OFFICIAL"}:
+        return _deterministic_fallback_response(
+            parsed, history, envelope,
+            schema_version=schema_version,
+            reason=f"DATA_STATUS_NOT_PUBLISHABLE:{envelope['data_status']}",
+        )
 
     try:
         result = generate_market_narrative(
@@ -952,17 +990,35 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
                 "numeric_level_policy": "PRICE CLAIMS MAY USE ONLY VALUES PRESENT IN deterministic_levels OR current market snapshot. Do not invent, interpolate, calculate, or introduce any new price number.",
                 "derived_numeric_policy": "Do not calculate or emit new RR/R-multiple, percentages, ratios, probabilities, distances, expected-move values, or other derived numbers. The deterministic execution layer owns those calculations.",
                 "allowed_price_levels": payload["deterministic_levels"],
+                "decision_authority_lock_policy": (
+                    "decision_authority_lock is immutable. Do not change direction, order_type, "
+                    "entry_price, stop_loss, TP1-TP4, rr_ratio, risk_gate_status, or allowed_price_levels. "
+                    "A BLOCKED risk gate must never be described as an executable entry."
+                ),
+                "decision_authority_lock": decision_lock,
             },
         )
     except LocalSupaBOTError as exc:
-        raise SupaBOTLLMError(str(exc)) from exc
+        return _deterministic_fallback_response(
+            parsed, history, envelope,
+            schema_version=schema_version,
+            reason=str(exc),
+        )
 
     if result.get("status") != "SUCCESS":
-        raise SupaBOTLLMError(f"GATEWAY_STATUS:{result.get('status')}")
+        return _deterministic_fallback_response(
+            parsed, history, envelope,
+            schema_version=schema_version,
+            reason=f"GATEWAY_STATUS:{result.get('status')}",
+        )
 
     claims = result.get("claims")
     if not isinstance(claims, dict):
-        raise SupaBOTLLMError("GATEWAY_CLAIMS_INVALID")
+        return _deterministic_fallback_response(
+            parsed, history, envelope,
+            schema_version=schema_version,
+            reason="GATEWAY_CLAIMS_INVALID",
+        )
 
     output = dict(claims)
     output["short_bias"] = claims.get("bias", "WAIT")
@@ -976,9 +1032,72 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
         "request_id": result.get("request_id"),
         "fallback_used": result.get("fallback_used", False),
         "latency_ms": result.get("latency_ms"),
+        "narrative_source": result.get("narrative_source") or "llm",
+        "schema_version": result.get("schema_version") or schema_version,
     }
     output["llm_run_id"] = result.get("run_id")
     output["llm_verification"] = result.get("verification")
+    output["narrative_source"] = result.get("narrative_source") or "llm"
+    output["schema_version"] = result.get("schema_version") or schema_version
     output["evidence_refs"] = claims.get("evidence_refs", [])
     output["data_limitations"] = claims.get("data_limitations") or payload["data_limitations"]
     return output
+
+
+def _deterministic_fallback_response(
+    parsed: dict[str, Any],
+    history: dict[str, Any] | None,
+    envelope: dict[str, Any],
+    *,
+    schema_version: str,
+    reason: str,
+) -> dict[str, Any]:
+    """Use the deterministic analyst immediately after any live LLM failure."""
+    fallback = build_deterministic_fallback(parsed, history, error=reason)
+    now = _utc_now().isoformat()
+    run_id = str(envelope["run_id"])
+    fallback_run = {
+        "run_id": run_id,
+        "status": "DETERMINISTIC_FALLBACK",
+        "model": "deterministic_analyst",
+        "actual_model": "deterministic_analyst",
+        "provider": "deterministic",
+        "started_at": now,
+        "completed_at": now,
+        "latency_ms": None,
+        "fallback_used": True,
+        "narrative_source": "deterministic_fallback",
+        "schema_version": schema_version,
+        "error_code": str(reason)[:500],
+        "fallback_reason": str(reason)[:500],
+        "claims": fallback,
+        "verification": {
+            "verdict": "NOT_RUN_DETERMINISTIC_FALLBACK",
+            "reason": str(reason)[:500],
+        },
+    }
+    telemetry_status = "PERSISTED"
+    try:
+        persist_llm_run(fallback_run, envelope)
+    except Exception:
+        telemetry_status = "UNAVAILABLE"
+
+    fallback["_llm_telemetry"] = {
+        "task": TASK,
+        "model": "deterministic_analyst",
+        "actual_model": "deterministic_analyst",
+        "requested_model": None,
+        "model_version": "deterministic",
+        "run_id": run_id,
+        "request_id": envelope["request_id"],
+        "fallback_used": True,
+        "latency_ms": None,
+        "narrative_source": "deterministic_fallback",
+        "schema_version": schema_version,
+        "telemetry_status": telemetry_status,
+    }
+    fallback["llm_run_id"] = run_id
+    fallback["llm_verification"] = fallback_run["verification"]
+    fallback["narrative_source"] = "deterministic_fallback"
+    fallback["schema_version"] = schema_version
+    return fallback
