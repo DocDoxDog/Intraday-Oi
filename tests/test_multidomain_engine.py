@@ -58,7 +58,7 @@ def test_microstructure_uses_timestamped_aggressor_and_book_data_only():
         "raw_series": {
             "order_flow_source": {
                 "source": "CME_TEST_FIXTURE",
-                "instrument": "GC",
+                "instrument": "GCZ6",
                 "observed_at": "2026-12-12T10:00:00Z",
                 "trades": trades,
                 "book": [{
