@@ -58,6 +58,88 @@ def _fmt(value: Any, digits: int = 2) -> str:
     return "n/a" if number is None else f"{number:,.{digits}f}"
 
 
+def _delivery_snapshot(parsed: dict[str, Any]) -> dict[str, Any]:
+    snapshot = parsed.get("delivery_price_snapshot")
+    if not isinstance(snapshot, dict):
+        snapshot = ((parsed.get("raw_series") or {}).get("delivery_price_snapshot") or {})
+    return snapshot if isinstance(snapshot, dict) else {}
+
+
+def _spot_reference_price(parsed: dict[str, Any]) -> float | None:
+    snapshot = _delivery_snapshot(parsed)
+    quality = str(snapshot.get("quality_status") or "").upper()
+    if quality in {"STALE", "INVALID", "UNAVAILABLE"}:
+        return None
+    return _n(snapshot.get("price") or parsed.get("spot_reference_price"))
+
+
+def _rebase_market_state_to_spot_reference(
+    state: dict[str, Any],
+    parsed: dict[str, Any],
+) -> dict[str, Any]:
+    """Translate CFD-coordinate OI levels from the analysis anchor to the delivery spot."""
+    snapshot = _delivery_snapshot(parsed)
+    spot = _spot_reference_price(parsed)
+    analysis_cfd = _n(snapshot.get("analysis_cfd_price"))
+    if spot is None or analysis_cfd is None:
+        return state
+
+    delta = spot - analysis_cfd
+    if abs(delta) < 1e-9:
+        return state
+
+    rebased = dict(state)
+    levels = dict(state.get("levels") or {})
+    scalar_level_keys = (
+        "resistance_far", "resistance_main", "resistance_current",
+        "support_current", "support_main", "support_deep",
+        "gamma_wall_up_next", "gamma_wall_down_next",
+    )
+    for key in scalar_level_keys:
+        value = _n(levels.get(key))
+        if value is not None:
+            levels[key] = round(value + delta, 5)
+    for key in ("gamma_wall_up_chain", "gamma_wall_down_chain", "structure_up_chain", "structure_down_chain"):
+        values = levels.get(key)
+        if isinstance(values, list):
+            levels[key] = [
+                round(number + delta, 5) if (number := _n(value)) is not None else value
+                for value in values
+            ]
+    rebased["levels"] = levels
+
+    gamma = dict(state.get("gamma") or {})
+    for key in (
+        "gamma_mean", "gamma_pivot", "gamma_flip",
+        "positive_zone", "negative_zone", "call_wall", "put_wall",
+    ):
+        value = _n(gamma.get(key))
+        if value is not None:
+            gamma[key] = round(value + delta, 5)
+
+    future = _n(parsed.get("future_price"))
+    for key in ("positive_concentrations", "negative_concentrations", "acceleration_zones"):
+        rows = gamma.get(key)
+        if not isinstance(rows, list):
+            continue
+        rebased_rows = []
+        for row in rows:
+            if not isinstance(row, dict):
+                rebased_rows.append(row)
+                continue
+            item = dict(row)
+            strike_futures = _n(item.get("strike_futures"))
+            strike_cfd = _n(item.get("strike_cfd"))
+            if strike_futures is not None and future is not None:
+                item["strike_cfd"] = round(strike_futures - future + spot, 5)
+            elif strike_cfd is not None:
+                item["strike_cfd"] = round(strike_cfd + delta, 5)
+            rebased_rows.append(item)
+        gamma[key] = rebased_rows
+    rebased["gamma"] = gamma
+    return rebased
+
+
 def implied_sd(
     spot: float | None, iv_pct: float | None, dte_days: float | None
 ) -> float | None:
@@ -149,16 +231,19 @@ def _sync_live_candle(candles: list[dict[str, Any]], live_cfd: float | None) -> 
 def _extract_oi_profile(parsed: dict[str, Any], basis: float) -> list[dict[str, Any]]:
     raw = parsed.get("raw_series") or {}
     rows = raw.get("strike_rows") or raw.get("oi_profile") or []
+    snapshot_price = _spot_reference_price(parsed)
+    future = _n(parsed.get("future_price"))
+    delivery_basis = future - snapshot_price if future is not None and snapshot_price is not None else basis
     out: list[dict[str, Any]] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
-        strike_cfd = _n(row.get("strike_cfd"))
+        strike_cfd = None if snapshot_price is not None else _n(row.get("strike_cfd"))
         if strike_cfd is None:
             strike = _n(row.get("strike"))
             if strike is None:
                 continue
-            strike_cfd = strike - basis
+            strike_cfd = strike - delivery_basis
         call_oi = (
             _n(row.get("oiCall"))
             if row.get("oiCall") is not None
@@ -1049,12 +1134,19 @@ def _draw_structure_lines(
 
 
 def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
-    current = _n(parsed.get("cfd_price"))
+    snapshot = _delivery_snapshot(parsed)
+    spot_reference = _spot_reference_price(parsed)
+    cfd_equivalent = _n(parsed.get("cfd_price"))
+    current = spot_reference if spot_reference is not None else cfd_equivalent
     future = _n(parsed.get("future_price"))
-    basis = _n(parsed.get("basis_diff"))
+    basis = future - current if spot_reference is not None and future is not None else _n(parsed.get("basis_diff"))
     iv = _n(parsed.get("vol"))
     dte = _n(parsed.get("dte"))
-    observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "")
+    observed = str(
+        snapshot.get("market_timestamp")
+        if spot_reference is not None and snapshot.get("market_timestamp")
+        else parsed.get("observed_at") or parsed.get("retrieved_at") or ""
+    )
     try:
         dt = datetime.fromisoformat(observed.replace("Z", "+00:00")).astimezone(ICT)
         time_label = dt.strftime("%H:%M")
@@ -1074,14 +1166,36 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str) -> None:
     sd = implied_sd(current, iv, dte)
     down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
     oi_label = f"OI 1SD {_fmt(down_1sd, 1)} / {_fmt(up_1sd, 1)}" if down_1sd is not None and up_1sd is not None else f"OI 1SD {_fmt(sd)}"
+    if spot_reference is not None:
+        price_line = (
+            f"XAU/USD SPOT REF {_fmt(spot_reference)}  ·  CFD-EQUIV {_fmt(cfd_equivalent)}"
+            f"  ·  FUT {_fmt(future)}  ·  FUT-SPOT BASIS {_fmt(basis)}"
+            f"  ·  {oi_label}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}"
+        )
+        source = str(snapshot.get("source") or "unknown").upper()
+        endpoint = str(snapshot.get("source_endpoint") or "").upper()
+        quality = str(snapshot.get("quality_status") or "UNKNOWN").upper()
+        snapshot_id = str(snapshot.get("snapshot_id") or "NO-ID")[:10]
+        reference_meta = (
+            f"SPOT REF SOURCE {source}/{endpoint}  ·  "
+            f"SNAPSHOT {snapshot_id}  ·  {quality}  ·  NOT BROKER EXECUTION QUOTE"
+        )
+        meta_color = ORANGE if quality != "FRESH" else MUTED
+    else:
+        price_line = (
+            f"CFD-EQUIV {_fmt(cfd_equivalent)}  ·  FUT {_fmt(future)}"
+            f"  ·  BASIS {_fmt(basis)}  ·  {oi_label}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}"
+        )
+        reference_meta = "LIVE SPOT REFERENCE UNAVAILABLE — CFD-EQUIVALENT ANCHOR SHOWN"
+        meta_color = ORANGE
+
     fig.text(
-        0.015,
-        0.929,
-        f"CFD {_fmt(current)}  ·  FUT {_fmt(future)}  ·  BASIS {_fmt(basis)}  ·  {oi_label}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}",
-        color="#eef2f7",
-        fontsize=12.2,
-        fontweight="bold",
-        va="top",
+        0.015, 0.929, price_line,
+        color="#eef2f7", fontsize=11.2, fontweight="bold", va="top",
+    )
+    fig.text(
+        0.015, 0.902, reference_meta,
+        color=meta_color, fontsize=7.8, fontweight="bold", va="top",
     )
     fig.text(0.985, 0.965, f"{date_label}  ·  {TF_LABEL[timeframe]}", color=MUTED, fontsize=8.0, fontweight="bold", ha="right", va="top")
 
@@ -1099,10 +1213,11 @@ def render_tv_chart(
     if len(candles) < MIN_BARS:
         raise ValueError(f"TV_CHART_{timeframe.upper()}_NOT_ENOUGH_CANDLES:{len(candles)}")
 
-    current = _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or candles[-1]["close"]
+    spot_reference = _spot_reference_price(parsed)
+    current = spot_reference or _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or candles[-1]["close"]
     _sync_live_candle(candles, current)
     futures = _n(parsed.get("future_price"))
-    basis = _n((parsed.get("price_conversion") or {}).get("used_diff"))
+    basis = futures - current if spot_reference is not None and futures is not None else _n((parsed.get("price_conversion") or {}).get("used_diff"))
     if basis is None:
         basis = _n(parsed.get("basis_diff"))
     if basis is None and futures is not None:
@@ -1128,6 +1243,7 @@ def render_tv_chart(
 
     raw = parsed.get("raw_series") or {}
     state = raw.get("market_state") or {}
+    display_state = _rebase_market_state_to_spot_reference(state, parsed)
     profile = _extract_oi_profile(parsed, basis or 0.0)
 
     fig = plt.figure(figsize=(18.0, 11.5), dpi=CHART_DPI, facecolor=BG)
@@ -1195,10 +1311,10 @@ def render_tv_chart(
 
     _draw_flow_guides(ax, candles, timeframe)
     _draw_candles(ax, candles)
-    _draw_gamma_blocks(ax, state, low, high)
-    _draw_structure_lines(ax, state, low, high, current)
+    _draw_gamma_blocks(ax, display_state, low, high)
+    _draw_structure_lines(ax, display_state, low, high, current)
 
-    range_low, range_high = _active_range_bounds(state)
+    range_low, range_high = _active_range_bounds(display_state)
     if range_low is not None and range_high is not None:
         visible_low = max(low, range_low)
         visible_high = min(high, range_high)
