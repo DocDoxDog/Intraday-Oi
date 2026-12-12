@@ -113,7 +113,6 @@ def test_paper_order_rejects_invalid_stop_target_geometry():
     assert blocked.reason == "INVALID_ENTRY_STOP_TARGET_GEOMETRY"
 
 
-
 def test_paper_lifecycle_rejects_unmodeled_stop_orders():
     blocked = arm_paper_order(
         _route(order_type="BUY_STOP"),
