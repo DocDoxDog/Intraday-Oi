@@ -157,6 +157,8 @@ def build_gold_market_economics_context(
         "source": source_packet.get("source"),
         "dataset": source_packet.get("dataset"),
         "snapshot_id": source_packet.get("snapshot_id"),
+        "snapshot_complete": source_packet.get("snapshot_complete"),
+        "snapshot_observation_count": source_packet.get("snapshot_observation_count"),
         "published_at": source_packet.get("published_at"),
         "page_data_as_of": source_packet.get("page_data_as_of"),
         "source_api_response_time": source_packet.get("source_api_response_time"),
