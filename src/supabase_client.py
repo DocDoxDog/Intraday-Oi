@@ -934,6 +934,7 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
             "source_section", "methodology_version",
         )}
         row["snapshot_observation_count"] = expected_count
+        row["snapshot_complete"] = False
         row["value"] = value
         rows.append(row)
 
@@ -974,13 +975,25 @@ def verify_wgc_snapshot(snapshot_id: str, expected_count: int, client=None) -> b
     return actual is not None and int(actual) == expected
 
 
+def complete_wgc_snapshot(snapshot_id: str, expected_count: int, client=None) -> bool:
+    """Mark a WGC snapshot visible only after its complete row count is verified."""
+    db = client or get_client()
+    if not verify_wgc_snapshot(snapshot_id, expected_count, client=db):
+        return False
+    db.table("gold_market_economics_observations").update(
+        {"snapshot_complete": True}
+    ).eq("snapshot_id", str(snapshot_id)).execute()
+    return True
+
+
 def load_latest_gold_economics(client=None) -> dict | None:
     """Load only the latest quarter's metrics; avoid scanning historical snapshots per bot run."""
     db = client or get_client()
     pointer_response = (
         db.table("gold_market_economics_observations")
-        .select("snapshot_id,snapshot_observation_count,as_of,period,retrieved_at")
+        .select("snapshot_id,snapshot_observation_count,snapshot_complete,as_of,period,retrieved_at")
         .eq("dataset", "wgc_gold_supply_demand_quarterly")
+        .eq("snapshot_complete", True)
         .order("retrieved_at", desc=True)
         .order("as_of", desc=True)
         .limit(1)
@@ -1004,6 +1017,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
         )
         .eq("dataset", "wgc_gold_supply_demand_quarterly")
         .eq("snapshot_id", snapshot_id)
+        .eq("snapshot_complete", True)
         .eq("as_of", latest_as_of)
         .limit(20)
         .execute()
@@ -1044,7 +1058,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
     latest_period_complete = not missing_metrics
     return {
         "status": "AVAILABLE" if latest_period_complete else "PARTIAL",
-        "snapshot_complete": None,
+        "snapshot_complete": True,
         "latest_period_complete": latest_period_complete,
         "snapshot_observation_count": pointer.get("snapshot_observation_count"),
         "missing_metrics": missing_metrics,
