@@ -140,6 +140,35 @@ def _rebase_market_state_to_spot_reference(
     return rebased
 
 
+def _rebase_setups_to_spot_reference(
+    setups: list[dict[str, Any]],
+    parsed: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Rebase chart-only setup geometry to the delivery spot coordinate system."""
+    snapshot = _delivery_snapshot(parsed)
+    spot = _spot_reference_price(parsed)
+    analysis_cfd = _n(snapshot.get("analysis_cfd_price"))
+    if spot is None or analysis_cfd is None:
+        return setups
+    delta = spot - analysis_cfd
+    if abs(delta) < 1e-9:
+        return setups
+
+    rebased: list[dict[str, Any]] = []
+    for setup in setups:
+        item = dict(setup)
+        for key in ("entry", "stop", "max_chase"):
+            value = _n(item.get(key))
+            if value is not None:
+                item[key] = round(value + delta, 5)
+        item["targets"] = [
+            round(value + delta, 5) if (value := _n(target)) is not None else target
+            for target in (item.get("targets") or [])
+        ]
+        rebased.append(item)
+    return rebased
+
+
 def implied_sd(
     spot: float | None, iv_pct: float | None, dte_days: float | None
 ) -> float | None:
@@ -1228,6 +1257,7 @@ def render_tv_chart(
     sd = implied_sd(current, iv, dte)
     down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
     setups = extract_setups(parsed, ai_result=ai_result, min_rr=None)
+    setups = _rebase_setups_to_spot_reference(setups, parsed)
     oi_direction = str(
         ((parsed.get("raw_series") or {}).get("market_story_chart") or {})
         .get("oi_sd_lock", {}).get("direction")
