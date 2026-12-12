@@ -888,13 +888,17 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
         raise ValueError("batch_size must be between 1 and 500")
 
     required = {
-        "source", "dataset", "metric", "period", "as_of", "value",
+        "snapshot_id", "source", "dataset", "metric", "period", "as_of", "value",
         "unit", "source_url", "retrieved_at", "methodology_version",
     }
     rows = []
     for observation in observations:
         if not isinstance(observation, dict) or not required.issubset(observation):
             raise ValueError("WGC observation is missing required fields")
+        try:
+            uuid.UUID(str(observation["snapshot_id"]))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("invalid WGC snapshot id") from exc
         if observation["source"] != "World Gold Council":
             raise ValueError("unexpected source for WGC observation")
         if observation["dataset"] != "wgc_gold_supply_demand_quarterly":
@@ -918,7 +922,7 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
         if observation.get("source_api_url") and not str(observation["source_api_url"]).startswith("https://fsapi.gold.org/api/"):
             raise ValueError("WGC API URL rejected")
         row = {key: observation.get(key) for key in (
-            "source", "dataset", "metric", "period", "as_of", "unit",
+            "snapshot_id", "source", "dataset", "metric", "period", "as_of", "unit",
             "definition", "source_url", "source_api_url", "published_at",
             "page_data_as_of", "source_api_response_time", "retrieved_at", "source_series",
             "source_section", "methodology_version",
@@ -932,7 +936,7 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
         batch = rows[offset:offset + batch_size]
         db.table("gold_market_economics_observations").upsert(
             batch,
-            on_conflict="source,dataset,metric,period",
+            on_conflict="source,dataset,metric,period,snapshot_id",
         ).execute()
         written += len(batch)
     return written
@@ -944,20 +948,28 @@ def load_latest_gold_economics(client=None) -> dict | None:
     response = (
         db.table("gold_market_economics_observations")
         .select(
-            "source,dataset,metric,period,as_of,value,unit,definition,"
+            "snapshot_id,source,dataset,metric,period,as_of,value,unit,definition,"
             "source_url,source_api_url,published_at,page_data_as_of,source_api_response_time,retrieved_at"
         )
         .eq("dataset", "wgc_gold_supply_demand_quarterly")
-        .order("as_of", desc=True)
-        .limit(100)
+        .order("retrieved_at", desc=True)
+        .limit(1000)
         .execute()
     )
     rows = response.data or []
     if not rows:
         return None
 
-    latest_as_of = max(str(row.get("as_of") or "") for row in rows)
-    latest_rows = [row for row in rows if str(row.get("as_of") or "") == latest_as_of]
+    latest_snapshot = max(
+        rows,
+        key=lambda row: (str(row.get("retrieved_at") or ""), str(row.get("snapshot_id") or "")),
+    )
+    latest_snapshot_id = str(latest_snapshot.get("snapshot_id") or "")
+    if not latest_snapshot_id:
+        raise ValueError("WGC latest snapshot id is missing")
+    snapshot_rows = [row for row in rows if str(row.get("snapshot_id") or "") == latest_snapshot_id]
+    latest_as_of = max(str(row.get("as_of") or "") for row in snapshot_rows)
+    latest_rows = [row for row in snapshot_rows if str(row.get("as_of") or "") == latest_as_of]
     periods = {str(row.get("period") or "") for row in latest_rows}
     if len(periods) != 1 or not next(iter(periods)):
         raise ValueError("WGC latest observation set has mixed or missing reporting periods")
@@ -985,6 +997,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
         "source": first.get("source"),
         "dataset": first.get("dataset"),
         "period": latest_period,
+        "snapshot_id": latest_snapshot_id,
         "published_at": first.get("published_at"),
         "page_data_as_of": first.get("page_data_as_of"),
         "source_api_response_time": first.get("source_api_response_time"),
