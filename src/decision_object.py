@@ -598,7 +598,9 @@ def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: fl
                 strike = _n(row.get("strike"))
                 if strike is None or strike <= 0:
                     continue
-                row_dte = _n(row.get("dte")) or dte
+                row_dte = _n(row.get("dte"))
+                if row_dte is None:
+                    row_dte = dte
                 if row_dte <= 0:
                     continue
                 shared_iv = _n(row.get("vol"))
@@ -795,7 +797,8 @@ def _catalyst(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
         observed_dt = datetime.fromisoformat(str(observed_raw).replace("Z", "+00:00"))
         if observed_dt.tzinfo is None:
             observed_dt = observed_dt.replace(tzinfo=timezone.utc)
-        observed_date = _observed_ict(observed_dt.isoformat())[:10]
+        from datetime import timedelta
+        observed_date = (observed_dt.astimezone(timezone.utc) + timedelta(hours=7)).date().isoformat()
     except (TypeError, ValueError):
         pass
 
@@ -811,8 +814,8 @@ def _catalyst(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
                 published_dt = datetime.fromisoformat(str(published).replace("Z", "+00:00"))
                 if published_dt.tzinfo is None:
                     published_dt = published_dt.replace(tzinfo=timezone.utc)
-                local_date = (published_dt.astimezone(timezone.utc).replace(tzinfo=timezone.utc))
-                local_date = _observed_ict(local_date.isoformat())[:10]
+                from datetime import timedelta
+                local_date = (published_dt.astimezone(timezone.utc) + timedelta(hours=7)).date().isoformat()
                 if local_date != observed_date:
                     continue
             except (TypeError, ValueError):
@@ -1215,8 +1218,8 @@ def _price_reference_lines(
         return []
     price_label = _fmt(price) if price is not None else "unavailable"
     lines = [
-        f"Spot Reference {symbol}: {price_label} · {source} · เวลาอ้างอิง {timestamp} น. · {quality}",
-        f"รับข้อมูล {received_at} น. · Snapshot {snapshot_id} · ไม่ใช่ราคาเปิด/ปิดออเดอร์ Exness XAUUSDm",
+        f"ราคาอ้างอิง {symbol}: {price_label} · {source} · ตลาด {timestamp} ICT · {quality}",
+        f"รับข้อมูล {received_at} ICT · Snapshot: {snapshot_id} · Spot reference — not Exness XAUUSDm execution price",
     ]
     if quality in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}:
         if active_trade:
