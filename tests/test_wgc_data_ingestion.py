@@ -82,6 +82,7 @@ def test_parse_wgc_quarterly_chart_maps_only_observed_series():
     )
 
     assert len(rows) == 16
+    assert {row["snapshot_observation_count"] for row in rows} == {16}
     assert len({row["snapshot_id"] for row in rows}) == 1
     q3 = {row["metric"]: row for row in rows if row["period"] == "2026-Q3"}
     assert q3["central_bank_net_purchases_tonnes"]["value"] == 120
