@@ -198,35 +198,6 @@ def _signal_regime(parsed: dict[str, Any]) -> str:
     return "UNKNOWN"
 
 
-def _signal_quote_fields(parsed: dict[str, Any]) -> tuple[float | None, float | None, float | None]:
-    raw = parsed.get("raw_series") or {}
-    technical = parsed.get("technical_context") or {}
-    candidates = [
-        parsed.get("quote"),
-        parsed.get("price_quote"),
-        raw.get("quote"),
-        raw.get("live_quote"),
-        raw.get("price_quote"),
-        technical.get("quote"),
-    ]
-    quote = next((item for item in candidates if isinstance(item, dict)), {})
-    bid = _num(quote.get("bid") if quote.get("bid") is not None else parsed.get("bid"))
-    ask = _num(quote.get("ask") if quote.get("ask") is not None else parsed.get("ask"))
-    spread = _num(
-        quote.get("spread_usd")
-        if quote.get("spread_usd") is not None
-        else parsed.get("spread_usd")
-    )
-    if bid is not None and bid <= 0:
-        bid = None
-    if ask is not None and ask <= 0:
-        ask = None
-    if spread is not None and spread < 0:
-        spread = None
-    if spread is None and bid is not None and ask is not None and ask >= bid:
-        spread = round(ask - bid, 8)
-    return bid, ask, spread
-
 
 def build_signal_plan_ledger_rows(
     parsed: dict[str, Any],
@@ -241,7 +212,9 @@ def build_signal_plan_ledger_rows(
     if not plans:
         return []
 
-    bid, ask, spread = _signal_quote_fields(parsed)
+    # OHLC-only research contract: no Bid/Ask bridge or estimated spread is used.
+    # Keep quote-cost fields explicitly NULL until a separately approved evidence source exists.
+    bid = ask = spread = None
     raw = parsed.get("raw_series") or {}
     basis_anchor = raw.get("cfd_anchor") or parsed.get("cfd_anchor") or {}
     basis = _num(parsed.get("basis_diff"))
