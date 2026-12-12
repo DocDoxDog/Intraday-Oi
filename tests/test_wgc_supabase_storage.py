@@ -1,11 +1,16 @@
 import pytest
 
-from src.supabase_client import load_latest_gold_economics, upsert_wgc_gold_economics
+from src.supabase_client import (
+    load_latest_gold_economics,
+    upsert_wgc_gold_economics,
+    verify_wgc_snapshot,
+)
 
 
 class _Response:
-    def __init__(self, data=None):
+    def __init__(self, data=None, count=None):
         self.data = data or []
+        self.count = count
 
 
 class _Query:
@@ -14,14 +19,20 @@ class _Query:
         self.table_name = table
         self.rows = None
         self.filters = []
+        self.orders = []
+        self.max_rows = None
+        self.count_mode = False
+        self.head = False
 
     def upsert(self, rows, on_conflict=None):
         self.rows = rows
         self.client.upserts.append((self.table_name, rows, on_conflict))
         return self
 
-    def select(self, fields):
+    def select(self, fields, count=None, head=False):
         self.client.selected_fields = fields
+        self.count_mode = count == "exact"
+        self.head = head
         return self
 
     def eq(self, key, value):
@@ -29,17 +40,27 @@ class _Query:
         return self
 
     def order(self, key, desc=False):
-        self.client.ordering = (key, desc)
+        self.orders.append((key, desc))
         return self
 
     def limit(self, value):
+        self.max_rows = value
         self.client.limit_value = value
         return self
 
     def execute(self):
         if self.rows is not None:
             return _Response(self.rows)
-        return _Response(self.client.rows)
+        filtered = list(self.client.rows)
+        for key, value in self.filters:
+            filtered = [row for row in filtered if row.get(key) == value]
+        for key, desc in reversed(self.orders):
+            filtered.sort(key=lambda row: str(row.get(key) or ""), reverse=desc)
+        if self.count_mode:
+            return _Response([], count=len(filtered))
+        if self.max_rows is not None:
+            filtered = filtered[:self.max_rows]
+        return _Response(filtered)
 
 
 class _Client:
@@ -47,22 +68,21 @@ class _Client:
         self.rows = rows or []
         self.upserts = []
         self.selected_fields = None
-        self.ordering = None
         self.limit_value = None
 
     def table(self, name):
         return _Query(self, name)
 
 
-def _observation(metric="mine_production_tonnes", value=900):
+def _observation(metric="mine_production_tonnes", value=900, as_of="2026-09-30", period="2026-Q3"):
     return {
         "snapshot_id": "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1",
         "snapshot_observation_count": 3,
         "source": "World Gold Council",
         "dataset": "wgc_gold_supply_demand_quarterly",
         "metric": metric,
-        "period": "2026-Q3",
-        "as_of": "2026-09-30",
+        "period": period,
+        "as_of": as_of,
         "value": value,
         "unit": "tonnes",
         "definition": "Quarterly value.",
@@ -78,7 +98,7 @@ def _observation(metric="mine_production_tonnes", value=900):
     }
 
 
-def test_upsert_wgc_observations_uses_unique_source_dataset_metric_period():
+def test_upsert_wgc_observations_uses_snapshot_aware_unique_key():
     client = _Client()
     rows = [_observation(), _observation("gold_etf_demand_tonnes", -20)]
     for row in rows:
@@ -99,81 +119,51 @@ def test_upsert_rejects_unknown_metric_and_non_tonne_units():
     bad_metric = _observation()
     bad_metric["metric"] = "otc_investment_demand_tonnes"
 
-    try:
+    with pytest.raises(ValueError, match="unrecognized WGC metric"):
         upsert_wgc_gold_economics([bad_metric], client=client)
-        assert False, "unknown metric should be rejected"
-    except ValueError as exc:
-        assert "unrecognized WGC metric" in str(exc)
 
     bad_unit = _observation()
     bad_unit["unit"] = "USD"
 
-    try:
+    with pytest.raises(ValueError, match="must use tonnes"):
         upsert_wgc_gold_economics([bad_unit], client=client)
-        assert False, "non-tonne unit should be rejected"
-    except ValueError as exc:
-        assert "must use tonnes" in str(exc)
-
-
-def test_load_latest_wgc_packet_returns_one_period_only():
-    rows = [
-        {
-            **_observation(),
-            "metric": "mine_production_tonnes",
-            "value": 910,
-        },
-        {
-            **_observation(),
-            "metric": "gold_etf_demand_tonnes",
-            "value": -20,
-        },
-        {
-            **_observation(),
-            "period": "2026-Q2",
-            "as_of": "2026-06-30",
-            "metric": "mine_production_tonnes",
-            "value": 900,
-        },
-    ]
-    client = _Client(rows)
-
-    packet = load_latest_gold_economics(client=client)
-
-    assert packet["period"] == "2026-Q3"
-    assert packet["status"] == "PARTIAL"
-    assert "central_bank_net_purchases_tonnes" in packet["missing_metrics"]
-    assert packet["snapshot_id"] == "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1"
-    assert packet["snapshot_complete"] is True
-    assert packet["snapshot_observation_count"] == 3
-    assert set(packet["metrics"]) == {"mine_production_tonnes", "gold_etf_demand_tonnes"}
-    assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
-    assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
-    assert client.limit_value == 1000
 
 
 def test_upsert_rejects_incomplete_snapshot_batch():
     client = _Client()
     rows = [_observation(), _observation("gold_etf_demand_tonnes", -20)]
+
     with pytest.raises(ValueError, match="complete, internally consistent snapshot"):
         upsert_wgc_gold_economics(rows, client=client)
 
 
-def test_loader_marks_partially_persisted_snapshot_incomplete():
+def test_load_latest_wgc_packet_reads_only_latest_quarter_metrics():
     rows = [
-        {
-            **_observation(),
-            "metric": "mine_production_tonnes",
-            "value": 910,
-            "snapshot_observation_count": 4,
-        },
-        {
-            **_observation(),
-            "metric": "gold_etf_demand_tonnes",
-            "value": -20,
-            "snapshot_observation_count": 4,
-        },
+        _observation("mine_production_tonnes", 910),
+        _observation("gold_etf_demand_tonnes", -20),
+        _observation("mine_production_tonnes", 900, as_of="2026-06-30", period="2026-Q2"),
     ]
     packet = load_latest_gold_economics(client=_Client(rows))
 
-    assert packet["snapshot_complete"] is False
+    assert packet["period"] == "2026-Q3"
     assert packet["status"] == "PARTIAL"
+    assert packet["latest_period_complete"] is False
+    assert "central_bank_net_purchases_tonnes" in packet["missing_metrics"]
+    assert packet["snapshot_id"] == "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1"
+    assert packet["snapshot_complete"] is None
+    assert packet["snapshot_observation_count"] == 3
+    assert set(packet["metrics"]) == {"mine_production_tonnes", "gold_etf_demand_tonnes"}
+    assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
+    assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
+    assert packet["snapshot_id"]
+    assert packet["status"] == "PARTIAL"
+    assert client.limit_value == 20
+
+
+def test_snapshot_verifier_detects_complete_and_incomplete_persistence():
+    snapshot_id = "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1"
+    complete_rows = [_observation(), _observation("gold_etf_demand_tonnes", -20), _observation("recycling_tonnes", 305)]
+    incomplete_rows = complete_rows[:2]
+
+    assert verify_wgc_snapshot(snapshot_id, 3, client=_Client(complete_rows)) is True
+    assert verify_wgc_snapshot(snapshot_id, 3, client=_Client(incomplete_rows)) is False
