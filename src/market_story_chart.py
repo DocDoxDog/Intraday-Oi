@@ -11,7 +11,7 @@ Visual contract derived from the supplied reference images:
 from __future__ import annotations
 
 from io import BytesIO
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import matplotlib
@@ -717,6 +717,48 @@ def _h1_price_window(candles: list[dict[str, Any]], current: float | None, trend
     return low, high
 
 
+def _has_live_market_bar(parsed: dict[str, Any], timeframe: str, candles: list[dict[str, Any]]) -> bool:
+    """Allow a live-price overlay only when both quote and latest bar are fresh.
+
+    Closed-session charts remain useful: they show the provider's last real bar
+    without repainting it with a stale or basis-derived current price.
+    """
+    if not candles:
+        return False
+    raw = parsed.get("raw_series") or {}
+    snapshot = parsed.get("delivery_price_snapshot") or raw.get("delivery_price_snapshot") or {}
+    if str(snapshot.get("quality_status") or "").upper() != "FRESH":
+        return False
+
+    observed_raw = parsed.get("observed_at") or parsed.get("retrieved_at") or snapshot.get("received_at")
+    bar_raw = candles[-1].get("datetime") or candles[-1].get("time")
+    try:
+        observed = datetime.fromisoformat(str(observed_raw).replace("Z", "+00:00"))
+        bar_time = datetime.fromisoformat(str(bar_raw).replace("Z", "+00:00"))
+        if observed.tzinfo is None:
+            observed = observed.replace(tzinfo=timezone.utc)
+        if bar_time.tzinfo is None:
+            bar_time = bar_time.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return False
+
+    age_seconds = (observed.astimezone(timezone.utc) - bar_time.astimezone(timezone.utc)).total_seconds()
+    max_lag = 45 * 60 if timeframe.lower() == "m15" else 135 * 60
+    if age_seconds < -60 or age_seconds > max_lag:
+        return False
+
+    local = observed.astimezone(timezone.utc) + timedelta(hours=7)
+    weekday = local.weekday()
+    minutes = local.hour * 60 + local.minute
+    daily_break = 4 * 60 <= minutes < 5 * 60
+    weekend_closed = (
+        (weekday == 5 and minutes >= 4 * 60)
+        or weekday == 6
+        or (weekday == 0 and minutes < 5 * 60)
+    )
+    return not (daily_break or weekend_closed)
+
+
 def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     """Render one price journey with a reference-style OI map on the right."""
     timeframe = str(timeframe or "m15").lower()
@@ -730,9 +772,16 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     if len(candles) < 12:
         raise ValueError("MARKET_STORY_H1_NO_OHLC" if timeframe == "h1" else "MARKET_STORY_M15_NO_OHLC")
 
-    current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
-    # Keep the latest displayed candle and LIVE price identical.
-    if candles and current is not None:
+    live_bar = _has_live_market_bar(parsed, timeframe, candles)
+    source_close = _n(candles[-1].get("close")) if candles else None
+    current = (
+        _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+        if live_bar else source_close
+    )
+    # Never rewrite a historical candle during the weekend, maintenance break,
+    # or stale-feed condition. Only an independently fresh quote + recent bar
+    # may receive a live-price overlay.
+    if live_bar and candles and current is not None:
         candles[-1]["close"] = current
         candles[-1]["high"] = max(float(candles[-1]["high"]), current)
         candles[-1]["low"] = min(float(candles[-1]["low"]), current)
@@ -1142,12 +1191,13 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
     # chart space from the evidence map.
     fig.text(0.035, 0.963, "XAUUSD MARKET STORY", color="#ffffff",
              fontsize=18 if not options["mobile"] else 15, weight="bold", va="top")
+    bar_state_label = "LIVE BAR" if live_bar else "LAST AVAILABLE BAR"
     fig.text(0.035, 0.941,
-             f"{timeframe.upper()} • {chart_trend.upper()} RANGE • {len(candles)} BARS",
-             color=GREEN, fontsize=7.3, weight="bold", va="top")
+             f"{timeframe.upper()} • {chart_trend.upper()} RANGE • {len(candles)} BARS • {bar_state_label}",
+             color=GREEN if live_bar else GOLD, fontsize=7.3, weight="bold", va="top")
 
     metrics = (
-        ("CFD", _fmt(current), GREEN),
+        ("CFD" if live_bar else "LAST", _fmt(current), GREEN if live_bar else GOLD),
         ("FUT", _fmt(futures), TEXT),
         ("BASIS", f"{basis:+.2f}" if basis is not None else "—", GOLD),
         ("OI 1SD",
@@ -1180,14 +1230,19 @@ def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") ->
                  bbox=dict(boxstyle="round,pad=0.18", facecolor=PANEL,
                            edgecolor=BORDER, linewidth=0.65))
 
-    observed = str(parsed.get("observed_at") or parsed.get("retrieved_at") or "")        .replace("T"," ").replace("Z","")
-    if "+" in observed:
-        observed = observed.split("+")[0]
-    fig.text(0.965, 0.895, f"{observed[:16]} ICT" if observed else "—",
+    observed = str(candles[-1].get("datetime") or candles[-1].get("time") or "") if candles else ""
+    try:
+        observed_dt = datetime.fromisoformat(observed.replace("Z", "+00:00"))
+        if observed_dt.tzinfo is None:
+            observed_dt = observed_dt.replace(tzinfo=timezone.utc)
+        observed = (observed_dt.astimezone(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        observed = observed.replace("T", " ").replace("Z", "").split("+")[0][:16]
+    fig.text(0.965, 0.895, f"{'LIVE BAR' if live_bar else 'LAST AVAILABLE'} {observed} ICT" if observed else "LAST BAR TIME UNKNOWN",
              color=MUTED, fontsize=6.0, ha="right", va="top")
 
     fig.text(0.035, 0.035,
-             f"CFD {_fmt(current)} • RANGE {_fmt(high-low,0)}$ • {timeframe.upper()} {len(candles)}",
+             f"{'CFD' if live_bar else 'LAST AVAILABLE'} {_fmt(current)} • RANGE {_fmt(high-low,0)}$ • {timeframe.upper()} {len(candles)}",
              color="#b8c4bc", fontsize=6.8, va="bottom")
     fig.text(0.965, 0.035,
              "OI PROFILE • CALL / ΔCALL / PUT / ΔPUT • CFD-ALIGNED",
