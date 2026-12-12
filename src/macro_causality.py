@@ -8,6 +8,7 @@ Purpose:
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -170,17 +171,33 @@ def _gold_bias(policy_bias: str) -> tuple[str, str]:
     return "UNKNOWN", "The macro transmission is not strong enough to infer a directional gold bias."
 
 
+def _event_time_key(value: Any):
+    if value in (None, ""):
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def _reaction_from_time_series(action: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
     ts = (parsed.get("raw_series") or {}).get("time_series") or {}
     windows = ts.get("news_event_windows") or []
     external_id = str(action.get("external_id") or action.get("news_id") or "")
-    event_time = str(action.get("event_time") or "")
+    event_time = _event_time_key(action.get("event_time"))
     for row in reversed(windows):
+        if not isinstance(row, dict):
+            continue
         if external_id and str(row.get("external_id") or "") == external_id:
             return row
-        if event_time and str(row.get("event_time") or "") == event_time:
+        if event_time and _event_time_key(row.get("event_time")) == event_time:
             return row
-    return windows[-1] if windows else {}
+    # Never attach the latest unrelated release reaction to this event.
+    # Missing identity/time linkage means the observed reaction is UNKNOWN.
+    return {}
 
 
 def _reaction_label(value: float | None) -> str:

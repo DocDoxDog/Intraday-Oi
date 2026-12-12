@@ -285,9 +285,19 @@ def _news_event_windows(
             "next_day": event_time + timedelta(days=1),
         }
 
+        def latest_closed_at_or_before(target: datetime) -> dict[str, Any] | None:
+            # Provider OHLC timestamps label the bar open. Its close is not
+            # observable until open_time + 5m; selecting by open_time alone
+            # leaks up to five minutes of post-event price into the event study.
+            eligible = [
+                row for row in final_bars
+                if row["event_time"] + timedelta(minutes=5) <= target
+            ]
+            return eligible[-1] if eligible else None
+
         points = {
             name: (
-                _latest_at_or_before(final_bars, target)
+                latest_closed_at_or_before(target)
                 if as_of >= target
                 else None
             )
@@ -300,16 +310,17 @@ def _news_event_windows(
             return b["close"] / a["close"] - 1.0
 
         release_bar = points["release"]
-        pre_15_bar = points["pre_15m"]
-        base = release_bar or pre_15_bar
+        base = release_bar
         output.append({
             "external_id": event.get("external_id") or event.get("news_id"),
             "headline": event.get("headline"),
             "event_time": event_time.isoformat(),
+            "measurement_resolution_minutes": 5,
+            "measurement_method": "M5 close-to-close; only bars completed by each event-window cutoff are eligible.",
             "impact_tier": event.get("impact_tier"),
             "phase": event.get("event_phase"),
             "pre_90m_return": ret(points["pre_90m"], release_bar),
-            "pre_15m_return": ret(pre_15_bar, release_bar),
+            "pre_15m_return": ret(points["pre_15m"], release_bar),
             "post_5m_return": ret(base, points["post_5m"]),
             "post_15m_return": ret(base, points["post_15m"]),
             "post_30m_return": ret(base, points["post_30m"]),
@@ -317,14 +328,17 @@ def _news_event_windows(
             "post_4h_return": ret(base, points["post_4h"]),
             "next_day_return": ret(base, points["next_day"]),
             "release_price": release_bar.get("close") if release_bar else None,
+            "baseline_bar_time": release_bar["event_time"].isoformat() if release_bar else None,
+            "post_5m_bar_time": points["post_5m"]["event_time"].isoformat() if points["post_5m"] else None,
+            "post_30m_bar_time": points["post_30m"]["event_time"].isoformat() if points["post_30m"] else None,
             "post_5m_price": points["post_5m"].get("close") if points["post_5m"] else None,
             "post_15m_price": points["post_15m"].get("close") if points["post_15m"] else None,
             "post_30m_price": points["post_30m"].get("close") if points["post_30m"] else None,
             "post_60m_price": points["post_60m"].get("close") if points["post_60m"] else None,
             "post_4h_price": points["post_4h"].get("close") if points["post_4h"] else None,
             "next_day_price": points["next_day"].get("close") if points["next_day"] else None,
-            "response_ready": bool(points["post_5m"]),
-            "long_horizon_ready": bool(points["post_4h"] or points["next_day"]),
+            "response_ready": bool(base and points["post_5m"]),
+            "long_horizon_ready": bool(base and (points["post_4h"] or points["next_day"])),
         })
     return output
 def _oi_series_summary(points: list[dict[str, Any]]) -> dict[str, Any]:

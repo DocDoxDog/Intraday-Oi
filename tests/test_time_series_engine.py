@@ -142,3 +142,45 @@ def test_explicit_final_flag_cannot_override_timeframe_close_boundary():
     assert row["latest_event_time"] == (start + timedelta(minutes=5)).isoformat()
     assert row["latest_final_time"] == start.isoformat()
     assert row["latest_is_final"] is False
+
+
+def test_event_study_uses_completed_bar_close_not_bar_open_timestamp():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    event = start + timedelta(minutes=17)
+    context = build_time_series_context(
+        {"ohlcv": {"m5": bars(start, count=10)}},
+        as_of=event + timedelta(minutes=13),
+        news_items=[{
+            "external_id": "off-grid-event",
+            "headline": "CPI",
+            "event_time": event.isoformat(),
+        }],
+    )
+
+    window = context["news_event_windows"][0]
+
+    assert window["baseline_bar_time"] == (start + timedelta(minutes=10)).isoformat()
+    assert window["post_5m_bar_time"] == (start + timedelta(minutes=15)).isoformat()
+    assert window["post_5m_bar_time"] != (event + timedelta(minutes=5)).isoformat()
+    assert window["measurement_resolution_minutes"] == 5
+    assert "completed by each event-window cutoff" in window["measurement_method"]
+
+
+def test_event_study_does_not_fallback_to_stale_pre_release_baseline():
+    start = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    event = start + timedelta(minutes=30)
+    context = build_time_series_context(
+        {"ohlcv": {"m5": bars(start, count=5)}},
+        as_of=event + timedelta(minutes=40),
+        news_items=[{
+            "external_id": "no-baseline",
+            "headline": "CPI",
+            "event_time": start - timedelta(minutes=30),
+        }],
+    )
+
+    window = context["news_event_windows"][0]
+
+    assert window["release_price"] is None
+    assert window["post_5m_return"] is None
+    assert window["response_ready"] is False

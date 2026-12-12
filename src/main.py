@@ -39,6 +39,7 @@ from src.supabase_client import (
     persist_flow_intelligence,
     get_client,
     record_delivery_event,
+    load_latest_gold_economics,
 )
 from src.url_manager import UrlManager, UrlManagerError
 from src import history, telegram, line, discord
@@ -1435,6 +1436,29 @@ def run():
         }
         print(f"🟠 SMC context degraded; other analysis continues: {smc_error}", file=sys.stderr)
 
+    # Load the latest WGC quarter from the private research table. This is a
+    # slow-horizon context lookup only; the live bot never scrapes WGC on each run.
+    try:
+        wgc_packet = load_latest_gold_economics()
+        if wgc_packet:
+            parsed.setdefault("raw_series", {})["gold_market_economics"] = wgc_packet
+            print(
+                "    WGC physical economics: period={} metrics={} retrieved_at={}".format(
+                    wgc_packet.get("period"),
+                    len(wgc_packet.get("metrics") or {}),
+                    wgc_packet.get("retrieved_at"),
+                ),
+                flush=True,
+            )
+        else:
+            print("    WGC physical economics: UNKNOWN (no ingested observations)", flush=True)
+    except Exception as wgc_error:
+        print(
+            f"    WGC physical economics unavailable; analysis continues: {type(wgc_error).__name__}",
+            file=sys.stderr,
+            flush=True,
+        )
+
     # Build the same deterministic multi-domain evidence before the LLM call.
     # The model can explain the evidence, but the ranker still owns the plans.
     try:
@@ -1443,16 +1467,19 @@ def run():
             parsed, market_state, execution_for_context
         )
         market_state["multi_domain"] = multi_domain_context
+        market_state["market_structure"] = multi_domain_context.get("market_structure") or {}
         market_state["microstructure"] = multi_domain_context.get("microstructure") or {}
         market_state["microeconomics"] = multi_domain_context.get("microeconomics") or {}
+        market_state["gold_market_economics"] = multi_domain_context.get("gold_market_economics") or {}
         market_state["psychology"] = multi_domain_context.get("psychology") or {}
         market_state["quant"] = multi_domain_context.get("quant") or {}
         market_state["strategy_candidates"] = multi_domain_context.get("strategy_candidates") or []
         parsed.setdefault("raw_series", {})["multi_domain"] = multi_domain_context
         print(
-            "    multi-domain evidence: macro={} microeconomics={} candidates={}".format(
+            "    multi-domain evidence: macro={} microstructure={} gold_economics={} candidates={}".format(
                 (multi_domain_context.get("macro") or {}).get("regime", "UNKNOWN"),
-                (multi_domain_context.get("microeconomics") or {}).get("status", "UNKNOWN"),
+                (multi_domain_context.get("microstructure") or {}).get("status", "UNKNOWN"),
+                (multi_domain_context.get("gold_market_economics") or {}).get("status", "UNKNOWN"),
                 len(multi_domain_context.get("strategy_candidates") or []),
             )
         )

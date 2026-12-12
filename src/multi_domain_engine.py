@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 from src.evidence_fusion import build_evidence_fusion
+from src.gold_economics import build_gold_market_economics_context
+from src.order_flow import build_order_flow_context
+from datetime import datetime, timezone
 from math import sqrt
+import re
 from statistics import mean, pstdev
 from typing import Any
 
@@ -44,19 +48,77 @@ def build_quant_evidence(parsed):
     return out
 
 def _macro(parsed,state):
-    source=state.get("macro") or (parsed.get("raw_series") or {}).get("macro_state") or {}
+    raw=parsed.get("raw_series") or {}
+    source=raw.get("macro_state") or state.get("macro") or {}
     items=parsed.get("news_context") or []
     high=[x for x in items if isinstance(x,dict) and str(x.get("relevance") or "").upper()=="HIGH"]
     channels=[]
     for x in high:
         for c in x.get("market_channels") or []:
             if c not in channels: channels.append(str(c))
-    label=str(source.get("bias") or source.get("gold_bias") or source.get("status") or "").upper()
-    regime="GOLD_SUPPORTIVE" if "SUPPORT" in label else "GOLD_HEADWIND" if ("HEADWIND" in label or "BEAR" in label) else (label or "UNKNOWN")
-    return {"regime":regime,"high_relevance_events":len(high),"channels":channels,
-            "transmission":"rates/real-yield/USD/liquidity matter only when observed price response agrees"}
 
-def _micro(state):
+    # Status is data health, not an economic regime. Read the explicit regime
+    # label and require the upstream freshness/alignment gate before exposing it.
+    label=str(source.get("macro_bias") or source.get("bias") or source.get("gold_bias") or "").upper()
+    eligible=source.get("bias_eligible") is True
+    if not eligible:
+        regime="UNKNOWN"
+    elif "SUPPORT" in label:
+        regime="GOLD_SUPPORTIVE"
+    elif "HEADWIND" in label or "BEAR" in label:
+        regime="GOLD_HEADWIND"
+    elif label in {"MIXED","NEUTRAL"}:
+        regime=label
+    else:
+        regime="UNKNOWN"
+
+    causal_events=[]
+    event_payload=raw.get("news_event") or {}
+    for action in event_payload.get("actions") or []:
+        if not isinstance(action,dict):
+            continue
+        causal=action.get("macro_causality") or {}
+        if not causal:
+            continue
+        surprise=causal.get("surprise") or {}
+        policy=causal.get("policy") or {}
+        gold=causal.get("gold") or {}
+        reaction=causal.get("market_reaction") or {}
+        causal_events.append({
+            "headline":action.get("headline"),
+            "event_time":action.get("event_time"),
+            "event_kind":causal.get("event_kind"),
+            "surprise_direction":surprise.get("direction"),
+            "surprise_strength":surprise.get("strength"),
+            "policy_bias":policy.get("bias"),
+            "gold_fundamental_bias":gold.get("fundamental_bias"),
+            "post_5m_direction":reaction.get("post_5m_direction"),
+            "post_30m_return":reaction.get("post_30m_return"),
+            "reversal_risk":reaction.get("reversal_risk"),
+        })
+
+    return {
+        "status":source.get("status","UNKNOWN"),
+        "regime":regime,
+        "bias_eligible":eligible,
+        "as_of":source.get("as_of"),
+        "data_quality":source.get("data_quality") or {},
+        "core_series":{
+            "real_10y":(source.get("series") or {}).get("real_10y") or {},
+            "broad_usd":(source.get("series") or {}).get("broad_usd") or {},
+        },
+        "supporting_series":{
+            name:(source.get("series") or {}).get(name) or {}
+            for name in ("nominal_2y","nominal_10y","breakeven_10y","policy_rate")
+        },
+        "high_relevance_events":len(high),
+        "channels":channels,
+        "event_causality":causal_events[-5:],
+        "transmission":"real yields/USD and event surprises are context; require observed gold-price response before assigning a short-term effect",
+    }
+
+
+def _market_structure(state):
     t=state.get("technical") or {}; events=[]
     for tf in ("d1","h4","h1","m30","m15","m5"):
         x=t.get(tf) or {}
@@ -65,15 +127,95 @@ def _micro(state):
             if v!="none": events.append(f"{tf}:{k}={v}")
     return {"events":events,"liquidity_events":[x for x in events if ":sweep=" in x],
             "structure_events":[x for x in events if ":bos=" in x or ":choch=" in x],
-            "interpretation":"level and event are kept separate; no tick-level aggressor claim without trade/book data"}
+            "interpretation":"OHLC-derived market structure only; no tick-level aggressor or order-book claim"}
+def _market_microstructure(state, parsed, *, now=None):
+    """Summarize timestamped real trade/book observations only.
 
-def _microeconomics(state):
-    """Describe observed order-flow/book economics without inferring hidden inventory.
-
-    Book depth, classified aggressor volume and price displacement are kept as
-    separate observables. Derived ratios are explicitly proxies, not elasticities.
+    A tick/book packet without provider provenance and a recent observation
+    timestamp is retained as unavailable context, never as an active vote.
     """
-    order_flow = state.get("order_flow") or {}
+    raw = parsed.get("raw_series") or {}
+    source = raw.get("order_flow_source")
+    if source is None:
+        source = state.get("order_flow_source")
+
+    clock = now or datetime.now(timezone.utc)
+    if clock.tzinfo is None:
+        clock = clock.replace(tzinfo=timezone.utc)
+    clock = clock.astimezone(timezone.utc)
+
+    source_name = None
+    source_instrument = None
+    target_instrument = str(
+        parsed.get("product_symbol") or parsed.get("symbol") or parsed.get("cfd_symbol")
+        or state.get("symbol") or ""
+    ).strip() or None
+    instrument_relation = "UNKNOWN"
+    source_observed_at = None
+    source_age_seconds = None
+    freshness = "MISSING"
+    availability = "NOT_PROVIDED"
+
+    if isinstance(source, dict):
+        source_name = str(source.get("source") or source.get("provider") or "").strip() or None
+        source_instrument = str(source.get("instrument") or source.get("symbol") or "").strip() or None
+        source_observed_at = source.get("observed_at")
+        source_key = re.sub(r"[^A-Z0-9]", "", source_instrument.upper()) if source_instrument else ""
+        target_key = re.sub(r"[^A-Z0-9]", "", target_instrument.upper()) if target_instrument else ""
+        if not target_key:
+            instrument_relation = "TARGET_INSTRUMENT_MISSING"
+        elif source_key and source_key == target_key:
+            instrument_relation = "DIRECT_TARGET"
+        elif (
+            source_key in {"GC", "MGC"}
+            or re.fullmatch(r"(?:GC|MGC)(?:[FGHJKMNQUVXZ]\d{1,4}|[A-Z]{3}\d{1,4})", source_key)
+        ) and target_key.startswith("XAUUSD"):
+            instrument_relation = "CROSS_MARKET_GOLD_FUTURES"
+        elif source_key in {"XAUUSD", "GOLD"} and target_key.startswith("XAUUSD"):
+            instrument_relation = "CROSS_MARKET_SPOT_PROXY"
+        else:
+            instrument_relation = "INSTRUMENT_RELATION_UNMAPPED"
+        if source_observed_at:
+            try:
+                observed_dt = datetime.fromisoformat(
+                    str(source_observed_at).replace("Z", "+00:00")
+                )
+                if observed_dt.tzinfo is None:
+                    observed_dt = observed_dt.replace(tzinfo=timezone.utc)
+                observed_dt = observed_dt.astimezone(timezone.utc)
+                source_age_seconds = (clock - observed_dt).total_seconds()
+                if source_age_seconds < -30:
+                    freshness = "FUTURE_TIMESTAMP"
+                elif source_age_seconds <= 300:
+                    freshness = "FRESH"
+                else:
+                    freshness = "STALE"
+            except (TypeError, ValueError):
+                freshness = "INVALID_TIMESTAMP"
+
+        if not source_name:
+            availability = "SOURCE_PROVENANCE_MISSING"
+        elif not source_instrument:
+            availability = "SOURCE_INSTRUMENT_MISSING"
+        elif freshness != "FRESH":
+            availability = f"SOURCE_{freshness}"
+        elif instrument_relation == "DIRECT_TARGET":
+            availability = "OBSERVED"
+        elif instrument_relation in {"CROSS_MARKET_GOLD_FUTURES", "CROSS_MARKET_SPOT_PROXY"}:
+            availability = "OBSERVED_CROSS_MARKET_PROXY"
+        else:
+            availability = instrument_relation
+
+    usable_availability = {"OBSERVED", "OBSERVED_CROSS_MARKET_PROXY"}
+    if availability in usable_availability and isinstance(source, dict):
+        order_flow = build_order_flow_context(
+            trades=source.get("trades") or [],
+            book=source.get("book") or [],
+        )
+    else:
+        # Do not accept an unversioned/stale aggregate object as live order flow.
+        order_flow = build_order_flow_context()
+
     aggression = order_flow.get("aggression") or {}
     book = order_flow.get("book") or {}
 
@@ -115,39 +257,69 @@ def _microeconomics(state):
         buy, sell, delta, total, displacement, book_imbalance, spread
     ))
     return {
-        "status": "AVAILABLE" if observed else "UNKNOWN",
+        "status": "AVAILABLE" if observed and availability in usable_availability else "UNKNOWN",
+        "source_status": order_flow.get("status", "UNKNOWN"),
+        "availability": availability,
+        "source": source_name,
+        "instrument": source_instrument,
+        "target_instrument": target_instrument,
+        "instrument_relation": instrument_relation,
+        "source_fields_used": order_flow.get("source_fields_used") or [],
+        "observed_at": source_observed_at,
+        "age_seconds": round(source_age_seconds, 3) if source_age_seconds is not None else None,
+        "freshness": freshness,
         "aggressor_flow": {
             "buy_volume": buy,
             "sell_volume": sell,
             "delta": delta,
             "total_classified_volume": total,
             "balance_ratio": round(aggression_balance, 6) if aggression_balance is not None else None,
-            "classification": aggressor_bias,
+            "classification": aggressor_bias if availability in usable_availability else "UNKNOWN",
             "trade_count": aggression.get("trade_count"),
+            "unclassified_trade_count": order_flow.get("unclassified_trade_count"),
         },
         "order_book": {
             "best_bid_depth": _n(book.get("best_bid_depth")),
             "best_ask_depth": _n(book.get("best_ask_depth")),
             "imbalance": book_imbalance,
-            "depth_bias": depth_bias,
+            "depth_bias": depth_bias if availability in usable_availability else "UNKNOWN",
             "spread": spread,
+            "quote_state": book.get("quote_state"),
         },
         "price_impact": {
-            "observed_displacement": displacement,
-            "volume_per_price_unit_proxy": round(volume_per_price_unit, 6) if volume_per_price_unit is not None else None,
-            "interpretation": "descriptive proxy only; not a calibrated elasticity estimate",
+            "observed_trade_price_range": displacement,
+            "volume_per_price_range_proxy": round(volume_per_price_unit, 6) if volume_per_price_unit is not None else None,
+            "interpretation": "descriptive volume/range proxy only; not OFI or a calibrated market-impact coefficient",
         },
         "absorption_hypotheses": [
             x for x in (order_flow.get("hypotheses") or [])
             if isinstance(x, dict) and x.get("type") == "ABSORPTION_CANDIDATE"
-        ],
+        ] if availability in usable_availability else [],
         "limitations": [
+            "No tick trades or order-book observations are currently supplied by the production main pipeline.",
+            "OHLC structure, OI and GEX are not substitutes for aggressor trades or displayed depth.",
+            "A valid provider name and observation timestamp no older than five minutes are required.",
+            "Generic trade side is not treated as aggressor side without explicit aggressor_side or bid/ask quote test.",
             "No hidden dealer/customer inventory is inferred from OI.",
             "Book depth is a displayed-liquidity snapshot, not guaranteed executable liquidity.",
-            "Aggressor bias is emitted only when classified trade volume is supplied.",
-            "Volume-per-price-unit is not economic elasticity and is not a standalone signal.",
+            "Volume/range is not OFI, economic elasticity or a calibrated price-impact estimate.",
+            *(order_flow.get("limitations") or []),
         ],
     }
+
+
+def _gold_market_economics(parsed):
+    """Physical gold demand/supply is separate from futures positioning."""
+    context=build_gold_market_economics_context(parsed)
+    raw=parsed.get("raw_series") or {}
+    cot=raw.get("cot_state") or raw.get("cot") or {}
+    context["futures_positioning_context"]={
+        "status":cot.get("status","UNAVAILABLE"),
+        "as_of":cot.get("as_of") or cot.get("report_date"),
+        "managed_money_net":cot.get("managed_money_net"),
+        "note":"CFTC COT is leveraged futures positioning, not physical gold demand or supply.",
+    }
+    return context
 
 
 def _oi_hypotheses(state) -> list[dict[str, Any]]:
@@ -243,6 +415,7 @@ def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | No
 
 def _psych(state):
     f=state.get("flow") or {}; g=state.get("gamma") or {}; t=state.get("technical") or {}; m=[]
+    source=state.get("psychology") or {}
     if any(str((t.get(x) or {}).get("sweep") or "none")!="none" for x in ("m5","m15","h1")): m.append("liquidity_sweep")
     if _n(g.get("net_gex")) is not None and _n(g.get("net_gex"))<0: m.append("hedging_can_amplify_breaks")
     if f.get("oi_change_put") is not None or f.get("oi_change_call") is not None: m.append("positioning_activity_without_aggressor_side")
@@ -260,10 +433,79 @@ def _psych(state):
             "our_action": item.get("our_action"),
             "confidence_score": item.get("confidence_score"),
         })
+
+    intent=source.get("positioning_intent") or {}
+    squeeze=source.get("squeeze") or {}
+    dealer=source.get("dealer") or {}
+    wall_events=[
+        row for row in (source.get("wall_events") or [])
+        if isinstance(row,dict)
+    ]
+    fresh_wall_events=[
+        row for row in (source.get("fresh_wall_events") or [])
+        if isinstance(row,dict)
+    ]
+    # The producer's "players" field is a CALL/PUT positioning-hypothesis
+    # object, not a list of participant identities. Preserve it verbatim for
+    # customer-briefing compatibility and expose its two sides explicitly.
+    players_payload=source.get("players") or {}
+    option_side_hypotheses=[]
+    if isinstance(players_payload,dict):
+        for side in ("call","put"):
+            hypothesis=players_payload.get(side)
+            if isinstance(hypothesis,dict):
+                option_side_hypotheses.append({
+                    "side":side.upper(),
+                    **hypothesis,
+                })
+    intent_hypotheses=[
+        row for row in (intent.get("hypotheses") or [])
+        if isinstance(row,dict)
+    ]
     return {
+        "status":source.get("status","UNKNOWN"),
+        "state":source.get("state","UNKNOWN"),
+        "observed_state":source.get("state","UNKNOWN"),
+        "walls":source.get("walls") or {},
+        "price_journey":source.get("price_journey") or {},
+        "structure_events":source.get("structure_events") or [],
+        "positioning_events":source.get("positioning_events") or [],
+        "wall_events":wall_events[-12:],
+        "fresh_wall_events":fresh_wall_events[-5:],
+        "recent_wall_events":fresh_wall_events[-5:],
+        "wall_event_freshness_m15_bars":source.get("wall_event_freshness_m15_bars", 3),
+        "players":players_payload,
+        "evidence_contract":source.get("evidence_contract") or {},
         "mechanisms": m,
+        "squeeze":squeeze,
+        "dealer":dealer,
+        "squeeze_hypothesis": {
+            "status":squeeze.get("status","UNKNOWN"),
+            "direction":squeeze.get("direction"),
+            "failure":squeeze.get("failure"),
+            "confidence":squeeze.get("confidence"),
+            "limitations":squeeze.get("limitations") or [],
+        },
+        "dealer_hedging_hypothesis": {
+            "regime":dealer.get("regime","UNKNOWN"),
+            "nearest_structure":dealer.get("nearest_structure"),
+            "mechanism":dealer.get("mechanism"),
+            "limitations":dealer.get("limitations") or [
+                "Dealer inventory is not directly observed; Net GEX is an assumption-dependent proxy."
+            ],
+        },
+        "positioning_context":source.get("positioning_context") or {},
+        "positioning_intent": {
+            "market_game":intent.get("market_game"),
+            "strongest":intent.get("strongest"),
+            "hypotheses":intent_hypotheses[:5],
+            "interpretation_contract":intent.get("interpretation_contract") or {},
+        },
+        "option_side_hypotheses":option_side_hypotheses,
+        "wall_migration":source.get("wall_migration") or {},
         "oi_effects": effects,
-        "interpretation": "behavior is inferred from observable liquidity/positioning mechanisms, not emotion; per-strike OI is a criterion alongside price, Gamma and IV",
+        "directional_vote": "NONE",
+        "interpretation": "Behavioral hypotheses use observable price, wall, OI and squeeze proxies; they do not identify participant emotion, identity or intent and are not independent directional votes.",
     }
 
 def _pattern_families(state, side):
@@ -798,21 +1040,25 @@ def rank_trade_candidates(state, execution, parsed=None):
 def build_multi_domain_context(parsed,state,execution):
     quant=build_quant_evidence(parsed)
     macro=_macro(parsed,state)
-    micro=_micro(state)
-    microeconomics=_microeconomics(state)
+    market_structure=_market_structure(state)
+    microstructure=_market_microstructure(state,parsed)
+    microeconomics=_gold_market_economics(parsed)
     psychology=_psych(state)
     candidates=rank_trade_candidates(state,execution,parsed)
     fusion=build_evidence_fusion(parsed,state,{
         "macro":macro,
+        "microstructure":microstructure,
         "microeconomics":microeconomics,
+        "gold_market_economics":microeconomics,
         "psychology":psychology,
-        "microstructure":micro,
     })
     state["evidence_fusion"] = fusion
-    # Keep deterministic context available to the ranking layer and downstream
-    # renderers without making the score a probability.
+    # Keep domains semantically separate: chart structure != order-book flow;
+    # physical gold economics != leveraged futures positioning.
     state["quant"] = quant
     state["macro"] = macro
+    state["market_structure"] = market_structure
+    state["microstructure"] = microstructure
     state["microeconomics"] = microeconomics
     state["psychology"] = psychology
     conflicts=[]
@@ -820,8 +1066,18 @@ def build_multi_domain_context(parsed,state,execution):
     for x in candidates:
         if structural=="BULLISH" and x["side"].startswith("SHORT"): conflicts.append("countertrend:"+str(x["route"]))
         if structural=="BEARISH" and x["side"].startswith("LONG"): conflicts.append("countertrend:"+str(x["route"]))
-    return {"version":"multi-domain-v3","macro":macro,"microstructure":micro,
-            "evidence_fusion":fusion,
-            "microeconomics":microeconomics,"psychology":psychology,
-            "quant":quant,"strategy_candidates":candidates,"conflicts":conflicts,
-            "method":"evidence-first deterministic ranking; score is not probability"}
+    return {
+        "version":"multi-domain-v4",
+        "macro":macro,
+        "market_structure":market_structure,
+        "microstructure":microstructure,
+        "market_microstructure":microstructure,
+        "microeconomics":microeconomics,
+        "gold_market_economics":microeconomics,
+        "evidence_fusion":fusion,
+        "psychology":psychology,
+        "quant":quant,
+        "strategy_candidates":candidates,
+        "conflicts":conflicts,
+        "method":"evidence-first deterministic ranking; score is not probability",
+    }

@@ -183,6 +183,34 @@ def _recent_wall_interactions(
     return deduped
 
 
+
+def _annotate_wall_event_freshness(
+    wall_events: list[dict[str, Any]],
+    m15_bars: list[dict[str, Any]],
+    max_age_bars: int = 3,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Keep historical wall events visible but use only the last hour for live intent."""
+    bar_times = sorted({
+        str(row.get("bar_time") or row.get("datetime"))
+        for row in m15_bars
+        if row.get("bar_time") is not None or row.get("datetime") is not None
+    })
+    index_by_time = {value: index for index, value in enumerate(bar_times)}
+    latest_index = len(bar_times) - 1
+    annotated: list[dict[str, Any]] = []
+    fresh: list[dict[str, Any]] = []
+    for event in wall_events:
+        item = dict(event)
+        event_index = index_by_time.get(str(item.get("time") or ""))
+        age = latest_index - event_index if event_index is not None else None
+        item["age_m15_bars"] = age
+        item["fresh_for_intraday"] = age is not None and 0 <= age <= max_age_bars
+        annotated.append(item)
+        if item["fresh_for_intraday"]:
+            fresh.append(item)
+    return annotated, fresh
+
+
 def _structure_events(parsed: dict[str, Any]) -> list[dict[str, Any]]:
     technical = parsed.get("technical_context") or {}
     out: list[dict[str, Any]] = []
@@ -538,10 +566,12 @@ def _positioning_intent_hypotheses(
     gamma = state.get("gamma") or {}
     volatility = state.get("volatility") or {}
 
-    price_now = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    current_cfd = _n(parsed.get("cfd_price"))
+    price_reference = "CFD" if current_cfd is not None else "FUTURES"
+    price_now = current_cfd if current_cfd is not None else _n(parsed.get("future_price"))
     iv_now = _n(parsed.get("vol")) or _n(volatility.get("iv"))
     baseline = history.get("hour_ago") if isinstance(history, dict) else None
-    price_old = _n((baseline or {}).get("future_price"))
+    price_old = _n((baseline or {}).get("cfd_price")) if price_reference == "CFD" else _n((baseline or {}).get("future_price"))
     iv_old = _n((baseline or {}).get("vol"))
     price_change = price_now - price_old if price_now is not None and price_old is not None else None
     iv_change = iv_now - iv_old if iv_now is not None and iv_old is not None else None
@@ -550,6 +580,7 @@ def _positioning_intent_hypotheses(
     dealer_regime = (
         "POSITIVE_GAMMA" if net_gex is not None and net_gex > 0
         else "NEGATIVE_GAMMA" if net_gex is not None and net_gex < 0
+        else "NEAR_ZERO_GAMMA" if net_gex == 0
         else "UNKNOWN"
     )
 
@@ -576,39 +607,39 @@ def _positioning_intent_hypotheses(
         evidence: list[str] = []
         candidates: list[tuple[str, int, str]] = []
 
-        if side == "CALL" and price_change is not None:
-            if price_change > 0 and building:
+        if side == "CALL":
+            if price_change is not None and price_change > 0 and building:
                 candidates.append((
                     "UPSIDE_DEMAND_OR_HEDGE",
                     2,
                     "ราคาเดินขึ้นพร้อม Call OI เพิ่ม ฝั่งขึ้นจึงมีหลักฐานเพิ่ม แต่ยังแยกไม่ได้ว่าเป็น Call ซื้อหรือ Call เขียน",
                 ))
-            elif price_change < 0 and building:
+            elif price_change is not None and price_change < 0 and building:
                 candidates.append((
                     "CALL_SUPPLY_OR_OVERHEAD_HEDGE",
                     1,
                     "Call OI เพิ่มแต่ราคาไม่เดินตาม ฝั่ง Call จึงอาจทำหน้าที่เป็นโซน supply/hedge มากกว่าจะเป็นแรงพาราคาขึ้น",
                 ))
-            elif not building and price_change is not None:
+            elif not building:
                 candidates.append((
                     "CALL_RISK_REDUCTION",
                     1,
                     "Call OI ลดลง สะท้อนการลดสถานะบางส่วน แต่บอกไม่ได้ว่าเป็นการปิด Call short หรือขายทำกำไรของ Call long",
                 ))
-        elif side == "PUT" and price_change is not None:
-            if price_change < 0 and building:
+        elif side == "PUT":
+            if price_change is not None and price_change < 0 and building:
                 candidates.append((
                     "DOWNSIDE_DEMAND_OR_HEDGE",
                     2,
                     "ราคาลงพร้อม Put OI เพิ่ม ฝั่งลงจึงมีหลักฐานเพิ่ม แต่ยังแยกไม่ได้ว่าเป็น Put ซื้อหรือ Put เขียน",
                 ))
-            elif price_change > 0 and building:
+            elif price_change is not None and price_change > 0 and building:
                 candidates.append((
                     "PUT_SUPPORT_OR_HEDGE",
                     1,
                     "Put OI เพิ่มแต่ราคายังไม่ลง ฝั่ง Put จึงอาจกำลังทำหน้าที่เป็น support/hedge มากกว่าจะเป็นแรงพาราคาลง",
                 ))
-            elif not building and price_change is not None:
+            elif not building:
                 candidates.append((
                     "PUT_RISK_REDUCTION",
                     1,
@@ -686,6 +717,8 @@ def _positioning_intent_hypotheses(
             dealer_mechanism = (
                 "การ hedge มีแนวโน้มต้านการเร่งของราคา จึงต้องการ acceptance ที่ชัดกว่าปกติก่อนเรียกว่า trend ใหม่"
             )
+        elif dealer_regime == "NEAR_ZERO_GAMMA":
+            dealer_mechanism = "Net GEX ใกล้ศูนย์ จึงยังระบุทิศทางแรง hedge ของ dealer ไม่ได้"
         else:
             dealer_mechanism = "ยังระบุกลไก hedge จาก Net GEX ไม่ได้"
 
@@ -778,6 +811,8 @@ def _positioning_intent_hypotheses(
         dealer_read = "Dealer hedge มีแนวโน้มต้านการเร่งของราคา จึงต้องการ acceptance ที่ชัดเพื่อให้ move หลุดจากกรอบ"
     elif dealer_regime == "NEGATIVE_GAMMA":
         dealer_read = "Dealer hedge มีแนวโน้มตามการเคลื่อนไหวเมื่อราคาเร่ง จึงต้องระวัง break ที่เปลี่ยนเป็น squeeze ได้เร็ว"
+    elif dealer_regime == "NEAR_ZERO_GAMMA":
+        dealer_read = "Net GEX ใกล้ศูนย์ จึงยังสรุปกลไก hedge ของ dealer ไม่ได้"
     else:
         dealer_read = "ยังไม่มีข้อมูลพอจะประเมินแรง hedge ของ dealer"
 
@@ -796,6 +831,7 @@ def _positioning_intent_hypotheses(
 
     return {
         "market_game": market_game,
+        "price_reference": price_reference,
         "hypotheses": hypotheses[:12],
         "strongest": hypotheses[0] if hypotheses else None,
         "interpretation_contract": {
@@ -886,9 +922,12 @@ def _dealer_hypothesis(parsed: dict[str, Any], walls: dict[str, float | None], j
     elif net_gex > 0:
         regime = "POSITIVE_GAMMA"
         mechanism = "Positive gamma is consistent with hedging that dampens directional moves and can increase pin/mean-reversion pressure."
-    else:
+    elif net_gex < 0:
         regime = "NEGATIVE_GAMMA"
         mechanism = "Negative gamma is consistent with hedging that amplifies directional moves as price accelerates away from the local zone."
+    else:
+        regime = "NEAR_ZERO_GAMMA"
+        mechanism = "Net GEX is near zero; the dealer hedge regime is indeterminate."
 
     return {
         "regime": regime,
@@ -908,17 +947,19 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
     # Wall events are calculated on M15 only. M5 remains a separate
     # execution/confirmation timeframe and must not be merged into the
     # structural wall-event stream.
-    wall_events = _recent_wall_interactions(_bars(parsed, "m15"), walls)
+    m15_bars = _bars(parsed, "m15")
+    wall_events = _recent_wall_interactions(m15_bars, walls)
     wall_events = _attach_wall_outcomes(parsed, wall_events)
+    wall_events, fresh_wall_events = _annotate_wall_event_freshness(wall_events, m15_bars)
     positioning = _positioning_events(parsed, walls)
     squeeze = _squeeze_proxy(parsed, walls, journey)
     dealer = _dealer_hypothesis(parsed, walls, journey, squeeze)
-    players = _player_hypotheses(parsed, positioning, wall_events, squeeze)
+    players = _player_hypotheses(parsed, positioning, fresh_wall_events, squeeze)
     positioning_context = _positioning_flow_matrix(parsed, history)
-    positioning_intent = _positioning_intent_hypotheses(parsed, history, positioning, wall_events, squeeze, journey)
+    positioning_intent = _positioning_intent_hypotheses(parsed, history, positioning, fresh_wall_events, squeeze, journey)
     wall_migration = _wall_migration(parsed, history)
 
-    last_wall = wall_events[-1] if wall_events else {}
+    last_wall = fresh_wall_events[-1] if fresh_wall_events else {}
     event = str(last_wall.get("reaction") or "").upper()
     if event == "ACCEPT_UP":
         state = "BREAK_ACCEPT_UP"
@@ -943,6 +984,8 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         "price_journey": journey,
         "structure_events": structure,
         "wall_events": wall_events[-12:],
+        "fresh_wall_events": fresh_wall_events[-12:],
+        "wall_event_freshness_m15_bars": 3,
         "positioning_events": positioning,
         "dealer": dealer,
         "players": players,

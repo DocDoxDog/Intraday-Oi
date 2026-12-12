@@ -7,6 +7,7 @@ Insert record ลง table `options_flow_snapshots`
 
 import os
 import re
+import math
 import time
 import uuid
 from datetime import datetime, timezone
@@ -877,3 +878,216 @@ def insert_multi_expiry_options(parsed: dict, snapshot_id: int | None = None) ->
             written += len(rows)
 
     return written
+
+
+def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size: int = 100) -> int:
+    """Persist validated WGC quarterly observations using service-role access only."""
+    if not isinstance(observations, list) or not observations:
+        return 0
+    if not 1 <= int(batch_size) <= 500:
+        raise ValueError("batch_size must be between 1 and 500")
+
+    required = {
+        "snapshot_id", "snapshot_observation_count", "source", "dataset", "metric", "period", "as_of", "value",
+        "unit", "source_url", "retrieved_at", "methodology_version",
+    }
+    rows = []
+    for observation in observations:
+        if not isinstance(observation, dict) or not required.issubset(observation):
+            raise ValueError("WGC observation is missing required fields")
+        try:
+            uuid.UUID(str(observation["snapshot_id"]))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("invalid WGC snapshot id") from exc
+        try:
+            expected_count = int(observation["snapshot_observation_count"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid WGC snapshot observation count") from exc
+        if expected_count <= 0:
+            raise ValueError("invalid WGC snapshot observation count")
+        if observation["source"] != "World Gold Council":
+            raise ValueError("unexpected source for WGC observation")
+        if observation["dataset"] != "wgc_gold_supply_demand_quarterly":
+            raise ValueError("unexpected WGC dataset")
+        if observation["unit"] != "tonnes":
+            raise ValueError("WGC quarterly physical metrics must use tonnes")
+        if not re.fullmatch(r"\d{4}-Q[1-4]", str(observation["period"])):
+            raise ValueError("invalid WGC reporting period")
+        value = _num(observation["value"])
+        if value is None or not math.isfinite(value):
+            raise ValueError("WGC observation value must be finite numeric")
+        if not re.fullmatch(r"(central_bank_net_purchases|gold_etf_demand|jewellery_demand|jewellery_consumption|bar_coin_demand|technology_demand|mine_production|producer_hedging|recycling)_tonnes", str(observation["metric"])):
+            raise ValueError("unrecognized WGC metric")
+        try:
+            datetime.fromisoformat(str(observation["as_of"]))
+            datetime.fromisoformat(str(observation["retrieved_at"]).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("invalid WGC observation timestamp/date") from exc
+        if not str(observation["source_url"]).startswith("https://www.gold.org/"):
+            raise ValueError("WGC source URL rejected")
+        if observation.get("source_api_url") and not str(observation["source_api_url"]).startswith("https://fsapi.gold.org/api/"):
+            raise ValueError("WGC API URL rejected")
+        row = {key: observation.get(key) for key in (
+            "snapshot_id", "snapshot_observation_count", "source", "dataset", "metric", "period", "as_of", "unit",
+            "definition", "historical_methodology", "data_coverage", "revision_policy",
+            "source_url", "source_api_url", "published_at", "page_modified_at",
+            "page_data_as_of", "source_api_response_time", "retrieved_at", "source_series",
+            "source_section", "methodology_version",
+        )}
+        row["snapshot_observation_count"] = expected_count
+        row["snapshot_complete"] = False
+        row["value"] = value
+        rows.append(row)
+
+    snapshot_ids = {row["snapshot_id"] for row in rows}
+    expected_counts = {row["snapshot_observation_count"] for row in rows}
+    if len(snapshot_ids) != 1 or expected_counts != {len(rows)}:
+        raise ValueError("WGC observations must form one complete, internally consistent snapshot")
+
+    db = client or get_client()
+    written = 0
+    for offset in range(0, len(rows), batch_size):
+        batch = rows[offset:offset + batch_size]
+        db.table("gold_market_economics_observations").upsert(
+            batch,
+            on_conflict="source,dataset,metric,period,snapshot_id",
+        ).execute()
+        written += len(batch)
+    return written
+
+
+def verify_wgc_snapshot(snapshot_id: str, expected_count: int, client=None) -> bool:
+    """Verify that every observation in one immutable WGC snapshot was persisted."""
+    try:
+        uuid.UUID(str(snapshot_id))
+        expected = int(expected_count)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("invalid WGC snapshot verification arguments") from exc
+    if expected <= 0:
+        raise ValueError("expected_count must be positive")
+    db = client or get_client()
+    response = (
+        db.table("gold_market_economics_observations")
+        .select("id", count="exact", head=True)
+        .eq("snapshot_id", str(snapshot_id))
+        .execute()
+    )
+    actual = getattr(response, "count", None)
+    return actual is not None and int(actual) == expected
+
+
+def complete_wgc_snapshot(snapshot_id: str, expected_count: int, client=None) -> bool:
+    """Mark a WGC snapshot visible only after its complete row count is verified."""
+    db = client or get_client()
+    if not verify_wgc_snapshot(snapshot_id, expected_count, client=db):
+        return False
+    db.table("gold_market_economics_observations").update(
+        {"snapshot_complete": True}
+    ).eq("snapshot_id", str(snapshot_id)).execute()
+    finalized = (
+        db.table("gold_market_economics_observations")
+        .select("id", count="exact", head=True)
+        .eq("snapshot_id", str(snapshot_id))
+        .eq("snapshot_complete", True)
+        .execute()
+    )
+    return getattr(finalized, "count", None) is not None and int(finalized.count) == int(expected_count)
+
+
+def load_latest_gold_economics(client=None) -> dict | None:
+    """Load only the latest quarter's metrics; avoid scanning historical snapshots per bot run."""
+    db = client or get_client()
+    pointer_response = (
+        db.table("gold_market_economics_observations")
+        .select("snapshot_id,snapshot_observation_count,snapshot_complete,as_of,period,retrieved_at")
+        .eq("dataset", "wgc_gold_supply_demand_quarterly")
+        .eq("snapshot_complete", True)
+        .order("retrieved_at", desc=True)
+        .order("as_of", desc=True)
+        .limit(1)
+        .execute()
+    )
+    pointers = pointer_response.data or []
+    if not pointers:
+        return None
+    pointer = pointers[0]
+    snapshot_id = str(pointer.get("snapshot_id") or "")
+    latest_as_of = str(pointer.get("as_of") or "")
+    latest_period = str(pointer.get("period") or "")
+    if not snapshot_id or not latest_as_of or not latest_period:
+        raise ValueError("WGC latest snapshot pointer is incomplete")
+
+    response = (
+        db.table("gold_market_economics_observations")
+        .select(
+            "snapshot_id,snapshot_observation_count,source,dataset,metric,period,as_of,value,unit,definition,"
+            "historical_methodology,data_coverage,revision_policy,source_url,source_api_url,published_at,page_modified_at,page_data_as_of,source_api_response_time,retrieved_at"
+        )
+        .eq("dataset", "wgc_gold_supply_demand_quarterly")
+        .eq("snapshot_id", snapshot_id)
+        .eq("snapshot_complete", True)
+        .eq("as_of", latest_as_of)
+        .limit(20)
+        .execute()
+    )
+    latest_rows = response.data or []
+    if not latest_rows:
+        raise ValueError("WGC latest snapshot has no observations for its latest quarter")
+    if any(str(row.get("period") or "") != latest_period for row in latest_rows):
+        raise ValueError("WGC latest quarter contains mixed reporting periods")
+
+    metrics = {}
+    for row in latest_rows:
+        metric = str(row.get("metric") or "")
+        if not metric or metric in metrics:
+            raise ValueError("WGC latest observation set has duplicate or empty metrics")
+        metrics[metric] = {
+            "value": row.get("value"),
+            "unit": row.get("unit"),
+            "as_of": row.get("as_of"),
+            "period": row.get("period"),
+            "source": row.get("source"),
+            "source_url": row.get("source_url"),
+            "source_api_url": row.get("source_api_url"),
+            "published_at": row.get("published_at"),
+            "page_modified_at": row.get("page_modified_at"),
+            "source_api_response_time": row.get("source_api_response_time"),
+            "retrieved_at": row.get("retrieved_at"),
+            "definition": row.get("definition"),
+            "historical_methodology": row.get("historical_methodology"),
+            "data_coverage": row.get("data_coverage"),
+            "revision_policy": row.get("revision_policy"),
+        }
+
+    expected_metrics = {
+        "central_bank_net_purchases_tonnes", "gold_etf_demand_tonnes",
+        "jewellery_demand_tonnes", "jewellery_consumption_tonnes", "bar_coin_demand_tonnes",
+        "technology_demand_tonnes", "mine_production_tonnes",
+        "producer_hedging_tonnes", "recycling_tonnes",
+    }
+    missing_metrics = sorted(expected_metrics - set(metrics))
+    first = latest_rows[0]
+    latest_period_complete = not missing_metrics
+    return {
+        "status": "AVAILABLE" if latest_period_complete else "PARTIAL",
+        "snapshot_complete": True,
+        "latest_period_complete": latest_period_complete,
+        "snapshot_observation_count": pointer.get("snapshot_observation_count"),
+        "missing_metrics": missing_metrics,
+        "source": first.get("source"),
+        "dataset": first.get("dataset"),
+        "period": latest_period,
+        "snapshot_id": snapshot_id,
+        "published_at": first.get("published_at"),
+        "page_modified_at": first.get("page_modified_at"),
+        "page_data_as_of": first.get("page_data_as_of"),
+        "source_api_response_time": first.get("source_api_response_time"),
+        "retrieved_at": first.get("retrieved_at"),
+        "metrics": metrics,
+        "limitations": [
+            "WGC quarterly values are structural context, not intraday order flow.",
+            "ETF demand tonnes is a change in physical holdings, not USD fund flows.",
+            "OTC investment demand and separately reported ETF holdings are not ingested by this dataset.",
+            "The live loader reads only the latest quarter; full-snapshot completeness is verified by the ingestion job.",
+        ],
+    }

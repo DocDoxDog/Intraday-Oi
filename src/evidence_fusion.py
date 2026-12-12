@@ -69,7 +69,7 @@ def build_evidence_fusion(
     raw = parsed.get("raw_series") or {}
     market_state = raw.get("market_state") or {}
     domains = multi_domain or {}
-    psychology = raw.get("market_psychology") or state.get("psychology") or {}
+    psychology = domains.get("psychology") or raw.get("market_psychology") or state.get("psychology") or {}
     macro_state = raw.get("macro_state") or state.get("macro") or {}
     technical = state.get("technical") or {}
     decision = state.get("decision") or market_state.get("decision") or {}
@@ -87,26 +87,56 @@ def build_evidence_fusion(
 
     macro_label = macro_state.get("macro_bias") or macro_state.get("gold_bias") or macro_state.get("bias")
     macro_direction = _direction(macro_label)
-    if macro_direction != "UNKNOWN":
+    # Macro is a slow-context vote only when the source layer explicitly marks
+    # its core real-yield/USD observations fresh and date-aligned. Missing gate
+    # metadata is treated as ineligible rather than silently trusting a label.
+    macro_bias_eligible = macro_state.get("bias_eligible") is True
+    macro_exclusion_reason = None
+    if not macro_bias_eligible:
+        macro_exclusion_reason = "CORE_MACRO_DATA_NOT_FRESH_ALIGNED_OR_VALID"
+    elif macro_direction == "UNKNOWN":
+        macro_exclusion_reason = "MACRO_DIRECTION_UNCONFIRMED"
+    if macro_bias_eligible and macro_direction != "UNKNOWN":
         votes.append({
             "domain": "macro",
             "direction": macro_direction,
             "weight": 1,
             "horizon": "swing_context",
-            "evidence": "Real-yield/USD macro regime; contextual, not an entry trigger",
+            "evidence": "Fresh, aligned real-yield/USD macro regime; contextual, not an entry trigger",
         })
 
-    micro = domains.get("microeconomics") or {}
+    # Directional intraday flow belongs to market microstructure, not to the
+    # slower physical gold supply/demand economics layer.
+    micro = domains.get("microstructure") or {}
+    gold_economics = domains.get("microeconomics") or domains.get("gold_market_economics") or {}
     aggression = micro.get("aggressor_flow") or {}
     micro_direction = _direction(aggression.get("classification"))
+    instrument_relation = micro.get("instrument_relation")
     if micro_direction != "UNKNOWN" and micro.get("status") == "AVAILABLE":
-        votes.append({
-            "domain": "classified_trade_flow",
-            "direction": micro_direction,
-            "weight": 2,
-            "horizon": "very_short_term",
-            "evidence": "Classified aggressor volume supplied by source",
-        })
+        if instrument_relation == "DIRECT_TARGET":
+            votes.append({
+                "domain": "classified_trade_flow",
+                "direction": micro_direction,
+                "weight": 2,
+                "horizon": "very_short_term",
+                "evidence": "Classified aggressor volume on the target instrument",
+            })
+        elif instrument_relation == "CROSS_MARKET_GOLD_FUTURES":
+            votes.append({
+                "domain": "cross_market_gold_futures_flow",
+                "direction": micro_direction,
+                "weight": 1,
+                "horizon": "very_short_term",
+                "evidence": "Classified GC/MGC futures aggressor flow; proxy for spot/CFD gold, not target-instrument flow",
+            })
+        elif instrument_relation == "CROSS_MARKET_SPOT_PROXY":
+            votes.append({
+                "domain": "cross_market_spot_flow",
+                "direction": micro_direction,
+                "weight": 1,
+                "horizon": "very_short_term",
+                "evidence": "Classified spot-gold proxy flow; basis and venue differences remain",
+            })
 
     journey = psychology.get("price_journey") or {}
     m15_journey = (journey.get("timeframes") or {}).get("m15") or {}
@@ -211,7 +241,12 @@ def build_evidence_fusion(
         "note": "COT is weekly, based on Tuesday positions and normally released Friday; use as slow positioning context, not intraday flow.",
     }
 
-    wall_events = psychology.get("wall_events") or []
+    wall_events = psychology.get("fresh_wall_events")
+    if wall_events is None:
+        wall_events = [
+            row for row in (psychology.get("wall_events") or [])
+            if isinstance(row, dict) and row.get("fresh_for_intraday") is True
+        ]
     last_wall_event = wall_events[-1] if wall_events else None
     psychology_context = {
         "observed_state": psychology.get("state", "UNKNOWN"),
@@ -257,12 +292,20 @@ def build_evidence_fusion(
             "intraday_institutional_flow": "UNOBSERVED unless exchange trade/order-book data is explicitly supplied",
         },
         "macro_context": {
-            "regime": macro_label or "UNKNOWN",
+            "status": macro_state.get("status", "UNKNOWN"),
+            "regime": macro_label if macro_bias_eligible and macro_direction != "UNKNOWN" else "UNKNOWN",
+            "source_label": macro_label or "UNKNOWN",
+            "bias_eligible": macro_bias_eligible,
+            "exclusion_reason": macro_exclusion_reason,
+            "as_of": macro_state.get("as_of"),
+            "data_quality": macro_state.get("data_quality") or {},
             "real_yield": (macro_state.get("series") or {}).get("real_10y") or {},
             "usd": (macro_state.get("series") or {}).get("broad_usd") or {},
-            "role": "Slow explanatory context; require observed gold-price response before assigning a short-term effect.",
+            "role": "Slow explanatory context; require fresh aligned source observations and observed gold-price response before assigning a short-term effect.",
         },
-        "microeconomics": micro,
+        "microstructure": micro,
+        "microeconomics": gold_economics,
+        "gold_market_economics": gold_economics,
         "market_psychology": psychology_context,
         "event_risk": _event_risk(parsed, now),
         "method": "Evidence fusion; OI is contextual only; no probability claim and no hidden participant-intent inference.",
