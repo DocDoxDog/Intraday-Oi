@@ -17,48 +17,81 @@ def _parsed():
 
 
 def _ai():
+    primary = {
+        "side": "LONG",
+        "entry": 3801.0,
+        "stop": 3795.0,
+        "targets": [3810.0, 3820.0],
+        "execution_ready": True,
+    }
+    pending = {"side": "LONG", "entry": 3801.0, "stop": 3795.0, "targets": [3810.0]}
+    route = {"side": "SHORT", "entry": 3790.0, "stop": 3796.0, "targets": [3780.0]}
     return {"trade_plan": {
         "status": "READY",
         "execution_plan": {
             "status": "READY",
-            "pending_orders": [{"side": "LONG", "entry": 3801}],
-            "routes": [{"side": "LONG"}],
+            "state": "CONFIRMED",
+            "trade_permission": "EXECUTE_ALLOWED",
+            "primary_setup": primary,
+            "pending_orders": [pending],
+            "routes": [route],
         },
     }}
 
 
-def test_refresh_updates_current_price_and_timestamp():
+def _quote(price=3800.4):
+    return {
+        "spot_price": price,
+        "timestamp": "2026-12-11T10:00:00+00:00",
+        "age_seconds": 5,
+        "source": "twelve_data",
+        "symbol": "XAU/USD",
+        "source_endpoint": "quote",
+    }
+
+
+def test_refresh_updates_current_price_and_creates_shared_snapshot():
     parsed, ai = _parsed(), _ai()
-    result = refresh_delivery_price(
-        parsed, ai,
-        fetcher=lambda **kwargs: {
-            "spot_price": 3800.4, "timestamp": "2026-12-11T10:00:00+00:00",
-            "age_seconds": 5, "source": "twelve_data",
-        },
-    )
+    result = refresh_delivery_price(parsed, ai, fetcher=lambda **kwargs: _quote())
+
     assert result["status"] == "REFRESHED"
     assert parsed["cfd_price"] == 3800.4
     assert parsed["price_conversion"]["source_timestamp"].startswith("2026-12-11")
+    assert result["snapshot_id"] == parsed["delivery_price_snapshot"]["snapshot_id"]
+    assert ai["delivery_price_snapshot"] == parsed["delivery_price_snapshot"]
+    assert parsed["raw_series"]["delivery_price_snapshot"] == parsed["delivery_price_snapshot"]
     assert len(ai["trade_plan"]["execution_plan"]["pending_orders"]) == 1
 
 
-def test_large_price_move_invalidates_only_new_entries():
+def test_large_price_move_blocks_execution_but_preserves_trade_plan():
+    parsed, ai = _parsed(), _ai()
+    result = refresh_delivery_price(
+        parsed, ai, fetcher=lambda **kwargs: _quote(price=3810.0)
+    )
+    execution = ai["trade_plan"]["execution_plan"]
+
+    assert result["status"] == "PRICE_MOVED"
+    assert result["new_entries_allowed"] is False
+    assert execution["pending_orders"][0]["entry"] == 3801.0
+    assert execution["routes"][0]["entry"] == 3790.0
+    assert execution["primary_setup"]["stop"] == 3795.0
+    assert execution["trade_permission"] == "WAIT_PRICE_REVALIDATION"
+    assert execution["primary_setup"]["execution_ready"] is False
+    assert execution["primary_setup"]["price_revalidation_required"] is True
+    assert "ราคาเปลี่ยนหลังวิเคราะห์" in execution["primary_setup"]["conditions"][0]
+    assert result["snapshot_id"] == parsed["raw_series"]["delivery_price_snapshot"]["snapshot_id"]
+
+
+def test_failed_price_refresh_blocks_execution_and_keeps_reference_levels():
     parsed, ai = _parsed(), _ai()
     result = refresh_delivery_price(
         parsed, ai,
-        fetcher=lambda **kwargs: {
-            "spot_price": 3810.0, "timestamp": "2026-12-11T10:00:00+00:00",
-            "age_seconds": 3, "source": "twelve_data",
-        },
+        fetcher=lambda **kwargs: (_ for _ in ()).throw(RuntimeError("offline")),
     )
-    assert result["status"] == "PRICE_MOVED"
-    assert result["new_entries_allowed"] is False
-    assert ai["trade_plan"]["execution_plan"]["pending_orders"] == []
-    assert ai["trade_plan"]["execution_plan"]["skip_reason"] == "PRICE_MOVED_AFTER_ANALYSIS"
+    execution = ai["trade_plan"]["execution_plan"]
 
-
-def test_failed_price_refresh_blocks_new_entries():
-    parsed, ai = _parsed(), _ai()
-    result = refresh_delivery_price(parsed, ai, fetcher=lambda **kwargs: (_ for _ in ()).throw(RuntimeError("offline")))
     assert result["status"] == "FAILED"
-    assert ai["trade_plan"]["execution_plan"]["pending_orders"] == []
+    assert execution["pending_orders"][0]["entry"] == 3801.0
+    assert execution["primary_setup"]["stop"] == 3795.0
+    assert execution["trade_permission"] == "WAIT_PRICE_REVALIDATION"
+    assert ai["trade_plan"]["direction"] == "WAIT"
