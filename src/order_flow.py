@@ -54,7 +54,9 @@ def _book_metrics(book: list[dict[str, Any]]) -> dict[str, Any]:
         return {"status": "UNKNOWN"}
 
     denom = bid + ask
-    imbalance = (bid - ask) / denom if denom > 0 else None
+    if denom <= 0:
+        return {"status": "UNKNOWN"}
+    imbalance = (bid - ask) / denom
     spread = ask_px - bid_px
     if spread < 0:
         return {"status": "CROSSED"}
