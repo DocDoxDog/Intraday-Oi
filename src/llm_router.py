@@ -310,7 +310,7 @@ class GeminiRouter:
                     result["requested_route"] = task.route
                     result["attempt_count"] = attempt + 1
                     return result
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     last_error = exc
                     if attempt + 1 < attempts:
                         continue
