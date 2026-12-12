@@ -247,7 +247,7 @@ class GeminiRouter:
                 raise LLMRouterError(f"GEMINI_REQUEST_ERROR:{type(exc).__name__}:{exc}") from exc
             except Exception as exc:
                 raise LLMRouterError(f"GEMINI_RESPONSE_ERROR:{type(exc).__name__}:{exc}") from exc
-            completed_at = datetime.now(timezone.utc).isoformat()
+            completed_at = datetime.now(UTC).isoformat()
             usage = data.get("usageMetadata") or {}
             return {
                 "run_id": str(uuid.uuid4()),
