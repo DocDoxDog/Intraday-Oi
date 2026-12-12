@@ -104,7 +104,7 @@ jobs:
               run_live = True
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"run_live={str(run_live).lower()}\\n")
+              output.write(f"run_live={str(run_live).lower()}\n")
           print("Recovery heartbeat:", "RUN" if run_live else "SKIP")
           PY
 
