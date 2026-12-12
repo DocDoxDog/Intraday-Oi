@@ -315,6 +315,8 @@ def _news_event_windows(
             "external_id": event.get("external_id") or event.get("news_id"),
             "headline": event.get("headline"),
             "event_time": event_time.isoformat(),
+            "measurement_resolution_minutes": 5,
+            "measurement_method": "M5 close-to-close; only bars completed by each event-window cutoff are eligible.",
             "impact_tier": event.get("impact_tier"),
             "phase": event.get("event_phase"),
             "pre_90m_return": ret(points["pre_90m"], release_bar),
