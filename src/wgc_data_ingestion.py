@@ -137,7 +137,7 @@ def _discover_endpoint(page_html: str) -> str:
     return endpoint
 
 
-def _page_dates(page_html: str) -> tuple[str | None, str | None]:
+def _page_dates(page_html: str) -> tuple[str | None, str | None, str | None]:
     modified = re.search(r'"dateModified"\s*:\s*"([^"]+)"', page_html)
     published = re.search(r'"datePublished"\s*:\s*"([^"]+)"', page_html)
     data_as_of = re.search(
@@ -145,19 +145,26 @@ def _page_dates(page_html: str) -> tuple[str | None, str | None]:
         page_html,
         flags=re.IGNORECASE,
     )
-    page_date = modified.group(1) if modified else published.group(1) if published else None
+
+    def iso_date(match: re.Match[str] | None) -> str | None:
+        if not match:
+            return None
+        try:
+            return datetime.fromisoformat(match.group(1).replace("Z", "+00:00")).date().isoformat()
+        except ValueError:
+            return None
+
+    published_at = iso_date(published)
+    modified_at = iso_date(modified)
     as_of_date = None
     if data_as_of:
         try:
-            as_of_date = datetime.strptime(f"{data_as_of.group(1)} {data_as_of.group(2)}", "%d %B %Y").date().isoformat()
+            as_of_date = datetime.strptime(
+                f"{data_as_of.group(1)} {data_as_of.group(2)}", "%d %B %Y"
+            ).date().isoformat()
         except ValueError:
             as_of_date = None
-    if page_date:
-        try:
-            page_date = datetime.fromisoformat(page_date.replace("Z", "+00:00")).date().isoformat()
-        except ValueError:
-            page_date = None
-    return page_date, as_of_date
+    return published_at, modified_at, as_of_date
 
 
 def _parse_quarter(value: Any) -> tuple[str, date]:
@@ -190,6 +197,7 @@ def parse_wgc_chart_payload(
     source_url: str = WGC_PAGE_URL,
     api_url: str,
     page_published_at: str | None = None,
+    page_modified_at: str | None = None,
     page_data_as_of: str | None = None,
     retrieved_at: datetime | None = None,
     snapshot_id: str | None = None,
@@ -284,6 +292,7 @@ def parse_wgc_chart_payload(
                     "source_url": source_url,
                     "source_api_url": api_url,
                     "published_at": page_published_at,
+                    "page_modified_at": page_modified_at,
                     "page_data_as_of": page_data_as_of,
                     "source_api_response_time": api_response_time,
                     "retrieved_at": retrieved,
@@ -335,12 +344,13 @@ def fetch_wgc_quarterly_observations(
     if api_response_time is not None and not isinstance(api_response_time, str):
         raise WGCIngestionError("WGC API response timestamp has invalid type")
 
-    published_at, page_data_as_of = _page_dates(page_html)
+    published_at, modified_at, page_data_as_of = _page_dates(page_html)
     snapshot_id = str(uuid.uuid4())
     rows = parse_wgc_chart_payload(
         payload,
         api_url=endpoint,
         page_published_at=published_at,
+        page_modified_at=modified_at,
         page_data_as_of=page_data_as_of,
         retrieved_at=now,
         snapshot_id=snapshot_id,
@@ -364,6 +374,7 @@ def fetch_wgc_quarterly_observations(
         "source_url": WGC_PAGE_URL,
         "source_api_url": endpoint,
         "published_at": published_at,
+        "page_modified_at": modified_at,
         "page_data_as_of": page_data_as_of,
         "source_api_response_time": api_response_time,
         "retrieved_at": clock.astimezone(timezone.utc).isoformat(),
@@ -401,6 +412,7 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
             "source_url": row["source_url"],
             "source_api_url": row["source_api_url"],
             "published_at": row.get("published_at"),
+            "page_modified_at": row.get("page_modified_at"),
             "source_api_response_time": row.get("source_api_response_time"),
             "retrieved_at": row["retrieved_at"],
             "definition": row["definition"],
@@ -416,6 +428,7 @@ def build_latest_wgc_metrics_packet(ingestion: dict[str, Any]) -> dict[str, Any]
         "snapshot_observation_count": ingestion.get("snapshot_observation_count"),
         "period": latest_period,
         "published_at": ingestion.get("published_at"),
+        "page_modified_at": ingestion.get("page_modified_at"),
         "page_data_as_of": ingestion.get("page_data_as_of"),
         "source_api_response_time": ingestion.get("source_api_response_time"),
         "retrieved_at": ingestion.get("retrieved_at"),
