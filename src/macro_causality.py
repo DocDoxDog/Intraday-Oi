@@ -189,6 +189,8 @@ def _reaction_from_time_series(action: dict[str, Any], parsed: dict[str, Any]) -
     external_id = str(action.get("external_id") or action.get("news_id") or "")
     event_time = _event_time_key(action.get("event_time"))
     for row in reversed(windows):
+        if not isinstance(row, dict):
+            continue
         if external_id and str(row.get("external_id") or "") == external_id:
             return row
         if event_time and _event_time_key(row.get("event_time")) == event_time:
