@@ -46,18 +46,6 @@ def arm_paper_order(
     if not bool(route.get("execution_ready")):
         return ExecutionDecision("REJECTED", "EXECUTION_GATE_NOT_READY")
 
-    order_type = str(route.get("order_type") or "").upper()
-    if order_type in {"MARKET", "MARKET_ORDER"}:
-        normalized_order_type = "MARKET"
-    elif order_type in {"LIMIT", "BUY_LIMIT", "SELL_LIMIT"}:
-        normalized_order_type = "LIMIT"
-        if order_type == "BUY_LIMIT" and not side.startswith("LONG"):
-            return ExecutionDecision("REJECTED", "ORDER_TYPE_SIDE_MISMATCH")
-        if order_type == "SELL_LIMIT" and not side.startswith("SHORT"):
-            return ExecutionDecision("REJECTED", "ORDER_TYPE_SIDE_MISMATCH")
-    else:
-        return ExecutionDecision("REJECTED", "UNSUPPORTED_OR_MISSING_ORDER_TYPE")
-
     permission = route.get("trade_permission")
     if permission not in (None, "") and str(permission).upper() not in _ALLOWED_PAPER_PERMISSIONS:
         return ExecutionDecision("REJECTED", "TRADE_PERMISSION_NOT_ALLOWED")
@@ -73,6 +61,18 @@ def arm_paper_order(
         side = "SELL"
     else:
         return ExecutionDecision("REJECTED", "INVALID_OR_MISSING_SIDE")
+
+    order_type = str(route.get("order_type") or "").upper()
+    if order_type in {"MARKET", "MARKET_ORDER"}:
+        normalized_order_type = "MARKET"
+    elif order_type in {"LIMIT", "BUY_LIMIT", "SELL_LIMIT"}:
+        normalized_order_type = "LIMIT"
+        if order_type == "BUY_LIMIT" and side != "BUY":
+            return ExecutionDecision("REJECTED", "ORDER_TYPE_SIDE_MISMATCH")
+        if order_type == "SELL_LIMIT" and side != "SELL":
+            return ExecutionDecision("REJECTED", "ORDER_TYPE_SIDE_MISMATCH")
+    else:
+        return ExecutionDecision("REJECTED", "UNSUPPORTED_OR_MISSING_ORDER_TYPE")
 
     try:
         qty = float(quantity)
