@@ -29,6 +29,7 @@ try:
         validate_request,
     )
     from .llm_verifier import LLMVerificationError, verify_output
+    from .point_in_time import validate_snapshot
 except ImportError:
     from llm_gateway import (
         _schema_for_task,
@@ -38,6 +39,7 @@ except ImportError:
         validate_request,
     )
     from llm_verifier import LLMVerificationError, verify_output
+    from point_in_time import validate_snapshot
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +119,17 @@ def validate_cases(cases: list[dict[str, Any]]) -> None:
             raise BenchmarkInputError(
                 f"CASE_ENVELOPE_REJECTED:{case_id}:{type(exc).__name__}"
             ) from exc
+
+        for evidence_ref, evidence_item in envelope["evidence"].items():
+            if not isinstance(evidence_item, dict):
+                raise BenchmarkInputError(
+                    f"CASE_PIT_REJECTED:{case_id}:{evidence_ref}:EVIDENCE_NOT_OBJECT"
+                )
+            pit_issues = validate_snapshot(evidence_item, envelope["as_of"])
+            if pit_issues:
+                raise BenchmarkInputError(
+                    f"CASE_PIT_REJECTED:{case_id}:{evidence_ref}:{pit_issues[0]}"
+                )
 
 
 def _schema_instruction(schema: dict[str, Any]) -> str:
