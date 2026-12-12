@@ -82,6 +82,7 @@ def test_parse_wgc_quarterly_chart_maps_only_observed_series():
     )
 
     assert len(rows) == 16
+    assert len({row["snapshot_id"] for row in rows}) == 1
     q3 = {row["metric"]: row for row in rows if row["period"] == "2026-Q3"}
     assert q3["central_bank_net_purchases_tonnes"]["value"] == 120
     assert q3["gold_etf_demand_tonnes"]["value"] == -20
@@ -107,6 +108,7 @@ def test_wgc_fetch_discovers_public_endpoint_and_builds_latest_packet():
         "https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
     ]
     assert result["latest_period"] == "2026-Q3"
+    assert result["snapshot_id"] == packet["snapshot_id"]
     assert result["observation_count"] == 16
     assert result["published_at"] == "2026-11-03"
     assert result["page_data_as_of"] == "2026-09-30"
