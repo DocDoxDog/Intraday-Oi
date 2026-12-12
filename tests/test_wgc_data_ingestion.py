@@ -86,6 +86,9 @@ def test_parse_wgc_quarterly_chart_maps_only_observed_series():
     assert len({row["snapshot_id"] for row in rows}) == 1
     q3 = {row["metric"]: row for row in rows if row["period"] == "2026-Q3"}
     assert q3["central_bank_net_purchases_tonnes"]["value"] == 120
+    assert "estimated unreported activity" in q3["central_bank_net_purchases_tonnes"]["definition"]
+    assert q3["central_bank_net_purchases_tonnes"]["data_coverage"] == "REPORTED_PLUS_ESTIMATED_UNREPORTED"
+    assert q3["central_bank_net_purchases_tonnes"]["historical_methodology"] == "Metals Focus quarterly series"
     assert q3["gold_etf_demand_tonnes"]["value"] == -20
     assert "not USD fund flows" in q3["gold_etf_demand_tonnes"]["definition"]
     assert q3["jewellery_demand_tonnes"]["value"] == 310
@@ -224,3 +227,20 @@ def test_wgc_numeric_strings_with_thousands_separators_are_normalized():
     mine = [row for row in rows if row["metric"] == "mine_production_tonnes"]
 
     assert [row["value"] for row in mine] == [1200, 1250]
+
+
+def test_wgc_historical_methodology_changes_at_q1_2014_boundary():
+    payload = _payload()
+    for block in payload["chartData"].values():
+        block["categories"] = ["Q4 '13", "Q1 '14"]
+        for series in block["series"]:
+            series["data"] = [1, 2]
+
+    rows = parse_wgc_chart_payload(
+        payload,
+        api_url="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+    )
+    mine = [row for row in rows if row["metric"] == "mine_production_tonnes"]
+
+    assert mine[0]["historical_methodology"].startswith("WGC historical synthesis")
+    assert mine[1]["historical_methodology"] == "Metals Focus quarterly series"
