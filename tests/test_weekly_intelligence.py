@@ -147,9 +147,9 @@ def test_weekly_plan_has_separate_conditional_scenarios_and_no_premature_orders(
         [],
         datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc),
     )
-    assert "Bull case" in report
-    assert "Bear case" in report
-    assert "Base case" in report
-    assert "Gap case" in report
-    assert "ยังไม่กำหนด Entry / SL / TP" in report
-    assert "ห้ามใช้ระดับเก่าตั้ง pending order ทันที" in report
+    assert "กรณีขาขึ้น" in report
+    assert "กรณีขาลง" in report
+    assert "กรณีแกว่งในกรอบ" in report
+    assert "กรณีเปิด Gap" in report
+    assert "ยังไม่กำหนด Entry, SL หรือ TP" in report
+    assert "ไม่ใช้ระดับเดิมตั้งคำสั่งล่วงหน้าทันที" in report
