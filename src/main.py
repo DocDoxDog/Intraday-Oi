@@ -147,7 +147,7 @@ def _make_delivery_audit(
             "status": status,
             "message_count": message_count,
             "error": error,
-            "source": "news" if source.endswith("_news") else "analyst",
+            "source": "news_digest" if "_news" in source else "judgment",
         }
         if sink is not None:
             sink.append(event)
