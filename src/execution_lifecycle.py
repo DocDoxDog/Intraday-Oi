@@ -3,6 +3,7 @@
 This module has no broker credentials or live-order adapter. It honours an
 explicit trade_permission and keeps non-marketable limits unfilled.
 """
+
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
