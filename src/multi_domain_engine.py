@@ -382,6 +382,7 @@ def _oi_effect_for_candidate(state: dict[str, Any], side: str, entry: float | No
 
 def _psych(state):
     f=state.get("flow") or {}; g=state.get("gamma") or {}; t=state.get("technical") or {}; m=[]
+    source=state.get("psychology") or {}
     if any(str((t.get(x) or {}).get("sweep") or "none")!="none" for x in ("m5","m15","h1")): m.append("liquidity_sweep")
     if _n(g.get("net_gex")) is not None and _n(g.get("net_gex"))<0: m.append("hedging_can_amplify_breaks")
     if f.get("oi_change_put") is not None or f.get("oi_change_call") is not None: m.append("positioning_activity_without_aggressor_side")
@@ -399,10 +400,54 @@ def _psych(state):
             "our_action": item.get("our_action"),
             "confidence_score": item.get("confidence_score"),
         })
+
+    intent=source.get("positioning_intent") or {}
+    squeeze=source.get("squeeze") or {}
+    dealer=source.get("dealer") or {}
+    wall_events=[
+        row for row in (source.get("wall_events") or [])
+        if isinstance(row,dict)
+    ]
+    player_hypotheses=[
+        row for row in (source.get("players") or [])
+        if isinstance(row,dict)
+    ]
+    intent_hypotheses=[
+        row for row in (intent.get("hypotheses") or [])
+        if isinstance(row,dict)
+    ]
     return {
+        "status":source.get("status","UNKNOWN"),
+        "observed_state":source.get("state","UNKNOWN"),
         "mechanisms": m,
+        "recent_wall_events": wall_events[-5:],
+        "squeeze_hypothesis": {
+            "status":squeeze.get("status","UNKNOWN"),
+            "direction":squeeze.get("direction"),
+            "failure":squeeze.get("failure"),
+            "confidence":squeeze.get("confidence"),
+            "limitations":squeeze.get("limitations") or [],
+        },
+        "dealer_hedging_hypothesis": {
+            "regime":dealer.get("regime","UNKNOWN"),
+            "nearest_structure":dealer.get("nearest_structure"),
+            "mechanism":dealer.get("mechanism"),
+            "limitations":dealer.get("limitations") or [
+                "Dealer inventory is not directly observed; Net GEX is an assumption-dependent proxy."
+            ],
+        },
+        "positioning_context":source.get("positioning_context") or {},
+        "positioning_intent": {
+            "market_game":intent.get("market_game"),
+            "strongest":intent.get("strongest"),
+            "hypotheses":intent_hypotheses[:5],
+            "interpretation_contract":intent.get("interpretation_contract") or {},
+        },
+        "player_hypotheses":player_hypotheses[:5],
+        "wall_migration":source.get("wall_migration") or {},
         "oi_effects": effects,
-        "interpretation": "behavior is inferred from observable liquidity/positioning mechanisms, not emotion; per-strike OI is a criterion alongside price, Gamma and IV",
+        "directional_vote": "NONE",
+        "interpretation": "Behavioral hypotheses use observable price, wall, OI and squeeze proxies; they do not identify participant emotion, identity or intent and are not independent directional votes.",
     }
 
 def _pattern_families(state, side):
