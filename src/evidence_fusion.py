@@ -105,7 +105,9 @@ def build_evidence_fusion(
             "evidence": "Fresh, aligned real-yield/USD macro regime; contextual, not an entry trigger",
         })
 
-    micro = domains.get("microeconomics") or {}
+    # Directional intraday flow belongs to market microstructure, not to the
+    # slower physical gold supply/demand economics layer.
+    micro = domains.get("microstructure") or domains.get("microeconomics") or {}
     aggression = micro.get("aggressor_flow") or {}
     micro_direction = _direction(aggression.get("classification"))
     if micro_direction != "UNKNOWN" and micro.get("status") == "AVAILABLE":
