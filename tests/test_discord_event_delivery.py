@@ -101,7 +101,7 @@ def test_telegram_html_is_converted_to_discord_markdown():
         "<ul><li>Wait for M15 close</li><li>Confirm rejection</li></ul>"
     )
 
-    assert rendered.startswith("**TRADE PLAN**\\nEntry `3,729.06`")
+    assert rendered.startswith("**TRADE PLAN**\nEntry `3,729.06`")
     assert "**Risk & invalidation**" in rendered
     assert "• Wait for M15 close" in rendered
     assert "• Confirm rejection" in rendered
