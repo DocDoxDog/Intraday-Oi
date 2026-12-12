@@ -314,7 +314,7 @@ def test_psychology_packet_carries_observable_events_and_non_directional_hypothe
                 "hypotheses": [{"hypothesis": "CALL_BUILD_REJECTED", "strike": 4200}],
                 "interpretation_contract": {"what_we_cannot_say": ["Who bought or wrote the option."]},
             },
-            "players": [{"player": "late_breakout_participant", "hypothesis": "possible_failed_breakout"}],
+            "players": {"trapped_side": "UNKNOWN", "call": {}, "put": {}},
             "wall_migration": {"status": "STABLE"},
         },
     }
