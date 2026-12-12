@@ -274,6 +274,12 @@ def fetch_wgc_quarterly_observations(
         raise WGCIngestionError("WGC chart endpoint did not return JSON") from exc
     if not isinstance(payload, dict) or payload.get("error"):
         raise WGCIngestionError("WGC chart endpoint returned an error payload")
+    system_metadata = payload.get("system") or {}
+    if not isinstance(system_metadata, dict):
+        raise WGCIngestionError("WGC chart response has invalid system metadata")
+    api_response_time = system_metadata.get("request_time")
+    if api_response_time is not None and not isinstance(api_response_time, str):
+        raise WGCIngestionError("WGC API response timestamp has invalid type")
 
     published_at, page_data_as_of = _page_dates(page_html)
     rows = parse_wgc_chart_payload(
