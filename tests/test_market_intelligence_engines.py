@@ -254,3 +254,27 @@ def test_execution_routes_ignore_distant_levels():
     assert 4125.0 not in out["long_key_levels"]
     assert 4125.0 not in out["short_key_levels"]
 
+
+
+def test_order_flow_ignores_ambiguous_generic_side_field():
+    result = build_order_flow_context(
+        trades=[
+            {"side": "BUY", "price": 4200.0, "size": 3},
+            {"side": "SELL", "price": 4199.5, "size": 2},
+        ]
+    )
+
+    assert result["status"] == "UNKNOWN"
+    assert result["aggression"]["delta"] is None
+    assert result["aggression"]["trade_count"] == 0
+    assert result["unclassified_trade_count"] == 2
+
+
+def test_order_flow_rejects_malformed_book_without_best_bid_and_ask():
+    result = build_order_flow_context(
+        book=[{"bid_size": 10, "ask_size": 5}]
+    )
+
+    assert result["status"] == "UNKNOWN"
+    assert result["book"]["status"] == "UNKNOWN"
+    assert result["book"].get("imbalance") is None
