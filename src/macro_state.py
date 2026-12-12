@@ -204,7 +204,7 @@ def build_macro_state(
         "data_quality": {},
         "limitations": [
             "Macro observations are slow explanatory context, not intraday entry signals.",
-            "Macro regime uses 5-observation changes; it is not a calibrated forecast or probability.",
+            "Macro regime requires consistent 5- and 20-observation directions; it is not a calibrated forecast or probability.",
             "FRED observations can be revised; this snapshot is not vintage-safe for historical backtests.",
             "Real-yield and USD changes are contextual transmission proxies; observed gold response still matters.",
         ],
