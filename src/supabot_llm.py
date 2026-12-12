@@ -915,6 +915,18 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
         } if payload["current"].get("news_context") else {}),
     }
 
+    runtime_quality = raw_series.get("runtime_quality") or {}
+    runtime_quality_status = str(runtime_quality.get("status") or "").upper()
+    runtime_quality_blocked = (
+        runtime_quality_status in {"BLOCKED", "DEGRADED", "ERROR"}
+        or runtime_quality.get("delivery_allowed") is False
+    )
+    resolved_data_status = (
+        "DEGRADED"
+        if runtime_quality_blocked
+        else str(parsed.get("data_status") or "VALID").upper()
+    )
+
     envelope = {
         "request_id": f"itb-{uuid.uuid4()}",
         "run_id": f"itb-oi-{uuid.uuid4()}",
@@ -922,7 +934,7 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
         "repo": "DocDoxDog/Intraday-Oi",
         "product": product,
         "as_of": as_of,
-        "data_status": str(parsed.get("data_status") or "VALID").upper(),
+        "data_status": resolved_data_status,
         "dataset_version": DATASET_VERSION,
         "calculation_version": CALCULATION_VERSION,
         "prompt_version": PROMPT_VERSION,
