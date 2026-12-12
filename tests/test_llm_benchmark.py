@@ -163,7 +163,7 @@ def test_gemini_provider_request_uses_common_json_prompt(monkeypatch):
 
     monkeypatch.setattr(llm_benchmark.requests, "post", fake_post)
     result = llm_benchmark.call_provider(
-        {"provider": "gemini", "model": "gemini-3.8-flash", "max_output_tokens": 500},
+        {"provider": "gemini", "model": "gemini-3.6-flash", "max_output_tokens": 500},
         system_instruction="same-system",
         user_payload={"same": "payload"},
         api_keys={"gemini": "test-key"},
