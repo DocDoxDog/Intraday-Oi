@@ -8,7 +8,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from .llm_router import GeminiRouter
+from .llm_router import GeminiRouter, LLMRouterError
 
 
 class LLMGatewayError(RuntimeError):
@@ -187,12 +187,15 @@ class LLMGateway:
 
         requested_route = task_config.route
         requested_model = self.router._route(requested_route).model
-        result = self.router.generate(
-            task,
-            system_instruction=build_system_instruction(static_prefix, task=task),
-            user_payload=build_user_payload(envelope, dynamic_suffix),
-            response_schema=schema,
-        )
+        try:
+            result = self.router.generate(
+                task,
+                system_instruction=build_system_instruction(static_prefix, task=task),
+                user_payload=build_user_payload(envelope, dynamic_suffix),
+                response_schema=schema,
+            )
+        except LLMRouterError as exc:
+            raise LLMGatewayError(f"LLM_ROUTER_FAILED:{exc}") from exc
 
         try:
             raw_text = str(result.get("text") or "").strip()
@@ -227,6 +230,7 @@ class LLMGateway:
             "data_as_of": envelope["as_of"], "started_at": result.get("started_at"),
             "completed_at": result.get("completed_at"), "created_at": result.get("completed_at") or _utc_now().isoformat(),
             "requested_route": requested_route, "fallback_used": bool(result.get("fallback_used")),
+            "schema_version": envelope["output_schema_version"], "narrative_source": "llm",
             "response_id": result.get("response_id"), "latency_ms": result.get("latency_ms"),
             "input_tokens": result.get("input_tokens"), "output_tokens": result.get("output_tokens"),
             "cached_tokens": result.get("cached_tokens"),

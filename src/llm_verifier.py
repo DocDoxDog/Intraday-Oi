@@ -115,11 +115,194 @@ def _number_is_supported(claim_number: str, evidence_numbers: set[str]) -> bool:
     return False
 
 
+
+
+_PRICE_LABEL_RE = re.compile(
+    r"(?:entry(?:_price)?|stop(?:_loss)?|stop loss|SL|TP[1-4]|take profit(?:[ _-]?[1-4])?|trigger|support|resistance|แนวรับ|แนวต้าน|ราคาเข้า|ราคาอ้างอิง)[^0-9]{0,24}([+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)",
+    re.IGNORECASE,
+)
+_RR_LABEL_RE = re.compile(
+    r"(?:R\\s*:\\s*R|R/R|RR|risk[- ]reward)[^0-9]{0,12}(\\d+(?:\\.\\d+)?)(?:\\s*:\\s*(\\d+(?:\\.\\d+)?))?",
+    re.IGNORECASE,
+)
+
+
+def _lock_mapping(decision_object: Any) -> dict[str, Any] | None:
+    if decision_object is None:
+        return None
+    if hasattr(decision_object, "to_dict"):
+        value = decision_object.to_dict()
+        return value if isinstance(value, dict) else None
+    return decision_object if isinstance(decision_object, dict) else None
+
+
+def _lock_number(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = Decimal(str(value).replace(",", "").strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+def _price_matches(value: Any, expected: Any, *, field: str, tolerance: Decimal) -> None:
+    claims = [_lock_number(raw) for raw in _numeric_strings(value)]
+    claims = [claim for claim in claims if claim is not None]
+    if not claims:
+        return
+    governed = _lock_number(expected)
+    if governed is None:
+        raise LLMVerificationError(f"UNLOCKED_PRICE_CLAIM:{field}")
+    if any(abs(claim - governed) > tolerance for claim in claims):
+        actual = ",".join(str(claim) for claim in claims[:5])
+        raise LLMVerificationError(
+            f"DECISION_LOCK_PRICE_MISMATCH:{field}:expected={governed}:actual={actual}"
+        )
+
+
+def _verify_decision_authority(
+    output: dict[str, Any] | list[Any],
+    decision_object: Any,
+) -> dict[str, Any] | None:
+    lock = _lock_mapping(decision_object)
+    if lock is None:
+        return None
+    price_tolerance = Decimal("0.05")
+    rr_tolerance = Decimal("0.05")
+    trade_plan = output.get("trade_plan") if isinstance(output, dict) else None
+    trade_plan = trade_plan if isinstance(trade_plan, dict) else {}
+
+    locked_direction = str(lock.get("direction") or "WAIT").upper()
+    expected_direction = (
+        "BUY" if locked_direction in {"LONG", "BUY"}
+        else "SELL" if locked_direction in {"SHORT", "SELL"}
+        else "WAIT"
+    )
+    claimed_direction = str(
+        trade_plan.get("direction") or output.get("bias") or "WAIT"
+        if isinstance(output, dict)
+        else "WAIT"
+    ).upper()
+    if claimed_direction not in {"WAIT", expected_direction}:
+        raise LLMVerificationError(
+            f"DECISION_LOCK_DIRECTION_MISMATCH:{expected_direction}!={claimed_direction}"
+        )
+    top_bias = str(output.get("bias") or "WAIT").upper() if isinstance(output, dict) else "WAIT"
+    if top_bias not in {"WAIT", expected_direction}:
+        raise LLMVerificationError(
+            f"DECISION_LOCK_BIAS_MISMATCH:{expected_direction}!={top_bias}"
+        )
+
+    price_fields = (
+        ("entry", "entry_price"),
+        ("stop_loss", "stop_loss"),
+        ("take_profit_1", "tp1"),
+        ("take_profit_2", "tp2"),
+        ("take_profit_3", "tp3"),
+        ("take_profit_4", "tp4"),
+    )
+    for claim_key, lock_key in price_fields:
+        _price_matches(
+            trade_plan.get(claim_key),
+            lock.get(lock_key),
+            field=claim_key,
+            tolerance=price_tolerance,
+        )
+
+    locked_rr = [
+        number for number in (_lock_number(item) for item in (lock.get("rr_ratio") or []))
+        if number is not None
+    ]
+    rr_text = trade_plan.get("risk_reward")
+    if rr_text is not None:
+        ratios: list[Decimal] = []
+        text_value = str(rr_text)
+        colon_matches = list(re.finditer(
+            r"(?<!\\d)(\\d+(?:\\.\\d+)?)\\s*:\\s*(\\d+(?:\\.\\d+)?)(?!\\d)",
+            text_value,
+        ))
+        if colon_matches:
+            for match in colon_matches:
+                numerator = Decimal(match.group(1))
+                denominator = Decimal(match.group(2))
+                if numerator > 0:
+                    ratios.append(denominator / numerator)
+        else:
+            for match in _RR_LABEL_RE.finditer(text_value):
+                first = Decimal(match.group(1))
+                second = Decimal(match.group(2)) if match.group(2) else None
+                if second is not None and first > 0:
+                    ratios.append(second / first)
+                else:
+                    ratios.append(first)
+        for ratio in ratios:
+            if not locked_rr or not any(abs(ratio - expected) <= rr_tolerance for expected in locked_rr):
+                raise LLMVerificationError(
+                    f"DECISION_LOCK_RR_MISMATCH:{ratio}:allowed="
+                    + ",".join(str(item) for item in locked_rr)
+                )
+
+    allowed_prices = [
+        number for number in (
+            _lock_number(item) for item in (lock.get("allowed_price_levels") or [])
+        ) if number is not None
+    ]
+    if isinstance(output, dict):
+        level_values = output.get("levels") or {}
+        if isinstance(level_values, dict):
+            for field, value in level_values.items():
+                for raw in _numeric_strings(value):
+                    number = _lock_number(raw)
+                    if number is not None and not any(
+                        abs(number - allowed) <= price_tolerance for allowed in allowed_prices
+                    ):
+                        raise LLMVerificationError(
+                            f"DECISION_LOCK_LEVEL_NOT_ALLOWED:{field}:{number}"
+                        )
+
+        risk_gate = str(lock.get("risk_gate_status") or "PENDING").upper()
+        plan_status = str(trade_plan.get("status") or "").upper()
+        execution_ready = bool(output.get("execution_ready"))
+        narrative = json.dumps(
+            {
+                "final_trade_idea": output.get("final_trade_idea"),
+                "market_overview": output.get("market_overview"),
+                "trade_plan": trade_plan,
+            },
+            ensure_ascii=False,
+            default=str,
+        ).lower()
+        positive_entry_claim = bool(re.search(
+            r"\\b(?:buy now|sell now|enter now|open (?:a )?(?:long|short|position)|execute now)\\b|เข้า(?:ซื้อ|ขาย)?\\s*เลย|เปิด(?:ออเดอร์|สถานะ)",
+            narrative,
+        ))
+        negative_context = bool(re.search(
+            r"\\b(?:do not|don't|never|avoid|not)\\s+(?:enter|buy|sell|open)\\b|(?:ไม่|ห้าม|อย่า)\\s*(?:เข้า|ซื้อ|ขาย|เปิด)",
+            narrative,
+        ))
+        if risk_gate == "BLOCKED" and (
+            plan_status in {"READY", "CONFIRMED", "EXECUTE", "APPROVED"}
+            or execution_ready
+            or (positive_entry_claim and not negative_context)
+        ):
+            raise LLMVerificationError("RISK_GATE_BLOCKED_BUT_LLM_RECOMMENDS_ENTRY")
+
+    return {
+        "direction": locked_direction,
+        "risk_gate_status": str(lock.get("risk_gate_status") or "PENDING").upper(),
+        "price_tolerance": str(price_tolerance),
+        "rr_tolerance": str(rr_tolerance),
+        "locked_price_count": len(allowed_prices),
+    }
+
+
 def verify_output(
     *,
     envelope: dict[str, Any],
     output: dict[str, Any] | list[Any],
     schema: dict[str, Any] | None,
+    decision_object: Any = None,
 ) -> dict[str, Any]:
     if isinstance(output, dict):
         evidence_refs = output.get("evidence_refs")
@@ -202,6 +385,11 @@ def verify_output(
         }
     )
 
+    authority_lock = decision_object
+    if authority_lock is None:
+        authority_lock = (envelope.get("input_payload") or {}).get("decision_authority_lock")
+    authority_result = _verify_decision_authority(output, authority_lock)
+
     claim_text = json.dumps(claim_payload, ensure_ascii=False, default=str).lower()
     forbidden_patterns = (
         "place order",
@@ -243,7 +431,7 @@ def verify_output(
         "numeric_claims_valid": not unsupported_numbers,
         "forbidden_claims_found": bool(forbidden_claims),
         "unsupported_claim_count": len(unsupported_numbers),
-        "verifier_version": "llm-verifier-v3",
+        "verifier_version": "llm-verifier-v4",
         "verdict": "PASS",
         "checked_at": envelope.get("as_of"),
         "details": {
@@ -252,5 +440,6 @@ def verify_output(
             "cited_evidence_numeric_count": len(cited_evidence_numbers),
             "unsupported_numeric_claims": unsupported_numbers[:20],
             "forbidden_claims": forbidden_claims,
+            "decision_authority_lock": authority_result,
         },
     }
