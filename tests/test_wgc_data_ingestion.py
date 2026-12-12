@@ -1,0 +1,151 @@
+from datetime import datetime, timezone
+import json
+
+import pytest
+
+from src.wgc_data_ingestion import (
+    WGCIngestionError,
+    build_latest_wgc_metrics_packet,
+    fetch_wgc_quarterly_observations,
+    parse_wgc_chart_payload,
+)
+
+
+def _payload():
+    categories = ["Q2 '26", "Q3 '26"]
+    return {
+        "chartData": {
+            "Demand_Quarterly": {
+                "categories": categories,
+                "series": [
+                    {"name": "Central banks", "data": [100, 120]},
+                    {"name": "Etfs", "data": [50, -20]},
+                    {"name": "Jewellery consumption", "data": [300, 310]},
+                    {"name": "Total bc", "data": [200, 210]},
+                    {"name": "Technology", "data": [80, 81]},
+                ],
+            },
+            "Supply_Quarterly": {
+                "categories": categories,
+                "series": [
+                    {"name": "Mine production", "data": [900, 910]},
+                    {"name": "Net producer hedging", "data": [-10, 5]},
+                    {"name": "Recycled gold", "data": [300, 305]},
+                ],
+            },
+        }
+    }
+
+
+def _page():
+    return """
+    <html>
+      <script type="application/ld+json">
+        {"datePublished":"2026-11-03T08:00:00+00:00",
+         "dateModified":"2026-11-03T08:00:00+00:00"}
+      </script>
+      <p>Data as of 30 September, 2026</p>
+      <div class="wgc-chart-container"
+           data-chart-data-title="Supply and demand statistics"
+           data-chart-data-endpoint="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44"></div>
+    </html>
+    """
+
+
+class _Response:
+    def __init__(self, text):
+        self.content = text.encode("utf-8")
+        self.encoding = "utf-8"
+
+    def raise_for_status(self):
+        return None
+
+
+class _Session:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.urls = []
+
+    def get(self, url, **kwargs):
+        self.urls.append(url)
+        return _Response(self.responses.pop(0))
+
+
+def test_parse_wgc_quarterly_chart_maps_only_observed_series():
+    rows = parse_wgc_chart_payload(
+        _payload(),
+        api_url="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+        page_published_at="2026-11-03",
+        page_data_as_of="2026-09-30",
+        retrieved_at=datetime(2026, 12, 12, tzinfo=timezone.utc),
+    )
+
+    assert len(rows) == 16
+    q3 = {row["metric"]: row for row in rows if row["period"] == "2026-Q3"}
+    assert q3["central_bank_net_purchases_tonnes"]["value"] == 120
+    assert q3["gold_etf_demand_tonnes"]["value"] == -20
+    assert "not USD fund flows" in q3["gold_etf_demand_tonnes"]["definition"]
+    assert q3["jewellery_demand_tonnes"]["value"] == 310
+    assert q3["bar_coin_demand_tonnes"]["value"] == 210
+    assert q3["mine_production_tonnes"]["value"] == 910
+    assert q3["producer_hedging_tonnes"]["value"] == 5
+    assert q3["recycling_tonnes"]["value"] == 305
+    assert q3["mine_production_tonnes"]["as_of"] == "2026-09-30"
+    assert q3["mine_production_tonnes"]["unit"] == "tonnes"
+
+
+def test_wgc_fetch_discovers_public_endpoint_and_builds_latest_packet():
+    session = _Session([_page(), json.dumps(_payload())])
+    now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+
+    result = fetch_wgc_quarterly_observations(session=session, now=now)
+    packet = build_latest_wgc_metrics_packet(result)
+
+    assert session.urls == [
+        "https://www.gold.org/goldhub/data/gold-demand-by-country",
+        "https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+    ]
+    assert result["latest_period"] == "2026-Q3"
+    assert result["observation_count"] == 16
+    assert result["published_at"] == "2026-11-03"
+    assert result["page_data_as_of"] == "2026-09-30"
+    assert packet["period"] == "2026-Q3"
+    assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
+    assert "otc_investment_demand_tonnes" not in packet["metrics"]
+
+
+def test_wgc_endpoint_discovery_rejects_untrusted_hosts():
+    html = _page().replace(
+        "https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+        "https://example.com/forged",
+    )
+    session = _Session([html])
+
+    with pytest.raises(WGCIngestionError, match="host or scheme rejected"):
+        fetch_wgc_quarterly_observations(session=session)
+
+
+def test_wgc_schema_drift_and_series_length_mismatch_fail_closed():
+    payload = _payload()
+    payload["chartData"]["Demand_Quarterly"]["series"][0]["data"] = [100]
+
+    with pytest.raises(WGCIngestionError, match="series length mismatch"):
+        parse_wgc_chart_payload(
+            payload,
+            api_url="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+        )
+
+
+def test_wgc_non_finite_values_are_not_ingested():
+    payload = _payload()
+    payload["chartData"]["Supply_Quarterly"]["series"][0]["data"] = [float("nan"), 910]
+
+    rows = parse_wgc_chart_payload(
+        payload,
+        api_url="https://fsapi.gold.org/api/v11/charts/supply-and-demand/44",
+    )
+    mine = [row for row in rows if row["metric"] == "mine_production_tonnes"]
+
+    assert len(mine) == 1
+    assert mine[0]["period"] == "2026-Q3"
+    assert mine[0]["value"] == 910
