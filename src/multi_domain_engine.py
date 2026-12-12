@@ -413,10 +413,19 @@ def _psych(state):
         row for row in (source.get("wall_events") or [])
         if isinstance(row,dict)
     ]
-    player_hypotheses=[
-        row for row in (source.get("players") or [])
-        if isinstance(row,dict)
-    ]
+    # The producer's "players" field is a CALL/PUT positioning-hypothesis
+    # object, not a list of participant identities. Preserve it verbatim for
+    # customer-briefing compatibility and expose its two sides explicitly.
+    players_payload=source.get("players") or {}
+    option_side_hypotheses=[]
+    if isinstance(players_payload,dict):
+        for side in ("call","put"):
+            hypothesis=players_payload.get(side)
+            if isinstance(hypothesis,dict):
+                option_side_hypotheses.append({
+                    "side":side.upper(),
+                    **hypothesis,
+                })
     intent_hypotheses=[
         row for row in (intent.get("hypotheses") or [])
         if isinstance(row,dict)
@@ -431,7 +440,7 @@ def _psych(state):
         "positioning_events":source.get("positioning_events") or [],
         "wall_events":wall_events[-5:],
         "recent_wall_events":wall_events[-5:],
-        "players":source.get("players") or {},
+        "players":players_payload,
         "evidence_contract":source.get("evidence_contract") or {},
         "mechanisms": m,
         "squeeze":squeeze,
@@ -458,7 +467,7 @@ def _psych(state):
             "hypotheses":intent_hypotheses[:5],
             "interpretation_contract":intent.get("interpretation_contract") or {},
         },
-        "player_hypotheses":player_hypotheses[:5],
+        "option_side_hypotheses":option_side_hypotheses,
         "wall_migration":source.get("wall_migration") or {},
         "oi_effects": effects,
         "directional_vote": "NONE",
