@@ -27,7 +27,7 @@ def test_fusion_reports_conflicts_between_independent_domains():
         },
     }
     state = {"decision": {"structural_bias": "BEARISH"}}
-    multi = {"microstructure": {"status": "AVAILABLE", "aggressor_flow": {"classification": "NET_AGGRESSIVE_SELLING"}}}
+    multi = {"microstructure": {"status": "AVAILABLE", "instrument_relation": "DIRECT_TARGET", "aggressor_flow": {"classification": "NET_AGGRESSIVE_SELLING"}}}
     result = build_evidence_fusion(parsed, state, multi)
     assert result["expectation"] == "BEARISH"
     assert result["confidence"] == "STRONG_ALIGNMENT"
@@ -120,6 +120,7 @@ def test_physical_gold_economics_cannot_cast_an_intraday_order_flow_vote():
     domains = {
         "microeconomics": {
             "status": "AVAILABLE",
+            "instrument_relation": "DIRECT_TARGET",
             "aggressor_flow": {"classification": "NET_AGGRESSIVE_BUYING"},
         }
     }
@@ -188,3 +189,22 @@ def test_fusion_prefers_current_domain_psychology_over_stale_raw_snapshot():
     result = build_evidence_fusion(parsed, {}, domains)
 
     assert result["market_psychology"]["last_wall_reaction"] == "ACCEPT_UP"
+
+
+def test_cross_market_gold_futures_flow_is_a_lower_weight_proxy_vote():
+    domains = {
+        "microstructure": {
+            "status": "AVAILABLE",
+            "instrument_relation": "CROSS_MARKET_GOLD_FUTURES",
+            "aggressor_flow": {"classification": "NET_AGGRESSIVE_BUYING"},
+        }
+    }
+
+    result = build_evidence_fusion(
+        {"observed_at": "2026-12-11T10:00:00+00:00"}, {}, domains
+    )
+
+    vote = next(x for x in result["directional_evidence"] if x["domain"] == "cross_market_gold_futures_flow")
+    assert vote["direction"] == "BULLISH"
+    assert vote["weight"] == 1
+    assert result["expectation"] == "BULLISH"
