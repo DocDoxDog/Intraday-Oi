@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from datetime import date, datetime, timezone
+from html import unescape
 from html.parser import HTMLParser
 import json
 import math
@@ -144,9 +145,13 @@ def _discover_endpoint(page_html: str) -> str:
 def _page_dates(page_html: str) -> tuple[str | None, str | None, str | None]:
     modified = re.search(r'"dateModified"\s*:\s*"([^"]+)"', page_html)
     published = re.search(r'"datePublished"\s*:\s*"([^"]+)"', page_html)
+    # WGC renders the value inside nested span/time elements, so search the
+    # visible text rather than raw markup. This keeps the Q3 date-alignment
+    # guard active against the actual production page HTML.
+    page_text = unescape(re.sub(r"<[^>]+>", " ", page_html))
     data_as_of = re.search(
         r"Data\s+as\s+of\s+(\d{1,2}\s+[A-Za-z]+),?\s+(\d{4})",
-        page_html,
+        page_text,
         flags=re.IGNORECASE,
     )
 
