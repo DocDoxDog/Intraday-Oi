@@ -1312,6 +1312,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         f"IV { _fmt(v.get('iv'))}% · DTE {_fmt(t.get('dte'))} วัน · {v.get('vol_regime') or 'Volatility Regime ยังไม่ชัด'}",
         f"Put Wall {_fmt(o.get('put_wall'))} · Call Wall {_fmt(o.get('call_wall'))}",
         f"ΔOI ตาม Strike (จำนวนสัญญาที่เปลี่ยนแปลง ไม่ใช่ระยะห่างจากราคาปัจจุบัน): {oi.get('nearby_strikes_context') or 'ยังไม่มีข้อมูลที่ใช้สรุปได้'}",
+        "OI เป็นยอดคงค้างสะสมจากข้อมูลที่เผยแพร่ ใช้ดูโครงสร้าง ไม่ใช่คำสั่งซื้อขายหรือหลักฐานว่าเป็นฝั่งผู้ซื้อ/ผู้ขาย",
     ]
     options_lines.extend(str(x) for x in (o.get("detail_lines") or []) if str(x).strip())
     options_read = "\n".join(options_lines)
@@ -1516,9 +1517,10 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     if alternative and alternative.get("direction") in {"BUY", "SELL"}:
         alt_side = str(alternative.get("direction")).upper()
         alt_type = str(alternative.get("order_type") or "").replace("_", " ").strip()
-        alt_label = alt_type or ("BUY" if alt_side == "BUY" else "SELL")
+        alt_label = "LONG" if alt_side == "BUY" else "SHORT"
+        alt_type_label = f" · {alt_type}" if alt_type else ""
         alternative_lines = [
-            f"แผนทางเลือก — {alt_label} (Contingency only): ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน"
+            f"แผนทางเลือก — {alt_label} (Contingency only){alt_type_label}: ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน"
         ]
         if alternative.get("plan_complete"):
             alt_targets = [alternative.get(f"tp{idx}") for idx in range(1, 6)]
