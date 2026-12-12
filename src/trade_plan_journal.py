@@ -318,7 +318,9 @@ def _build_path_summary(
     # Reconstruct the fill bar instead of replaying pre-entry candles as an
     # already-open position. A RUNNING/secured plan can have several M5 bars
     # between creation and its actual entry.
-    active = status != "PENDING" and recorded_entry_time is None
+    # Never infer that a position was open merely from its current lifecycle
+    # status. Without a recorded fill time, reconstruct the entry from OHLC.
+    active = False
     max_favorable_r = 0.0
     max_adverse_r = 0.0
     closed_status: str | None = None
