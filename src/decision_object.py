@@ -49,6 +49,7 @@ class DecisionObject:
     active_trade: dict[str, Any] = field(default_factory=dict)
     no_trade_reason: str = ""
     price_reference: dict[str, Any] = field(default_factory=dict)
+    alternative_scenario: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.data_truth not in TRUTH_VALUES:
@@ -711,6 +712,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         "summary": "OI เป็นยอดสะสมที่เผยแพร่ ใช้ดูโครงสร้างและระดับสำคัญ ไม่ใช้เป็นคำสั่งซื้อหรือขายโดยตรง",
     }
 
+    bias_hint = str(ai_result.get("structural_bias") or ai_result.get("bias") or "")
     scenario = _scenario(
         execution,
         state,
@@ -718,8 +720,31 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         low,
         high,
         action,
-        str(ai_result.get("structural_bias") or ai_result.get("bias") or ""),
+        bias_hint,
     )
+    alternative_setup = execution.get("alternative_setup")
+    alternative_scenario: dict[str, Any] = {}
+    if isinstance(alternative_setup, dict) and alternative_setup:
+        primary_route = str(scenario.get("route") or "").upper()
+        alternative_route = str(alternative_setup.get("route") or "").upper()
+        if alternative_route and alternative_route != primary_route:
+            alternative_execution = {
+                "primary_setup": alternative_setup,
+                "pending_orders": [],
+                "trade_permission": "CONTINGENCY_ONLY",
+                "hard_invalidation": execution.get("hard_invalidation"),
+            }
+            alternative_scenario = _scenario(
+                alternative_execution,
+                state,
+                cfd,
+                low,
+                high,
+                "WAIT",
+                bias_hint,
+            )
+            alternative_scenario["trade_permission"] = "CONTINGENCY_ONLY"
+            alternative_scenario["publication_role"] = "ALTERNATIVE_NOT_SIMULTANEOUS_ORDER"
     watch = scenario.pop("watch_levels", ())
     failure = {
         "trigger_text": (
@@ -814,6 +839,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         active_trade=dict(active),
         no_trade_reason=no_trade_reason,
         price_reference=price_reference,
+        alternative_scenario=alternative_scenario,
     )
 
 
@@ -1080,6 +1106,37 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     watch = list(failure.get("watch_levels") or [])[:2]
     watch_lines = "\n".join(f"{_fmt(x)}" for x in watch) if watch else "ยังไม่มีระดับรองรับ"
 
+    alternative = decision.alternative_scenario or {}
+    alternative_lines: list[str] = []
+    if alternative and alternative.get("direction") in {"BUY", "SELL"}:
+        alternative_side = "LONG" if alternative.get("direction") == "BUY" else "SHORT"
+        alternative_lines.extend([
+            "แผนทางเลือก — " + alternative_side + " (Contingency only)",
+            f"เส้นทาง: {alternative.get('route') or '-'}",
+            "ใช้เมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน",
+        ])
+        if alternative.get("plan_complete"):
+            alternative_lines.extend([
+                f"Entry: {_fmt(alternative.get('entry_price'))}",
+                f"SL: {_fmt(alternative.get('sl'))}",
+            ])
+            for idx in range(1, 5):
+                value = alternative.get(f"tp{idx}")
+                if value is not None:
+                    alternative_lines.append(f"TP{idx}: {_fmt(value)}")
+        else:
+            alternative_lines.append("ระดับ Entry / SL / TP ยังไม่ครบ — รอข้อมูลและการยืนยันเพิ่ม")
+            if alternative.get("entry_price") is not None:
+                alternative_lines.append(f"ระดับอ้างอิง: {_fmt(alternative.get('entry_price'))}")
+        alt_conditions = list(alternative.get("conditions") or [])[:2]
+        if alt_conditions:
+            alternative_lines.append("เงื่อนไข: " + " · ".join(alt_conditions))
+
+    alternative_block = (
+        "\n\n━━━━━━━━━━━━━━━━━━━━\n\n" + "\n".join(alternative_lines)
+        if alternative_lines else ""
+    )
+
     reference_text = "\n".join(_price_reference_lines(decision.price_reference))
     reference_block = f"\n{reference_text}\n" if reference_text else ""
     text = (
@@ -1092,7 +1149,8 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         + "\n".join(condition_lines)
         + "\n\nเมื่อครบเงื่อนไขจึงเปิดสถานะ\n"
         + order_lines
-        + "\n━━━━━━━━━━━━━━━━━━━━\n\n"
+        + alternative_block
+        + "\n\n━━━━━━━━━━━━━━━━━━━━\n\n"
         "เมื่อแผนไม่เป็นไปตามเงื่อนไข\n\n"
         + f"{failure.get('trigger_text') or 'เมื่อเงื่อนไขหลักไม่เกิดขึ้น'}:\n"
         + f"{failure.get('outcome_action') or 'ยกเลิกแผน'}\n\n"
