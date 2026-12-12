@@ -192,8 +192,14 @@ def _filter_telegram_recipients(
 
 
 def _sync_live_candles(parsed: dict) -> None:
-    """Make the live CFD the single source of truth for the final OHLC bar."""
-    live = parsed.get("cfd_price")
+    """Align the final OHLC bars to the latest validated spot reference."""
+    snapshot = parsed.get("delivery_price_snapshot") or {}
+    quality = str(snapshot.get("quality_status") or "").upper() if isinstance(snapshot, dict) else ""
+    live = (
+        snapshot.get("price")
+        if isinstance(snapshot, dict) and quality in {"FRESH", "MOVED_AFTER_ANALYSIS"}
+        else parsed.get("cfd_price")
+    )
     try:
         live = float(live)
     except (TypeError, ValueError):
@@ -1652,16 +1658,17 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
-    # Last-mile CFD quote: the multi-expiry scrape and analysis can take minutes.
-    # Refresh immediately after deterministic analysis, before plans and charts are frozen.
+    # Last-mile XAU/USD spot reference: the multi-expiry scrape and analysis can take minutes.
+    # Keep the CFD-equivalent basis immutable; render the fresh spot reference separately.
     try:
         price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=120)
         from src.data_clock import apply_data_clock
         apply_data_clock(parsed)
         print(
-            "    [latency] delivery quote status={} price={} age={}s move={} "
+            "    [latency] delivery spot status={} spot_ref={} cfd_equiv={} age={}s move={} "
             "new_entries_allowed={}".format(
                 price_refresh.get("status"),
+                parsed.get("spot_reference_price"),
                 parsed.get("cfd_price"),
                 price_refresh.get("age_seconds", "UNKNOWN"),
                 price_refresh.get("move_points", "UNKNOWN"),
