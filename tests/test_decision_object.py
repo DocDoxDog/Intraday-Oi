@@ -538,6 +538,7 @@ def test_spot_snapshot_is_shared_by_analysis_and_trade_cards_and_lowers_confiden
     assert decision.confidence == "LOW"
     assert "3,802.50" in analysis and "3,802.50" in trade
     assert "abcdef1234" in analysis and "abcdef1234" in trade
+    assert "รับข้อมูล 11:00 ICT" in analysis and "รับข้อมูล 11:00 ICT" in trade
     assert "XAU/USD" in analysis and "XAU/USD" in trade
     assert "not Exness XAUUSDm execution price" in analysis
     assert "ต้องยืนยันราคาใหม่ก่อนเปิดสถานะ" in trade
