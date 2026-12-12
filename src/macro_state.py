@@ -160,7 +160,10 @@ def _series_snapshot(
 
     change_5 = change_at_lag(5)
     change_20 = change_at_lag(20)
-    threshold = DIRECTION_THRESHOLDS[name]
+    threshold_5obs = DIRECTION_THRESHOLDS[name]
+    # The longer window needs a proportionally larger noise filter. These are
+    # transparent heuristic deadbands, not statistically calibrated cutoffs.
+    threshold_20obs = threshold_5obs * 4.0
     return {
         "series_id": series_id,
         "value": current_value,
@@ -172,9 +175,10 @@ def _series_snapshot(
         "change_5obs": round(change_5, 6) if change_5 is not None else None,
         "change_20obs": round(change_20, 6) if change_20 is not None else None,
         "change_unit": "percent" if name == "broad_usd" else "percentage_points",
-        "direction_5obs": _direction(change_5, threshold),
-        "direction_20obs": _direction(change_20, threshold),
-        "direction_threshold": threshold,
+        "direction_5obs": _direction(change_5, threshold_5obs),
+        "direction_20obs": _direction(change_20, threshold_20obs),
+        "direction_threshold_5obs": threshold_5obs,
+        "direction_threshold_20obs": threshold_20obs,
     }
 
 
@@ -237,20 +241,39 @@ def build_macro_state(
         asof_spread is not None
         and asof_spread <= MAX_CORE_ASOF_SPREAD_DAYS
     )
-    real_direction = state["series"]["real_10y"]["direction_5obs"]
-    usd_direction = state["series"]["broad_usd"]["direction_5obs"]
-    direction_available = real_direction != "UNKNOWN" and usd_direction != "UNKNOWN"
+    core_series = {
+        name: state["series"][name] for name in CORE_SERIES
+    }
+    horizon_agreement = {
+        name: (
+            item["direction_5obs"] == item["direction_20obs"]
+            and item["direction_5obs"] != "UNKNOWN"
+        )
+        for name, item in core_series.items()
+    }
+    direction_available = all(
+        item["direction_5obs"] != "UNKNOWN"
+        and item["direction_20obs"] != "UNKNOWN"
+        for item in core_series.values()
+    )
     bias_eligible = core_fresh and aligned and direction_available
 
     if bias_eligible:
-        if real_direction == "DOWN" and usd_direction == "DOWN":
-            state["macro_bias"] = "GOLD_SUPPORTIVE"
-        elif real_direction == "UP" and usd_direction == "UP":
-            state["macro_bias"] = "GOLD_HEADWIND"
-        elif real_direction == "FLAT" and usd_direction == "FLAT":
-            state["macro_bias"] = "NEUTRAL"
-        else:
+        # Only call a macro regime directional when the short and slower
+        # observation windows agree for both real yields and USD.
+        if not all(horizon_agreement.values()):
             state["macro_bias"] = "MIXED"
+        else:
+            real_direction = core_series["real_10y"]["direction_5obs"]
+            usd_direction = core_series["broad_usd"]["direction_5obs"]
+            if real_direction == "DOWN" and usd_direction == "DOWN":
+                state["macro_bias"] = "GOLD_SUPPORTIVE"
+            elif real_direction == "UP" and usd_direction == "UP":
+                state["macro_bias"] = "GOLD_HEADWIND"
+            elif real_direction == "FLAT" and usd_direction == "FLAT":
+                state["macro_bias"] = "NEUTRAL"
+            else:
+                state["macro_bias"] = "MIXED"
 
     freshness_values = [item["freshness"] for item in state["series"].values()]
     fresh_count = freshness_values.count("FRESH")
@@ -278,13 +301,14 @@ def build_macro_state(
         "core_fresh": core_fresh,
         "core_asof_spread_days": asof_spread,
         "core_aligned": aligned,
+        "core_horizon_agreement": horizon_agreement,
         "bias_eligible": bias_eligible,
     }
     state["failures"] = failures
     if not bias_eligible:
         state["limitations"].append(
             "Macro directional label withheld: core real-yield/USD evidence is stale, missing, "
-            "insufficient for the 5-observation window, or not time-aligned."
+            "insufficient for both 5- and 20-observation windows, or not time-aligned."
         )
     return state
 
