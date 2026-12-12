@@ -334,16 +334,15 @@ def evaluate_promotion(
     wins = sum(x > 0 for x in xs)
     pf = profit_factor(xs)
     psr = probabilistic_sharpe_ratio(xs)
-    valid_strategy_trials = (
-        isinstance(strategy_trials, int)
+    trial_count = (
+        strategy_trials
+        if isinstance(strategy_trials, int)
         and not isinstance(strategy_trials, bool)
         and strategy_trials >= 1
-    )
-    dsr = (
-        deflated_sharpe_ratio(xs, trials=strategy_trials)
-        if valid_strategy_trials
         else None
     )
+    valid_strategy_trials = trial_count is not None
+    dsr = deflated_sharpe_ratio(xs, trials=trial_count) if trial_count is not None else None
     checks = {
         "min_trades_oos": len(xs) >= policy.min_trades_oos,
         "min_oos_months": oos_months >= policy.min_oos_months,
