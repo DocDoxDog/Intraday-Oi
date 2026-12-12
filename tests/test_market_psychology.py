@@ -199,3 +199,39 @@ def test_range_expansion_threshold_does_not_treat_any_nonzero_value_as_expansion
     payload["technical_context"]["m15"]["bos"] = "none"
     out = build_market_psychology(payload)
     assert out["positioning_intent"]["market_game"]["hypothesis"] != "TWO_SIDED_VOLATILITY_DEMAND"
+
+
+def test_stale_wall_rejection_is_not_used_as_current_positioning_evidence():
+    payload = _fixture()
+    out = build_market_psychology(payload)
+
+    assert out["wall_events"]
+    assert out["fresh_wall_events"] == []
+    assert out["players"]["call"]["wall_reaction"] == {}
+    assert out["state"] != "FAILED_BREAKOUT"
+
+
+def test_zero_net_gex_is_neutral_not_negative_gamma():
+    payload = _fixture()
+    payload["raw_series"]["market_state"]["gamma"]["net_gex"] = 0
+
+    out = build_market_psychology(payload)
+
+    assert out["dealer"]["regime"] == "NEAR_ZERO_GAMMA"
+    assert out["positioning_intent"]["strongest"]["dealer_regime"] == "NEAR_ZERO_GAMMA"
+
+
+def test_positioning_intent_does_not_mix_cfd_and_futures_price_bases():
+    payload = _fixture()
+    history = {
+        "hour_ago": {
+            "cfd_price": 3750.0,
+            "future_price": 90000.0,
+            "vol": 15.0,
+        }
+    }
+
+    out = build_market_psychology(payload, history=history)
+
+    assert out["positioning_intent"]["price_reference"] == "CFD"
+    assert out["positioning_intent"]["market_game"]["price_change"] == 10.0
