@@ -19,20 +19,20 @@ def _payload():
             "Demand_Quarterly": {
                 "categories": categories,
                 "series": [
-                    {"name": "Central banks", "data": [100, 120]},
-                    {"name": "Etfs", "data": [50, -20]},
-                    {"name": "Jewellery consumption", "data": [300, 312.889]},
-                    {"name": "Jewellery fabrication", "data": [330, 340.107]},
-                    {"name": "Total bc", "data": [200, 210]},
-                    {"name": "Technology", "data": [80, 81]},
+                    {"name": "Central banks", "data": [296.305, 321.224]},
+                    {"name": "Etfs", "data": [-47.3346, 211.168]},
+                    {"name": "Jewellery consumption", "data": [280.544, 312.889]},
+                    {"name": "Jewellery fabrication", "data": [311, 340.107]},
+                    {"name": "Total bc", "data": [308.584, 267.827]},
+                    {"name": "Technology", "data": [80.9275, 84.7712]},
                 ],
             },
             "Supply_Quarterly": {
                 "categories": categories,
                 "series": [
-                    {"name": "Mine production", "data": [900, 910]},
-                    {"name": "Net producer hedging", "data": [-10, 5]},
-                    {"name": "Recycled gold", "data": [300, 305]},
+                    {"name": "Mine production", "data": [951.281, 1070.87]},
+                    {"name": "Net producer hedging", "data": [-18.5971, -16.7687]},
+                    {"name": "Recycled gold", "data": [321.803, 314.461]},
                 ],
             },
         }
@@ -86,19 +86,19 @@ def test_parse_wgc_quarterly_chart_maps_only_observed_series():
     assert {row["snapshot_observation_count"] for row in rows} == {18}
     assert len({row["snapshot_id"] for row in rows}) == 1
     q3 = {row["metric"]: row for row in rows if row["period"] == "2026-Q3"}
-    assert q3["central_bank_net_purchases_tonnes"]["value"] == 120
+    assert q3["central_bank_net_purchases_tonnes"]["value"] == 321.224
     assert "estimated unreported activity" in q3["central_bank_net_purchases_tonnes"]["definition"]
     assert q3["central_bank_net_purchases_tonnes"]["data_coverage"] == "REPORTED_PLUS_ESTIMATED_UNREPORTED"
     assert q3["central_bank_net_purchases_tonnes"]["historical_methodology"] == "Metals Focus quarterly series"
-    assert q3["gold_etf_demand_tonnes"]["value"] == -20
+    assert q3["gold_etf_demand_tonnes"]["value"] == 211.168
     assert "not USD fund flows" in q3["gold_etf_demand_tonnes"]["definition"]
     assert q3["jewellery_demand_tonnes"]["value"] == 340.107
     assert q3["jewellery_consumption_tonnes"]["value"] == 312.889
     assert q3["jewellery_demand_tonnes"]["data_coverage"] == "JEWELLERY_FABRICATION_DEMAND"
-    assert q3["bar_coin_demand_tonnes"]["value"] == 210
-    assert q3["mine_production_tonnes"]["value"] == 910
-    assert q3["producer_hedging_tonnes"]["value"] == 5
-    assert q3["recycling_tonnes"]["value"] == 305
+    assert q3["bar_coin_demand_tonnes"]["value"] == 267.827
+    assert q3["mine_production_tonnes"]["value"] == 1070.87
+    assert q3["producer_hedging_tonnes"]["value"] == -16.7687
+    assert q3["recycling_tonnes"]["value"] == 314.461
     assert q3["mine_production_tonnes"]["as_of"] == "2026-09-30"
     assert q3["mine_production_tonnes"]["unit"] == "tonnes"
 
@@ -122,7 +122,7 @@ def test_wgc_fetch_discovers_public_endpoint_and_builds_latest_packet():
     assert result["page_data_as_of"] == "2026-09-30"
     assert result["source_api_response_time"] == "2026-12-05 11:28:26"
     assert packet["period"] == "2026-Q3"
-    assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
+    assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == 211.168
     assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
     assert packet["page_modified_at"] == "2026-11-04"
     assert "otc_investment_demand_tonnes" not in packet["metrics"]
