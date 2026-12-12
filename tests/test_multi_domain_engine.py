@@ -217,7 +217,7 @@ def test_microstructure_stays_unknown_without_real_trades_or_book():
     assert result["status"] == "UNKNOWN"
     assert result["aggressor_flow"]["classification"] == "UNKNOWN"
     assert result["order_book"]["depth_bias"] == "UNKNOWN"
-    assert any("not currently supplied" in item for item in result["limitations"])
+    assert any("No tick trades or order-book observations" in item for item in result["limitations"])
 
 
 def test_stale_or_unattributed_order_flow_cannot_become_intraday_evidence():
@@ -229,6 +229,7 @@ def test_stale_or_unattributed_order_flow_cannot_become_intraday_evidence():
         "raw_series": {
             "order_flow_source": {
                 "source": "CME_TEST_FIXTURE",
+                "instrument": "GC",
                 "observed_at": "2026-12-12T10:00:00Z",
                 "trades": [{"aggressor_side": "BUY", "price": 4200, "size": 5}],
             }
