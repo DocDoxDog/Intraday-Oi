@@ -168,7 +168,7 @@ def _market_microstructure(state, parsed, *, now=None):
             instrument_relation = "DIRECT_TARGET"
         elif (
             source_key in {"GC", "MGC"}
-            or re.fullmatch(r"(?:GC|MGC)[FGHJKMNQUVXZ]\d{1,2}", source_key)
+            or re.fullmatch(r"(?:GC|MGC)(?:[FGHJKMNQUVXZ]\d{1,4}|[A-Z]{3}\d{1,4})", source_key)
         ) and target_key.startswith("XAUUSD"):
             instrument_relation = "CROSS_MARKET_GOLD_FUTURES"
         elif source_key in {"XAUUSD", "GOLD"} and target_key.startswith("XAUUSD"):
