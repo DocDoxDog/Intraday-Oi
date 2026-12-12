@@ -1029,13 +1029,13 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         targets = list(active.get("targets") or [])[:4]
         hit_tps = {int(x) for x in active.get("hit_tps") or [] if str(x).isdigit()}
         target_text = " · ".join(
-            f"TP{idx} {_fmt(value)}" + (" (ถึงเป้าแล้ว)" if idx in hit_tps else "")
+            f"TP{idx}: {_fmt(value)}" + (" (ถึงเป้าแล้ว)" if idx in hit_tps else "")
             for idx, value in enumerate(targets, 1)
         ) or "ยังไม่มีเป้าหมายที่บันทึกไว้"
         text = (
             f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
             + reference_block
-            + f"\nขณะนี้มีสถานะ {side} เปิดอยู่ที่ {_fmt(active.get('entry'))} โดยใช้ Stop Loss ปัจจุบันที่ {_fmt(active.get('active_stop'))}. "
+            + f"\nสถานะ: {'ถือ BUY อยู่' if side == 'BUY' else 'ถือ SELL อยู่' if side == 'SELL' else 'สถานะเดิมยังระบุฝั่งไม่ได้'}. Entry: {_fmt(active.get('entry'))} · SL: {_fmt(active.get('active_stop'))}. "
             f"เป้าหมายของแผนคือ {target_text}. "
             "ให้คง Stop Loss ตามระบบ และปรับตามกฎเมื่อราคาไปถึงเป้าหมายแรก "
             f"แผนนี้มีผลถึง {decision.expires_at_ict}."
@@ -1051,7 +1051,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         text = (
             f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} ICT\n"
             + reference_block
-            + f"\nขณะนี้ยังไม่เปิดสถานะใหม่ เนื่องจาก{reason}. "
+            + f"\nสถานะ: งดเปิดสถานะใหม่ เนื่องจาก{reason}. "
             "ให้รอจนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้และระบบประเมินแผนใหม่ "
             f"รายงานรอบนี้มีผลถึง {decision.expires_at_ict}."
         )
@@ -1066,7 +1066,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         "WAIT_LIQUIDITY_SWEEP": "กำลังรอการกวาดสภาพคล่อง",
         "NO_TRADE": "แผนยังไม่ผ่านเกณฑ์ความเสี่ยง",
         "DATA_INSUFFICIENT": "ข้อมูลไม่เพียงพอสำหรับเปิดสถานะ",
-        "WAIT": "ยังไม่ถึงจังหวะเข้า",
+        "WAIT": "รอ — ยังไม่ถึงจังหวะเข้า",
     }
     status_label = state_labels.get(execution_state, _customer_action_label(decision.action))
     conditions = [str(x).strip() for x in list(s.get("conditions") or [])[:3] if str(x).strip()]
@@ -1085,7 +1085,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             for idx, value in enumerate(tp_values, 1)
             if value is not None
         ) or "ยังไม่มีเป้าหมายที่ยืนยัน"
-        level_text = f"Entry {_fmt(entry_price)} · SL {_fmt(sl)} · {target_text}"
+        level_text = f"Entry: {_fmt(entry_price)} · SL: {_fmt(sl)} · {target_text}"
         if max_chase is not None:
             level_text += f" · ไม่ไล่ราคาเมื่อเกิน {_fmt(max_chase)}"
     else:
@@ -1112,8 +1112,8 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
                 if alternative.get(f"tp{idx}") is not None
             )
             alternative_text += (
-                f" ระดับอ้างอิงคือ Entry {_fmt(alternative.get('entry_price'))} "
-                f"และ SL {_fmt(alternative.get('sl'))}"
+                f" ระดับอ้างอิงคือ Entry: {_fmt(alternative.get('entry_price'))} "
+                f"และ SL: {_fmt(alternative.get('sl'))}"
                 + (f" โดยมีเป้าหมาย {alt_targets}" if alt_targets else "")
                 + "."
             )
