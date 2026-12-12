@@ -93,7 +93,7 @@ def _levels_message(
         parts.append(f"{label} {price_text}")
     if not parts:
         return "ระดับราคาที่ควรติดตามยังไม่ชัดเจนจากข้อมูลรอบนี้"
-    return "ระดับราคาที่ตลาดกำลังจับตา ได้แก่ " + ", ".join(parts) + ".";
+    return "ระดับราคาที่ตลาดกำลังจับตา ได้แก่ " + ", ".join(parts) + "."
 
 
 def _trade_plan_message(
