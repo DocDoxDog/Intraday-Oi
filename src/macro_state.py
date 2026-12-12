@@ -8,6 +8,7 @@ historical backtest input.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 from typing import Any
 import os
@@ -211,14 +212,25 @@ def build_macro_state(
     }
     failures: list[str] = []
 
-    for name, series_id in SERIES.items():
-        try:
-            data = _fetch_series(series_id, api_key)
-            snapshot = _series_snapshot(name, series_id, data, clock.date())
-        except Exception as exc:
-            failures.append(f"{series_id}:{type(exc).__name__}")
-            snapshot = _series_snapshot(name, series_id, {}, clock.date())
-        state["series"][name] = snapshot
+    # FRED requests are independent. Fetch concurrently so the additional
+    # supporting series do not multiply the bot's worst-case wait time.
+    with ThreadPoolExecutor(
+        max_workers=min(6, len(SERIES)),
+        thread_name_prefix="intraday-oi-fred",
+    ) as pool:
+        futures = {
+            pool.submit(_fetch_series, series_id, api_key): (name, series_id)
+            for name, series_id in SERIES.items()
+        }
+        for future in as_completed(futures):
+            name, series_id = futures[future]
+            try:
+                data = future.result()
+                snapshot = _series_snapshot(name, series_id, data, clock.date())
+            except Exception as exc:
+                failures.append(f"{series_id}:{type(exc).__name__}")
+                snapshot = _series_snapshot(name, series_id, {}, clock.date())
+            state["series"][name] = snapshot
 
     dated = [
         _parse_date(item.get("as_of"))
