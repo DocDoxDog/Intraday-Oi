@@ -297,7 +297,12 @@ def _patch_fallback_adapter(monkeypatch, reason):
 
 def test_degraded_data_uses_deterministic_fallback_without_calling_llm(monkeypatch):
     parsed, persisted = _patch_fallback_adapter(monkeypatch, "SHOULD_NOT_CALL_LLM")
-    parsed["data_status"] = "DEGRADED"
+    parsed.pop("data_status", None)
+    parsed["raw_series"]["runtime_quality"] = {
+        "status": "BLOCKED",
+        "delivery_allowed": False,
+        "issues": ["TEST_DEGRADED"],
+    }
     monkeypatch.setattr(
         supabot_llm,
         "generate_market_narrative",
