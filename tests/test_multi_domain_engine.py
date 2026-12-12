@@ -1,4 +1,4 @@
-from src.multi_domain_engine import _technical_setup_candidates
+from src.multi_domain_engine import _psych, _technical_setup_candidates
 
 
 def test_technical_candidates_are_source_derived_and_distinct():
@@ -371,3 +371,23 @@ def test_order_flow_packet_without_instrument_identity_is_not_usable():
 
     assert result["status"] == "UNKNOWN"
     assert result["availability"] == "SOURCE_INSTRUMENT_MISSING"
+
+
+def test_multi_domain_psychology_distinguishes_fresh_wall_reactions_from_history():
+    state = {
+        "psychology": {
+            "status": "VALID",
+            "state": "OBSERVE",
+            "wall_events": [{"time": "2026-12-12T09:00:00Z", "age_m15_bars": 20}],
+            "fresh_wall_events": [{"time": "2026-12-12T12:00:00Z", "age_m15_bars": 1}],
+            "wall_event_freshness_m15_bars": 4,
+            "players": {},
+            "positioning_intent": {},
+        }
+    }
+
+    result = _psych(state)
+
+    assert result["wall_events"][0]["age_m15_bars"] == 20
+    assert result["recent_wall_events"][0]["age_m15_bars"] == 1
+    assert result["wall_event_freshness_m15_bars"] == 4
