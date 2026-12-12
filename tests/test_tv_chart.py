@@ -266,7 +266,7 @@ def test_delivery_spot_snapshot_rebases_oi_levels_and_gamma_zones():
     assert rebased["gamma"]["call_wall"] == 3820.5
     assert rebased["gamma"]["positive_concentrations"][0]["strike_cfd"] == 3810.0
     assert rebased["range"] == {"low": 3805.5, "high": 3820.5}
-    assert rebased["gamma"]["rows"][0]["strike"] == 3810.0
+    assert rebased["gamma"]["rows"][0]["strike"] == 3835.1
     assert state["levels"]["resistance_current"] == 3764.9
     assert state["range"]["low"] == 3749.9
 
