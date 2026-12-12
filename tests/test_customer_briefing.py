@@ -439,6 +439,6 @@ def test_customer_card_labels_nearby_strike_values_as_delta_oi_not_distance():
     decision = build_decision_object(parsed, {})
     from src.decision_object import render_market_analysis_card
     report = render_market_analysis_card(decision)
-    assert "ΔOI เปลี่ยนแปลงเด่นตาม Strike" in report
-    assert "ไม่ใช่ระยะห่างจากราคา" in report
+    assert "ΔOI ตาม Strike" in report
+    assert "ไม่ใช่ระยะห่างจากราคาปัจจุบัน" in report
     assert "ระดับใกล้ราคา:" not in report
