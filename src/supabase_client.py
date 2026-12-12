@@ -877,3 +877,108 @@ def insert_multi_expiry_options(parsed: dict, snapshot_id: int | None = None) ->
             written += len(rows)
 
     return written
+
+
+def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size: int = 100) -> int:
+    """Persist validated WGC quarterly observations using service-role access only."""
+    if not isinstance(observations, list) or not observations:
+        return 0
+    if not 1 <= int(batch_size) <= 500:
+        raise ValueError("batch_size must be between 1 and 500")
+
+    required = {
+        "source", "dataset", "metric", "period", "as_of", "value",
+        "unit", "source_url", "retrieved_at", "methodology_version",
+    }
+    rows = []
+    for observation in observations:
+        if not isinstance(observation, dict) or not required.issubset(observation):
+            raise ValueError("WGC observation is missing required fields")
+        if observation["source"] != "World Gold Council":
+            raise ValueError("unexpected source for WGC observation")
+        if observation["dataset"] != "wgc_gold_supply_demand_quarterly":
+            raise ValueError("unexpected WGC dataset")
+        if observation["unit"] != "tonnes":
+            raise ValueError("WGC quarterly physical metrics must use tonnes")
+        if not re.fullmatch(r"\\d{4}-Q[1-4]", str(observation["period"])):
+            raise ValueError("invalid WGC reporting period")
+        value = _num(observation["value"])
+        if value is None:
+            raise ValueError("WGC observation value must be finite numeric")
+        row = {key: observation.get(key) for key in (
+            "source", "dataset", "metric", "period", "as_of", "unit",
+            "definition", "source_url", "source_api_url", "published_at",
+            "page_data_as_of", "retrieved_at", "source_series",
+            "source_section", "methodology_version",
+        )}
+        row["value"] = value
+        rows.append(row)
+
+    db = client or get_client()
+    written = 0
+    for offset in range(0, len(rows), batch_size):
+        batch = rows[offset:offset + batch_size]
+        db.table("gold_market_economics_observations").upsert(
+            batch,
+            on_conflict="source,dataset,metric,period",
+        ).execute()
+        written += len(batch)
+    return written
+
+
+def load_latest_gold_economics(client=None) -> dict | None:
+    """Load one internally period-aligned WGC quarter for the live analysis context."""
+    db = client or get_client()
+    response = (
+        db.table("gold_market_economics_observations")
+        .select(
+            "source,dataset,metric,period,as_of,value,unit,definition,"
+            "source_url,source_api_url,published_at,page_data_as_of,retrieved_at"
+        )
+        .eq("dataset", "wgc_gold_supply_demand_quarterly")
+        .order("as_of", desc=True)
+        .limit(100)
+        .execute()
+    )
+    rows = response.data or []
+    if not rows:
+        return None
+
+    latest_as_of = max(str(row.get("as_of") or "") for row in rows)
+    latest_rows = [row for row in rows if str(row.get("as_of") or "") == latest_as_of]
+    periods = {str(row.get("period") or "") for row in latest_rows}
+    if len(periods) != 1 or not next(iter(periods)):
+        raise ValueError("WGC latest observation set has mixed or missing reporting periods")
+    latest_period = next(iter(periods))
+    metrics = {}
+    for row in latest_rows:
+        metric = str(row.get("metric") or "")
+        if not metric or metric in metrics:
+            raise ValueError("WGC latest observation set has duplicate or empty metrics")
+        metrics[metric] = {
+            "value": row.get("value"),
+            "unit": row.get("unit"),
+            "as_of": row.get("as_of"),
+            "period": row.get("period"),
+            "source": row.get("source"),
+            "source_url": row.get("source_url"),
+            "source_api_url": row.get("source_api_url"),
+            "published_at": row.get("published_at"),
+            "retrieved_at": row.get("retrieved_at"),
+            "definition": row.get("definition"),
+        }
+    first = latest_rows[0]
+    return {
+        "source": first.get("source"),
+        "dataset": first.get("dataset"),
+        "period": latest_period,
+        "published_at": first.get("published_at"),
+        "page_data_as_of": first.get("page_data_as_of"),
+        "retrieved_at": first.get("retrieved_at"),
+        "metrics": metrics,
+        "limitations": [
+            "WGC quarterly values are structural context, not intraday order flow.",
+            "ETF demand tonnes is a change in physical holdings, not USD fund flows.",
+            "OTC investment demand and separately reported ETF holdings are not ingested by this dataset.",
+        ],
+    }
