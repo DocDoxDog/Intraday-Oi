@@ -82,14 +82,14 @@ def load_cases(path: str | Path) -> list[dict[str, Any]]:
         try:
             case = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise BenchmarkInputError(
-                f"CASE_JSON_INVALID:line={line_number}"
-            ) from exc
+            raise BenchmarkInputError(f"CASE_JSON_INVALID:line={line_number}") from exc
         if not isinstance(case, dict):
             raise BenchmarkInputError(f"CASE_NOT_OBJECT:line={line_number}")
         case_id = str(case.get("case_id") or "").strip()
         if not case_id or case_id in seen:
-            raise BenchmarkInputError(f"CASE_ID_MISSING_OR_DUPLICATE:line={line_number}")
+            raise BenchmarkInputError(
+                f"CASE_ID_MISSING_OR_DUPLICATE:line={line_number}"
+            )
         seen.add(case_id)
         cases.append(case)
     if not cases:
@@ -110,7 +110,10 @@ def validate_cases(cases: list[dict[str, Any]]) -> None:
             raise BenchmarkInputError(f"CASE_TASK_MISMATCH:{case_id}")
         if str(envelope.get("output_schema_version")) != str(expected_version):
             raise BenchmarkInputError(f"CASE_SCHEMA_VERSION_MISMATCH:{case_id}")
-        if not isinstance(case.get("static_prefix"), str) or not case["static_prefix"].strip():
+        if (
+            not isinstance(case.get("static_prefix"), str)
+            or not case["static_prefix"].strip()
+        ):
             raise BenchmarkInputError(f"CASE_STATIC_PROMPT_MISSING:{case_id}")
         if not isinstance(case.get("dynamic_suffix"), dict):
             raise BenchmarkInputError(f"CASE_DYNAMIC_CONTEXT_INVALID:{case_id}")
@@ -146,18 +149,16 @@ def _schema_instruction(schema: dict[str, Any]) -> str:
     return (
         "\n\nBENCHMARK OUTPUT CONTRACT:\n"
         "Return exactly one JSON object. Do not use Markdown fences or add prose "
-        "outside the JSON. Match this JSON Schema exactly:\n"
-        + _canonical_json(schema)
+        "outside the JSON. Match this JSON Schema exactly:\n" + _canonical_json(schema)
     )
 
 
 def build_case_request(case: dict[str, Any]) -> tuple[str, dict[str, Any], str]:
     envelope = case["envelope"]
     schema = _schema_for_task(TASK)
-    system_instruction = (
-        build_system_instruction(case["static_prefix"], task=TASK)
-        + _schema_instruction(schema)
-    )
+    system_instruction = build_system_instruction(
+        case["static_prefix"], task=TASK
+    ) + _schema_instruction(schema)
     user_payload = build_user_payload(envelope, case["dynamic_suffix"])
     request_fingerprint = _sha256(
         {
@@ -264,9 +265,7 @@ def call_provider(
                 {"role": "user", "content": _canonical_json(user_payload)},
             ],
             "temperature": float(model_config.get("temperature", 0.0)),
-            "max_completion_tokens": int(
-                model_config.get("max_output_tokens", 4800)
-            ),
+            "max_completion_tokens": int(model_config.get("max_output_tokens", 4800)),
             "response_format": {"type": "json_object"},
         }
         reasoning_effort = model_config.get("reasoning_effort")
@@ -411,9 +410,7 @@ def _summarize_model(
             int(item.get("output_tokens") or 0) for item in records
         ),
         "estimated_total_cost_usd": (
-            round(sum(costs), 8)
-            if len(costs) == len(records) and records
-            else None
+            round(sum(costs), 8) if len(costs) == len(records) and records else None
         ),
         "estimated_mean_cost_usd": (
             round(statistics.mean(costs), 8)
@@ -460,7 +457,10 @@ def run_benchmark(
             level_ids = [
                 str(item.get("id"))
                 for item in (
-                    case["envelope"].get("input_payload", {}).get("deterministic_levels") or []
+                    case["envelope"]
+                    .get("input_payload", {})
+                    .get("deterministic_levels")
+                    or []
                 )
                 if isinstance(item, dict) and item.get("id") is not None
             ]
@@ -565,11 +565,7 @@ def run_benchmark(
         "production_routes_modified": False,
         "execution_authority_exposed": False,
         "summaries": summaries,
-        "runs": [
-            item
-            for records in records_by_model.values()
-            for item in records
-        ],
+        "runs": [item for records in records_by_model.values() for item in records],
         "limitations": [
             "LLM outputs are evaluated on a frozen evidence snapshot; this is not a trading-edge or profitability test.",
             "The deterministic verifier checks schema, input evidence references, numeric support and forbidden execution claims; it does not prove every qualitative claim is true.",
@@ -585,7 +581,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Run the Intraday-Oi shadow LLM benchmark."
     )
     parser.add_argument("--cases", required=True, help="JSONL frozen evidence cases.")
-    parser.add_argument("--output", required=True, help="Path for the benchmark JSON report.")
+    parser.add_argument(
+        "--output", required=True, help="Path for the benchmark JSON report."
+    )
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument(
         "--models",
