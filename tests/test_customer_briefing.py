@@ -46,7 +46,7 @@ def test_customer_commentary_can_render_shared_decision_object():
     article = render_market_commentary(parsed, ai, decision=decision)
     assert "📊 XAUUSD MARKET ANALYSIS" in article
     assert "คำสั่งตอนนี้: รอ" in article
-    assert "ออปชันและความผันผวน" in article
+    assert "Options และความผันผวน" in article
     assert "OI เป็นยอดสะสมที่เผยแพร่" in article
     assert "Positive Gamma" not in article
     assert "GOLD MARKET COMMENTARY" not in article
@@ -89,8 +89,10 @@ def test_macro_news_only_emits_fresh_high_medium_items():
     ]
     text = render_macro_news(parsed, {})
     assert "US CPI" in text
-    assert "ผลกระทบ:" in text
-    assert "แนวทาง:" in text
+    assert "ตัวเลขที่สูงกว่าคาด" in text
+    assert "Treasury yields" in text
+    assert "ผลกระทบ:" not in text
+    assert "แนวทาง:" not in text
     assert "Old story" not in text
 
 
@@ -197,9 +199,9 @@ def test_macro_news_renders_forecast_previous_and_speech_without_fake_numbers():
         },
     ]
     text = render_macro_news(parsed, {})
-    assert "คาดการณ์: 2.7%" in text
-    assert "ก่อนหน้า: 2.9%" in text
-    assert "ประเภท: ถ้อยแถลง/รายงาน ไม่มีตัวเลขคาดการณ์ล่วงหน้า" in text
+    assert "ตลาดคาดการณ์ 2.7%" in text
+    assert "ครั้งก่อน 2.9%" in text
+    assert "เป็นถ้อยแถลงหรือรายงานที่ไม่มีตัวเลขคาดการณ์ล่วงหน้า" in text
 
 
 def test_commentary_contains_institutional_microstructure_causality_without_legacy_monologue():
@@ -322,7 +324,7 @@ def test_macro_news_dedupes_same_currency_and_headline():
     ]
     text = render_macro_news(parsed, {})
     assert text.count("ADP Weekly Employment Change") == 1
-    assert text.count("ก่อนหน้า:") == 1
+    assert text.count("ครั้งก่อน") == 1
 
 
 def test_commentary_never_leaks_raw_dicts_or_rollover_debug_logs():
