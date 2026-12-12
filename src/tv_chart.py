@@ -292,7 +292,14 @@ def _has_live_chart_quote(parsed: dict[str, Any], timeframe: str, candles: list[
     max_lag = 45 * 60 if timeframe.lower() == "m15" else 135 * 60
     if age < -60 or age > max_lag:
         return False
-    local = quote_time.astimezone(timezone.utc) + timedelta(hours=7)
+    observed_raw = parsed.get("observed_at") or parsed.get("retrieved_at") or snapshot.get("received_at")
+    try:
+        observed_time = datetime.fromisoformat(str(observed_raw).replace("Z", "+00:00"))
+        if observed_time.tzinfo is None:
+            observed_time = observed_time.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    local = observed_time.astimezone(timezone.utc) + timedelta(hours=7)
     weekday = local.weekday()
     minutes = local.hour * 60 + local.minute
     daily_break = 4 * 60 <= minutes < 5 * 60
