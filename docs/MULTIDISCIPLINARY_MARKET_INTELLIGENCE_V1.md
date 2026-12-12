@@ -99,6 +99,8 @@ The new `src/gold_economics.py` accepts normalized metric records only when each
 
 **Vintage rule:** do not overwrite earlier quarterly snapshots when WGC revises historical series. Store every ingestion with a new snapshot ID and use the latest snapshot for current analysis; historical backtests must select the snapshot that was available at the historical decision time.
 
+**Jewellery definition:** the canonical `jewellery_demand_tonnes` metric maps to WGC `Jewellery fabrication`, the sector's Gold Demand Trends demand measure. `jewellery_consumption_tonnes` is stored separately as an end-use consumption measure; the two are not interchangeable because inventory changes sit between them. The same rule applies to other overlapping aggregate/component series: do not add them together without a documented accounting identity.
+
 **WGC methodology caveats:** quarterly central-bank demand is an aggregate of reported changes plus an estimate of unreported official-sector activity; it is not the same measure as WGC monthly reported-only statistics. WGC states all historical values are revisable. Its Q1 2010–Q4 2013 series is a synthesized historical series, while Q1 2014 onward is provided by Metals Focus. The ingestion records the method/coverage label per observation; do not treat estimated central-bank demand as a directly observed transaction flow.
 
 **Horizon:** structural/slow context, not M5/M15 execution. The ingestion records quarter-end `as_of`, page publication date, API response time and retrieval time separately. The validator requires period alignment before reporting `AVAILABLE`; mismatched periods become `PARTIAL`. Do not net demand and supply when periods, coverage or definitions do not match.
