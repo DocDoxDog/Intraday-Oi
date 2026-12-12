@@ -315,3 +315,35 @@ def test_chart_trade_plan_overlay_does_not_rebase_against_stale_spot():
     setups = [{"entry": 3758.0, "stop": 3750.0, "targets": [3770.0]}]
 
     assert _rebase_setups_to_spot_reference(setups, parsed) == setups
+
+
+def test_max_pain_reads_runtime_quant_metrics_and_converts_futures_to_cfd():
+    from src.tv_chart import _max_pain_cfd
+
+    state = {"quant_metrics": {"options_surface": {"max_pain": {"strike": 3780.0}}}}
+    assert _max_pain_cfd(state, basis=25.1) == 3754.9
+
+
+def test_chart_gutter_and_regime_labels_use_axes_fraction_not_data_margin():
+    import matplotlib.pyplot as plt
+    import src.tv_chart as tv_chart
+
+    fig, ax = plt.subplots()
+    try:
+        ax.set_xlim(-tv_chart.LEFT_MARGIN, 130)
+        ax.set_ylim(3600, 3900)
+        tv_chart._gutter_pill(ax, 3750, "SD", "#fff", column=1)
+        tv_chart._draw_regime_zones(
+            ax,
+            {"gamma": {"gamma_flip": 3750.0, "net_gex": 1_000_000}},
+            3600.0,
+            3900.0,
+            3760.0,
+        )
+
+        x_positions = [annotation.xy[0] for annotation in ax.texts]
+        assert x_positions[0] == 0.135
+        assert x_positions[1:] == [0.015, 0.015]
+        assert all(0.0 <= x < 1.0 for x in x_positions)
+    finally:
+        plt.close(fig)

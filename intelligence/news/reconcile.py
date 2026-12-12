@@ -33,10 +33,15 @@ def _text(item: dict[str, Any]) -> str:
     return " ".join(str(item.get(key) or "") for key in ("headline", "summary", "title")).strip()
 
 
+def _has_word(text: str, word: str) -> bool:
+    """Match a complete English keyword, allowing simple plural suffixes."""
+    return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?:s|es)?(?![a-z0-9])", text) is not None
+
+
 def _family(item: dict[str, Any]) -> str:
     text = _text(item).casefold()
     for name, words in _FAMILY_RULES:
-        if any(word in text for word in words):
+        if any(_has_word(text, word) for word in words):
             return name
     return str(item.get("category") or "OTHER").upper()
 

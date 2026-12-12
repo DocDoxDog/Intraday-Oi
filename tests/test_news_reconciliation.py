@@ -128,3 +128,13 @@ def test_duplicate_identical_official_rows_do_not_create_index_collision():
     assert len(rows) == 2
     assert sum(row.get("fact_status") == "OFFICIAL_CONFIRMED" for row in rows) == 1
     assert sum(row.get("fact_status") == "OFFICIAL_ONLY" for row in rows) == 1
+
+
+def test_family_uses_whole_words_not_substrings():
+    from intelligence.news.reconcile import _family
+
+    assert _family({"headline": "Shipping rates surge"}) == "OTHER"
+    assert _family({"headline": "Fed forward guidance signals patience"}) != "GEOPOLITICS"
+    assert _family({"headline": "Software stocks rally"}) != "GEOPOLITICS"
+    assert _family({"headline": "Dollar slides after payrolls"}) == "NFP"
+    assert _family({"headline": "Missile strikes hit port"}) == "GEOPOLITICS"

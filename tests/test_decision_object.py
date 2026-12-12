@@ -626,3 +626,19 @@ def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous
     assert "SL: 3,782.33" in card
     assert "TP1: 3,766.33" in card
     assert "ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน" in card
+
+
+def test_gamma_regime_prefers_spot_side_of_flip_when_net_gex_conflicts():
+    parsed = _parsed()
+    parsed["raw_series"]["market_state"]["gamma"]["gamma_flip"] = 3790.0
+    parsed["raw_series"]["market_state"]["gamma"]["net_gex"] = 30_000_000
+
+    below_flip = build_decision_object(parsed, {})
+    assert below_flip.options["gamma_regime"] == "เร่งการแกว่ง"
+    assert "อยู่ใต้ Gamma Flip" in below_flip.options["summary"]
+
+    parsed["cfd_price"] = 3800.0
+    parsed["raw_series"]["market_state"]["gamma"]["net_gex"] = -30_000_000
+    above_flip = build_decision_object(parsed, {})
+    assert above_flip.options["gamma_regime"] == "หน่วงการแกว่ง"
+    assert "อยู่เหนือ Gamma Flip" in above_flip.options["summary"]

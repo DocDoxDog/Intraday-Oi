@@ -648,10 +648,28 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         or "ยังไม่ชัด"
     )
 
-    if net_gex is None:
+    # Spot vs Gamma Flip can disagree with aggregate net GEX. Use the
+    # price-relative regime in that case rather than presenting a contradiction.
+    spot_side = None
+    if gamma_flip is not None and cfd is not None:
+        spot_side = "above" if cfd >= gamma_flip else "below"
+
+    if net_gex is None and spot_side is None:
         gamma_summary = "โครงสร้าง Gamma ยังไม่มีค่าที่ใช้จำแนกแรงหน่วงหรือแรงเร่งได้"
         gamma_regime = "ไม่ชัด"
-    elif net_gex > 0:
+    elif spot_side == "below" and (net_gex is None or net_gex > 0):
+        gamma_summary = (
+            "ราคาอยู่ใต้ Gamma Flip จึงอยู่โซนที่การหลุดระดับสำคัญมีโอกาสขยายตัวเร็วขึ้น"
+            + (" แม้ Gamma รวมของทั้งตารางจะเป็นบวก" if net_gex else "")
+        )
+        gamma_regime = "เร่งการแกว่ง"
+    elif spot_side == "above" and (net_gex is None or net_gex <= 0):
+        gamma_summary = (
+            "ราคาอยู่เหนือ Gamma Flip จึงอยู่โซนที่ช่วยหน่วงการแกว่ง"
+            + (" แม้ Gamma รวมของทั้งตารางจะเป็นลบ" if net_gex else "")
+        )
+        gamma_regime = "หน่วงการแกว่ง"
+    elif net_gex is not None and net_gex > 0:
         gamma_summary = "Gamma อยู่ในฝั่งที่ช่วยหน่วงการแกว่งเมื่อราคาอยู่ใกล้ระดับที่มีสัญญาแน่น"
         gamma_regime = "หน่วงการแกว่ง"
     else:
