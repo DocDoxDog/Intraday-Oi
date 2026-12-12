@@ -13,7 +13,8 @@ from typing import Any
 
 DEMAND_METRICS = (
     "central_bank_net_purchases_tonnes",
-    "gold_etf_net_flows_tonnes",
+    "gold_etf_demand_tonnes",
+    "gold_etf_net_flows_tonnes",  # legacy field; do not confuse with USD fund flows
     "gold_etf_holdings_tonnes",
     "jewellery_demand_tonnes",
     "bar_coin_demand_tonnes",
@@ -26,6 +27,7 @@ SUPPLY_METRICS = (
     "producer_hedging_tonnes",
 )
 METRIC_MAX_AGE_DAYS = {
+    "gold_etf_demand_tonnes": 180,
     "gold_etf_net_flows_tonnes": 45,
     "gold_etf_holdings_tonnes": 45,
     "central_bank_net_purchases_tonnes": 180,
@@ -111,6 +113,11 @@ def build_gold_market_economics_context(
             "freshness": freshness,
             "source": source,
             "source_url": record.get("source_url"),
+            "source_api_url": record.get("source_api_url"),
+            "period": record.get("period"),
+            "published_at": record.get("published_at"),
+            "retrieved_at": record.get("retrieved_at"),
+            "definition": record.get("definition"),
             "usable": freshness == "FRESH",
         }
 
@@ -125,7 +132,11 @@ def build_gold_market_economics_context(
     any_available = bool(demand_available or supply_available)
     both_sides = bool(demand_available and supply_available)
 
-    status = "AVAILABLE" if both_sides else "PARTIAL" if any_available else "UNKNOWN"
+    usable_records = [item for item in metrics.values() if item["usable"]]
+    declared_periods = {item.get("period") for item in usable_records if item.get("period")}
+    has_unlabelled_period = any(not item.get("period") for item in usable_records)
+    period_consistent = len(declared_periods) <= 1 and not (declared_periods and has_unlabelled_period)
+    status = "AVAILABLE" if both_sides and period_consistent else "PARTIAL" if any_available else "UNKNOWN"
     as_of_values = [
         item["as_of"] for item in metrics.values() if item["usable"]
     ]
@@ -134,6 +145,13 @@ def build_gold_market_economics_context(
         "status": status,
         "horizon": "STRUCTURAL_SLOW_CONTEXT",
         "as_of": max(as_of_values) if as_of_values else None,
+        "period": next(iter(declared_periods)) if len(declared_periods) == 1 and period_consistent else None,
+        "period_consistent": period_consistent,
+        "source": source_packet.get("source"),
+        "dataset": source_packet.get("dataset"),
+        "published_at": source_packet.get("published_at"),
+        "page_data_as_of": source_packet.get("page_data_as_of"),
+        "retrieved_at": source_packet.get("retrieved_at"),
         "metrics": metrics,
         "coverage": {
             "demand_available": demand_available,
@@ -148,6 +166,9 @@ def build_gold_market_economics_context(
             "Tonnage records describe slow physical-market conditions, not intraday futures order flow.",
             "Demand and supply components must retain their source, as-of date and units.",
             "Quarterly and monthly releases must not be treated as real-time observations.",
+            "WGC ETF demand in tonnes is the change in physical holdings; it is not USD fund flow.",
+            "OTC investment demand and separate ETF holdings are UNKNOWN unless a separately authorized source is ingested.",
+            "A cross-period mixture is PARTIAL and cannot support a same-period demand/supply comparison.",
             "No net supply-demand balance is calculated from incomplete or mixed-period components.",
             "CFTC COT is futures positioning, not physical gold demand or supply.",
         ],
