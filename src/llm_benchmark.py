@@ -3,6 +3,7 @@
 This module compares providers against identical, point-in-time evidence cases.
 It never changes production routing, trade plans, risk gates, or execution state.
 """
+
 from __future__ import annotations
 
 import argparse
