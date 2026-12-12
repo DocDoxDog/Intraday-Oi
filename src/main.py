@@ -39,6 +39,7 @@ from src.supabase_client import (
     persist_flow_intelligence,
     get_client,
     record_delivery_event,
+    load_latest_gold_economics,
 )
 from src.url_manager import UrlManager, UrlManagerError
 from src import history, telegram, line, discord
@@ -1434,6 +1435,29 @@ def run():
             "error": type(smc_error).__name__,
         }
         print(f"🟠 SMC context degraded; other analysis continues: {smc_error}", file=sys.stderr)
+
+    # Load the latest WGC quarter from the private research table. This is a
+    # slow-horizon context lookup only; the live bot never scrapes WGC on each run.
+    try:
+        wgc_packet = load_latest_gold_economics()
+        if wgc_packet:
+            parsed.setdefault("raw_series", {})["gold_market_economics"] = wgc_packet
+            print(
+                "    WGC physical economics: period={} metrics={} retrieved_at={}".format(
+                    wgc_packet.get("period"),
+                    len(wgc_packet.get("metrics") or {}),
+                    wgc_packet.get("retrieved_at"),
+                ),
+                flush=True,
+            )
+        else:
+            print("    WGC physical economics: UNKNOWN (no ingested observations)", flush=True)
+    except Exception as wgc_error:
+        print(
+            f"    WGC physical economics unavailable; analysis continues: {type(wgc_error).__name__}",
+            file=sys.stderr,
+            flush=True,
+        )
 
     # Build the same deterministic multi-domain evidence before the LLM call.
     # The model can explain the evidence, but the ranker still owns the plans.
