@@ -675,3 +675,59 @@ def test_market_story_chart_prefers_canonical_execution_plan(monkeypatch):
     )
     out = chart.render_market_story_chart(parsed, "m15")
     assert out[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_last_available_ohlc_keeps_material_weekend_bars_and_drops_tiny_closed_placeholders():
+    from src.volatility_profile_chart import _cfd_ohlcv
+
+    parsed = {
+        "technical_context": {
+            "ohlcv": {
+                "m15": [
+                    {
+                        "datetime": "2026-12-11T21:15:00Z",  # Saturday 04:15 ICT, tiny synthetic bar
+                        "open": 3790.0, "high": 3790.1, "low": 3790.0, "close": 3790.1,
+                    },
+                    {
+                        "datetime": "2026-12-11T21:30:00Z",  # Saturday 04:30 ICT, material move
+                        "open": 3790.0, "high": 3792.0, "low": 3789.5, "close": 3791.5,
+                    },
+                    {
+                        "datetime": "2026-12-13T03:00:00Z",  # Sunday 10:00 ICT source bar
+                        "open": 3791.5, "high": 3794.0, "low": 3790.5, "close": 3793.0,
+                    },
+                ]
+            }
+        }
+    }
+
+    bars = _cfd_ohlcv(parsed, timeframe="m15", limit=10)
+
+    assert [bar["datetime"] for bar in bars] == [
+        "2026-12-11T21:30:00Z",
+        "2026-12-13T03:00:00Z",
+    ]
+
+
+def test_market_story_live_overlay_requires_fresh_quote_recent_bar_and_open_session():
+    from src.market_story_chart import _has_live_market_bar
+
+    candles = [{"datetime": "2026-12-10T04:00:00Z", "close": 3790.0}]
+    open_session = {
+        "observed_at": "2026-12-10T04:15:00Z",
+        "delivery_price_snapshot": {"quality_status": "FRESH"},
+    }
+    assert _has_live_market_bar(open_session, "m15", candles) is True
+
+    weekend = {
+        "observed_at": "2026-12-13T03:05:00Z",
+        "delivery_price_snapshot": {"quality_status": "FRESH"},
+    }
+    weekend_candle = [{"datetime": "2026-12-13T03:00:00Z", "close": 3790.0}]
+    assert _has_live_market_bar(weekend, "m15", weekend_candle) is False
+
+    stale_feed = {
+        "observed_at": "2026-12-13T03:05:00Z",
+        "delivery_price_snapshot": {"quality_status": "STALE"},
+    }
+    assert _has_live_market_bar(stale_feed, "m15", weekend_candle) is False
