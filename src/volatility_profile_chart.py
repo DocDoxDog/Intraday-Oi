@@ -833,7 +833,8 @@ def render_volatility_profile(
                   if futures is not None and basis is not None else f"{timeframe.upper()}  •  {len(candles)} bars")
     fig.text(0.025,0.023,footer_left,color="#697770",fontsize=6.2,va="bottom")
     fig.text(0.965,0.023,footer_right,color="#697770",fontsize=6.2,ha="right",va="bottom")
-    fig.text(0.025,0.006,f"{"LIVE QUOTE" if live_bar else "LAST AVAILABLE OHLC BAR"} · {last_bar_label}",color=GREEN if live_bar else GOLD,fontsize=6.0,va="bottom")
+    profile_bar_label = "LIVE QUOTE" if live_bar else "LAST AVAILABLE OHLC BAR"
+    fig.text(0.025,0.006,f"{profile_bar_label} · {last_bar_label}",color=GREEN if live_bar else GOLD,fontsize=6.0,va="bottom")
 
     out = BytesIO()
     fig.savefig(
