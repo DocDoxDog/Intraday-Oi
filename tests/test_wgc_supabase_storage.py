@@ -181,3 +181,17 @@ def test_snapshot_verifier_detects_complete_and_incomplete_persistence():
     complete_client = _Client(complete_rows)
     assert complete_wgc_snapshot(snapshot_id, 3, client=complete_client) is True
     assert all(row["snapshot_complete"] is True for row in complete_client.rows)
+
+
+def test_live_loader_ignores_newer_incomplete_snapshot():
+    completed = _observation()
+    incomplete = {
+        **_observation("mine_production_tonnes", 999, as_of="2026-12-31", period="2026-Q4"),
+        "snapshot_id": "8c8b5b55-3f43-4c11-a3ab-8c4d8c8a6f6a",
+        "snapshot_complete": False,
+        "retrieved_at": "2026-12-13T12:00:00+00:00",
+    }
+    packet = load_latest_gold_economics(client=_Client([completed, incomplete]))
+
+    assert packet["snapshot_id"] == completed["snapshot_id"]
+    assert packet["period"] == "2026-Q3"
