@@ -281,3 +281,62 @@ def test_physical_gold_economics_is_separate_from_cftc_futures_positioning():
     assert result["directional_signal"] == "NONE"
     assert result["futures_positioning_context"]["managed_money_net"] == 12345
     assert "not physical gold demand" in result["futures_positioning_context"]["note"]
+
+
+def test_psychology_packet_carries_observable_events_and_non_directional_hypotheses():
+    from src.multi_domain_engine import _psych
+
+    state = {
+        "flow": {"oi_change_put": 20},
+        "gamma": {"net_gex": -5000},
+        "technical": {"m15": {"sweep": "buy_side_sweep"}},
+        "psychology": {
+            "status": "VALID",
+            "state": "FAILED_BREAKOUT",
+            "wall_events": [{"wall": "CALL_WALL", "reaction": "REJECT_UP", "level": 4200}],
+            "squeeze": {
+                "status": "DEVELOPING",
+                "direction": "UP",
+                "failure": False,
+                "limitations": ["Price-action proxy only."],
+            },
+            "dealer": {
+                "regime": "NEGATIVE_GAMMA",
+                "mechanism": "Potential hedge feedback if price accelerates.",
+                "limitations": ["Dealer inventory is not directly observed."],
+            },
+            "positioning_context": {"status": "AVAILABLE", "oi_change_put": 20},
+            "positioning_intent": {
+                "market_game": "FAILED_BREAKOUT_TRAP",
+                "strongest": {"hypothesis": "CALL_BUILD_REJECTED"},
+                "hypotheses": [{"hypothesis": "CALL_BUILD_REJECTED", "strike": 4200}],
+                "interpretation_contract": {"what_we_cannot_say": ["Who bought or wrote the option."]},
+            },
+            "players": [{"player": "late_breakout_participant", "hypothesis": "possible_failed_breakout"}],
+            "wall_migration": {"status": "STABLE"},
+        },
+    }
+
+    result = _psych(state)
+
+    assert result["status"] == "VALID"
+    assert result["observed_state"] == "FAILED_BREAKOUT"
+    assert result["recent_wall_events"][0]["reaction"] == "REJECT_UP"
+    assert result["squeeze_hypothesis"]["status"] == "DEVELOPING"
+    assert result["dealer_hedging_hypothesis"]["regime"] == "NEGATIVE_GAMMA"
+    assert result["positioning_intent"]["market_game"] == "FAILED_BREAKOUT_TRAP"
+    assert result["player_hypotheses"][0]["player"] == "late_breakout_participant"
+    assert result["wall_migration"]["status"] == "STABLE"
+    assert result["directional_vote"] == "NONE"
+    assert "do not identify participant emotion" in result["interpretation"]
+
+
+def test_missing_psychology_evidence_does_not_create_behavioral_claims():
+    from src.multi_domain_engine import _psych
+
+    result = _psych({})
+
+    assert result["status"] == "UNKNOWN"
+    assert result["observed_state"] == "UNKNOWN"
+    assert result["recent_wall_events"] == []
+    assert result["directional_vote"] == "NONE"
