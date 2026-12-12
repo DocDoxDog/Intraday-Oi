@@ -1,4 +1,6 @@
-from src.multi_domain_engine import build_quant_evidence, rank_trade_candidates, _microeconomics
+from datetime import datetime, timezone
+
+from src.multi_domain_engine import build_quant_evidence, rank_trade_candidates, _market_microstructure
 
 
 def _bars(base: float, n: int = 60, spread: float = 1.0):
@@ -46,35 +48,47 @@ def test_ranker_can_return_five_distinct_ohlc_setups():
 
 
 
-def test_microeconomics_uses_observed_aggressor_and_book_data_only():
-    state = {
-        "order_flow": {
-            "status": "OK",
-            "aggression": {
-                "buy": 70.0, "sell": 30.0, "delta": 40.0,
-                "total": 100.0, "trade_count": 20, "price_displacement": 0.25,
-            },
-            "book": {
-                "status": "OK", "best_bid_depth": 120.0,
-                "best_ask_depth": 80.0, "imbalance": 0.2, "spread": 0.1,
-            },
-            "hypotheses": [{"type": "ABSORPTION_CANDIDATE", "status": "CANDIDATE"}],
+def test_microstructure_uses_timestamped_aggressor_and_book_data_only():
+    trades = [
+        *[{"aggressor_side": "BUY", "price": 4200.0, "size": 5.0} for _ in range(14)],
+        *[{"aggressor_side": "SELL", "price": 4199.75, "size": 5.0} for _ in range(6)],
+    ]
+    parsed = {
+        "raw_series": {
+            "order_flow_source": {
+                "source": "CME_TEST_FIXTURE",
+                "instrument": "GC",
+                "observed_at": "2026-12-12T10:00:00Z",
+                "trades": trades,
+                "book": [{
+                    "bid_price": 4199.90,
+                    "ask_price": 4200.00,
+                    "bid_size": 120.0,
+                    "ask_size": 80.0,
+                }],
+            }
         }
     }
-    out = _microeconomics(state)
+    now = datetime(2026, 12, 12, 10, 1, tzinfo=timezone.utc)
+
+    out = _market_microstructure({}, parsed, now=now)
+
     assert out["status"] == "AVAILABLE"
     assert out["aggressor_flow"]["classification"] == "NET_AGGRESSIVE_BUYING"
+    assert out["aggressor_flow"]["buy_volume"] == 70.0
+    assert out["aggressor_flow"]["sell_volume"] == 30.0
     assert out["order_book"]["depth_bias"] == "BID_DEPTH_HEAVY"
-    assert out["price_impact"]["volume_per_price_unit_proxy"] == 400.0
+    assert out["price_impact"]["volume_per_price_range_proxy"] == 400.0
     assert len(out["absorption_hypotheses"]) == 1
 
 
-def test_microeconomics_stays_unknown_without_trade_or_book_observations():
-    out = _microeconomics({})
+def test_microstructure_stays_unknown_without_trade_or_book_observations():
+    out = _market_microstructure({}, {"raw_series": {}})
+
     assert out["status"] == "UNKNOWN"
     assert out["aggressor_flow"]["classification"] == "UNKNOWN"
     assert out["order_book"]["depth_bias"] == "UNKNOWN"
-    assert out["price_impact"]["volume_per_price_unit_proxy"] is None
+    assert out["price_impact"]["volume_per_price_range_proxy"] is None
 
 
 
