@@ -119,6 +119,9 @@ def build_gold_market_economics_context(
             "source_api_response_time": record.get("source_api_response_time"),
             "retrieved_at": record.get("retrieved_at"),
             "definition": record.get("definition"),
+            "historical_methodology": record.get("historical_methodology"),
+            "data_coverage": record.get("data_coverage"),
+            "revision_policy": record.get("revision_policy"),
             "usable": freshness == "FRESH",
         }
 
