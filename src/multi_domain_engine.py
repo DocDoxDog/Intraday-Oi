@@ -423,9 +423,19 @@ def _psych(state):
     ]
     return {
         "status":source.get("status","UNKNOWN"),
+        "state":source.get("state","UNKNOWN"),
         "observed_state":source.get("state","UNKNOWN"),
+        "walls":source.get("walls") or {},
+        "price_journey":source.get("price_journey") or {},
+        "structure_events":source.get("structure_events") or [],
+        "positioning_events":source.get("positioning_events") or [],
+        "wall_events":wall_events[-5:],
+        "recent_wall_events":wall_events[-5:],
+        "players":source.get("players") or {},
+        "evidence_contract":source.get("evidence_contract") or {},
         "mechanisms": m,
-        "recent_wall_events": wall_events[-5:],
+        "squeeze":squeeze,
+        "dealer":dealer,
         "squeeze_hypothesis": {
             "status":squeeze.get("status","UNKNOWN"),
             "direction":squeeze.get("direction"),
