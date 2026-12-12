@@ -58,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         "source_url": result["source_url"],
         "source_api_url": result["source_api_url"],
         "published_at": result["published_at"],
+        "page_modified_at": result["page_modified_at"],
         "page_data_as_of": result["page_data_as_of"],
         "source_api_response_time": result["source_api_response_time"],
         "retrieved_at": result["retrieved_at"],
