@@ -68,7 +68,7 @@ def _delivery_snapshot(parsed: dict[str, Any]) -> dict[str, Any]:
 def _spot_reference_price(parsed: dict[str, Any]) -> float | None:
     snapshot = _delivery_snapshot(parsed)
     quality = str(snapshot.get("quality_status") or "").upper()
-    if quality != "FRESH":
+    if quality in {"STALE", "INVALID", "UNAVAILABLE", "CLOSED_SESSION_NO_LIVE_OVERLAY"}:
         return None
     return _n(snapshot.get("price") or parsed.get("spot_reference_price"))
 
@@ -1571,20 +1571,6 @@ def render_tv_chart(
     )
     if live_bar:
         _sync_live_candle(candles, current)
-    else:
-        # Prevent helper renderers from rebasing historical levels to a quote
-        # captured just before a close/rollover, even when that quote is still
-        # inside its raw age threshold.
-        parsed = dict(parsed)
-        raw_chart = dict(parsed.get("raw_series") or {})
-        snapshot_chart = dict(_delivery_snapshot(parsed))
-        if snapshot_chart:
-            snapshot_chart["quality_status"] = "CLOSED_SESSION_NO_LIVE_OVERLAY"
-            parsed["delivery_price_snapshot"] = snapshot_chart
-        parsed["spot_reference_price"] = None
-        parsed["raw_series"] = raw_chart
-        if isinstance(raw_chart.get("delivery_price_snapshot"), dict):
-            raw_chart["delivery_price_snapshot"] = snapshot_chart
     futures = _n(parsed.get("future_price"))
     basis = futures - current if live_bar and spot_reference is not None and futures is not None else _n((parsed.get("price_conversion") or {}).get("used_diff"))
     if basis is None:
