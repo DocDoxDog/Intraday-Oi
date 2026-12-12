@@ -124,3 +124,45 @@ def test_running_plan_still_scores_stop_after_entry_in_same_m5_bar():
     assert summary["entry_touched"] is True
     assert summary["closed_status"] == "SL"
     assert summary["exit_price"] == 95.0
+
+
+def test_running_plan_without_entry_timestamp_must_reconstruct_fill():
+    parsed = {
+        "observed_at": "2026-12-09T15:19:00+00:00",
+        "technical_context": {
+            "ohlcv": {
+                "m5": [
+                    {
+                        "datetime": "2026-12-09T15:05:00+00:00",
+                        "open": 98.0,
+                        "high": 99.0,
+                        "low": 94.0,
+                        "close": 95.0,
+                    },
+                    {
+                        "datetime": "2026-12-09T15:15:00+00:00",
+                        "open": 98.0,
+                        "high": 101.0,
+                        "low": 97.0,
+                        "close": 100.5,
+                    },
+                ]
+            }
+        },
+    }
+    plan = {
+        "plan_id": "legacy-running-no-entry-time",
+        "as_of": "2026-12-09T15:04:00+00:00",
+        "status": "RUNNING",
+        "side": "LONG",
+        "entry": 100.0,
+        "stop": 95.0,
+        "targets": [110.0],
+        "outcome_snapshot": {"order_type": "BUY_STOP"},
+    }
+
+    summary = _build_path_summary(_Client(), parsed, plan)
+
+    assert summary["entry_touched"] is True
+    assert summary["entry_hit_at"] == "2026-12-09T15:15:00+00:00"
+    assert summary["closed_status"] is None
