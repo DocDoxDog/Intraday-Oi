@@ -127,15 +127,18 @@ def render_smc_chart_v2(parsed: dict[str, Any], timeframe: str = "m15") -> bytes
                 transform=ax.get_yaxis_transform(), color=color, fontsize=7,
                 ha="right", va="bottom")
 
-    ax.axhline(quote, color="#d7ff3f", linewidth=1.8, zorder=10)
-    ax.text(0.01, quote, f"LIVE { _fmt(quote) }", transform=ax.get_yaxis_transform(),
-            color="#d7ff3f", fontsize=8, fontweight="bold", va="bottom",
-            bbox={"facecolor": PANEL, "edgecolor": "#d7ff3f", "linewidth": 0.5, "pad": 2})
+    quote_status = str(structure.get("quote_status") or "LAST_AVAILABLE_BAR")
+    quote_label = "LIVE" if quote_status == "LIVE" else "LAST AVAILABLE"
+    quote_color = "#d7ff3f" if quote_status == "LIVE" else GOLD
+    ax.axhline(quote, color=quote_color, linewidth=1.8, zorder=10)
+    ax.text(0.01, quote, f"{quote_label} { _fmt(quote) }", transform=ax.get_yaxis_transform(),
+            color=quote_color, fontsize=8, fontweight="bold", va="bottom",
+            bbox={"facecolor": PANEL, "edgecolor": quote_color, "linewidth": 0.5, "pad": 2})
 
     bias = structure.get("structure_bias", "UNKNOWN")
     location = dealing.get("location", "UNKNOWN")
     ax.set_title(
-        f"XAUUSD · {tf.upper()} · STRUCTURE {bias} · {location}",
+        f"XAUUSD · {tf.upper()} · {quote_label} · STRUCTURE {bias} · {location}",
         color=TEXT, fontsize=13, fontweight="bold", loc="left", pad=14,
     )
     ax.text(
@@ -166,7 +169,8 @@ def render_smc_chart_v2(parsed: dict[str, Any], timeframe: str = "m15") -> bytes
         side.text(0.03, y - 0.045, value, transform=side.transAxes, color=color,
                   fontsize=9 if index == 0 else 8, fontweight="bold", va="top")
 
-    fig.text(0.055, 0.045, "SMC STRUCTURE ENGINE v2 · Close-confirmed · source OHLC only",
+    last_bar = structure.get("last_candle_at") or "TIME UNKNOWN"
+    fig.text(0.055, 0.045, f"SMC STRUCTURE ENGINE v2 · Close-confirmed · source OHLC only · LAST BAR {last_bar}",
              color=MUTED, fontsize=7)
     output = BytesIO()
     fig.savefig(output, format="png", dpi=180, facecolor=BG, bbox_inches="tight")
