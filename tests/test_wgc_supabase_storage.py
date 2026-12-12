@@ -135,6 +135,8 @@ def test_load_latest_wgc_packet_returns_one_period_only():
     packet = load_latest_gold_economics(client=client)
 
     assert packet["period"] == "2026-Q3"
+    assert packet["status"] == "PARTIAL"
+    assert "central_bank_net_purchases_tonnes" in packet["missing_metrics"]
     assert packet["snapshot_id"] == "7b7c1b6f-2c9f-4f89-8c0b-7e52f4a8d9f1"
     assert set(packet["metrics"]) == {"mine_production_tonnes", "gold_etf_demand_tonnes"}
     assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
