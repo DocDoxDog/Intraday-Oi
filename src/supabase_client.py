@@ -920,7 +920,7 @@ def upsert_wgc_gold_economics(observations: list[dict], client=None, batch_size:
         row = {key: observation.get(key) for key in (
             "source", "dataset", "metric", "period", "as_of", "unit",
             "definition", "source_url", "source_api_url", "published_at",
-            "page_data_as_of", "retrieved_at", "source_series",
+            "page_data_as_of", "source_api_response_time", "retrieved_at", "source_series",
             "source_section", "methodology_version",
         )}
         row["value"] = value
@@ -945,7 +945,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
         db.table("gold_market_economics_observations")
         .select(
             "source,dataset,metric,period,as_of,value,unit,definition,"
-            "source_url,source_api_url,published_at,page_data_as_of,retrieved_at"
+            "source_url,source_api_url,published_at,page_data_as_of,source_api_response_time,retrieved_at"
         )
         .eq("dataset", "wgc_gold_supply_demand_quarterly")
         .order("as_of", desc=True)
@@ -976,6 +976,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
             "source_url": row.get("source_url"),
             "source_api_url": row.get("source_api_url"),
             "published_at": row.get("published_at"),
+            "source_api_response_time": row.get("source_api_response_time"),
             "retrieved_at": row.get("retrieved_at"),
             "definition": row.get("definition"),
         }
@@ -986,6 +987,7 @@ def load_latest_gold_economics(client=None) -> dict | None:
         "period": latest_period,
         "published_at": first.get("published_at"),
         "page_data_as_of": first.get("page_data_as_of"),
+        "source_api_response_time": first.get("source_api_response_time"),
         "retrieved_at": first.get("retrieved_at"),
         "metrics": metrics,
         "limitations": [
