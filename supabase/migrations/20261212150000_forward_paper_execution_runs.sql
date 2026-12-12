@@ -31,7 +31,10 @@ create table if not exists public.paper_execution_runs (
   constraint paper_execution_runs_horizon_positive_chk
     check (outcome_horizon_seconds > 0),
   constraint paper_execution_runs_r_multiple_finite_chk
-    check (r_multiple is null or r_multiple = r_multiple)
+    check (
+      r_multiple is null
+      or (r_multiple > '-Infinity'::numeric and r_multiple < 'Infinity'::numeric)
+    )
 );
 
 create index if not exists paper_execution_runs_session_idx
