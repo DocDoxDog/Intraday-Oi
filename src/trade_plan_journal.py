@@ -1,9 +1,12 @@
 """Immutable trade-plan journal helpers."""
 from __future__ import annotations
 
+import math
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, UTC
+from itertools import pairwise
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from src.trade_plan_engine import evaluate_active_trade_state
 
@@ -12,9 +15,10 @@ def _num(v: Any) -> float | None:
     if v in (None, "") or isinstance(v, bool):
         return None
     try:
-        return float(v)
+        number = float(v)
     except (TypeError, ValueError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def _route_rows(ai: dict[str, Any]) -> list[dict[str, Any]]:
@@ -129,6 +133,179 @@ def build_plan_journal_rows(
     ]
 
 
+_SIGNAL_BKK = ZoneInfo("Asia/Bangkok")
+
+
+def _as_utc_datetime(value: Any) -> datetime | None:
+    if value in (None, ""):
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _signal_session(value: datetime) -> str:
+    local = value.astimezone(_SIGNAL_BKK)
+    minutes = local.hour * 60 + local.minute
+    if 7 * 60 <= minutes < 14 * 60:
+        return "ASIA"
+    if 14 * 60 <= minutes < 19 * 60:
+        return "LONDON"
+    if 19 * 60 <= minutes < 23 * 60:
+        return "NY_OVERLAP"
+    if 23 * 60 <= minutes or minutes < 4 * 60:
+        return "NY_LATE"
+    if 4 * 60 <= minutes < 5 * 60:
+        return "ROLLOVER"
+    return "CLOSED"
+
+
+def _signal_regime(parsed: dict[str, Any]) -> str:
+    raw = parsed.get("raw_series") or {}
+    state = raw.get("market_state") or {}
+    gex = raw.get("gex") or {}
+    totals = raw.get("totals") or {}
+    candidates = [
+        state.get("gex_regime"),
+        state.get("regime"),
+        (state.get("decision") or {}).get("gex_regime"),
+        gex.get("regime") if isinstance(gex, dict) else None,
+        totals.get("gex_regime") if isinstance(totals, dict) else None,
+    ]
+    for candidate in candidates:
+        label = str(candidate or "").upper().replace("-", "_").replace(" ", "_")
+        if "PIN" in label:
+            return "PINNING"
+        if "POS_GEX" in label or "POSITIVE_GAMMA" in label or label == "POSITIVE":
+            return "POS_GEX"
+        if "NEG_GEX" in label or "NEGATIVE_GAMMA" in label or label == "NEGATIVE":
+            return "NEG_GEX"
+
+    if isinstance(gex, dict):
+        for key in ("net_gex", "total_gex", "gex_total", "net_gamma", "gamma_exposure"):
+            value = _num(gex.get(key))
+            if value is not None:
+                return "POS_GEX" if value > 0 else "NEG_GEX" if value < 0 else "PINNING"
+    if isinstance(totals, dict):
+        for key in ("net_gex", "total_gex", "gex_total", "net_gamma"):
+            value = _num(totals.get(key))
+            if value is not None:
+                return "POS_GEX" if value > 0 else "NEG_GEX" if value < 0 else "PINNING"
+    return "UNKNOWN"
+
+
+
+def build_signal_plan_ledger_rows(
+    parsed: dict[str, Any],
+    ai: dict[str, Any],
+    *,
+    snapshot_id: int | None = None,
+    was_notified: bool = False,
+    expiry_hours: int = 4,
+) -> list[dict[str, Any]]:
+    """Build immutable signal records independently of active-trade state."""
+    plans = build_plan_journal_rows(parsed, ai, snapshot_id)
+    if not plans:
+        return []
+
+    # OHLC-only research contract: no Bid/Ask bridge or estimated spread is used.
+    # Keep quote-cost fields explicitly NULL until a separately approved evidence source exists.
+    bid = ask = spread = None
+    raw = parsed.get("raw_series") or {}
+    basis_anchor = raw.get("cfd_anchor") or parsed.get("cfd_anchor") or {}
+    basis = _num(parsed.get("basis_diff"))
+    if basis is None and isinstance(basis_anchor, dict):
+        basis = _num(
+            basis_anchor.get("anchor_basis")
+            if basis_anchor.get("anchor_basis") is not None
+            else basis_anchor.get("basis_futures_minus_cfd")
+        )
+    if basis is None:
+        basis = _num(parsed.get("gc_xau_basis"))
+
+    records: list[dict[str, Any]] = []
+    for plan in plans:
+        as_of = _as_utc_datetime(plan.get("as_of"))
+        if as_of is None:
+            continue
+        targets = list(plan.get("targets") or [])[:4]
+        direction = str(plan.get("side") or "").upper()
+        if direction in {"BUY", "BULLISH"}:
+            direction = "LONG"
+        elif direction in {"SELL", "BEARISH"}:
+            direction = "SHORT"
+        if direction not in {"LONG", "SHORT"}:
+            continue
+        evidence = plan.get("evidence_snapshot") or {}
+        records.append({
+            "signal_id": str(uuid.uuid4()),
+            "run_id": str(plan.get("run_id") or uuid.uuid4()),
+            "as_of_ts_utc": as_of.isoformat(),
+            "expires_at_ts_utc": (
+                as_of + timedelta(hours=max(1, int(expiry_hours)))
+            ).isoformat(),
+            "snapshot_id": snapshot_id,
+            "instrument": str(plan.get("instrument") or "XAU/USD"),
+            "route": str(plan.get("route") or "UNSPECIFIED"),
+            "direction": direction,
+            "order_type": str(plan.get("order_type") or "").upper() or None,
+            "entry_price": _num(plan.get("entry")),
+            "stop_loss": _num(plan.get("stop")),
+            "tp1": targets[0] if len(targets) > 0 else None,
+            "tp2": targets[1] if len(targets) > 1 else None,
+            "tp3": targets[2] if len(targets) > 2 else None,
+            "tp4": targets[3] if len(targets) > 3 else None,
+            "regime_label": _signal_regime(parsed),
+            "session_label": _signal_session(as_of),
+            "gc_xau_basis": basis,
+            "bid_at_signal": bid,
+            "ask_at_signal": ask,
+            "spread_at_signal": spread,
+            "was_notified": bool(was_notified),
+            "signal_snapshot": {
+                "confidence": plan.get("confidence"),
+                "risk": plan.get("risk") or {},
+                "evidence_refs": plan.get("evidence_refs") or [],
+                "market_regime": plan.get("market_regime"),
+                "market_bias": plan.get("market_bias"),
+                "analysis_status": plan.get("analysis_status"),
+                "evidence_snapshot": evidence,
+            },
+        })
+    return records
+
+
+def append_signal_plan_ledger(
+    client: Any,
+    parsed: dict[str, Any],
+    ai: dict[str, Any],
+    *,
+    snapshot_id: int | None = None,
+    was_notified: bool = False,
+    expiry_hours: int = 4,
+) -> int:
+    """Append every generated route to the research ledger using INSERT only.
+
+    This deliberately does not inspect or mutate trade_plan_journal. Live
+    lifecycle gating must never suppress a research signal observation.
+    """
+    rows = build_signal_plan_ledger_rows(
+        parsed,
+        ai,
+        snapshot_id=snapshot_id,
+        was_notified=was_notified,
+        expiry_hours=expiry_hours,
+    )
+    if not rows:
+        return 0
+    result = client.table("signal_plan_ledger").insert(rows).execute()
+    return len(result.data or rows)
+
+
 def persist_trade_plan_journal(
     client: Any,
     parsed: dict[str, Any],
@@ -219,10 +396,10 @@ def _bar_time(row: dict[str, Any]) -> datetime | None:
     if raw is None:
         return None
     try:
-        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(str(raw))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
     except (TypeError, ValueError):
         return None
 
@@ -239,12 +416,22 @@ def _load_lifecycle_bars(
     ohlcv = technical.get("ohlcv") or (parsed.get("raw_series") or {}).get("ohlcv") or {}
 
     for timeframe in ("m5", "m15"):
+        def _is_after_start(row: dict[str, Any]) -> bool:
+            bar_time = _bar_time(row)
+            return bar_time is not None and (
+                start_dt is None or bar_time >= start_dt
+            )
+
         rows = ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or []
         rows = [dict(row) for row in rows if isinstance(row, dict)]
         if rows:
-            filtered = [row for row in rows if _bar_time(row) is not None and (start_dt is None or _bar_time(row) >= start_dt)]
+            filtered = [row for row in rows if _is_after_start(row)]
             if filtered:
-                return sorted(filtered, key=lambda row: _bar_time(row) or datetime.min.replace(tzinfo=timezone.utc))
+                return sorted(
+                    filtered,
+                    key=lambda row: _bar_time(row)
+                    or datetime.min.replace(tzinfo=UTC),
+                )
 
         try:
             result = (
@@ -257,9 +444,13 @@ def _load_lifecycle_bars(
                 .execute()
             )
             rows = result.data or []
-            filtered = [row for row in rows if _bar_time(row) is not None and (start_dt is None or _bar_time(row) >= start_dt)]
+            filtered = [row for row in rows if _is_after_start(row)]
             if filtered:
-                return sorted(filtered, key=lambda row: _bar_time(row) or datetime.min.replace(tzinfo=timezone.utc))
+                return sorted(
+                    filtered,
+                    key=lambda row: _bar_time(row)
+                    or datetime.min.replace(tzinfo=UTC),
+                )
         except Exception:
             continue
     return []
@@ -303,7 +494,6 @@ def _build_path_summary(
     if not rows:
         return {}
 
-    status = str(plan.get("status") or "PENDING").upper()
     snapshot = plan.get("outcome_snapshot") or {}
     if not isinstance(snapshot, dict):
         snapshot = {}
@@ -342,13 +532,13 @@ def _build_path_summary(
         h = _num(row.get("high"))
         l = _num(row.get("low"))
         close = _num(row.get("close"))
-        if None in (o, h, l, close):
+        if o is None or h is None or l is None or close is None:
             continue
 
         # Conservative deterministic OHLC path. It is a lifecycle audit path,
         # not a claim about tick-by-tick execution order.
         points = [o, l, h, close] if close >= o else [o, h, l, close]
-        for seg_a, seg_b in zip(points, points[1:]):
+        for seg_a, seg_b in pairwise(points):
             if not active:
                 if _touch(seg_a, seg_b, entry):
                     entry_touched = True
@@ -434,12 +624,12 @@ def _build_path_summary(
 def _now(parsed: dict[str, Any]) -> datetime:
     raw = parsed.get("observed_at") or parsed.get("retrieved_at")
     try:
-        value = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        value = datetime.fromisoformat(str(raw))
         if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            value = value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
     except (TypeError, ValueError):
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 
 
 def _pending_payload(order: dict[str, Any]) -> dict[str, Any]:
@@ -547,7 +737,7 @@ def _update_plan(client: Any, plan_id: str, state: dict[str, Any]) -> None:
         "r_multiple": _num(state.get("r_multiple")),
         "outcome_state": state.get("lifecycle_state"),
         "outcome_snapshot": state,
-        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+        "evaluated_at": datetime.now(UTC).isoformat(),
     }
     client.table("trade_plan_journal").update(payload).eq("plan_id", plan_id).execute()
 
@@ -717,16 +907,16 @@ def mark_plan_outcome(client: Any, plan_id: str, outcome: dict[str, Any]) -> Non
             else None
         ),
         "outcome_snapshot": outcome.get("outcome_snapshot") or {},
-        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+        "evaluated_at": datetime.now(UTC).isoformat(),
     }
     client.table("trade_plan_journal").update(payload).eq("plan_id", plan_id).execute()
 
 
 __all__ = [
     "build_plan_journal_rows",
-    "persist_trade_plan_journal",
-    "mark_plan_outcome",
     "load_active_trade_plan",
-    "sync_active_trade_plan",
     "load_trade_statistics",
+    "mark_plan_outcome",
+    "persist_trade_plan_journal",
+    "sync_active_trade_plan",
 ]

@@ -54,7 +54,7 @@ from src.market_flow_engine import build_flow_context
 from src.multi_domain_engine import build_multi_domain_context
 from src.trade_plan_engine import build_trade_execution_plan, apply_active_trade_state
 from src.historical_memory import load_multi_timeframe_memory
-from src.trade_plan_journal import persist_trade_plan_journal, sync_active_trade_plan
+from src.trade_plan_journal import append_signal_plan_ledger, persist_trade_plan_journal, sync_active_trade_plan
 from src.expiry_intelligence import build_expiry_intelligence
 from src.plan_outcome_engine import evaluate_open_trade_plans
 from intelligence.news.free_feed import collect_free_news
@@ -1727,6 +1727,16 @@ def run():
     if canonical_execution:
         ai_result.setdefault("trade_plan", {})["execution_plan"] = canonical_execution
 
+    # Freeze the generated candidate set before the active lifecycle can replace
+    # customer-facing plans with an existing trade's management state.
+    signal_generation_ai = {
+        **ai_result,
+        "trade_plan": {
+            **(ai_result.get("trade_plan") or {}),
+            "execution_plan": to_json_safe(canonical_execution),
+        },
+    }
+
     # Stateful active-order gate: once a pending plan is filled, lock its
     # original Entry/SL/TP geometry and publish management updates instead of
     # replacing it with a fresh PENDING scenario every 15 minutes.
@@ -2329,6 +2339,27 @@ def run():
         row = {}
         print(f"⚠️  Supabase snapshot persistence unavailable: {e}", file=sys.stderr)
 
+    # Research truth is append-only and independent of the one-active-trade lifecycle.
+    # This is written before persist_trade_plan_journal applies its active-plan guard.
+    try:
+        try:
+            signal_expiry_hours = max(
+                1, int(os.environ.get("OI_PLAN_OUTCOME_HORIZON_HOURS", "4"))
+            )
+        except (TypeError, ValueError):
+            signal_expiry_hours = 4
+        signal_count = append_signal_plan_ledger(
+            get_client(),
+            parsed,
+            signal_generation_ai,
+            snapshot_id=snapshot_id,
+            was_notified=bool(pending_notified.get("telegram") or set()),
+            expiry_hours=signal_expiry_hours,
+        )
+        print(f"    ✅ Append-only signal ledger persisted: {signal_count}")
+    except Exception as signal_error:
+        print(f"⚠️  Signal ledger persistence failed: {signal_error}", file=sys.stderr)
+
     if snapshot_id:
         try:
             flow_persisted = persist_flow_intelligence(parsed, ai_result, snapshot_id=snapshot_id)
@@ -2348,40 +2379,6 @@ def run():
                 get_client(), parsed, ai_result, snapshot_id=snapshot_id
             )
             print(f"    ✅ Trade plan journal persisted: {journal_count}")
-            # Forward OHLC-proxy paper grading is persisted to its own ledger.
-            # It never overwrites the live PENDING/RUNNING/TP/SL lifecycle and
-            # never claims broker fills or authorizes live execution.
-            try:
-                try:
-                    outcome_horizon_hours = max(
-                        1, int(os.environ.get("OI_PLAN_OUTCOME_HORIZON_HOURS", "4"))
-                    )
-                except (TypeError, ValueError):
-                    outcome_horizon_hours = 4
-                outcome_result = evaluate_open_trade_plans(
-                    get_client(),
-                    now=datetime.fromisoformat(
-                        str(parsed.get("observed_at") or parsed.get("retrieved_at")).replace("Z", "+00:00")
-                    ),
-                    instrument=(
-                        ((parsed.get("technical_context") or {}).get("symbol"))
-                        or parsed.get("symbol")
-                        or "XAU/USD"
-                    ),
-                    horizon_hours=outcome_horizon_hours,
-                )
-                print(
-                    "    ✅ Trade-plan outcome research: evaluated={} closed={} not_ready={}".format(
-                        outcome_result.get("evaluated", 0),
-                        outcome_result.get("closed", 0),
-                        outcome_result.get("not_ready", 0),
-                    )
-                )
-            except Exception as outcome_error:
-                print(
-                    f"⚠️  Trade-plan outcome research skipped: {outcome_error}",
-                    file=sys.stderr,
-                )
         except Exception as e:
             print(f"⚠️  Trade plan journal persistence failed: {e}", file=sys.stderr)
 
@@ -2397,6 +2394,41 @@ def run():
                 print(f"    ✅ Option-strike rows persisted: {written}")
             except Exception as e:
                 print(f"⚠️  Option-chain persistence failed: {e}", file=sys.stderr)
+
+    # Grade the append-only Signal Ledger independently of snapshot persistence.
+    # A failed/missing snapshot must not stall forward research for signals already saved.
+    # This remains an OHLC trigger proxy, not a broker-fill or net-PnL simulation.
+    try:
+        try:
+            outcome_horizon_hours = max(
+                1, int(os.environ.get("OI_PLAN_OUTCOME_HORIZON_HOURS", "4"))
+            )
+        except (TypeError, ValueError):
+            outcome_horizon_hours = 4
+        outcome_result = evaluate_open_trade_plans(
+            get_client(),
+            now=datetime.fromisoformat(
+                str(parsed.get("observed_at") or parsed.get("retrieved_at")).replace("Z", "+00:00")
+            ),
+            instrument=(
+                ((parsed.get("technical_context") or {}).get("symbol"))
+                or parsed.get("symbol")
+                or "XAU/USD"
+            ),
+            horizon_hours=outcome_horizon_hours,
+        )
+        print(
+            "    ✅ Trade-plan outcome research: evaluated={} closed={} not_ready={}".format(
+                outcome_result.get("evaluated", 0),
+                outcome_result.get("closed", 0),
+                outcome_result.get("not_ready", 0),
+            )
+        )
+    except Exception as outcome_error:
+        print(
+            f"⚠️  Trade-plan outcome research skipped: {outcome_error}",
+            file=sys.stderr,
+        )
 
     # LINE image delivery is intentionally after persistence because LINE
     # requires public image URLs. Telegram has already completed from in-memory
