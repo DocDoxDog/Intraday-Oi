@@ -94,6 +94,7 @@ def _rebase_market_state_to_spot_reference(
         "resistance_far", "resistance_main", "resistance_current",
         "support_current", "support_main", "support_deep",
         "gamma_wall_up_next", "gamma_wall_down_next",
+        "range_low", "range_high", "active_range_low", "active_range_high",
     )
     for key in scalar_level_keys:
         value = _n(levels.get(key))
@@ -107,6 +108,19 @@ def _rebase_market_state_to_spot_reference(
                 for value in values
             ]
     rebased["levels"] = levels
+    for key in ("range_low", "range_high", "active_range_low", "active_range_high"):
+        value = _n(state.get(key))
+        if value is not None:
+            rebased[key] = round(value + delta, 5)
+    for key in ("range", "price_range"):
+        range_data = state.get(key)
+        if isinstance(range_data, dict):
+            shifted_range = dict(range_data)
+            for bound in ("low", "high", "min", "max"):
+                value = _n(shifted_range.get(bound))
+                if value is not None:
+                    shifted_range[bound] = round(value + delta, 5)
+            rebased[key] = shifted_range
 
     gamma = dict(state.get("gamma") or {})
     for key in (
@@ -118,7 +132,7 @@ def _rebase_market_state_to_spot_reference(
             gamma[key] = round(value + delta, 5)
 
     future = _n(parsed.get("future_price"))
-    for key in ("positive_concentrations", "negative_concentrations", "acceleration_zones"):
+    for key in ("positive_concentrations", "negative_concentrations", "acceleration_zones", "rows"):
         rows = gamma.get(key)
         if not isinstance(rows, list):
             continue
@@ -130,10 +144,16 @@ def _rebase_market_state_to_spot_reference(
             item = dict(row)
             strike_futures = _n(item.get("strike_futures"))
             strike_cfd = _n(item.get("strike_cfd"))
+            strike = _n(item.get("strike"))
             if strike_futures is not None and future is not None:
-                item["strike_cfd"] = round(strike_futures - future + spot, 5)
+                rebased_strike = round(strike_futures - future + spot, 5)
+                item["strike_cfd"] = rebased_strike
+                if "strike" in item:
+                    item["strike"] = rebased_strike
             elif strike_cfd is not None:
                 item["strike_cfd"] = round(strike_cfd + delta, 5)
+            elif strike is not None:
+                item["strike"] = round(strike + delta, 5)
             rebased_rows.append(item)
         gamma[key] = rebased_rows
     rebased["gamma"] = gamma
