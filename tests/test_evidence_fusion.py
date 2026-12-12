@@ -128,3 +128,40 @@ def test_physical_gold_economics_cannot_cast_an_intraday_order_flow_vote():
 
     assert result["expectation"] == "UNCONFIRMED"
     assert not any(row["domain"] == "classified_trade_flow" for row in result["directional_evidence"])
+
+
+def test_fusion_preserves_distinct_microstructure_and_physical_economics_domains():
+    domains = {
+        "microstructure": {
+            "status": "AVAILABLE",
+            "aggressor_flow": {"classification": "NET_AGGRESSIVE_BUYING"},
+        },
+        "microeconomics": {
+            "status": "AVAILABLE",
+            "metrics": {"gold_etf_demand_tonnes": {"value": 211.168, "unit": "tonnes"}},
+        },
+    }
+
+    result = build_evidence_fusion({"observed_at": "2026-12-11T10:00:00+00:00"}, {}, domains)
+
+    assert result["expectation"] == "BULLISH"
+    assert result["microstructure"]["status"] == "AVAILABLE"
+    assert result["microeconomics"]["metrics"]["gold_etf_demand_tonnes"]["value"] == 211.168
+    assert result["gold_market_economics"] == result["microeconomics"]
+
+
+def test_stale_wall_history_is_not_reported_as_latest_psychology_reaction():
+    parsed = {
+        "observed_at": "2026-12-11T10:00:00+00:00",
+        "raw_series": {
+            "market_psychology": {
+                "state": "OBSERVE",
+                "wall_events": [{"reaction": "REJECT_UP", "age_m15_bars": 18}],
+                "fresh_wall_events": [],
+            }
+        },
+    }
+
+    result = build_evidence_fusion(parsed, {}, {})
+
+    assert result["market_psychology"]["last_wall_reaction"] is None
