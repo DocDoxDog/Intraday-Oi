@@ -36,9 +36,49 @@ def test_smc_structure_marks_close_break_rule_and_no_lookahead():
     assert all(event["close_confirmed"] for event in result["events"])
 
 
-def test_structure_does_not_replace_ohlc_close_with_live_quote():
+def test_structure_does_not_replace_ohlc_close_without_fresh_aligned_open_session_quote():
     candles = _rows([10 + (i % 7) for i in range(60)])
     parsed = {"cfd_price": 999, "technical_context": {"ohlcv": {"m15": candles}}}
     result = build_smc_structure(parsed, "m15")
-    assert result["current_quote"] == 999
+    assert result["current_quote"] == candles[-1]["close"]
+    assert result["quote_status"] == "LAST_AVAILABLE_BAR"
     assert candles[-1]["close"] != 999
+
+
+def test_structure_uses_fresh_quote_only_when_market_is_open_and_bar_is_recent():
+    candles = _rows([10 + (i % 7) for i in range(60)])
+    candles[-1]["datetime"] = "2026-12-10T04:00:00Z"
+    parsed = {
+        "cfd_price": 999,
+        "observed_at": "2026-12-10T04:15:00Z",
+        "delivery_price_snapshot": {
+            "price": 998.5,
+            "market_timestamp": "2026-12-10T04:14:00Z",
+            "received_at": "2026-12-10T04:15:00Z",
+            "quality_status": "FRESH",
+        },
+        "technical_context": {"ohlcv": {"m15": candles}},
+    }
+    result = build_smc_structure(parsed, "m15")
+    assert result["current_quote"] == 998.5
+    assert result["quote_status"] == "LIVE"
+    assert candles[-1]["close"] != 998.5
+
+
+def test_structure_falls_back_to_last_bar_during_weekend_even_with_fresh_snapshot():
+    candles = _rows([10 + (i % 7) for i in range(60)])
+    candles[-1]["datetime"] = "2026-12-13T03:00:00Z"
+    parsed = {
+        "cfd_price": 999,
+        "observed_at": "2026-12-13T03:05:00Z",
+        "delivery_price_snapshot": {
+            "price": 998.5,
+            "market_timestamp": "2026-12-13T03:04:00Z",
+            "received_at": "2026-12-13T03:05:00Z",
+            "quality_status": "FRESH",
+        },
+        "technical_context": {"ohlcv": {"m15": candles}},
+    }
+    result = build_smc_structure(parsed, "m15")
+    assert result["current_quote"] == candles[-1]["close"]
+    assert result["quote_status"] == "LAST_AVAILABLE_BAR"
