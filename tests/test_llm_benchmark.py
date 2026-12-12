@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -8,7 +8,7 @@ from src import llm_benchmark
 
 
 def make_case() -> dict:
-    as_of = datetime.now(timezone.utc).replace(microsecond=0)
+    as_of = datetime.now(UTC).replace(microsecond=0)
     stamp = as_of.isoformat()
     return {
         "case_id": "gold-balanced-001",
