@@ -1,3 +1,5 @@
+import pytest
+
 from src.supabase_client import load_latest_gold_economics, upsert_wgc_gold_economics
 
 
@@ -147,3 +149,31 @@ def test_load_latest_wgc_packet_returns_one_period_only():
     assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
     assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
     assert client.limit_value == 1000
+
+
+def test_upsert_rejects_incomplete_snapshot_batch():
+    client = _Client()
+    rows = [_observation(), _observation("gold_etf_demand_tonnes", -20)]
+    with pytest.raises(ValueError, match="complete, internally consistent snapshot"):
+        upsert_wgc_gold_economics(rows, client=client)
+
+
+def test_loader_marks_partially_persisted_snapshot_incomplete():
+    rows = [
+        {
+            **_observation(),
+            "metric": "mine_production_tonnes",
+            "value": 910,
+            "snapshot_observation_count": 4,
+        },
+        {
+            **_observation(),
+            "metric": "gold_etf_demand_tonnes",
+            "value": -20,
+            "snapshot_observation_count": 4,
+        },
+    ]
+    packet = load_latest_gold_economics(client=_Client(rows))
+
+    assert packet["snapshot_complete"] is False
+    assert packet["status"] == "PARTIAL"
