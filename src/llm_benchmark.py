@@ -557,3 +557,99 @@ def run_benchmark(
             "Cost is estimated from the versioned rate card and provider-reported token usage; provider billing may differ.",
         ],
     }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Run the Intraday-Oi shadow LLM benchmark."
+    )
+    parser.add_argument("--cases", required=True, help="JSONL frozen evidence cases.")
+    parser.add_argument("--output", required=True, help="Path for the benchmark JSON report.")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
+    parser.add_argument(
+        "--models",
+        default="",
+        help="Comma-separated model keys; default is all configured models.",
+    )
+    parser.add_argument("--replicates", type=int, default=1)
+    parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument(
+        "--confirm-external",
+        action="store_true",
+        help="Required acknowledgement that case prompts/evidence are sent to model providers.",
+    )
+    parser.add_argument(
+        "--include-output",
+        action="store_true",
+        help="Include full model answers in the report; off by default.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate cases and model selection without API calls.",
+    )
+    args = parser.parse_args(argv)
+
+    if not args.dry_run and not args.confirm_external:
+        parser.error("Provider calls require --confirm-external.")
+    config = load_config(args.config)
+    cases = load_cases(args.cases)
+    model_keys = (
+        [item.strip() for item in args.models.split(",") if item.strip()]
+        if args.models.strip()
+        else list(config["models"])
+    )
+    if args.dry_run:
+        missing = [key for key in model_keys if key not in config["models"]]
+        if missing:
+            raise BenchmarkInputError("UNKNOWN_MODEL_KEYS:" + ",".join(missing))
+        print(
+            json.dumps(
+                {
+                    "status": "READY",
+                    "case_count": len(cases),
+                    "model_keys": model_keys,
+                    "external_calls": 0,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    api_keys = {
+        "gemini": os.environ.get("GEMINI_API_KEY", ""),
+        "groq": os.environ.get("GROQ_API_KEY", ""),
+    }
+    report = run_benchmark(
+        cases,
+        config=config,
+        model_keys=model_keys,
+        api_keys=api_keys,
+        replicates=args.replicates,
+        timeout_seconds=args.timeout,
+        include_output=args.include_output,
+    )
+    destination = Path(args.output)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\n",
+        encoding="utf-8",
+    )
+    print(
+        json.dumps(
+            {
+                "status": "COMPLETED",
+                "report": str(destination),
+                "case_count": report["case_count"],
+                "summaries": report["summaries"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
