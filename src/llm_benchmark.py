@@ -343,3 +343,217 @@ def _consistency(records: list[dict[str, Any]]) -> dict[str, float | int | None]
             round(sum(scores) / len(scores), 4) if scores else None
         ),
     }
+
+
+def _summarize_model(
+    model_key: str, model_config: dict[str, Any], records: list[dict[str, Any]]
+) -> dict[str, Any]:
+    total = len(records)
+    latencies = [
+        float(item["latency_ms"])
+        for item in records
+        if isinstance(item.get("latency_ms"), (int, float))
+    ]
+    costs = [
+        float(item["estimated_cost_usd"])
+        for item in records
+        if isinstance(item.get("estimated_cost_usd"), (int, float))
+    ]
+
+    def rate(key: str) -> float:
+        return (
+            round(sum(bool(item.get(key)) for item in records) / total, 4)
+            if total
+            else 0.0
+        )
+
+    return {
+        "model_key": model_key,
+        "provider": model_config["provider"],
+        "model": model_config["model"],
+        "model_status": model_config.get("status", "unspecified"),
+        "runs": total,
+        "transport_success_rate": rate("transport_ok"),
+        "json_valid_rate": rate("json_valid"),
+        "schema_pass_rate": rate("schema_valid"),
+        "verifier_pass_rate": rate("verifier_pass"),
+        "median_latency_ms": (
+            round(statistics.median(latencies), 2) if latencies else None
+        ),
+        "mean_latency_ms": (
+            round(statistics.mean(latencies), 2) if latencies else None
+        ),
+        "total_input_tokens": sum(
+            int(item.get("input_tokens") or 0) for item in records
+        ),
+        "total_output_tokens": sum(
+            int(item.get("output_tokens") or 0) for item in records
+        ),
+        "estimated_total_cost_usd": (
+            round(sum(costs), 8)
+            if len(costs) == len(records) and records
+            else None
+        ),
+        "estimated_mean_cost_usd": (
+            round(statistics.mean(costs), 8)
+            if len(costs) == len(records) and records
+            else None
+        ),
+        **_consistency(records),
+    }
+
+
+def run_benchmark(
+    cases: list[dict[str, Any]],
+    *,
+    config: dict[str, Any],
+    model_keys: list[str],
+    api_keys: dict[str, str],
+    replicates: int = 1,
+    timeout_seconds: int = 60,
+    include_output: bool = False,
+) -> dict[str, Any]:
+    if replicates < 1 or replicates > 10:
+        raise BenchmarkInputError("REPLICATES_OUT_OF_RANGE")
+    validate_cases(cases)
+    models = config["models"]
+    unknown = [key for key in model_keys if key not in models]
+    if unknown:
+        raise BenchmarkInputError("UNKNOWN_MODEL_KEYS:" + ",".join(unknown))
+    for key in model_keys:
+        provider = str(models[key].get("provider") or "").lower()
+        if provider not in {"gemini", "groq"}:
+            raise BenchmarkInputError(f"MODEL_PROVIDER_INVALID:{key}")
+        if not models[key].get("model"):
+            raise BenchmarkInputError(f"MODEL_ID_MISSING:{key}")
+        if not api_keys.get(provider):
+            raise BenchmarkInputError(f"API_KEY_MISSING:{provider}")
+
+    schema = _schema_for_task(TASK)
+    records_by_model: dict[str, list[dict[str, Any]]] = {}
+    for model_key in model_keys:
+        model_config = models[model_key]
+        records: list[dict[str, Any]] = []
+        for case in cases:
+            system_instruction, user_payload, fingerprint = build_case_request(case)
+            level_ids = [
+                str(item.get("id"))
+                for item in (
+                    case["envelope"].get("input_payload", {}).get("deterministic_levels") or []
+                )
+                if isinstance(item, dict) and item.get("id") is not None
+            ]
+            for replicate in range(1, replicates + 1):
+                record: dict[str, Any] = {
+                    "run_id": str(uuid.uuid4()),
+                    "case_id": case["case_id"],
+                    "replicate": replicate,
+                    "model_key": model_key,
+                    "provider": model_config["provider"],
+                    "model": model_config["model"],
+                    "request_fingerprint": fingerprint,
+                    "input_refs_hash": _sha256(case["envelope"]["input_refs"]),
+                    "deterministic_level_ids_hash": _sha256(level_ids),
+                    "transport_ok": False,
+                    "json_valid": False,
+                    "schema_valid": False,
+                    "verifier_pass": False,
+                }
+                try:
+                    response = call_provider(
+                        model_config,
+                        system_instruction=system_instruction,
+                        user_payload=user_payload,
+                        api_keys=api_keys,
+                        timeout_seconds=timeout_seconds,
+                    )
+                    record.update(
+                        {
+                            "transport_ok": True,
+                            "latency_ms": response.get("latency_ms"),
+                            "actual_model": response.get("actual_model"),
+                            "response_id": response.get("response_id"),
+                            "input_tokens": response.get("input_tokens"),
+                            "output_tokens": response.get("output_tokens"),
+                            "cached_tokens": response.get("cached_tokens"),
+                        }
+                    )
+                    record["estimated_cost_usd"] = _estimated_cost(
+                        model_config,
+                        response.get("input_tokens"),
+                        response.get("output_tokens"),
+                    )
+                    try:
+                        output = _parse_output(str(response["text"]))
+                        record["json_valid"] = True
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        record["error_code"] = "OUTPUT_NOT_JSON"
+                        output = None
+                    if output is not None:
+                        try:
+                            Draft202012Validator(schema).validate(output)
+                            record["schema_valid"] = True
+                        except Exception:
+                            record["error_code"] = "SCHEMA_VALIDATION_FAILED"
+                        if record["schema_valid"]:
+                            try:
+                                verification = verify_output(
+                                    envelope=case["envelope"],
+                                    output=output,
+                                    schema=schema,
+                                )
+                                record["verifier_pass"] = (
+                                    verification.get("verdict") == "PASS"
+                                )
+                                record["verifier_version"] = verification.get(
+                                    "verifier_version"
+                                )
+                            except LLMVerificationError as exc:
+                                record["error_code"] = str(exc).split(":", 1)[0]
+                        if record["schema_valid"]:
+                            record["decision_fields"] = _trade_decisions(output)
+                            record["output_hash"] = _sha256(output)
+                            record["evidence_refs_hash"] = _sha256(
+                                output.get("evidence_refs", [])
+                                if isinstance(output, dict)
+                                else []
+                            )
+                            if include_output:
+                                record["output"] = output
+                except requests.Timeout:
+                    record["error_code"] = "PROVIDER_TIMEOUT"
+                except requests.RequestException:
+                    record["error_code"] = "PROVIDER_REQUEST_FAILED"
+                except Exception as exc:
+                    safe_code = str(exc).split(":", 1)[0]
+                    record["error_code"] = safe_code[:80] or type(exc).__name__
+                records.append(record)
+        records_by_model[model_key] = records
+
+    summaries = [
+        _summarize_model(key, config["models"][key], records)
+        for key, records in records_by_model.items()
+    ]
+    return {
+        "benchmark_version": BENCHMARK_VERSION,
+        "task": TASK,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "case_count": len(cases),
+        "replicates": replicates,
+        "model_count": len(model_keys),
+        "production_routes_modified": False,
+        "execution_authority_exposed": False,
+        "summaries": summaries,
+        "runs": [
+            item
+            for records in records_by_model.values()
+            for item in records
+        ],
+        "limitations": [
+            "LLM outputs are evaluated on a frozen evidence snapshot; this is not a trading-edge or profitability test.",
+            "The deterministic verifier checks schema, input evidence references, numeric support and forbidden execution claims; it does not prove every qualitative claim is true.",
+            "Decision agreement measures only bias and trade-plan status/direction across repeated calls; it is not probability calibration.",
+            "No automatic repair, fallback, tool calling, model routing change or execution action is performed.",
+            "Cost is estimated from the versioned rate card and provider-reported token usage; provider billing may differ.",
+        ],
+    }
