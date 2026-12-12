@@ -58,6 +58,8 @@ The macro state records 5- and 20-observation changes, observation dates, age, u
 
 **Threshold caveat:** the current 5-/20-observation deadbands are transparent engineering heuristics, not statistically estimated thresholds. They must be calibrated against historical Gold data by session and regime before any interpretation is promoted.
 
+**Event-study measurement:** `src/time_series_engine.py` uses completed M5 bars only. A bar timestamp is treated as its open time; its close is eligible only at `bar_time + 5 minutes`. Event reactions are matched by external event ID or normalized UTC event timestamp; unmatched events have no reaction data. If no completed pre-release baseline exists, the reaction remains `UNKNOWN` rather than borrowing an older pre-event close. The M5 resolution means off-grid release timestamps are measured at the nearest completed bar close, not tick-exact event prices.
+
 **Event layer:** `src/macro_causality.py` should remain responsible for event-specific surprise and policy transmission. Compare event surprise with the pre-event policy pricing, then measure the realized cross-asset and Gold response at separate horizons. A hot CPI print does not automatically mean Gold must fall; the result depends on real-yield, USD and policy repricing, plus the prevailing regime.
 
 **Boundary:** Macro explains the backdrop and event risk. It is not an intraday entry trigger.
