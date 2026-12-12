@@ -87,6 +87,8 @@ def test_stale_macro_context_is_visible_but_excluded_from_directional_fusion():
     assert result["weighted_votes"]["BULLISH"] == 0
     assert not any(row["domain"] == "macro" for row in result["directional_evidence"])
     assert result["macro_context"]["bias_eligible"] is False
+    assert result["macro_context"]["regime"] == "UNKNOWN"
+    assert result["macro_context"]["source_label"] == "GOLD_SUPPORTIVE"
     assert result["macro_context"]["exclusion_reason"] == "CORE_MACRO_DATA_NOT_FRESH_ALIGNED_OR_VALID"
 
 
