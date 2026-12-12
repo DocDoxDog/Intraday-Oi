@@ -179,6 +179,7 @@ def test_market_structure_and_microstructure_are_separate_domains():
         "raw_series": {
             "order_flow_source": {
                 "source": "CME_TEST_FIXTURE",
+                "instrument": "GC",
                 "observed_at": "2026-12-12T10:00:00Z",
                 "trades": [
                     {"aggressor_side": "BUY", "price": 4200.0, "size": 3},
@@ -340,3 +341,25 @@ def test_missing_psychology_evidence_does_not_create_behavioral_claims():
     assert result["observed_state"] == "UNKNOWN"
     assert result["recent_wall_events"] == []
     assert result["directional_vote"] == "NONE"
+
+
+
+def test_order_flow_packet_without_instrument_identity_is_not_usable():
+    from datetime import datetime, timezone
+    from src.multi_domain_engine import _market_microstructure
+
+    parsed = {
+        "raw_series": {
+            "order_flow_source": {
+                "source": "CME_TEST_FIXTURE",
+                "observed_at": "2026-12-12T10:09:00Z",
+                "trades": [{"aggressor_side": "BUY", "price": 4200, "size": 5}],
+            }
+        }
+    }
+    result = _market_microstructure(
+        {}, parsed, now=datetime(2026, 12, 12, 10, 10, tzinfo=timezone.utc)
+    )
+
+    assert result["status"] == "UNKNOWN"
+    assert result["availability"] == "SOURCE_INSTRUMENT_MISSING"
