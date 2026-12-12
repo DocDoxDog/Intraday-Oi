@@ -168,7 +168,7 @@ def test_gemini_provider_request_uses_common_json_prompt(monkeypatch):
         user_payload={"same": "payload"},
         api_keys={"gemini": "test-key"},
     )
-    assert calls[0][0].endswith("/models/gemini-3.8-flash:generateContent")
+    assert calls[0][0].endswith("/models/gemini-3.6-flash:generateContent")
     assert calls[0][1]["x-goog-api-key"] == "test-key"
     assert calls[0][2]["generationConfig"]["responseMimeType"] == "application/json"
     assert result["text"] == '{"ok":true}'
