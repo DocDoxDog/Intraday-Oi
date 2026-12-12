@@ -14,6 +14,7 @@ from src.wgc_data_ingestion import (
 def _payload():
     categories = ["Q2 '26", "Q3 '26"]
     return {
+        "system": {"request_time": "2026-12-05 11:28:26"},
         "chartData": {
             "Demand_Quarterly": {
                 "categories": categories,
@@ -109,8 +110,10 @@ def test_wgc_fetch_discovers_public_endpoint_and_builds_latest_packet():
     assert result["observation_count"] == 16
     assert result["published_at"] == "2026-11-03"
     assert result["page_data_as_of"] == "2026-09-30"
+    assert result["source_api_response_time"] == "2026-12-05 11:28:26"
     assert packet["period"] == "2026-Q3"
     assert packet["metrics"]["gold_etf_demand_tonnes"]["value"] == -20
+    assert packet["source_api_response_time"] == "2026-12-05 11:28:26"
     assert "otc_investment_demand_tonnes" not in packet["metrics"]
 
 
