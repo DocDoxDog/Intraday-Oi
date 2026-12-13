@@ -562,14 +562,15 @@ def test_telegram_renders_actionable_pending_orders():
     assert "TP4" in message and "<code>3,808.34</code>" in message and "4.00R" in message
 
 
-def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
+def test_telegram_sends_fail_closed_v4_cards_when_renderer_crashes(monkeypatch):
     from src import telegram
+    from src import market_analyst_v4
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(
-        telegram,
-        "_format_analysis_message",
-        lambda *args, **kwargs: (_ for _ in ()).throw(NameError("_pending_condition")),
+        market_analyst_v4,
+        "render_v4_bundle",
+        lambda *args, **kwargs: (_ for _ in ()).throw(NameError("_v4_renderer")),
     )
     monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: None)
     sent = []
@@ -580,29 +581,28 @@ def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
     )
     telegram.send(
         {"cfd_price": 3800, "future_price": 3802, "basis_diff": 2, "vol": 20, "dte": 0.2},
-        {"market_overview": "fallback market story", "bias": "WAIT"},
+        {"market_overview": "legacy fallback market story", "bias": "WAIT"},
         chat_ids=["123"],
         gamma_table_bytes=b"gamma",
     )
-    assert any("📊 <b>XAUUSD MARKET ANALYSIS" in text for text in sent)
-    assert any("<b>สถานะตลาด:</b>" in text for text in sent)
-    assert any("<b>คำสั่งตอนนี้:</b>" in text for text in sent)
-    assert any("<b>ความมั่นใจ:</b>" in text for text in sent)
-    assert any("<b>CFD:</b>" in text for text in sent)
-    assert all("fallback market story" not in text for text in sent)
-    assert all("53/100" not in text for text in sent)
+    assert any("MARKET READ · V4" in text for text in sent)
+    assert any("MARKET MAP · V4" in text for text in sent)
+    assert any("SCENARIO / TRADE PLAN · V4" in text for text in sent)
+    assert any("Execution:</b> NO TRADE" in text for text in sent)
+    assert any("ENTRY PERMISSION: BLOCKED" in text for text in sent)
+    assert all("legacy fallback market story" not in text for text in sent)
 
 
-def test_telegram_sends_trade_plan_when_trade_renderer_crashes(monkeypatch):
+def test_telegram_v4_fallback_never_reuses_legacy_trade_plan_when_renderer_crashes(monkeypatch):
     from src import telegram
+    from src import market_analyst_v4
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: None)
-    monkeypatch.setattr(telegram, "_format_analysis_message", lambda *args, **kwargs: "analysis")
     monkeypatch.setattr(
-        telegram,
-        "_format_trade_plan_message",
-        lambda *args, **kwargs: (_ for _ in ()).throw(NameError("_pending_condition")),
+        market_analyst_v4,
+        "render_v4_bundle",
+        lambda *args, **kwargs: (_ for _ in ()).throw(NameError("_v4_renderer")),
     )
     sent = []
     monkeypatch.setattr(
@@ -622,7 +622,9 @@ def test_telegram_sends_trade_plan_when_trade_renderer_crashes(monkeypatch):
         }}},
         chat_ids=["123"],
     )
-    assert "analysis" in sent
-    assert any("🎯 <b>XAUUSD TRADE PLAN" in text for text in sent)
-    # The fallback contract is delivery resilience: a trade-plan card remains
-    # available even when the primary renderer raises an exception.
+    scenario = next(text for text in sent if "SCENARIO / TRADE PLAN · V4" in text)
+    assert "ENTRY PERMISSION: BLOCKED" in scenario
+    assert "V4_RENDERER_FAILURE" in scenario
+    assert "3805" not in scenario
+    assert "3795" not in scenario
+    assert "3815" not in scenario
