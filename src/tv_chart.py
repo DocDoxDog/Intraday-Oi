@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import Any
 
+from src.market_calendar import is_bar_open, is_market_open
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -208,65 +210,32 @@ def sd_levels(spot: float | None, sd: float | None) -> dict[int, tuple[float, fl
 
 
 def _extract_candles(
-    parsed: dict[str, Any], timeframe: str, limit: int
+    parsed: dict[str, Any], timeframe: str, limit: int,
+    *, market_profile: str = "GOLD_COMPOSITE",
 ) -> list[dict[str, Any]]:
-    from datetime import datetime, timedelta, timezone
-
-    ICT = timezone(timedelta(hours=7))
     tech = parsed.get("technical_context") or {}
     ohlcv = tech.get("ohlcv") or (parsed.get("raw_series") or {}).get("ohlcv") or {}
     rows = ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or []
     out: list[dict[str, Any]] = []
 
-    def local_time(value: Any) -> datetime | None:
-        if not value:
-            return None
-        try:
-            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.astimezone(ICT)
-        except (TypeError, ValueError):
-            return None
-
     for row in rows:
         if not isinstance(row, dict):
             continue
         o, h, l, c = (_n(row.get(key)) for key in ("open", "high", "low", "close"))
-        if None in (o, h, l, c):
+        stamp = row.get("datetime") or row.get("time")
+        if None in (o, h, l, c) or not stamp:
             continue
-
-        dt = local_time(row.get("datetime") or row.get("time"))
+        if not is_bar_open(stamp, timeframe, market_profile):
+            continue
         candle_range = h - l
-        if dt is not None:
-            weekday = dt.weekday()
-            minutes = dt.hour * 60 + dt.minute
-            daily_break = 4 * 60 <= minutes < 5 * 60
-            weekend = (
-                (weekday == 5 and minutes >= 4 * 60)
-                or weekday == 6
-                or (weekday == 0 and minutes < 5 * 60)
-            )
-            # Retain real Friday/weekend-reopen OHLC price discovery. Only tiny
-            # synthetic maintenance/weekend placeholders are filtered.
-            if (daily_break or weekend) and candle_range < 0.25:
-                continue
-
         if timeframe.lower() == "h1" and candle_range < 0.25:
             continue
         if h == l and o == c:
             continue
-
-        out.append(
-            {
-                "datetime": row.get("datetime") or row.get("time") or "",
-                "open": o,
-                "high": h,
-                "low": l,
-                "close": c,
-                "volume": _n(row.get("volume")) or 0.0,
-            }
-        )
+        out.append({
+            "datetime": stamp, "open": o, "high": h, "low": l, "close": c,
+            "volume": _n(row.get("volume")) or 0.0,
+        })
     return out[-limit:]
 
 
@@ -299,16 +268,7 @@ def _has_live_chart_quote(parsed: dict[str, Any], timeframe: str, candles: list[
             observed_time = observed_time.replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
         return False
-    local = observed_time.astimezone(timezone.utc) + timedelta(hours=7)
-    weekday = local.weekday()
-    minutes = local.hour * 60 + local.minute
-    daily_break = 4 * 60 <= minutes < 5 * 60
-    weekend = (
-        (weekday == 5 and minutes >= 4 * 60)
-        or weekday == 6
-        or (weekday == 0 and minutes < 5 * 60)
-    )
-    return not (daily_break or weekend)
+    return is_market_open(observed_time, "GOLD_COMPOSITE")
 
 
 def _sync_live_candle(candles: list[dict[str, Any]], live_cfd: float | None) -> list[dict[str, Any]]:
