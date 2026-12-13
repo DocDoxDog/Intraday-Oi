@@ -1573,11 +1573,35 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         _risk_reward(contingency_side, contingency_entry, contingency_stop, target)
         for target in contingency_targets
     ]
+    contingency_long = contingency_side.startswith("LONG")
+    contingency_short = contingency_side.startswith("SHORT")
+    contingency_stop_valid = bool(
+        contingency_entry is not None
+        and contingency_stop is not None
+        and (
+            contingency_stop < contingency_entry
+            if contingency_long
+            else contingency_stop > contingency_entry
+            if contingency_short
+            else False
+        )
+    )
+    contingency_targets_ordered = bool(
+        len(contingency_targets) == 5
+        and len(set(contingency_targets)) == 5
+        and all(
+            contingency_targets[index] < contingency_targets[index + 1]
+            if contingency_long
+            else contingency_targets[index] > contingency_targets[index + 1]
+            for index in range(4)
+        )
+    )
     contingency_ready = bool(
-        (contingency_side.startswith("LONG") or contingency_side.startswith("SHORT"))
+        (contingency_long or contingency_short)
         and contingency_entry is not None
         and contingency_stop is not None
-        and len(contingency_targets) == 5
+        and contingency_stop_valid
+        and contingency_targets_ordered
         and len(contingency_rr) == 5
         and all(value is not None for value in contingency_rr)
     )
