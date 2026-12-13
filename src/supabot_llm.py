@@ -698,7 +698,7 @@ def _summarize_input(parsed: dict[str, Any], history: dict[str, Any] | None) -> 
     }
 
 
-STATIC_PROMPT = """
+LEGACY_V2_STATIC_PROMPT = """
 คุณคือ GOLD MARKET ANALYST ของ Intraday-Oi
 หน้าที่คือเขียนบทวิเคราะห์ทองแบบ desk note ที่คนอ่านเข้าใจได้ทันที โดยใช้ข้อมูลจริงจาก
 ราคา Futures/CFD, Liquidity, H4/H1/M15/M5, Options/Gamma, OI/ΔOI/Churn, IV/Skew/DTE,
