@@ -585,7 +585,8 @@ def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
         gamma_table_bytes=b"gamma",
     )
     assert any("🏛️ <b>XAUUSD ANALYSIS" in text for text in sent)
-    assert any("คำสั่งตอนนี้: รอ" in text for text in sent)
+    assert any("<b>Regime:</b>" in text for text in sent)
+    assert any("<b>CFD:</b>" in text for text in sent)
     assert all("fallback market story" not in text for text in sent)
     assert all("53/100" not in text for text in sent)
 
@@ -621,5 +622,8 @@ def test_telegram_sends_trade_plan_when_trade_renderer_crashes(monkeypatch):
     )
     assert "analysis" in sent
     assert any("🎯 <b>XAUUSD TRADE PLAN" in text for text in sent)
-    assert any("Entry: 3,805.00" in text for text in sent)
-    assert any("TP1: 3,815.00" in text for text in sent)
+    # Incomplete execution context must remain fail-closed in the fallback;
+    # a pending-order fragment alone is not a complete, price-validated plan.
+    assert any("งดเปิดสถานะใหม่" in text for text in sent)
+    assert all("Entry: 3,805.00" not in text for text in sent)
+    assert all("TP1: 3,815.00" not in text for text in sent)
