@@ -14,6 +14,8 @@ from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from src.market_calendar import is_market_open
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -747,16 +749,7 @@ def _has_live_market_bar(parsed: dict[str, Any], timeframe: str, candles: list[d
     if age_seconds < -60 or age_seconds > max_lag:
         return False
 
-    local = observed.astimezone(timezone.utc) + timedelta(hours=7)
-    weekday = local.weekday()
-    minutes = local.hour * 60 + local.minute
-    daily_break = 4 * 60 <= minutes < 5 * 60
-    weekend_closed = (
-        (weekday == 5 and minutes >= 4 * 60)
-        or weekday == 6
-        or (weekday == 0 and minutes < 5 * 60)
-    )
-    return not (daily_break or weekend_closed)
+    return is_market_open(observed, "GOLD_COMPOSITE")
 
 
 def render_market_story_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
