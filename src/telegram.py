@@ -201,9 +201,10 @@ def _fallback_analysis_message(parsed: dict, ai_result: dict) -> str:
         iv = _show(parsed.get("vol"))
         dte = _show(parsed.get("dte"))
         return "\n".join([
-            f"<b>📊 XAUUSD MARKET ANALYSIS — {slot}</b>",
-            _escape(f"CFD {cfd} · FUT {fut} · Basis {basis} · IV {iv}% · DTE {dte}d"),
-            "สถานะ: WAIT",
+            "<b>OI BOT:</b>",
+            f"📊 <b>XAUUSD MARKET ANALYSIS — {slot}</b>",
+            "<b>สถานะตลาด:</b> Data Degraded · <b>คำสั่งตอนนี้:</b> รอ · <b>ความมั่นใจ:</b> ต่ำ",
+            _escape(f"CFD {cfd} · Futures {fut} · Basis {basis} · IV {iv}% · DTE {dte}d"),
             "ข้อมูลพร้อมบางส่วน แต่ระบบไม่สามารถสร้างบทสรุปที่ตรวจสอบแล้วได้ จึงงดเปิดสถานะใหม่",
             _escape(f"แผนหมดอายุ: {valid_until}"),
         ])
