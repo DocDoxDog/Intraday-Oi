@@ -620,11 +620,11 @@ def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous
     assert decision.alternative_scenario["direction"] == "SELL"
     assert decision.alternative_scenario["trade_permission"] == "CONTINGENCY_ONLY"
     assert "แผนหลัก — BUY STOP" in card
-    assert "แผนทางเลือก — SHORT (Contingency only)" in card
-    assert "SHORT_REJECTION" in card
-    assert "Entry: 3,776.33" in card
-    assert "SL: 3,782.33" in card
-    assert "TP1: 3,766.33" in card
+    assert "แผนทางเลือก — SELL LIMIT · SHORT_REJECTION (Contingency Only)" in card
+    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    assert "Entry: 3,776.33" not in card
+    assert "SL: 3,782.33" not in card
+    assert "TP1: 3,766.33" not in card
     assert "ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน" in card
 
 
@@ -701,11 +701,16 @@ def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
     analysis = render_market_analysis_card(decision)
 
     for token in (
+        "1. Executive Thesis (ภาพรวมและกลยุทธ์)",
+        "2. Derivatives and Volatility Microstructure Analysis",
         "Delta/DEX", "Gamma/GEX", "Vega", "Theta", "Vanna", "Charm",
         "Gamma Flip", "Dealer Hedge", "Squeeze", "ATM", "ITM", "OTM",
-        "Max Pain", "Pinning Watch",
+        "Max Pain", "Pinning Watch", "Volatility Surface and Greeks",
     ):
         assert token in analysis
+    assert "<b>Regime:</b>" in analysis
+    assert "<b>CFD:</b>" in analysis
+    assert "\\n\\n<b>2. Derivatives" in analysis
     assert "US Inflation Surprise Today" in analysis
     assert "Actual 2.8% เทียบ Forecast 2.6%" in analysis
     assert "Yesterday's stale inflation preview" not in analysis
@@ -736,6 +741,70 @@ def test_trade_plan_uses_order_type_five_targets_stop_distance_and_rr():
     assert "SL: 3,798.00 (8.00 $)" in card
     assert "TP1: 3,780.00 (1.25 RR)" in card
     assert "TP5: 3,760.00 (3.75 RR)" in card
+
+
+def test_contingency_plan_requires_five_source_derived_targets_and_renders_full_ladder():
+    parsed = _parsed()
+    execution = parsed["raw_series"]["canonical_execution_plan"]
+    execution["primary_setup"].update({
+        "route": "BUY_BREAKOUT",
+        "side": "LONG",
+        "order_type": "BUY STOP",
+        "trigger": 3791.33,
+        "entry": 3791.33,
+        "stop": 3786.33,
+        "targets": [3801.33, 3806.33, 3811.33, 3816.33, 3821.33],
+    })
+    execution["alternative_setup"] = {
+        "route": "SELL_REJECTION",
+        "side": "SHORT",
+        "order_type": "SELL_LIMIT",
+        "state": "ARMED",
+        "trigger": 3796.00,
+        "stop": 3802.00,
+        "targets": [3786.00, 3781.00, 3776.00, 3771.00, 3766.00],
+        "conditions": ["ราคาขึ้นทดสอบแนวต้าน", "M15 ปิดกลับต่ำกว่าโซน"],
+    }
+    execution["contingency_plan"] = {
+        "is_ready": True,
+        "reason": "READY",
+    }
+
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.contingency_plan["is_ready"] is True
+    assert "ระดับแผนทางเลือก" in card
+    assert "Entry: 3,796.00" in card
+    assert "TP5: 3,766.00" in card
+
+
+def test_contingency_explicit_false_suppresses_all_alternative_numeric_levels():
+    parsed = _parsed()
+    execution = parsed["raw_series"]["canonical_execution_plan"]
+    execution["primary_setup"]["targets"] = [
+        3801.33, 3806.33, 3811.33, 3816.33, 3821.33,
+    ]
+    execution["alternative_setup"] = {
+        "route": "SELL_REJECTION",
+        "side": "SHORT",
+        "order_type": "SELL_LIMIT",
+        "state": "ARMED",
+        "trigger": 3796.00,
+        "stop": 3802.00,
+        "targets": [3786.00, 3781.00, 3776.00, 3771.00, 3766.00],
+        "conditions": ["ราคาขึ้นทดสอบแนวต้าน"],
+    }
+    execution["contingency_plan"] = {"is_ready": False}
+
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.contingency_plan["is_ready"] is False
+    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    assert "Entry: 3,796.00" not in card
+    assert "SL: 3,802.00" not in card
+    assert "TP1: 3,786.00" not in card
 
 
 def test_confirmed_execution_is_rendered_as_buy_now_not_pending_order():
