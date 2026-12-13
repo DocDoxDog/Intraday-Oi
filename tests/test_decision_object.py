@@ -67,7 +67,7 @@ def test_one_decision_object_drives_both_cards_without_contradiction():
     trade = render_trade_plan_card(decision)
 
     assert decision.action == "WAIT"
-    assert "<b>Regime:</b>" in analysis and "Compression" in analysis
+    assert "<b>สถานะตลาด:</b>" in analysis and "บีบตัวในกรอบ" in analysis
     assert "<b>สถานะ:</b> รอ" in trade
     assert "\n\n<b>1. Executive Thesis" in analysis
     assert "\n\n<b>2. Derivatives and Volatility Microstructure Analysis</b>" in analysis
@@ -116,7 +116,7 @@ def test_stale_data_fails_closed_and_suppresses_execution():
     trade = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
-    assert "<b>Regime:</b> Data Degraded (ข้อมูลยังไม่พร้อม)" in analysis
+    assert "<b>สถานะตลาด:</b> ข้อมูลยังไม่พร้อม" in analysis
     assert "<b>สถานะ:</b> งดเปิดสถานะใหม่" in trade
     assert "Entry:" not in trade
     assert "SL:" not in trade
@@ -708,7 +708,7 @@ def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
         "Max Pain", "Pinning Watch", "Volatility Surface and Greeks",
     ):
         assert token in analysis
-    assert "<b>Regime:</b>" in analysis
+    assert "<b>สถานะตลาด:</b>" in analysis
     assert "<b>CFD:</b>" in analysis
     assert "+$1.25M" in analysis
     assert "\n\n<b>2. Derivatives" in analysis
@@ -893,4 +893,4 @@ def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
 
     assert "ราคาอ้างอิง XAU/USD" not in analysis
     assert "ราคาอ้างอิง XAU/USD" not in trade
-    assert "<b>CFD:</b> 3,785.53 | <b>Fut:</b> 3,809.20" in analysis
+    assert "<b>CFD:</b> 3,785.53 | <b>Futures:</b> 3,809.20" in analysis
