@@ -11,6 +11,8 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from src.market_calendar import is_bar_open
+
 
 BG = "#0f141b"
 PANEL = "#131a23"
@@ -70,18 +72,11 @@ def _rows(parsed: dict[str, Any], timeframe: str, limit: int = 115) -> list[dict
         close = _n(row.get("close"))
         if None in (o, h, l, close):
             continue
-        dt = _time(row.get("datetime") or row.get("time"))
+        stamp = row.get("datetime") or row.get("time")
         candle_range = h - l
-        if dt is not None:
-            minutes = dt.hour * 60 + dt.minute
-            weekend = (
-                (dt.weekday() == 5 and minutes >= 240)
-                or dt.weekday() == 6
-                or (dt.weekday() == 0 and minutes < 300)
-            )
-            daily_break = 240 <= minutes < 300
-            if (weekend or daily_break) and candle_range < 0.25:
-                continue
+        if not stamp or not is_bar_open(stamp, timeframe, "GOLD_COMPOSITE"):
+            continue
+        dt = _time(stamp)
         if timeframe.lower() == "h1" and candle_range < 0.25:
             continue
         out.append({
