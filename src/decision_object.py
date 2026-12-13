@@ -1519,8 +1519,9 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         (
             "<b>Intraday ΔOI ตาม Strike</b>\n"
             + str(oi.get("nearby_strikes_context") or "ยังไม่มีข้อมูล ΔOI ราย Strike ที่ใช้สรุปได้")
-            + "\nOI เป็นยอดคงค้างที่เผยแพร่ ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย "
-            "และไม่ใช่หลักฐาน Inventory จริงของ Dealer"
+            + "\nOI เป็นยอดสะสมที่เผยแพร่ ใช้ดูโครงสร้างและระดับสำคัญ ไม่ใช้เป็นคำสั่งซื้อหรือขายโดยตรง"
+            + "\nΔOI ตาม Strike คือจำนวนสัญญาที่เปลี่ยนแปลง ไม่ใช่ระยะห่างจากราคาปัจจุบัน "
+            "และไม่สามารถระบุ aggressor หรือ Inventory จริงของ Dealer ได้"
         ),
     ]
     if caveat_details:
