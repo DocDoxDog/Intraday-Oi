@@ -21,7 +21,7 @@ def test_telegram_success_calls_audit(monkeypatch):
         smc_chart_bytes=fake,
         audit_callback=lambda *args: events.append(args),
     )
-    assert events == [("SENT", "u1", 2, None)]
+    assert events == [("SENT", "u1", 3, None)]
 
 
 def test_telegram_partial_calls_audit(monkeypatch):
