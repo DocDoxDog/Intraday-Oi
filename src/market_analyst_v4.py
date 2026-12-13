@@ -128,15 +128,40 @@ def build_v4_scenarios(
     return result
 
 
-def _narrative(ai_result: dict[str, Any], key: str, fallback_key: str = "") -> str:
+def _narrative(ai_result: dict[str, Any], key: str) -> str:
+    """Read V4 narrative only; never mix legacy fallback prose into V4 cards."""
     v3 = ai_result.get("_market_analyst_v3") or {}
     narrative = v3.get("narrative") or {}
     value = narrative.get(key)
-    if value:
-        return str(value).strip()
-    if fallback_key and ai_result.get(fallback_key):
-        return str(ai_result[fallback_key]).strip()
-    return ""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _public_data_limitations(values: Any) -> list[str]:
+    """Hide raw provider exceptions from customer cards while preserving diagnostics."""
+    if not isinstance(values, (list, tuple)):
+        return []
+    output: list[str] = []
+    provider_failure_reported = False
+    for item in values:
+        value = str(item or "").strip()
+        if not value:
+            continue
+        lowered = value.lower()
+        if (
+            "llm output unavailable or rejected" in lowered
+            or "llm_task_failed" in lowered
+            or "gemini_http_error" in lowered
+            or "rejected_schema_validation" in lowered
+        ):
+            if not provider_failure_reported:
+                output.append(
+                    "AI narrative unavailable in this cycle; V4 omits legacy prose "
+                    "and keeps execution subject to deterministic data-quality gates."
+                )
+                provider_failure_reported = True
+            continue
+        output.append(value)
+    return output
 
 
 def _expectation(state: dict[str, Any], ai_result: dict[str, Any]) -> str:
@@ -217,24 +242,32 @@ def render_market_read(
     lines.extend(price_lines)
 
     sections = [
-        ("NOW", _narrative(ai_result, "now", "market_overview")),
-        ("CHANGE", _narrative(ai_result, "change", "history_comparison")),
-        ("WHY", _narrative(ai_result, "why", "why")),
-        ("CONFLICT", _narrative(ai_result, "conflict", "decision_summary")),
-        ("ACTION", _narrative(ai_result, "action", "final_trade_idea")),
+        ("NOW", _narrative(ai_result, "now")),
+        ("CHANGE", _narrative(ai_result, "change")),
+        ("WHY", _narrative(ai_result, "why")),
+        ("CONFLICT", _narrative(ai_result, "conflict")),
+        ("ACTION", _narrative(ai_result, "action")),
     ]
+    seen_narratives: set[str] = set()
+    rendered_sections = 0
     for label, value in sections:
-        if value:
-            lines.extend(["", f"<b>{label}</b>", _safe(value)])
+        if not value:
+            continue
+        fingerprint = " ".join(value.casefold().split())
+        if fingerprint in seen_narratives:
+            continue
+        seen_narratives.add(fingerprint)
+        lines.extend(["", f"<b>{label}</b>", _safe(value)])
+        rendered_sections += 1
 
-    if not any(value for _, value in sections):
+    if rendered_sections == 0:
         lines.extend([
             "",
-            "<b>MARKET READ</b>",
-            _safe(ai_result.get("market_overview") or decision.price_structure.get("summary")),
-            "",
-            "<b>Macro / News</b>",
-            _safe(decision.catalyst.get("summary")),
+            "<b>ANALYST STATUS</b>",
+            "รอบนี้ไม่มี narrative จาก Market Analyst V3 ที่ผ่านการตรวจสอบ "
+            "จึงไม่ดึงข้อความ fallback/legacy มาแทนหรือสรุปซ้ำ",
+            "ให้ยึด Market Map, Scenario Engine และ Data Quality Gate เท่านั้น; "
+            "เมื่อข้อมูลไม่สด ระบบคงสถานะ NO TRADE",
         ])
 
     detail_lines = [
@@ -250,8 +283,8 @@ def render_market_read(
         "OI เป็นยอดคงค้าง ไม่ระบุ aggressor หรือ dealer inventory จริง; "
         "GEX/Greeks เป็นค่าคำนวณตามสมมติฐานของแบบจำลอง",
     ])
-    limitations = ai_result.get("data_limitations") or []
-    for item in list(limitations)[:5]:
+    limitations = _public_data_limitations(ai_result.get("data_limitations"))
+    for item in limitations[:5]:
         lines.append(f"• {_safe(item)}")
 
     lines.append(f"\n<code>{ANALYST_VERSION} · {RENDERER_VERSION}</code>")

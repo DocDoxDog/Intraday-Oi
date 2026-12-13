@@ -36,45 +36,57 @@ class TaskConfig:
 
 
 def _gemini_response_schema(schema: dict[str, Any]) -> dict[str, Any]:
-        """Convert canonical JSON Schema to Gemini responseSchema dialect.
+    """Convert JSON Schema to Gemini's narrower responseSchema dialect.
 
-        The canonical schema remains full JSON Schema for local validation. Gemini's
-        generateContent responseSchema is a narrower schema dialect and rejects
-        keywords such as additionalProperties. Strip unsupported validation-only
-        keywords at the provider boundary rather than weakening the canonical schema.
-        """
-        unsupported = {
-            "additionalProperties",
-            "$schema",
-            "$id",
-            "$ref",
-            "$defs",
-            "definitions",
-            "title",
-            "description",
-            "default",
-            "examples",
-            "pattern",
-            "format",
-            "minLength",
-            "maxLength",
-            "minimum",
-            "maximum",
-            "exclusiveMinimum",
-            "exclusiveMaximum",
-            "minItems",
-            "maxItems",
-            "uniqueItems",
-        }
+    JSON Schema annotations such as description are unsupported by the
+    Gemini provider schema and are removed from schema nodes. A key inside a
+    properties map, however, is a user-defined field name rather than a
+    schema keyword and must be preserved even when it is literally named
+    description (or another keyword in the unsupported set).
+    """
+    unsupported = {
+        "additionalProperties",
+        "$schema",
+        "$id",
+        "$ref",
+        "$defs",
+        "definitions",
+        "title",
+        "description",
+        "default",
+        "examples",
+        "pattern",
+        "format",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+    }
 
-        def clean(value: Any) -> Any:
-            if isinstance(value, dict):
-                return {k: clean(v) for k, v in value.items() if k not in unsupported}
-            if isinstance(value, list):
-                return [clean(v) for v in value]
-            return value
+    def clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            output: dict[str, Any] = {}
+            for key, child in value.items():
+                if key == "properties" and isinstance(child, dict):
+                    # Property names are data-contract keys, not schema
+                    # annotations. Preserve them and clean their value schemas.
+                    output[key] = {
+                        property_name: clean(property_schema)
+                        for property_name, property_schema in child.items()
+                    }
+                elif key not in unsupported:
+                    output[key] = clean(child)
+            return output
+        if isinstance(value, list):
+            return [clean(child) for child in value]
+        return value
 
-        return clean(schema)
+    return clean(schema)
 
 
 

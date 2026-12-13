@@ -128,3 +128,52 @@ def test_v4_invalidated_scenario_does_not_remain_armed():
     result = build_v4_scenarios(parsed, {}, build_decision_object(parsed, {}))
 
     assert result["scenarios"]["long"]["status"] == "INVALIDATED"
+
+
+def test_v4_fallback_does_not_reuse_or_duplicate_legacy_narrative():
+    parsed = _parsed(truth="STALE")
+    parsed["delivery_price_snapshot"]["quality_status"] = "STALE"
+    legacy_story = (
+        "ข้อความ legacy ที่มีคำอธิบายตลาด OI และ Gamma แบบยาว "
+        "ซึ่งไม่ควรถูกนำมาใส่ซ้ำใน V4"
+    )
+    ai_result = {
+        "market_overview": legacy_story,
+        "final_trade_idea": legacy_story,
+        "data_limitations": [
+            "LLM output unavailable or rejected: LLM_TASK_FAILED:market.analyst_v3:GEMINI_HTTP_ERROR:HTTP_400",
+            "Quant risk flags: NEAR_EXPIRY",
+        ],
+    }
+    decision = build_decision_object(parsed, ai_result)
+    read, market_map, scenario = render_v4_bundle(parsed, ai_result, decision)
+
+    assert legacy_story not in read
+    assert "ANALYST STATUS" in read
+    assert "AI narrative unavailable" in read
+    assert "LLM_TASK_FAILED" not in read
+    assert "GEMINI_HTTP_ERROR" not in read
+    assert "Quant risk flags: NEAR_EXPIRY" in read
+    assert "MARKET MAP · V4" in market_map
+    assert "SCENARIO / TRADE PLAN · V4" in scenario
+    assert "ENTRY PERMISSION: BLOCKED" in scenario
+
+
+def test_v4_deduplicates_repeated_v3_narrative_sections():
+    parsed = _parsed()
+    repeated = "ราคายังอยู่ในกรอบและรอ confirmation ที่ขอบกรอบ"
+    ai_result = {
+        "_market_analyst_v3": {
+            "narrative": {
+                "now": repeated,
+                "change": "ยังไม่มี baseline เปรียบเทียบที่ผ่านเกณฑ์",
+                "why": "Negative gamma เป็น volatility context ไม่ใช่ทิศทางอัตโนมัติ",
+                "conflict": "H4 bearish แต่ intraday ยังเป็นกลาง",
+                "action": repeated,
+            }
+        }
+    }
+    decision = build_decision_object(parsed, ai_result)
+    read, _, _ = render_v4_bundle(parsed, ai_result, decision)
+
+    assert read.count(repeated) == 1
