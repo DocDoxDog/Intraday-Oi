@@ -44,8 +44,8 @@ def test_customer_commentary_can_render_shared_decision_object():
     ai = {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}}
     decision = build_decision_object(parsed, ai)
     article = render_market_commentary(parsed, ai, decision=decision)
-    assert "🏛️ <b>XAUUSD ANALYSIS" in article
-    assert "<b>Regime:</b>" in article and "Compression" in article
+    assert "📊 <b>XAUUSD MARKET ANALYSIS" in article
+    assert "<b>สถานะตลาด:</b>" in article and "บีบตัวในกรอบ" in article
     assert "Derivatives and Volatility Microstructure Analysis" in article
     assert "OI เป็นยอดสะสมที่เผยแพร่" in article
     assert "Positive Gamma" in article or "Negative Gamma" in article
@@ -150,7 +150,7 @@ def test_telegram_formatters_use_same_three_card_language_layer():
     }
     decision = build_decision_object(parsed, ai)
     commentary, plan, news = _render_unified_customer_messages(parsed, ai, decision)
-    assert "🏛️ <b>XAUUSD ANALYSIS" in commentary
+    assert "📊 <b>XAUUSD MARKET ANALYSIS" in commentary
     assert "🎯 <b>XAUUSD TRADE PLAN" in plan
     assert "<b>Entry:</b> 3,764.90" in plan
     assert "<b>CFD:</b> 3,754.40" in commentary
