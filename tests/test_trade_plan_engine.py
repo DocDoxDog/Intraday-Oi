@@ -412,3 +412,44 @@ def test_pending_publication_contract_allows_range_oco():
 
     assert kept == orders
     assert rejected == []
+
+
+def test_validate_pending_orders_preserves_five_structural_targets():
+    from src.trade_plan_engine import validate_pending_orders
+
+    order = {
+        "role": "PRIMARY",
+        "side": "LONG",
+        "entry": 100.0,
+        "stop": 95.0,
+        "targets": [110.0, 120.0, 130.0, 140.0, 150.0],
+    }
+
+    valid, rejected = validate_pending_orders([order])
+
+    assert not rejected
+    assert valid[0]["targets"] == [110.0, 120.0, 130.0, 140.0, 150.0]
+    assert valid[0]["rr"] == [2.0, 4.0, 6.0, 8.0, 10.0]
+
+
+def test_contingency_readiness_requires_five_source_derived_targets():
+    ready_state = _state(price=4190.0)
+    ready_state["market_map"]["short_rejection_trade_targets"] = [
+        4160.0, 4150.0, 4140.0, 4130.0, 4120.0,
+    ]
+    ready = build_trade_execution_plan(ready_state)
+
+    assert ready["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert ready["contingency_plan"]["is_ready"] is True
+    assert ready["contingency_plan"]["targets"] == [
+        4160.0, 4150.0, 4140.0, 4130.0, 4120.0,
+    ]
+    assert len(ready["contingency_plan"]["rr"]) == 5
+
+    incomplete_state = _state(price=4190.0)
+    incomplete_state["market_map"]["short_rejection_trade_targets"] = [4160.0, 4150.0]
+    incomplete = build_trade_execution_plan(incomplete_state)
+
+    assert incomplete["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert incomplete["contingency_plan"]["is_ready"] is False
+    assert incomplete["contingency_plan"]["targets"] == []
