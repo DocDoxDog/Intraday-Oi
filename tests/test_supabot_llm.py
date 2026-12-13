@@ -7,18 +7,49 @@ def _fake_generate(envelope, static_prefix, dynamic):
     return {
         "status": "SUCCESS",
         "claims": {
-            "market_overview": "ราคายังอยู่ใกล้ระดับอ้างอิง 4300",
-            "resistance_far": "4500", "resistance_main": "4400", "resistance_current": "4350",
-            "support_current": "4250", "support_main": "4200", "support_deep": "4100",
-            "bull_case": "ยืนเหนือ 4350 ตาม evidence", "bear_case": "หลุด 4250 ตาม evidence",
-            "sideway_case": "แกว่งในกรอบ", "bias": "WAIT", "uncertainty": 0.3,
-            "evidence_refs": ["itb:oi:deterministic"], "data_limitations": []
+            "analysis_id": "test-analysis",
+            "as_of": envelope["as_of"],
+            "product": envelope["product"],
+            "regime": {
+                "state": "RANGE",
+                "confidence": 0.8,
+                "evidence_refs": ["itb:oi:deterministic"],
+                "limitations": [],
+            },
+            "facts": [],
+            "interpretations": [],
+            "conflicts": [],
+            "scenarios": [{
+                "id": "base",
+                "bias": "NEUTRAL",
+                "priority": "BASE",
+                "conditions": ["รอให้ราคายืนยันกรอบ"],
+                "triggers": [],
+                "invalidation": [],
+                "targets": [],
+                "evidence_refs": ["itb:oi:deterministic"],
+                "confidence": 0.8,
+            }],
+            "trade_plan": {"state": "WAIT", "long": {}, "short": {}},
+            "why_not_long": ["ยังไม่มี trigger"],
+            "why_not_short": ["ยังไม่มี trigger"],
+            "uncertainties": ["ไม่มี historical reference เพิ่มเติม"],
+            "narrative": {
+                "now": "ราคายังอยู่ใกล้ระดับอ้างอิง 4300",
+                "change": "UNKNOWN — ไม่มี baseline ที่ยืนยันได้",
+                "why": "Gamma และ OI เป็นบริบท ไม่ใช่ aggressor flow",
+                "conflict": "ยังไม่มี conflict ที่ยืนยันได้",
+                "action": "รอการยืนยัน",
+                "macro": "ไม่มี macro catalyst ที่ยืนยันได้",
+                "derivatives": "Net GEX เป็น model estimate",
+                "positioning": "OI เป็นยอดคงค้าง",
+            },
+            "evidence_refs": ["itb:oi:deterministic"],
         },
         "model": "gateway-model", "actual_model": "gateway-model", "requested_model": "gateway-model",
         "model_version": "test", "run_id": "run-1", "request_id": "req-1",
         "fallback_used": False, "latency_ms": 12, "verification": {"verdict": "PASS"}
     }
-
 
 def test_builds_governed_envelope(monkeypatch):
     captured = {}
@@ -32,10 +63,10 @@ def test_builds_governed_envelope(monkeypatch):
         "strike_rows":[{"strike":4350,"oiCall":100,"oiPut":50,"net_gex":20000}]}}
     result=supabot_llm.analyze_with_supabot(parsed, history={"today":{"count":2}})
     envelope=captured["envelope"]
-    assert envelope["task"]=="market.narrative"
+    assert envelope["task"]=="market.analyst_v3"
     assert envelope["product"]=="GC"
     assert envelope["data_status"]=="VALID"
-    assert envelope["output_schema_version"]=="market-analyst.v2"
+    assert envelope["output_schema_version"]=="market-analyst.v3"
     assert envelope["input_refs"]==["itb:oi:deterministic","itb:oi:history"]
     assert "deterministic_levels" in envelope["input_payload"]
     assert captured["dynamic"]["derived_numeric_policy"].startswith("Do not calculate or emit new RR/R-multiple")
@@ -78,7 +109,7 @@ def test_gemini_25_flash_sends_temperature_config(monkeypatch):
     )
     router._call_once(
         router._route("standard"),
-        router.task("market.narrative"),
+        router.task("market.analyst_v3"),
         system_instruction="test",
         user_payload={"ok": True},
         response_schema=None,
