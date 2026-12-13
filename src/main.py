@@ -193,37 +193,57 @@ def _filter_telegram_recipients(
 
 
 def _sync_live_candles(parsed: dict) -> None:
-    """Align the final OHLC bars to the latest validated spot reference."""
+    """Overlay only a fresh timestamp-aligned quote on its currently open bar."""
+    from datetime import timedelta
+    from src.market_calendar import BAR_MINUTES, is_bar_open, is_market_open, parse_market_timestamp
+
     snapshot = parsed.get("delivery_price_snapshot") or {}
-    quality = str(snapshot.get("quality_status") or "").upper() if isinstance(snapshot, dict) else ""
-    live = (
-        snapshot.get("price")
-        if isinstance(snapshot, dict) and quality in {"FRESH", "MOVED_AFTER_ANALYSIS"}
-        else parsed.get("cfd_price")
-    )
+    if not isinstance(snapshot, dict) or str(snapshot.get("quality_status") or "").upper() != "FRESH":
+        return
     try:
-        live = float(live)
+        live = float(snapshot.get("price"))
     except (TypeError, ValueError):
         return
+    quote_time = parse_market_timestamp(snapshot.get("market_timestamp") or snapshot.get("received_at"))
+    observed_time = parse_market_timestamp(parsed.get("observed_at") or parsed.get("retrieved_at"))
+    if quote_time is None or observed_time is None:
+        return
+    age = (observed_time - quote_time).total_seconds()
+    if age < -30 or age > 120 or not is_market_open(quote_time, "GOLD_COMPOSITE"):
+        return
+
     technical = parsed.get("technical_context") or {}
     raw = parsed.setdefault("raw_series", {})
     ohlcv = technical.get("ohlcv") or raw.get("ohlcv") or {}
     if not isinstance(ohlcv, dict):
         return
+
+    changed = False
     for timeframe in ("m15", "h1", "h4"):
         rows = ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or []
         if not rows or not isinstance(rows[-1], dict):
             continue
         last = rows[-1]
+        bar_time = parse_market_timestamp(last.get("datetime") or last.get("time"))
+        duration = BAR_MINUTES.get(timeframe)
+        if bar_time is None or duration is None:
+            continue
+        if not (bar_time <= quote_time < bar_time + timedelta(minutes=duration)):
+            continue
+        if not is_bar_open(bar_time, timeframe, "GOLD_COMPOSITE"):
+            continue
         try:
             last["close"] = live
             last["high"] = max(float(last["high"]), live)
             last["low"] = min(float(last["low"]), live)
+            changed = True
         except (KeyError, TypeError, ValueError):
             continue
-    technical["ohlcv"] = ohlcv
-    parsed["technical_context"] = technical
-    raw["ohlcv"] = ohlcv
+
+    if changed:
+        technical["ohlcv"] = ohlcv
+        parsed["technical_context"] = technical
+        raw["ohlcv"] = ohlcv
 
 
 
