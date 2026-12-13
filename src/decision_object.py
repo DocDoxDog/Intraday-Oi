@@ -1120,17 +1120,39 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
                 _n(alternative_scenario.get(f"tp{idx}"))
                 for idx in range(1, 6)
             ]
+            valid_targets = [target for target in alt_targets if target is not None]
+            stop_on_risk_side = bool(
+                alt_entry is not None
+                and alt_stop is not None
+                and (
+                    alt_stop < alt_entry
+                    if alt_side == "BUY"
+                    else alt_stop > alt_entry
+                    if alt_side == "SELL"
+                    else False
+                )
+            )
+            target_progression = bool(
+                len(valid_targets) == 5
+                and len(set(valid_targets)) == 5
+                and all(
+                    valid_targets[index] < valid_targets[index + 1]
+                    if alt_side == "BUY"
+                    else valid_targets[index] > valid_targets[index + 1]
+                    for index in range(4)
+                )
+            )
             geometry_ready = bool(
                 alt_side in {"BUY", "SELL"}
                 and alt_entry is not None
                 and alt_stop is not None
-                and all(target is not None for target in alt_targets)
+                and stop_on_risk_side
+                and len(valid_targets) == 5
                 and all(
                     ((target - alt_entry) if alt_side == "BUY" else (alt_entry - target)) > 0
-                    for target in alt_targets
-                    if target is not None
+                    for target in valid_targets
                 )
-                and abs(alt_entry - alt_stop) > 0
+                and target_progression
             )
             explicit_ready = contingency_source.get("is_ready")
             is_ready = geometry_ready and (explicit_ready is not False)
@@ -1774,7 +1796,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             for x in list(alternative.get("conditions") or [])[:3]
             if str(x).strip()
         ]
-        if alt_conditions:
+        if alt_conditions and bool(alternative.get("is_ready")):
             alternative_lines.append("<b>เงื่อนไขเปิดใช้:</b> " + " จากนั้น ".join(alt_conditions))
 
     watch = list(failure.get("watch_levels") or [])[:2]
