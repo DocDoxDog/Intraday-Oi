@@ -154,15 +154,15 @@ def test_no_trade_does_not_leak_raw_execution_fields_even_when_execution_exists(
         assert token not in text
 
 
-def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
+def test_telegram_bundle_order_is_v4_read_map_scenario_news_then_charts(monkeypatch):
     import src.telegram as telegram
+    import src.market_analyst_v4 as v4
 
     order: list[str] = []
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(telegram, "build_decision_object", lambda parsed, ai: build_decision_object(parsed, ai))
-    monkeypatch.setattr(telegram, "render_market_analysis_card", lambda decision: "ANALYSIS")
-    monkeypatch.setattr(telegram, "render_trade_plan_card", lambda decision: "TRADE")
+    monkeypatch.setattr(v4, "render_v4_bundle", lambda parsed, ai, decision: ("MARKET_READ", "MARKET_MAP", "SCENARIO"))
     monkeypatch.setattr(telegram, "render_macro_news", lambda parsed, ai: "NEWS")
     monkeypatch.setattr(telegram, "_post_with_retry", lambda url, payload, **kwargs: order.append(payload["text"]))
     monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: order.append("CHART"))
@@ -180,7 +180,7 @@ def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
         gamma_table_bytes=b"1",
     )
 
-    assert order[:4] == ["ANALYSIS", "TRADE", "NEWS", "CHART"]
+    assert order[:5] == ["MARKET_READ", "MARKET_MAP", "SCENARIO", "NEWS", "CHART"]
 
 
 def test_customer_card_sanitizer_preserves_paragraphs_and_collapses_excess_blank_lines():
