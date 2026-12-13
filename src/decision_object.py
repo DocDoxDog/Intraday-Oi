@@ -433,10 +433,14 @@ def _scenario(
     route_name = str(order.get("route") or primary.get("route") or "").upper()
     order_type = str(order.get("order_type") or primary.get("order_type") or "").upper()
     if not order_type:
-        if route_name == "LONG_SUPPORT":
+        if route_name in {"LONG_SUPPORT", "BUY_SUPPORT"}:
             order_type = "BUY_LIMIT"
-        elif route_name == "SELL_REJECTION":
+        elif route_name in {"SELL_REJECTION", "SHORT_REJECTION"}:
             order_type = "SELL_LIMIT"
+        elif route_name in {"LONG_RECLAIM", "BUY_BREAKOUT", "LONG_BREAKOUT"}:
+            order_type = "BUY_STOP"
+        elif route_name in {"SHORT_BREAKDOWN", "SELL_BREAKDOWN"}:
+            order_type = "SELL_STOP"
         elif side.startswith("LONG"):
             order_type = "BUY_STOP"
         elif side.startswith("SHORT"):
@@ -1405,8 +1409,8 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         )
 
     liquidity_labels = {
-        "BUY_SIDE_SWEEP": "มีหลักฐานการกวาดสภาพคล่องฝั่งซื้อ แต่ยังต้องรอ Price Reaction",
-        "SELL_SIDE_SWEEP": "มีหลักฐานการกวาดสภาพคล่องฝั่งขาย แต่ยังต้องรอ Price Reaction",
+        "BUY_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งซื้อจาก Structured Liquidity Event แต่ยังต้องรอ Price Reaction",
+        "SELL_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งขายจาก Structured Liquidity Event แต่ยังต้องรอ Price Reaction",
     }
     liquidity_note = liquidity_labels.get(p.get("liquidity_event"), "")
     if p.get("liquidity_gate") != "SWEEP_DETECTED":
@@ -1513,7 +1517,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         render_detail_group("Positioning, Moneyness and Pinning", positioning_details),
         "<b>Options Walls</b>\n" + wall_line,
         (
-            "<b>Intraday ΔOI by Strike</b>\n"
+            "<b>Intraday ΔOI ตาม Strike</b>\n"
             + str(oi.get("nearby_strikes_context") or "ยังไม่มีข้อมูล ΔOI ราย Strike ที่ใช้สรุปได้")
             + "\nOI เป็นยอดคงค้างที่เผยแพร่ ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย "
             "และไม่ใช่หลักฐาน Inventory จริงของ Dealer"
