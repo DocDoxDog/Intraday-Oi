@@ -807,6 +807,25 @@ def test_contingency_explicit_false_suppresses_all_alternative_numeric_levels():
     assert "TP1: 3,786.00" not in card
 
 
+def test_contingency_placeholder_is_shown_when_no_alternative_route_exists():
+    parsed = _parsed()
+    execution = parsed["raw_series"]["canonical_execution_plan"]
+    execution["contingency_plan"] = {
+        "is_ready": False,
+        "reason": "ALTERNATIVE_ROUTE_NOT_READY",
+    }
+    execution.pop("alternative_setup", None)
+
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.contingency_plan["is_ready"] is False
+    assert "แผนทางเลือก — CONTINGENCY (Contingency Only)" in card
+    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    assert "Entry: -" not in card
+    assert "SL: -" not in card
+
+
 def test_confirmed_execution_is_rendered_as_buy_now_not_pending_order():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"] = {
