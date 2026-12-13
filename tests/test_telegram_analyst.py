@@ -584,8 +584,10 @@ def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
         chat_ids=["123"],
         gamma_table_bytes=b"gamma",
     )
-    assert any("🏛️ <b>XAUUSD ANALYSIS" in text for text in sent)
-    assert any("<b>Regime:</b>" in text for text in sent)
+    assert any("📊 <b>XAUUSD MARKET ANALYSIS" in text for text in sent)
+    assert any("<b>สถานะตลาด:</b>" in text for text in sent)
+    assert any("<b>คำสั่งตอนนี้:</b>" in text for text in sent)
+    assert any("<b>ความมั่นใจ:</b>" in text for text in sent)
     assert any("<b>CFD:</b>" in text for text in sent)
     assert all("fallback market story" not in text for text in sent)
     assert all("53/100" not in text for text in sent)
