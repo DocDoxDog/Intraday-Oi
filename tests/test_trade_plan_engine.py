@@ -358,6 +358,20 @@ def test_wait_range_keeps_two_opposite_boundaries_as_oco():
     assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
 
 
+def test_long_support_contingency_can_be_ready_with_five_structural_targets():
+    state = _state(price=4160.0)
+    state["market_map"]["long_support_trade_targets"] = [
+        4220.0, 4230.0, 4240.0, 4250.0, 4260.0,
+    ]
+    plan = build_trade_execution_plan(state)
+
+    assert plan["primary_setup"]["route"] == "SELL_BREAKDOWN"
+    assert plan["alternative_setup"]["route"] == "BUY_SUPPORT"
+    assert plan["alternative_setup"]["side"].startswith("LONG")
+    assert plan["contingency_plan"]["is_ready"] is True
+    assert len(plan["contingency_plan"]["targets"]) == 5
+
+
 def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency():
     state = _state(price=4190.0)
     state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
