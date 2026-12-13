@@ -24,8 +24,8 @@ except ImportError:
 
 
 DEFAULT_GATEWAY_PATH = "/internal/v1/llm/generate"
-TASK = "market.narrative"
-PROMPT_VERSION = "intraday-oi-market-analyst-v17-gamma-regime-squeeze"
+TASK = "market.analyst_v3"
+PROMPT_VERSION = "intraday-oi-market-analyst-v4-scenario-first-v1"
 DATASET_VERSION = "quikstrike-oi-view-v2"
 CALCULATION_VERSION = "intraday-oi-calcs-v1"
 
@@ -698,7 +698,7 @@ def _summarize_input(parsed: dict[str, Any], history: dict[str, Any] | None) -> 
     }
 
 
-STATIC_PROMPT = """
+LEGACY_V2_STATIC_PROMPT = """
 คุณคือ GOLD MARKET ANALYST ของ Intraday-Oi
 หน้าที่คือเขียนบทวิเคราะห์ทองแบบ desk note ที่คนอ่านเข้าใจได้ทันที โดยใช้ข้อมูลจริงจาก
 ราคา Futures/CFD, Liquidity, H4/H1/M15/M5, Options/Gamma, OI/ΔOI/Churn, IV/Skew/DTE,
@@ -846,6 +846,209 @@ final_trade_idea = ACTION สั้น ๆ
 """;
 
 
+V4_STATIC_PROMPT = """
+คุณคือ Institutional Gold Market Analyst ในระบบ Intraday-Oi Market Analyst V4.
+งานของคุณคือสังเคราะห์หลักฐาน ไม่ใช่คำนวณราคา ไม่ใช่สร้างคำสั่งซื้อขาย และไม่ใช่ระบุ dealer inventory จาก OI.
+
+ARCHITECTURE:
+RAW EVIDENCE → CANONICAL MARKET STATE → MARKET READ → SCENARIO ENGINE → RISK GATE → TELEGRAM.
+Deterministic engines own all numeric levels, scenario triggers, invalidation, RR, execution permission and timestamps.
+คุณเป็นเจ้าของ narrative, causal interpretation, comparison, uncertainty and evidence-linked synthesis only.
+
+ANALYSIS ORDER:
+1. NOW: regime, current price location, range, liquidity context and what is observable now.
+2. CHANGE: compare only relevant valid H-1, D-1 and previous-session references. State UNKNOWN when historical baseline is unavailable.
+3. WHY: explain how OI, ΔOI, Gamma, IV, skew, DTE and macro context may matter. Separate fact from model assumptions.
+4. CONFLICT: identify material evidence that disagrees with the leading thesis and explain how it changes confidence.
+5. ACTION: describe what would confirm or invalidate the directional expectation. Execution remains conditional until deterministic gates pass.
+
+EPISTEMIC LABELS:
+- FACT: directly observed source data.
+- DERIVED: deterministic calculation supplied in the payload.
+- MODEL_ASSUMPTION: model-dependent Greek/GEX interpretation.
+- HYPOTHESIS: causal explanation not directly observed.
+- UNKNOWN: missing, stale, blocked or unverifiable evidence.
+Never promote HYPOTHESIS into FACT.
+
+DOMAIN RULES:
+- OI is outstanding positioning, not traded volume, aggressor side or dealer inventory.
+- ΔOI is a change in outstanding contracts. It does not identify who bought/sold or which side initiated.
+- GEX/DEX/Greeks are model estimates; dealer hedging is a hypothesis, not observed inventory.
+- Gamma levels are context. Never turn Gamma Mean, walls or gamma zones into automatic entry, SL or TP.
+- Macro headlines are catalysts/context, never a standalone gold direction or entry signal.
+- Do not invent price, strike, timestamp, IV, DTE, RR, distance, percentage or probability.
+- Use numeric values only when directly present in deterministic input/evidence, and do not calculate new numbers.
+- If history, macro or futures reference is unavailable, say exactly what is missing; do not fill gaps with intuition.
+- Preserve directional Expectation when HTF evidence supports one, even if execution is WAIT. Do not collapse every unconfirmed setup into NEUTRAL.
+- Long/Short scenario proposals are conditional narratives; deterministic scenario and risk engines remain authoritative.
+- Do not make claims that an order was placed or is authorized.
+
+OUTPUT CONTRACT:
+Return one JSON object matching market-analyst.v3 exactly.
+Required top-level fields:
+analysis_id, as_of, product, regime, facts, interpretations, conflicts, scenarios,
+trade_plan, why_not_long, why_not_short, uncertainties, narrative, evidence_refs.
+
+regime:
+{state, confidence, evidence_refs, limitations}
+state must be one of TREND_UP, TREND_DOWN, RANGE, COMPRESSION, EXPANSION,
+REVERSAL, EVENT_DRIVEN, LIQUIDITY_VACUUM, MIXED, UNKNOWN.
+
+facts: array of {id, domain, statement, evidence_refs, confidence}.
+Only directly supported facts belong here.
+
+interpretations: array of {id, statement, supports, confidence, epistemic_status}.
+epistemic_status must be INTERPRETATION or HYPOTHESIS.
+
+conflicts: array of {id, domains, severity, description, resolution}.
+severity must be LOW, MEDIUM or HIGH. Use an empty array if none is material.
+
+scenarios: array of {id, bias, priority, conditions, triggers, invalidation,
+targets, evidence_refs, confidence}.
+bias must be BULLISH, BEARISH or NEUTRAL.
+priority must be BASE, ALTERNATIVE or INVALIDATION.
+Describe conditions and trigger/invalidation semantics in words. Do not invent levels;
+the deterministic Market Map supplies all numeric prices.
+
+trade_plan: {state, long, short}. state must be WAIT, CONDITIONAL or READY.
+long and short are objects describing only conditions, confirmation and risk; do not
+invent numeric entry/stop/target values and do not override deterministic gates.
+
+narrative must contain concise Thai strings:
+now, change, why, conflict, action, macro, derivatives, positioning.
+Keep each field distinct and avoid repeating the same paragraph.
+
+why_not_long and why_not_short: concise evidence-based reasons.
+uncertainties: missing, stale, conflicting or model-dependent evidence.
+evidence_refs: use only exact IDs supplied in input_refs/evidence.
+
+If evidence is insufficient, keep the schema and mark facts/interpretations UNKNOWN
+or omit unsupported claims. Return JSON only; no Markdown fences or commentary.
+""";
+
+
+def _v3_claims_to_analyst_output(
+    claims: dict[str, Any],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Adapt V3 evidence-led narrative to existing deterministic consumers."""
+    narrative = claims.get("narrative") or {}
+    facts = [x for x in (claims.get("facts") or []) if isinstance(x, dict)]
+    interpretations = [
+        x for x in (claims.get("interpretations") or []) if isinstance(x, dict)
+    ]
+    scenarios = [x for x in (claims.get("scenarios") or []) if isinstance(x, dict)]
+
+    def narrative_text(key: str, *fallback_keys: str) -> str:
+        for candidate in (key, *fallback_keys):
+            value = narrative.get(candidate)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
+
+    def domain_text(*domains: str) -> str:
+        wanted = {x.lower() for x in domains}
+        values = [
+            str(item.get("statement") or "").strip()
+            for item in facts
+            if str(item.get("domain") or "").lower() in wanted
+        ]
+        values.extend(
+            str(item.get("statement") or "").strip()
+            for item in interpretations
+            if any(token in str(item.get("statement") or "").lower() for token in wanted)
+        )
+        return " ".join(x for x in values if x)
+
+    regime = claims.get("regime") or {}
+    regime_state = str(regime.get("state") or "UNKNOWN").upper()
+    regime_confidence = regime.get("confidence")
+    try:
+        uncertainty = max(0.0, min(1.0, 1.0 - float(regime_confidence)))
+    except (TypeError, ValueError):
+        uncertainty = 1.0
+
+    base = next((x for x in scenarios if str(x.get("priority") or "").upper() == "BASE"), {})
+    alternative = next((x for x in scenarios if str(x.get("priority") or "").upper() == "ALTERNATIVE"), {})
+    invalidation = next((x for x in scenarios if str(x.get("priority") or "").upper() == "INVALIDATION"), {})
+    base_bias = str(base.get("bias") or "NEUTRAL").upper()
+    bias = "BUY" if base_bias == "BULLISH" else "SELL" if base_bias == "BEARISH" else "WAIT"
+
+    def scenario_text(item: dict[str, Any]) -> str:
+        parts = []
+        for key in ("conditions", "triggers", "invalidation", "targets"):
+            values = item.get(key) or []
+            if values:
+                parts.append(key.capitalize() + ": " + "; ".join(str(x) for x in values))
+        return " | ".join(parts) or "UNKNOWN — insufficient scenario evidence"
+
+    current = payload.get("current") or {}
+    market_state = (current.get("raw_series") or {}).get("market_state") or {}
+    raw_levels = market_state.get("levels") or {}
+    levels = {
+        key: str(raw_levels.get(key)) if raw_levels.get(key) is not None else "UNKNOWN"
+        for key in (
+            "resistance_far", "resistance_main", "resistance_current",
+            "support_current", "support_main", "support_deep",
+        )
+    }
+
+    v3_trade = claims.get("trade_plan") or {}
+    long_plan = v3_trade.get("long") or {}
+    short_plan = v3_trade.get("short") or {}
+    trade_state = str(v3_trade.get("state") or "WAIT").upper()
+    mapped_trade_status = "READY" if trade_state == "READY" else "CONDITIONAL" if trade_state == "CONDITIONAL" else "NO_TRADE"
+
+    output = {
+        "analysis_status": "CONFIRMED" if regime_state != "UNKNOWN" and uncertainty <= 0.35 else "DEGRADED",
+        "market_overview": narrative_text("now") or domain_text("price", "regime"),
+        "market_regime": regime_state,
+        "macro": narrative_text("macro") or domain_text("macro", "news", "economics"),
+        "financial_engineering": narrative_text("derivatives") or domain_text("options", "derivatives", "volatility", "gamma"),
+        "market_microstructure": narrative_text("positioning") or domain_text("microstructure", "order_flow", "oi"),
+        "market_psychology": domain_text("psychology", "sentiment"),
+        "history_comparison": narrative_text("change") or "UNKNOWN — ไม่มี comparative baseline ที่ใช้ยืนยัน",
+        "what": narrative_text("now"),
+        "why": narrative_text("why"),
+        "positioning": narrative_text("positioning") or domain_text("oi", "positioning"),
+        "levels": levels,
+        "scenarios": {
+            "bull": scenario_text(next((x for x in scenarios if str(x.get("bias") or "").upper() == "BULLISH"), {})),
+            "bear": scenario_text(next((x for x in scenarios if str(x.get("bias") or "").upper() == "BEARISH"), {})),
+            "sideway": "RANGE / WAIT — รอให้ Trigger ฝั่งใดฝั่งหนึ่งได้รับการยืนยัน",
+        },
+        "base_case": scenario_text(base),
+        "alternative_case": scenario_text(alternative),
+        "invalidation_case": scenario_text(invalidation) if invalidation else narrative_text("conflict"),
+        "bias": bias,
+        "uncertainty": uncertainty,
+        "trade_plan": {
+            "status": mapped_trade_status,
+            "direction": bias,
+            "entry": "ใช้ Trigger จาก deterministic Market Map เท่านั้น",
+            "stop_loss": "ใช้ Invalidation จาก deterministic Scenario Engine เท่านั้น",
+            "take_profit_1": "ใช้ Execution Targets ที่ผ่าน deterministic RR Gate เท่านั้น",
+            "take_profit_2": "ใช้ Execution Targets ที่ผ่าน deterministic RR Gate เท่านั้น",
+            "setup": "LONG: " + str(long_plan) + " | SHORT: " + str(short_plan),
+            "trigger": "ยึด Trigger จาก deterministic Market Map",
+            "confirmation": "ยึด Confirmation จาก deterministic Scenario Engine",
+            "invalidation": "ยึด Invalidation จาก deterministic Scenario Engine",
+            "risk_reward": "คำนวณและตรวจโดย deterministic Risk Gate",
+            "market_condition": regime_state,
+            "position_risk": "กำหนดจากกติกาความเสี่ยงของระบบ execution",
+            "risk_note": "V4 narrative only; deterministic engines retain execution authority.",
+        },
+        "final_trade_idea": narrative_text("action"),
+        "evidence_refs": claims.get("evidence_refs") or [],
+        "data_limitations": list(claims.get("uncertainties") or [])
+        + list(regime.get("limitations") or []),
+        "short_bias": bias,
+        "_market_analyst_v3": claims,
+    }
+    return output
+
+
+
 def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None = None) -> dict[str, Any]:
     now = _utc_now()
     as_of = _iso(parsed.get("observed_at") or parsed.get("retrieved_at") or now)
@@ -914,16 +1117,17 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
             "selection": "local_supaBOT_task_router",
             "execution_authority": "deterministic_engine_only",
         },
-        "output_schema_version": "market-analyst.v2",
+        "output_schema_version": "market-analyst.v3",
     }
 
     try:
         result = generate_market_narrative(
             envelope,
-            static_prefix=STATIC_PROMPT,
+            static_prefix=V4_STATIC_PROMPT,
             dynamic={
-                "format": "human_analyst_thai_article",
-                "priority": ["LIQUIDITY_EVENT","COMPARATIVE_CHANGE","MARKET_READ_ARTICLE","CAUSAL_MECHANISM","CONFLICT","INVALIDATION","PRIMARY_TRADE_PLAN"],
+                "format": "market-analyst-v3-evidence-first-json",
+                "priority": ["NOW", "CHANGE", "WHY", "CONFLICT", "ACTION"],
+                "output_contract": "market-analyst.v3",
                 "liquidity_context": (payload["current"].get("raw_series") or {}).get("market_state", {}).get("liquidity") or {},
                 "comparative_history": payload["history"],
                 "desk_note_schedule": desk_context,
@@ -964,8 +1168,7 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
     if not isinstance(claims, dict):
         raise SupaBOTLLMError("GATEWAY_CLAIMS_INVALID")
 
-    output = dict(claims)
-    output["short_bias"] = claims.get("bias", "WAIT")
+    output = _v3_claims_to_analyst_output(claims, payload)
     output["_llm_telemetry"] = {
         "task": TASK,
         "model": result.get("model"),
@@ -980,5 +1183,8 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
     output["llm_run_id"] = result.get("run_id")
     output["llm_verification"] = result.get("verification")
     output["evidence_refs"] = claims.get("evidence_refs", [])
-    output["data_limitations"] = claims.get("data_limitations") or payload["data_limitations"]
+    output["data_limitations"] = (
+        list(output.get("data_limitations") or [])
+        + list(payload["data_limitations"] or [])
+    )
     return output

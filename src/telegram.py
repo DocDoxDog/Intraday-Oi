@@ -469,34 +469,51 @@ def _render_unified_customer_messages(
     decision: DecisionObject,
     *,
     include_news: bool = True,
-) -> tuple[str, str, str]:
-    """Render all customer text while exposing one canonical object temporarily."""
-    ai_result["_decision_object_internal"] = decision
+) -> tuple[str, str, str, str]:
+    """Render the production V4 bundle from one canonical DecisionObject."""
+    from src.market_analyst_v4 import render_v4_bundle
+
     try:
-        try:
-            analysis_message = _format_analysis_message(parsed, ai_result)
-        except Exception as exc:
-            print(
-                f"⚠️ Telegram analysis card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
-                flush=True,
-            )
-            analysis_message = _fallback_analysis_message(parsed, ai_result)
-
-        try:
-            trade_plan_message = _format_trade_plan_message(parsed, ai_result)
-        except Exception as exc:
-            print(
-                f"⚠️ Telegram trade-plan card failed: {type(exc).__name__}: {exc}; using deterministic fallback",
-                flush=True,
-            )
-            trade_plan_message = _fallback_trade_plan_message(parsed, ai_result)
-
-        event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
-        card3_due = bool(event_state.get("customer_card_alert_actions"))
-        news_message = render_macro_news(parsed, ai_result) if include_news and card3_due else ""
-        return analysis_message, trade_plan_message, news_message
-    finally:
-        ai_result.pop("_decision_object_internal", None)
+        market_read, market_map, scenario_plan = render_v4_bundle(
+            parsed, ai_result, decision
+        )
+    except Exception as exc:
+        print(
+            f"⚠️ V4 customer renderer failed: {type(exc).__name__}: {exc}; "
+            "using fail-closed V4 delivery cards",
+            flush=True,
+        )
+        as_of = decision.as_of_ict or "--:--"
+        market_read = "\n".join([
+            "<b>OI BOT — MARKET READ · V4</b>",
+            f"📊 <b>XAUUSD MARKET ANALYSIS — {as_of} ICT</b>",
+            "<b>Market Regime:</b> DEGRADED · <b>Expectation:</b> UNKNOWN · "
+            "<b>Execution:</b> NO TRADE · <b>Confidence:</b> ต่ำ",
+            "V4 renderer unavailable — ไม่สามารถสร้าง Market Read ที่ผ่านการตรวจสอบได้",
+            "งดเปิดสถานะใหม่จนกว่าระบบวิเคราะห์จะกลับมาทำงานปกติ",
+            "<code>market-analyst-v4-scenario-first · telegram-v4-three-card</code>",
+        ])
+        market_map = "\n".join([
+            "<b>OI BOT — MARKET MAP · V4</b>",
+            f"📍 <b>XAUUSD STRUCTURE MAP — {as_of} ICT</b>",
+            "Structural Support / Resistance: UNKNOWN",
+            "Gamma Context: UNKNOWN — ไม่ใช้ระดับ Gamma เป็น Execution Target",
+            "Market Map renderer failed; do not infer missing levels.",
+        ])
+        scenario_plan = "\n".join([
+            "<b>OI BOT — SCENARIO / TRADE PLAN · V4</b>",
+            f"🎯 <b>XAUUSD CONDITIONAL TRADE PLAN — {as_of} ICT</b>",
+            "<b>Overall Scenario State:</b> DATA_INSUFFICIENT",
+            "<b>System Execution Decision:</b> NO TRADE",
+            "<b>LONG SCENARIO:</b> UNKNOWN",
+            "<b>SHORT SCENARIO:</b> UNKNOWN",
+            "<b>ENTRY PERMISSION: BLOCKED</b> · V4_RENDERER_FAILURE",
+            "ไม่แสดง Entry/SL/TP เดิมเมื่อ Scenario Engine ทำงานไม่สำเร็จ",
+        ])
+    event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
+    card3_due = bool(event_state.get("customer_card_alert_actions"))
+    news_message = render_macro_news(parsed, ai_result) if include_news and card3_due else ""
+    return market_read, market_map, scenario_plan, news_message
 
 
 def send(
@@ -519,10 +536,11 @@ def send(
 ) -> None:
     """Send the analyst bundle in deterministic customer order.
 
-    1. Market Analysis
-    2. Trade Plan
-    3. News / Event
-    4. Charts
+    1. Market Read
+    2. Market Map
+    3. Scenario / Trade Plan
+    4. News / Event
+    5. Charts
 
     Card 1 and Card 2 are rendered from one DecisionObject created once per
     delivery cycle. Charts remain presentation-only.
@@ -538,16 +556,21 @@ def send(
         raise RuntimeError("ไม่มี authorized chat_ids ให้ส่ง")
 
     decision = build_decision_object(parsed, ai_result)
-    analysis_message, trade_plan_message, news_message = _render_unified_customer_messages(
+    market_read_message, market_map_message, scenario_plan_message, news_message = _render_unified_customer_messages(
         parsed, ai_result, decision, include_news=include_news
+    )
+    print(
+        "📦 Customer report versions: analyst=market-analyst-v4-scenario-first "
+        "renderer=telegram-v4-three-card",
+        flush=True,
     )
     errors: list[str] = []
     for cid in chat_ids:
         sent_messages = 0
         photo_failures: list[str] = []
         try:
-            # 1. Market Analysis
-            for chunk in _chunk(analysis_message):
+            # 1. V4 Market Read
+            for chunk in _chunk(market_read_message):
                 _post_with_retry(
                     TELEGRAM_API.format(token=token),
                     {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
@@ -555,8 +578,8 @@ def send(
                 sent_messages += 1
                 time.sleep(0.25)
 
-            # 2. Trade Plan
-            for chunk in _chunk(trade_plan_message):
+            # 2. V4 Market Map
+            for chunk in _chunk(market_map_message):
                 _post_with_retry(
                     TELEGRAM_API.format(token=token),
                     {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
@@ -564,7 +587,16 @@ def send(
                 sent_messages += 1
                 time.sleep(0.25)
 
-            # 3. News / Event
+            # 3. V4 Scenario / Trade Plan
+            for chunk in _chunk(scenario_plan_message):
+                _post_with_retry(
+                    TELEGRAM_API.format(token=token),
+                    {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
+                )
+                sent_messages += 1
+                time.sleep(0.25)
+
+            # 4. News / Event
             if news_message.strip():
                 for chunk in _chunk(news_message):
                     _post_with_retry(

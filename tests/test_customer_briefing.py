@@ -149,11 +149,13 @@ def test_telegram_formatters_use_same_three_card_language_layer():
         }
     }
     decision = build_decision_object(parsed, ai)
-    commentary, plan, news = _render_unified_customer_messages(parsed, ai, decision)
-    assert "📊 <b>XAUUSD MARKET ANALYSIS" in commentary
-    assert "🎯 <b>XAUUSD TRADE PLAN" in plan
-    assert "<b>Entry:</b> 3,764.90" in plan
-    assert "<b>CFD:</b> 3,754.40" in commentary
+    market_read, market_map, scenario_plan, news = _render_unified_customer_messages(parsed, ai, decision)
+    assert "MARKET READ · V4" in market_read
+    assert "MARKET MAP · V4" in market_map
+    assert "SCENARIO / TRADE PLAN · V4" in scenario_plan
+    assert "<b>CFD:</b> 3,754.40" in market_read
+    assert "ENTRY PERMISSION: BLOCKED" in scenario_plan or "ENTRY PERMISSION: ALLOWED" in scenario_plan
+    assert "<b>Entry:</b>" not in scenario_plan
     assert news == ""
 
 

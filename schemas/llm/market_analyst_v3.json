@@ -289,9 +289,43 @@
     },
     "narrative": {
       "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      }
+      "additionalProperties": false,
+      "properties": {
+        "now": {
+          "type": "string"
+        },
+        "change": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        },
+        "conflict": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "macro": {
+          "type": "string"
+        },
+        "derivatives": {
+          "type": "string"
+        },
+        "positioning": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "now",
+        "change",
+        "why",
+        "conflict",
+        "action",
+        "macro",
+        "derivatives",
+        "positioning"
+      ]
     },
     "evidence_refs": {
       "type": "array",

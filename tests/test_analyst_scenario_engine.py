@@ -54,7 +54,7 @@ def test_level_reached_is_not_confirmation():
 
 def test_both_sides_armed_means_breakout_wait_not_no_trade():
     state = base_state()
-    state['price']['cfd'] = 4100.0
+    state['price']['cfd'] = 4135.0
     result = build_market_scenarios(state)
     assert result['decision']['state'] == 'RANGE_OR_BREAKOUT_WAIT'
 
