@@ -360,6 +360,9 @@ def test_wait_range_keeps_two_opposite_boundaries_as_oco():
 
 def test_long_support_contingency_can_be_ready_with_five_structural_targets():
     state = _state(price=4160.0)
+    # Remove the higher-priority reclaim route so the tactical alternative is
+    # explicitly the LONG_SUPPORT setup carrying the LONG_SUPPORT side label.
+    state["market_map"]["long_reclaim_trigger"] = None
     state["market_map"]["long_support_trade_targets"] = [
         4220.0, 4230.0, 4240.0, 4250.0, 4260.0,
     ]
