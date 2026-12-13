@@ -195,12 +195,12 @@ def test_customer_card_sanitizer_preserves_paragraphs_and_collapses_excess_blank
 
 def test_telegram_routine_bundle_can_skip_triggered_news_card(monkeypatch):
     import src.telegram as telegram
+    import src.market_analyst_v4 as v4
 
     order = []
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(telegram, "build_decision_object", lambda parsed, ai: build_decision_object(parsed, ai))
-    monkeypatch.setattr(telegram, "render_market_analysis_card", lambda decision: "ANALYSIS")
-    monkeypatch.setattr(telegram, "render_trade_plan_card", lambda decision: "TRADE")
+    monkeypatch.setattr(v4, "render_v4_bundle", lambda parsed, ai, decision: ("MARKET_READ", "MARKET_MAP", "SCENARIO"))
     monkeypatch.setattr(telegram, "render_macro_news", lambda parsed, ai: "NEWS")
     monkeypatch.setattr(telegram, "_post_with_retry", lambda url, payload, **kwargs: order.append(payload["text"]))
 
@@ -210,7 +210,7 @@ def test_telegram_routine_bundle_can_skip_triggered_news_card(monkeypatch):
     }
     telegram.send(parsed, {}, chat_ids=["123"], include_news=False)
 
-    assert order == ["ANALYSIS", "TRADE"]
+    assert order == ["MARKET_READ", "MARKET_MAP", "SCENARIO"]
 
 
 def test_runtime_quality_stale_issue_fails_closed_even_when_status_is_pass():
