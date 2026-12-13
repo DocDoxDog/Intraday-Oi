@@ -1141,6 +1141,22 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
                     else str(contingency_source.get("reason") or "INCOMPLETE_SOURCE_DERIVED_LEVELS")
                 ),
             }
+    if not contingency_plan and isinstance(contingency_source, dict):
+        # Keep the alternative section visible even when market conditions
+        # have not produced an alternative route or a complete price ladder.
+        # No direction or numeric level is inferred for this placeholder.
+        contingency_plan = {
+            "is_ready": False,
+            "direction": "NONE",
+            "order_type": str(contingency_source.get("order_type") or ""),
+            "route": str(contingency_source.get("route") or ""),
+            "conditions": list(contingency_source.get("conditions") or [])[:3],
+            "reason": str(
+                contingency_source.get("reason")
+                or "ALTERNATIVE_ROUTE_NOT_READY"
+            ),
+        }
+
     watch = scenario.pop("watch_levels", ())
     failure = {
         "trigger_text": (
@@ -1719,17 +1735,25 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
 
     alternative = decision.contingency_plan or decision.alternative_scenario or {}
     alternative_lines: list[str] = []
-    if alternative and str(alternative.get("direction") or "").upper() in {"BUY", "SELL"}:
-        alt_side = str(alternative.get("direction")).upper()
+    alternative_direction = str(alternative.get("direction") or "NONE").upper()
+    has_contingency_contract = bool(
+        alternative
+        and (
+            "is_ready" in alternative
+            or alternative_direction in {"BUY", "SELL"}
+        )
+    )
+    if has_contingency_contract:
+        alt_side = alternative_direction
         alt_type = str(alternative.get("order_type") or "").replace("_", " ").strip()
         alt_route = str(alternative.get("route") or "").strip()
-        alt_label = alt_type or alt_side
+        alt_label = alt_type or (alt_side if alt_side in {"BUY", "SELL"} else "CONTINGENCY")
         route_suffix = f" · {alt_route}" if alt_route else ""
         alternative_lines = [
             f"<b>แผนทางเลือก — {alt_label}{route_suffix} (Contingency Only)</b>",
             "ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน",
         ]
-        if bool(alternative.get("is_ready")):
+        if bool(alternative.get("is_ready")) and alt_side in {"BUY", "SELL"}:
             alt_targets = [alternative.get(f"tp{idx}") for idx in range(1, 6)]
             alternative_lines.extend(level_lines(
                 "ระดับแผนทางเลือก",
