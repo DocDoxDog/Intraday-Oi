@@ -446,8 +446,8 @@ def validate_pending_orders(
             continue
         targets.sort(key=lambda t: abs(t - entry))
         fixed = dict(order)
-        fixed["targets"] = targets[:4]
-        fixed["rr"] = [_risk_reward(side, entry, stop, t) for t in targets[:4]]
+        fixed["targets"] = targets[:5]
+        fixed["rr"] = [_risk_reward(side, entry, stop, t) for t in targets[:5]]
         valid.append(fixed)
     return valid, rejected
 
@@ -1409,8 +1409,8 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
             "order_type": route.get("order_type"),
             "entry": route.get("trigger"),
             "stop": route.get("stop"),
-            "targets": list(route.get("targets") or [])[:4],
-            "rr": list(route.get("rr") or [])[:4],
+            "targets": list(route.get("targets") or [])[:5],
+            "rr": list(route.get("rr") or [])[:5],
             "intervening_levels": list(route.get("intervening_levels") or [])[:3],
             "state": route.get("state"),
             "cancel_if": route.get("cancel_if"),
@@ -1548,8 +1548,59 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
     else:
         permission = "WAIT_CONFIRMATION"
 
+    # The contingency publication contract is deliberately stricter than the
+    # primary pending-plan contract: show its full numeric ladder only when
+    # Entry, SL and five source-derived reward-side targets are all present.
+    contingency_route = alternative if isinstance(alternative, dict) else {}
+    contingency_side = str(contingency_route.get("side") or "").upper()
+    contingency_entry = _n(
+        contingency_route.get("trigger")
+        if contingency_route.get("trigger") is not None
+        else contingency_route.get("entry_reference")
+    )
+    contingency_stop = _n(contingency_route.get("stop"))
+    contingency_targets: list[float] = []
+    for raw_target in contingency_route.get("targets") or []:
+        target = _n(raw_target)
+        if target is None or contingency_entry is None:
+            continue
+        if _risk_reward(contingency_side, contingency_entry, contingency_stop, target) is None:
+            continue
+        if target not in contingency_targets:
+            contingency_targets.append(target)
+    contingency_targets = contingency_targets[:5]
+    contingency_rr = [
+        _risk_reward(contingency_side, contingency_entry, contingency_stop, target)
+        for target in contingency_targets
+    ]
+    contingency_ready = bool(
+        contingency_side in {"LONG", "SHORT"}
+        and contingency_entry is not None
+        and contingency_stop is not None
+        and len(contingency_targets) == 5
+        and len(contingency_rr) == 5
+        and all(value is not None for value in contingency_rr)
+    )
+    contingency_plan = {
+        "is_ready": contingency_ready,
+        "side": contingency_side or None,
+        "route": contingency_route.get("route"),
+        "order_type": contingency_route.get("order_type"),
+        "entry": contingency_entry,
+        "stop": contingency_stop,
+        "targets": contingency_targets,
+        "rr": contingency_rr,
+        "conditions": list(
+            contingency_route.get("confirmation")
+            or contingency_route.get("conditions")
+            or []
+        )[:4],
+        "reason": "READY" if contingency_ready else "INCOMPLETE_SOURCE_DERIVED_LEVELS",
+    }
+
     return {
         "version": "trade-plan-v4-two-scenario",
+        "contingency_plan": contingency_plan,
         "state": overall,
         "htf_context": htf,
         "structural_bias": structural_bias,
