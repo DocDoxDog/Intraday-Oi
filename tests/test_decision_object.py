@@ -67,11 +67,11 @@ def test_one_decision_object_drives_both_cards_without_contradiction():
     trade = render_trade_plan_card(decision)
 
     assert decision.action == "WAIT"
-    assert "คำสั่งตอนนี้: รอ" in analysis
-    assert "สถานะ: รอ" in trade
-    assert "\n\nภาพตลาด —" in analysis
-    assert "\n\nOptions และความผันผวน —" in analysis
-    assert "Entry:" in trade and "\nSL:" in trade and "\nTP1:" in trade
+    assert "<b>Regime:</b>" in analysis and "Compression" in analysis
+    assert "<b>สถานะ:</b> รอ" in trade
+    assert "\n\n<b>1. Executive Thesis" in analysis
+    assert "\n\n<b>2. Derivatives and Volatility Microstructure Analysis</b>" in analysis
+    assert "<b>Entry:</b>" in trade and "<b>SL:</b>" in trade and "<b>TP1:</b>" in trade
     assert "/100" not in analysis
     assert "SL:" not in analysis
     assert "TP1:" not in analysis
@@ -90,17 +90,17 @@ def test_card_one_contains_no_execution_fields_or_raw_state():
         "{", "}", "version=", "regime=", "bias=", "53/100",
         "SMC", "Wyckoff", "CRT", "Elliott", "MSNR", "ORB",
         "CISD", "BSL/SSL", "FVG", "BOS", "CHoCH",
-        "Positive Gamma", "Negative Gamma",
     )
     for token in forbidden:
         assert token.lower() not in text.lower()
+    assert "positive gamma" in text.lower() or "negative gamma" in text.lower()
 
 
 def test_card_two_is_concise_and_does_not_duplicate_analysis():
     decision = build_decision_object(_parsed(), {})
     text = render_trade_plan_card(decision)
 
-    assert "🎯 XAUUSD TRADE PLAN" in text
+    assert "🎯 <b>XAUUSD TRADE PLAN" in text
     assert "โครงสร้าง Options / OI / Volatility" not in text
     assert "โครงสร้างราคาและโมเมนตัม" not in text
     assert "SL:" in text
@@ -116,8 +116,8 @@ def test_stale_data_fails_closed_and_suppresses_execution():
     trade = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
-    assert "สถานะตลาด: ข้อมูลยังไม่พร้อม" in analysis
-    assert "สถานะ: งดเปิดสถานะใหม่" in trade
+    assert "<b>Regime:</b> Data Degraded (ข้อมูลยังไม่พร้อม)" in analysis
+    assert "<b>สถานะ:</b> งดเปิดสถานะใหม่" in trade
     assert "Entry:" not in trade
     assert "SL:" not in trade
     assert "TP1:" not in trade
@@ -128,7 +128,7 @@ def test_invalid_data_fails_closed():
     decision = build_decision_object(parsed, {})
 
     assert decision.action == "NO TRADE"
-    assert "สถานะ: งดเปิดสถานะใหม่" in render_trade_plan_card(decision)
+    assert "<b>สถานะ:</b> งดเปิดสถานะใหม่" in render_trade_plan_card(decision)
 
 
 def test_combined_wall_is_preserved_as_one_structural_zone():
@@ -323,7 +323,7 @@ def test_active_trade_is_preserved_when_new_entry_is_blocked():
     assert decision.action == "NO TRADE"
     assert "<b>สถานะ:</b> ถือ BUY อยู่" in text
     assert "<b>Entry:</b> 3,788.00" in text
-    assert "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้" not in text
+    assert "ให้รอจนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้" not in text
 
 
 def test_partial_data_fails_closed_and_has_low_confidence():
