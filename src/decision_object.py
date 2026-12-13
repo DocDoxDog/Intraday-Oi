@@ -1412,22 +1412,49 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
             "ที่ยืนยันได้จากข้อมูลรอบนี้"
         )
 
-    if gex is not None and gex < 0:
-        gamma_thesis = (
-            f"Net GEX อยู่ในฝั่ง <b>Negative Gamma ({_money_millions(gex)})</b> "
-            "ตามสมมติฐาน Dealer Hedging แรง hedge อาจขยายการเคลื่อนไหวเมื่อราคา "
-            "Breakout หรือ Breakdown ผ่านระดับสำคัญได้จริง"
+    effective_gamma_regime = str(o.get("gamma_regime") or "").strip()
+    if effective_gamma_regime == "เร่งการแกว่ง":
+        aggregate_note = (
+            f" โดย Net GEX รวมอยู่ที่ {_money_millions(gex)}"
+            if gex is not None else ""
         )
-    elif gex is not None and gex > 0:
+        flip_note = (
+            f" และราคาอยู่{_level_relation(gamma_flip, cfd)} Gamma Flip {_fmt(gamma_flip)}"
+            if gamma_flip is not None else ""
+        )
         gamma_thesis = (
-            f"Net GEX อยู่ในฝั่ง <b>Positive Gamma ({_money_millions(gex)})</b> "
-            "ตามสมมติฐาน Dealer Hedging แรง hedge มีแนวโน้มช่วยหน่วงความผันผวน "
+            "<b>Gamma Regime: Negative Gamma / Volatility Expansion</b>"
+            + aggregate_note
+            + flip_note
+            + ". ตามสมมติฐาน Dealer Hedging แรง Hedge อาจเร่งการเคลื่อนไหว "
+            "เมื่อราคาหลุดหรือยืนพ้นระดับสำคัญได้จริง"
+        )
+    elif effective_gamma_regime == "หน่วงการแกว่ง":
+        aggregate_note = (
+            f" โดย Net GEX รวมอยู่ที่ {_money_millions(gex)}"
+            if gex is not None else ""
+        )
+        flip_note = (
+            f" และราคาอยู่{_level_relation(gamma_flip, cfd)} Gamma Flip {_fmt(gamma_flip)}"
+            if gamma_flip is not None else ""
+        )
+        gamma_thesis = (
+            "<b>Gamma Regime: Positive Gamma / Volatility Damping</b>"
+            + aggregate_note
+            + flip_note
+            + ". ตามสมมติฐาน Dealer Hedging แรง Hedge อาจช่วยหน่วงความผันผวน "
             "และเพิ่มโอกาสที่ราคาจะกลับเข้าหาค่าเฉลี่ยบริเวณ Strike ที่มี OI หนาแน่น"
+        )
+    elif gex is not None:
+        gamma_label = "Positive Gamma" if gex > 0 else "Negative Gamma" if gex < 0 else "Near-Zero Gamma"
+        gamma_thesis = (
+            f"<b>Net GEX: {gamma_label} ({_money_millions(gex)})</b> "
+            "แต่ยังไม่มี Gamma Regime ที่ยืนยันได้เพียงพอจะสรุปกลไก Hedge บริเวณราคาปัจจุบัน"
         )
     else:
         gamma_thesis = (
-            "ยังไม่มีค่า Net GEX ที่ยืนยันได้ จึงยังสรุปทิศทางแรง Dealer Hedging "
-            "จาก Gamma ไม่ได้"
+            "ยังไม่มีค่า Net GEX หรือ Gamma Regime ที่ยืนยันได้ "
+            "จึงยังสรุปทิศทางแรง Dealer Hedging จาก Gamma ไม่ได้"
         )
 
     liquidity_labels = {
