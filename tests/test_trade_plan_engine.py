@@ -452,4 +452,6 @@ def test_contingency_readiness_requires_five_source_derived_targets():
 
     assert incomplete["alternative_setup"]["route"] == "SELL_REJECTION"
     assert incomplete["contingency_plan"]["is_ready"] is False
-    assert incomplete["contingency_plan"]["targets"] == []
+    assert incomplete["contingency_plan"]["targets"] == [4160.0, 4150.0]
+    # Source-derived partial levels remain internal evidence; presentation is
+    # gated by is_ready and must not expose this incomplete price ladder.
