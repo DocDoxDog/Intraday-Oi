@@ -1334,16 +1334,21 @@ def _price_reference_lines(
     price = _n(price_reference.get("price"))
     symbol = str(price_reference.get("symbol") or "XAU/USD")
     source = str(price_reference.get("source") or "unknown")
-    timestamp = _observed_ict(price_reference.get("market_timestamp"))
-    received_at = _observed_ict(price_reference.get("received_at"))
-    snapshot_id = str(price_reference.get("snapshot_id") or "UNAVAILABLE")[:10]
+    raw_timestamp = price_reference.get("market_timestamp")
+    raw_received_at = price_reference.get("received_at")
+    timestamp = _observed_ict(raw_timestamp)
+    received_at = _observed_ict(raw_received_at)
+    timestamp_label = timestamp if timestamp != "--:--" else "ไม่ระบุเวลา"
+    received_label = received_at if received_at != "--:--" else "ไม่ระบุเวลา"
+    raw_snapshot_id = str(price_reference.get("snapshot_id") or "").strip()
+    snapshot_id = raw_snapshot_id[:12] if raw_snapshot_id else "UNAVAILABLE"
     quality = str(price_reference.get("quality_status") or "UNKNOWN").upper()
     if quality in {"FRESH"} and price is not None:
         return []
     price_label = _fmt(price) if price is not None else "unavailable"
     lines = [
-        f"ราคาอ้างอิง {symbol}: {price_label} · {source} · ตลาด {timestamp} ICT · {quality}",
-        f"รับข้อมูล {received_at} ICT · Snapshot: {snapshot_id} · Spot reference — not Exness XAUUSDm execution price",
+        f"ราคาอ้างอิง {symbol}: {price_label} · {source} · ตลาด {timestamp_label} ICT · {quality}",
+        f"รับข้อมูล {received_label} ICT · Snapshot: {snapshot_id} · Spot reference — not Exness XAUUSDm execution price",
     ]
     if quality in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}:
         if active_trade:
