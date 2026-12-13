@@ -52,7 +52,7 @@ def test_telegram_skips_empty_macro_news_card(monkeypatch):
     )
 
     assert len(sent) == 2
-    assert "🏛️ <b>XAUUSD ANALYSIS" in sent[0]
+    assert "📊 <b>XAUUSD MARKET ANALYSIS" in sent[0]
     assert "TRADE PLAN" in sent[1]
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)
 
