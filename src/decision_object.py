@@ -1589,9 +1589,14 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
 
     reference_lines = _price_reference_lines(decision.price_reference)
     header = [
-        f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict} น.</b>",
-        f"<b>Regime:</b> {regime} ({decision.market_state})",
-        f"<b>CFD:</b> {_fmt(cfd)} | <b>Fut:</b> {_fmt(fut)} | <b>Basis:</b> {_signed(basis)}",
+        "<b>OI BOT:</b>",
+        f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>",
+        (
+            f"<b>สถานะตลาด:</b> {decision.market_state} · "
+            f"<b>คำสั่งตอนนี้:</b> {_customer_action_label(decision.action)} · "
+            f"<b>ความมั่นใจ:</b> {_customer_confidence_label(decision.confidence)}"
+        ),
+        f"<b>CFD:</b> {_fmt(cfd)} | <b>Futures:</b> {_fmt(fut)} | <b>Basis:</b> {_signed(basis)}",
         f"<b>IV:</b> {_fmt(iv)}% | <b>DTE:</b> {_fmt(dte)} วัน | <b>Max Pain:</b> {_fmt(max_pain)}",
     ]
     if reference_lines:
