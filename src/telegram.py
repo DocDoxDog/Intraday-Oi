@@ -473,9 +473,43 @@ def _render_unified_customer_messages(
     """Render the production V4 bundle from one canonical DecisionObject."""
     from src.market_analyst_v4 import render_v4_bundle
 
-    market_read, market_map, scenario_plan = render_v4_bundle(
-        parsed, ai_result, decision
-    )
+    try:
+        market_read, market_map, scenario_plan = render_v4_bundle(
+            parsed, ai_result, decision
+        )
+    except Exception as exc:
+        print(
+            f"⚠️ V4 customer renderer failed: {type(exc).__name__}: {exc}; "
+            "using fail-closed V4 delivery cards",
+            flush=True,
+        )
+        as_of = decision.as_of_ict or "--:--"
+        market_read = "\\n".join([
+            "<b>OI BOT — MARKET READ · V4</b>",
+            f"📊 <b>XAUUSD MARKET ANALYSIS — {as_of} ICT</b>",
+            "<b>Market Regime:</b> DEGRADED · <b>Expectation:</b> UNKNOWN · "
+            "<b>Execution:</b> NO TRADE · <b>Confidence:</b> ต่ำ",
+            "V4 renderer unavailable — ไม่สามารถสร้าง Market Read ที่ผ่านการตรวจสอบได้",
+            "งดเปิดสถานะใหม่จนกว่าระบบวิเคราะห์จะกลับมาทำงานปกติ",
+            "<code>market-analyst-v4-scenario-first · telegram-v4-three-card</code>",
+        ])
+        market_map = "\\n".join([
+            "<b>OI BOT — MARKET MAP · V4</b>",
+            f"📍 <b>XAUUSD STRUCTURE MAP — {as_of} ICT</b>",
+            "Structural Support / Resistance: UNKNOWN",
+            "Gamma Context: UNKNOWN — ไม่ใช้ระดับ Gamma เป็น Execution Target",
+            "Market Map renderer failed; do not infer missing levels.",
+        ])
+        scenario_plan = "\\n".join([
+            "<b>OI BOT — SCENARIO / TRADE PLAN · V4</b>",
+            f"🎯 <b>XAUUSD CONDITIONAL TRADE PLAN — {as_of} ICT</b>",
+            "<b>Overall Scenario State:</b> DATA_INSUFFICIENT",
+            "<b>System Execution Decision:</b> NO TRADE",
+            "<b>LONG SCENARIO:</b> UNKNOWN",
+            "<b>SHORT SCENARIO:</b> UNKNOWN",
+            "<b>ENTRY PERMISSION: BLOCKED</b> · V4_RENDERER_FAILURE",
+            "ไม่แสดง Entry/SL/TP เดิมเมื่อ Scenario Engine ทำงานไม่สำเร็จ",
+        ])
     event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
     card3_due = bool(event_state.get("customer_card_alert_actions"))
     news_message = render_macro_news(parsed, ai_result) if include_news and card3_due else ""
