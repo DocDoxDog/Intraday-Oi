@@ -140,13 +140,14 @@ def _status(
 def build_market_scenarios(state: dict[str, Any]) -> dict[str, Any]:
     market, current = _market(state), _n((state.get("price") or {}).get("cfd"))
     long_trigger, short_trigger = _n(market.get("long_trigger")), _n(market.get("short_trigger"))
+    gamma = state.get("gamma") or {}
     result = {
         "version": "market-analyst-v4",
         "current_price": current,
         "context": {
-            "gamma_mean": _n(market.get("pivot")),
-            "positive_gamma_zone": _n(market.get("positive_gamma_zone")),
-            "negative_gamma_zone": _n(market.get("negative_gamma_zone")),
+            "gamma_mean": _n(market.get("pivot")) if _n(market.get("pivot")) is not None else _n(gamma.get("gamma_mean") or gamma.get("pivot")),
+            "positive_gamma_zone": _n(market.get("positive_gamma_zone")) if _n(market.get("positive_gamma_zone")) is not None else _n(gamma.get("positive_gamma_zone")),
+            "negative_gamma_zone": _n(market.get("negative_gamma_zone")) if _n(market.get("negative_gamma_zone")) is not None else _n(gamma.get("negative_gamma_zone")),
             "note": "Gamma levels are context, not directional triggers or automatic targets.",
         },
         "scenarios": {},
@@ -159,8 +160,11 @@ def build_market_scenarios(state: dict[str, Any]) -> dict[str, Any]:
         status = _status(state, side, trigger, stop, confirmation)
         result["scenarios"][key] = {
             "side": side, "status": status,
-            "trigger": {"level": trigger, "condition": "acceptance beyond trigger",
-                        "source": "STRUCTURAL_OPTION_WALL"},
+            "trigger": {
+                "level": trigger,
+                "condition": "acceptance beyond trigger",
+                "source": str(((market.get("roles") or {}).get("long_trigger" if side == "LONG" else "short_trigger")) or "DETERMINISTIC_MARKET_MAP"),
+            },
             "confirmation": confirmation,
             "invalidation": {"level": stop, "source": stop_source},
             "structural_path": target_data["structural_path"],
@@ -179,6 +183,7 @@ def _overall_decision(result: dict[str, Any]) -> dict[str, Any]:
     bull, bear = result["scenarios"]["long"], result["scenarios"]["short"]
     confirmed = [x for x in (bull, bear) if x["status"] == "CONFIRMED"]
     reached = [x for x in (bull, bear) if x["status"] == "LEVEL_REACHED_WAIT_CONFIRMATION"]
+    invalidated = [x for x in (bull, bear) if x["status"] == "INVALIDATED"]
     if len(confirmed) == 1:
         return {"state": "DIRECTIONAL_CONFIRMATION", "side": confirmed[0]["side"],
                 "reason": "trigger and deterministic confirmation are aligned"}
@@ -188,4 +193,11 @@ def _overall_decision(result: dict[str, Any]) -> dict[str, Any]:
     if bull["status"] == "ARMED" and bear["status"] == "ARMED":
         return {"state": "RANGE_OR_BREAKOUT_WAIT", "side": "NONE",
                 "reason": "both scenarios remain conditional"}
+    if len(invalidated) == 2:
+        return {"state": "BOTH_SCENARIOS_INVALIDATED", "side": "NONE",
+                "reason": "both directional scenarios breached their invalidation levels"}
+    if len(invalidated) == 1:
+        remaining = bear if invalidated[0] is bull else bull
+        return {"state": "ONE_SCENARIO_INVALIDATED", "side": remaining["side"],
+                "reason": "one directional scenario is invalidated; the other remains independent"}
     return {"state": "DATA_INSUFFICIENT", "side": "NONE", "reason": "required structural evidence is missing"}
