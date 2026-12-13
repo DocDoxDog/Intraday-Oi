@@ -41,7 +41,7 @@ def test_line_analysis_is_analysis_first_and_plain_language():
         "macro": "มีข่าวสำคัญที่ตลาดกำลังรอ",
     }
     message = line.format_message(parsed, ai)
-    assert "🏛️ <b>XAUUSD ANALYSIS" in message
+    assert "📊 <b>XAUUSD MARKET ANALYSIS" in message
     assert "<b>DTE:</b> 0.55 วัน" in message
     assert "ราคา" in message
     assert "1. Executive Thesis" in message
