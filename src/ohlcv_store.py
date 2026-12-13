@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from src.market_calendar import is_bar_open, is_market_open
+
 
 ICT_OFFSET_HOURS = 7
 SUPPORTED_TIMEFRAMES = {"m5", "m15", "h1", "h4"}
@@ -36,20 +38,16 @@ def _ts(value: Any) -> datetime | None:
         return None
 
 
-def is_market_closed_bar(ts_utc: datetime) -> bool:
-    local = ts_utc.astimezone(timezone(timedelta(hours=ICT_OFFSET_HOURS)))
-    minutes = local.hour * 60 + local.minute
-    weekday = (local.weekday())  # Mon=0..Sun=6
-    weekend = (
-        (weekday == 5 and minutes >= 4 * 60)
-        or weekday == 6
-        or (weekday == 0 and minutes < 5 * 60)
-    )
-    daily_break = 4 * 60 <= minutes < 5 * 60
-    return weekend or daily_break
+def is_market_closed_bar(ts_utc: datetime, profile: str = "GOLD_COMPOSITE") -> bool:
+    return not is_market_open(ts_utc, profile)
 
 
-def clean_ohlcv_rows(rows: list[dict[str, Any]], *, timeframe: str) -> list[dict[str, Any]]:
+def clean_ohlcv_rows(
+    rows: list[dict[str, Any]],
+    *,
+    timeframe: str,
+    market_profile: str = "GOLD_COMPOSITE",
+) -> list[dict[str, Any]]:
     tf = str(timeframe).lower()
     if tf not in SUPPORTED_TIMEFRAMES:
         return []
@@ -61,7 +59,7 @@ def clean_ohlcv_rows(rows: list[dict[str, Any]], *, timeframe: str) -> list[dict
         o, h, l, c = (_num(row.get(k)) for k in ("open", "high", "low", "close"))
         if ts is None or None in (o, h, l, c):
             continue
-        if is_market_closed_bar(ts):
+        if not is_bar_open(ts, tf, market_profile):
             continue
         if h < l or o <= 0 or h <= 0 or l <= 0 or c <= 0:
             continue
@@ -92,6 +90,7 @@ def upsert_market_ohlcv(
         cleaned = clean_ohlcv_rows(
             ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or [],
             timeframe=timeframe,
+            market_profile="GOLD_COMPOSITE",
         )
         for row in cleaned:
             rows.append({
@@ -106,6 +105,7 @@ def upsert_market_ohlcv(
         cleaned = clean_ohlcv_rows(
             futures.get(timeframe) or futures.get(timeframe.upper()) or [],
             timeframe=timeframe,
+            market_profile="CME_GC",
         )
         for row in cleaned:
             rows.append({
