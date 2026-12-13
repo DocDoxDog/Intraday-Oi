@@ -803,9 +803,9 @@ def test_contingency_explicit_false_suppresses_all_alternative_numeric_levels():
 
     assert decision.contingency_plan["is_ready"] is False
     assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
-    assert "Entry: 3,796.00" not in card
+    assert "3,796.00" not in card
     assert "SL: 3,802.00" not in card
-    assert "TP1: 3,786.00" not in card
+    assert "3,786.00" not in card
 
 
 def test_contingency_placeholder_is_shown_when_no_alternative_route_exists():
