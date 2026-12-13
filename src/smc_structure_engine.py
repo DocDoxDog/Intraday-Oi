@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from math import isfinite
 from typing import Any
 
+from src.market_calendar import is_bar_open, is_market_open
+
 
 def _num(value: Any) -> float | None:
     if value in (None, "") or isinstance(value, bool):
@@ -37,26 +39,10 @@ def _rows(parsed: dict[str, Any], timeframe: str) -> list[dict[str, Any]]:
             continue
         stamp = row.get("datetime") or row.get("time") or row.get("ts_utc")
         candle_range = values["high"] - values["low"]
+        if not stamp or not is_bar_open(stamp, timeframe, "GOLD_COMPOSITE"):
+            continue
         if timeframe.lower() == "h1" and candle_range < 0.25:
             continue
-        if stamp is not None:
-            try:
-                bar_time = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-                if bar_time.tzinfo is None:
-                    bar_time = bar_time.replace(tzinfo=timezone.utc)
-                local = bar_time.astimezone(timezone.utc) + timedelta(hours=7)
-                minutes = local.hour * 60 + local.minute
-                weekday = local.weekday()
-                daily_break = 4 * 60 <= minutes < 5 * 60
-                weekend = (
-                    (weekday == 5 and minutes >= 4 * 60)
-                    or weekday == 6
-                    or (weekday == 0 and minutes < 5 * 60)
-                )
-                if (daily_break or weekend) and candle_range < 0.25:
-                    continue
-            except (TypeError, ValueError):
-                pass
         if candle_range == 0 and values["open"] == values["close"]:
             continue
         rows.append({
@@ -290,16 +276,7 @@ def _fresh_live_quote(parsed: dict[str, Any], timeframe: str, rows: list[dict[st
     max_lag = 45 * 60 if timeframe.lower() == "m15" else 135 * 60
     if lag < -60 or lag > max_lag:
         return None
-    local = observed_time.astimezone(timezone.utc) + timedelta(hours=7)
-    weekday = local.weekday()
-    minutes = local.hour * 60 + local.minute
-    daily_break = 4 * 60 <= minutes < 5 * 60
-    weekend = (
-        (weekday == 5 and minutes >= 4 * 60)
-        or weekday == 6
-        or (weekday == 0 and minutes < 5 * 60)
-    )
-    return None if daily_break or weekend else quote
+    return quote if is_market_open(observed_time, "GOLD_COMPOSITE") else None
 
 
 def build_smc_structure(parsed: dict[str, Any], timeframe: str = "m15") -> dict[str, Any]:
