@@ -284,7 +284,7 @@ def test_wall_values_do_not_create_a_fake_price_range():
     assert decision.price_structure["range_low"] is None
     assert decision.price_structure["range_high"] is None
     analysis = render_market_analysis_card(decision)
-    assert "ยังระบุกรอบหลักไม่ได้" in analysis
+    assert "ยังไม่มีกรอบระยะสั้น" in analysis
 
 
 def test_limit_order_gets_touch_and_hold_conditions_not_breakout_conditions():
@@ -321,8 +321,8 @@ def test_active_trade_is_preserved_when_new_entry_is_blocked():
     text = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
-    assert "สถานะ: ถือ BUY อยู่" in text
-    assert "Entry: 3,788.00" in text
+    assert "<b>สถานะ:</b> ถือ BUY อยู่" in text
+    assert "<b>Entry:</b> 3,788.00" in text
     assert "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้" not in text
 
 
@@ -429,7 +429,7 @@ def test_armed_incomplete_route_is_described_but_does_not_publish_partial_levels
     assert decision.primary_scenario["execution_state"] == "ARMED"
     assert decision.primary_scenario["plan_complete"] is False
     assert "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข" in card
-    assert "ระดับราคา Entry / SL / TP ยังไม่ครบ" in card
+    assert "ระดับ Entry / SL / TP ยังไม่ครบจากข้อมูลที่ยืนยันได้" in card
     assert "Entry:" not in card
     assert "SL:" not in card
     assert "TP1:" not in card
@@ -526,9 +526,9 @@ def test_route_only_execution_selects_route_matching_structural_bias():
     assert decision.primary_scenario["tp1"] == 99.0
     card = render_trade_plan_card(decision)
     assert "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข" in card
-    assert "Entry: 105.00" in card
-    assert "SL: 108.00" in card
-    assert "TP1: 99.00" in card
+    assert "<b>Entry:</b> 105.00" in card
+    assert "<b>SL:</b> 108.00" in card
+    assert "<b>TP1:</b> 99.00" in card
 
 
 def test_only_structured_liquidity_sweep_is_rendered_as_observed_evidence():
@@ -738,10 +738,10 @@ def test_trade_plan_uses_order_type_five_targets_stop_distance_and_rr():
     card = render_trade_plan_card(decision)
 
     assert "แผนหลัก — SELL LIMIT" in card
-    assert "Entry: 3,790.00" in card
-    assert "SL: 3,798.00 (8.00 $)" in card
-    assert "TP1: 3,780.00 (1.25 RR)" in card
-    assert "TP5: 3,760.00 (3.75 RR)" in card
+    assert "<b>Entry:</b> 3,790.00" in card
+    assert "<b>SL:</b> 3,798.00 (8.00 $)" in card
+    assert "<b>TP1:</b> 3,780.00 (1.25 RR)" in card
+    assert "<b>TP5:</b> 3,760.00 (3.75 RR)" in card
 
 
 def test_contingency_plan_requires_five_source_derived_targets_and_renders_full_ladder():
@@ -776,8 +776,8 @@ def test_contingency_plan_requires_five_source_derived_targets_and_renders_full_
 
     assert decision.contingency_plan["is_ready"] is True
     assert "ระดับแผนทางเลือก" in card
-    assert "Entry: 3,796.00" in card
-    assert "TP5: 3,766.00" in card
+    assert "<b>Entry:</b> 3,796.00" in card
+    assert "<b>TP5:</b> 3,766.00" in card
 
 
 def test_contingency_explicit_false_suppresses_all_alternative_numeric_levels():
@@ -848,7 +848,7 @@ def test_confirmed_execution_is_rendered_as_buy_now_not_pending_order():
     assert decision.action == "BUY"
     assert "แผนหลัก — BUY NOW" in card
     assert "แผนหลัก — BUY STOP" not in card
-    assert "TP5: 3,821.33" in card
+    assert "<b>TP5:</b> 3,821.33" in card
 
 
 def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
@@ -870,4 +870,4 @@ def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
 
     assert "ราคาอ้างอิง XAU/USD" not in analysis
     assert "ราคาอ้างอิง XAU/USD" not in trade
-    assert "CFD 3,785.53 | Futures 3,809.20" in analysis
+    assert "<b>CFD:</b> 3,785.53 | <b>Fut:</b> 3,809.20" in analysis
