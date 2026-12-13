@@ -65,7 +65,7 @@ def test_structure_uses_fresh_quote_only_when_market_is_open_and_bar_is_recent()
     assert candles[-1]["close"] != 998.5
 
 
-def test_structure_falls_back_to_last_bar_during_weekend_even_with_fresh_snapshot():
+def test_structure_falls_back_to_last_valid_bar_during_weekend_even_with_fresh_snapshot():
     candles = _rows([10 + (i % 7) for i in range(60)])
     candles[-1]["datetime"] = "2026-12-13T03:00:00Z"
     parsed = {
@@ -80,5 +80,6 @@ def test_structure_falls_back_to_last_bar_during_weekend_even_with_fresh_snapsho
         "technical_context": {"ohlcv": {"m15": candles}},
     }
     result = build_smc_structure(parsed, "m15")
-    assert result["current_quote"] == candles[-1]["close"]
+    assert result["current_quote"] == candles[-2]["close"]
+    assert result["last_candle_at"] == candles[-2]["datetime"]
     assert result["quote_status"] == "LAST_AVAILABLE_BAR"
