@@ -171,8 +171,23 @@ def test_gemini_schema_strips_jsonschema_only_keywords():
                 "type": "array",
                 "items": {"type": "string", "maxLength": 20},
             },
+            "conflicts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "description": {
+                            "type": "string",
+                            "description": "actual user-facing conflict description",
+                        },
+                        "severity": {"type": "string"},
+                    },
+                    "required": ["description", "severity"],
+                },
+            },
         },
-        "required": ["bias"],
+        "required": ["bias", "conflicts"],
     }
 
     provider = _gemini_response_schema(canonical)
@@ -183,7 +198,25 @@ def test_gemini_schema_strips_jsonschema_only_keywords():
     assert "minimum" not in provider["properties"]["bias"]
     assert "maxLength" not in provider["properties"]["items"]["items"]
     assert provider["properties"]["bias"]["enum"] == ["BUY", "SELL", "WAIT"]
+    conflict_item = provider["properties"]["conflicts"]["items"]
+    assert conflict_item["properties"]["description"] == {"type": "string"}
+    assert conflict_item["required"] == ["description", "severity"]
 
+
+
+def test_market_analyst_v3_gemini_schema_preserves_description_property():
+    import json
+    from pathlib import Path
+    from src.llm_router import _gemini_response_schema
+
+    schema_path = Path(__file__).resolve().parents[1] / "schemas" / "llm" / "market_analyst_v3.json"
+    canonical = json.loads(schema_path.read_text(encoding="utf-8"))
+    provider = _gemini_response_schema(canonical)
+    conflict_item = provider["properties"]["conflicts"]["items"]
+
+    assert "description" in conflict_item["properties"]
+    assert "description" in conflict_item["required"]
+    assert conflict_item["properties"]["description"]["type"] == "string"
 
 
 def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
