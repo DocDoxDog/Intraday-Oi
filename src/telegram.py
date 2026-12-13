@@ -484,7 +484,7 @@ def _render_unified_customer_messages(
             flush=True,
         )
         as_of = decision.as_of_ict or "--:--"
-        market_read = "\\n".join([
+        market_read = "\n".join([
             "<b>OI BOT — MARKET READ · V4</b>",
             f"📊 <b>XAUUSD MARKET ANALYSIS — {as_of} ICT</b>",
             "<b>Market Regime:</b> DEGRADED · <b>Expectation:</b> UNKNOWN · "
@@ -493,14 +493,14 @@ def _render_unified_customer_messages(
             "งดเปิดสถานะใหม่จนกว่าระบบวิเคราะห์จะกลับมาทำงานปกติ",
             "<code>market-analyst-v4-scenario-first · telegram-v4-three-card</code>",
         ])
-        market_map = "\\n".join([
+        market_map = "\n".join([
             "<b>OI BOT — MARKET MAP · V4</b>",
             f"📍 <b>XAUUSD STRUCTURE MAP — {as_of} ICT</b>",
             "Structural Support / Resistance: UNKNOWN",
             "Gamma Context: UNKNOWN — ไม่ใช้ระดับ Gamma เป็น Execution Target",
             "Market Map renderer failed; do not infer missing levels.",
         ])
-        scenario_plan = "\\n".join([
+        scenario_plan = "\n".join([
             "<b>OI BOT — SCENARIO / TRADE PLAN · V4</b>",
             f"🎯 <b>XAUUSD CONDITIONAL TRADE PLAN — {as_of} ICT</b>",
             "<b>Overall Scenario State:</b> DATA_INSUFFICIENT",
