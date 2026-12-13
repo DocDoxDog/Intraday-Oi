@@ -1,0 +1,234 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "analysis_status": {
+      "type": "string",
+      "enum": [
+        "CONFIRMED",
+        "DEGRADED",
+        "INSUFFICIENT_EVIDENCE"
+      ]
+    },
+    "market_overview": {
+      "type": "string"
+    },
+    "market_regime": {
+      "type": "string"
+    },
+    "macro": {
+      "type": "string"
+    },
+    "financial_engineering": {
+      "type": "string"
+    },
+    "market_microstructure": {
+      "type": "string"
+    },
+    "market_psychology": {
+      "type": "string"
+    },
+    "history_comparison": {
+      "type": "string"
+    },
+    "base_case": {
+      "type": "string"
+    },
+    "alternative_case": {
+      "type": "string"
+    },
+    "invalidation_case": {
+      "type": "string"
+    },
+    "final_trade_idea": {
+      "type": "string"
+    },
+    "what": {
+      "type": "string"
+    },
+    "why": {
+      "type": "string"
+    },
+    "positioning": {
+      "type": "string"
+    },
+    "levels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resistance_far": {
+          "type": "string"
+        },
+        "resistance_main": {
+          "type": "string"
+        },
+        "resistance_current": {
+          "type": "string"
+        },
+        "support_current": {
+          "type": "string"
+        },
+        "support_main": {
+          "type": "string"
+        },
+        "support_deep": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "resistance_far",
+        "resistance_main",
+        "resistance_current",
+        "support_current",
+        "support_main",
+        "support_deep"
+      ]
+    },
+    "scenarios": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bull": {
+          "type": "string"
+        },
+        "bear": {
+          "type": "string"
+        },
+        "sideway": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bull",
+        "bear",
+        "sideway"
+      ]
+    },
+    "bias": {
+      "type": "string",
+      "enum": [
+        "BUY",
+        "SELL",
+        "WAIT"
+      ]
+    },
+    "uncertainty": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "trade_plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "READY",
+            "CONDITIONAL",
+            "NO_TRADE"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "BUY",
+            "SELL",
+            "WAIT"
+          ]
+        },
+        "entry": {
+          "type": "string"
+        },
+        "stop_loss": {
+          "type": "string"
+        },
+        "take_profit_1": {
+          "type": "string"
+        },
+        "take_profit_2": {
+          "type": "string"
+        },
+        "setup": {
+          "type": "string"
+        },
+        "trigger": {
+          "type": "string"
+        },
+        "confirmation": {
+          "type": "string"
+        },
+        "invalidation": {
+          "type": "string"
+        },
+        "risk_reward": {
+          "type": "string"
+        },
+        "market_condition": {
+          "type": "string"
+        },
+        "position_risk": {
+          "type": "string"
+        },
+        "risk_note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "direction",
+        "entry",
+        "stop_loss",
+        "take_profit_1",
+        "take_profit_2",
+        "setup",
+        "trigger",
+        "confirmation",
+        "invalidation",
+        "risk_reward",
+        "market_condition",
+        "position_risk",
+        "risk_note"
+      ]
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "data_limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "analysis_status",
+    "market_overview",
+    "market_regime",
+    "macro",
+    "financial_engineering",
+    "market_microstructure",
+    "market_psychology",
+    "history_comparison",
+    "what",
+    "why",
+    "positioning",
+    "levels",
+    "scenarios",
+    "base_case",
+    "alternative_case",
+    "invalidation_case",
+    "bias",
+    "uncertainty",
+    "trade_plan",
+    "final_trade_idea",
+    "evidence_refs",
+    "data_limitations"
+  ],
+  "$id": "https://intraday-oi.local/schemas/market_analyst_canonical_v1.json",
+  "title": "Intraday-Oi Canonical Live Analyst Contract",
+  "description": "Single live analyst contract. Deterministic execution authority is immutable and external."
+}

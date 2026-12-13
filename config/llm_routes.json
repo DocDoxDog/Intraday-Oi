@@ -80,13 +80,15 @@
     },
     "market.narrative": {
       "route": "standard",
-      "fallback": "fast",
+      "fallback": null,
       "temperature": 0.2,
       "max_output_tokens": 4800,
-      "output_schema": "schemas/llm/market_analyst_v2.json",
+      "output_schema": "schemas/llm/market_analyst_canonical_v1.json",
       "enabled": true,
-      "output_schema_version": "market-analyst.v2",
-      "skill_file": "skills/gold-market-intelligence/LLM_ANALYST_SKILL.md"
+      "output_schema_version": "market-analyst.canonical.v1",
+      "skill_file": "skills/gold-market-intelligence/LLM_ANALYST_SKILL.md",
+      "retry_max": 1,
+      "timeout_seconds": 12
     },
     "market.scenario": {
       "route": "standard",

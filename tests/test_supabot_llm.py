@@ -35,7 +35,8 @@ def test_builds_governed_envelope(monkeypatch):
     assert envelope["task"]=="market.narrative"
     assert envelope["product"]=="GC"
     assert envelope["data_status"]=="VALID"
-    assert envelope["output_schema_version"]=="market-analyst.v2"
+    assert envelope["output_schema_version"]=="market-analyst.canonical.v1"
+    assert envelope["input_payload"]["decision_authority_lock"]["version"] == "decision-authority.v1"
     assert envelope["input_refs"]==["itb:oi:deterministic","itb:oi:history"]
     assert "deterministic_levels" in envelope["input_payload"]
     assert captured["dynamic"]["derived_numeric_policy"].startswith("Do not calculate or emit new RR/R-multiple")
@@ -43,6 +44,8 @@ def test_builds_governed_envelope(monkeypatch):
     assert result["short_bias"]=="WAIT"
     assert result["llm_run_id"]=="run-1"
     assert result["llm_verification"]["verdict"]=="PASS"
+    assert result["_llm_telemetry"]["schema_version"] == "market-analyst.canonical.v1"
+    assert result["_llm_telemetry"]["narrative_source"] == "llm"
 
 
 def test_no_model_selection_in_adapter(monkeypatch):
