@@ -1574,7 +1574,7 @@ def build_trade_execution_plan(state: dict[str, Any]) -> dict[str, Any]:
         for target in contingency_targets
     ]
     contingency_ready = bool(
-        contingency_side in {"LONG", "SHORT"}
+        (contingency_side.startswith("LONG") or contingency_side.startswith("SHORT"))
         and contingency_entry is not None
         and contingency_stop is not None
         and len(contingency_targets) == 5
