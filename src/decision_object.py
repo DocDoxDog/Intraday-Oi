@@ -1419,7 +1419,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
             if gex is not None else ""
         )
         flip_note = (
-            f" และราคาอยู่{_level_relation(gamma_flip, cfd)} Gamma Flip {_fmt(gamma_flip)}"
+            f" โดย Gamma Flip {_fmt(gamma_flip)} อยู่{_level_relation(gamma_flip, cfd)}ราคาปัจจุบัน"
             if gamma_flip is not None else ""
         )
         gamma_thesis = (
