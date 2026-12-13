@@ -294,14 +294,21 @@ def render_market_map(
     if not any(_n(x) is not None for x in support):
         lines.append("• UNKNOWN — ไม่มีระดับรับที่ยืนยันได้")
 
-    lines.extend(["", "<b>SCENARIO TRIGGERS</b>"])
+    lines.extend(["", "<b>OPTIONS DECISION ZONES</b>"])
+    lines.extend([
+        f"• Call Wall: <b>{_fmt(market_map.get('call_wall'))}</b> — context / decision zone",
+        f"• Put Wall: <b>{_fmt(market_map.get('put_wall'))}</b> — context / decision zone",
+        "",
+        "<b>SCENARIO TRIGGERS</b>",
+    ])
     for key, label in (("long", "LONG trigger"), ("short", "SHORT trigger")):
         item = scenarios.get("scenarios", {}).get(key) or {}
         trigger = (item.get("trigger") or {}).get("level")
         invalidation = (item.get("invalidation") or {}).get("level")
+        trigger_source = (item.get("trigger") or {}).get("source") or "UNKNOWN"
         lines.append(
             f"• {label}: <b>{_fmt(trigger)}</b> · "
-            f"Invalidation: <b>{_fmt(invalidation)}</b>"
+            f"Invalidation: <b>{_fmt(invalidation)}</b> · Source: {_safe(trigger_source)}"
         )
 
     gamma_mean = market_map.get("pivot")
