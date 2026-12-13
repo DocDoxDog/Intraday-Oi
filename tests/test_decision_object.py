@@ -710,7 +710,7 @@ def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
         assert token in analysis
     assert "<b>Regime:</b>" in analysis
     assert "<b>CFD:</b>" in analysis
-    assert "\\n\\n<b>2. Derivatives" in analysis
+    assert "\n\n<b>2. Derivatives" in analysis
     assert "US Inflation Surprise Today" in analysis
     assert "Actual 2.8% เทียบ Forecast 2.6%" in analysis
     assert "Yesterday's stale inflation preview" not in analysis
