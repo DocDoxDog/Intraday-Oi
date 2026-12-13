@@ -19,7 +19,7 @@ CONFIDENCE_VALUES = {"LOW", "MODERATE", "HIGH"}
 BANNED_CUSTOMER_TOKENS = (
     "SMC", "WYCKOFF", "CRT", "ELLIOTT WAVE", "ELLIOTT",
     "MSNR", "ORB", "CISD", "BSL/SSL", "BSL", "SSL", "FVG",
-    "BOS", "CHOCH", "Positive Gamma", "Negative Gamma",
+    "BOS", "CHOCH",
 )
 EXECUTION_TOKENS_CARD1 = (
     "SL:", "TP1:", "TP2:", "TP3:", "TP4:",
@@ -50,6 +50,7 @@ class DecisionObject:
     no_trade_reason: str = ""
     price_reference: dict[str, Any] = field(default_factory=dict)
     alternative_scenario: dict[str, Any] = field(default_factory=dict)
+    contingency_plan: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.data_truth not in TRUTH_VALUES:
@@ -1062,8 +1063,27 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         action,
         bias_hint,
     )
+    contingency_source = execution.get("contingency_plan")
+    if not isinstance(contingency_source, dict):
+        contingency_source = {}
     alternative_setup = execution.get("alternative_setup")
+    if not isinstance(alternative_setup, dict) or not alternative_setup:
+        if contingency_source:
+            alternative_setup = {
+                "route": contingency_source.get("route"),
+                "side": contingency_source.get("side"),
+                "order_type": contingency_source.get("order_type"),
+                "trigger": contingency_source.get("entry"),
+                "entry_reference": contingency_source.get("entry"),
+                "stop": contingency_source.get("stop"),
+                "targets": list(contingency_source.get("targets") or []),
+                "rr": list(contingency_source.get("rr") or []),
+                "conditions": list(contingency_source.get("conditions") or []),
+            }
+        else:
+            alternative_setup = {}
     alternative_scenario: dict[str, Any] = {}
+    contingency_plan: dict[str, Any] = {}
     if isinstance(alternative_setup, dict) and alternative_setup:
         primary_route = str(scenario.get("route") or "").upper()
         alternative_route = str(alternative_setup.get("route") or "").upper()
@@ -1085,6 +1105,42 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
             )
             alternative_scenario["trade_permission"] = "CONTINGENCY_ONLY"
             alternative_scenario["publication_role"] = "ALTERNATIVE_NOT_SIMULTANEOUS_ORDER"
+
+            # Full contingency publication requires source-derived Entry, SL and
+            # five valid reward-side targets. A supplied flag may only close the
+            # gate further; it can never promote an incomplete ladder.
+            alt_side = str(alternative_scenario.get("direction") or "").upper()
+            alt_entry = _n(alternative_scenario.get("entry_price"))
+            alt_stop = _n(alternative_scenario.get("sl"))
+            alt_targets = [
+                _n(alternative_scenario.get(f"tp{idx}"))
+                for idx in range(1, 6)
+            ]
+            geometry_ready = bool(
+                alt_side in {"BUY", "SELL"}
+                and alt_entry is not None
+                and alt_stop is not None
+                and all(target is not None for target in alt_targets)
+                and all(
+                    ((target - alt_entry) if alt_side == "BUY" else (alt_entry - target)) > 0
+                    for target in alt_targets
+                    if target is not None
+                )
+                and abs(alt_entry - alt_stop) > 0
+            )
+            explicit_ready = contingency_source.get("is_ready")
+            is_ready = geometry_ready and (explicit_ready is not False)
+            alternative_scenario["is_ready"] = is_ready
+            contingency_plan = {
+                **alternative_scenario,
+                "is_ready": is_ready,
+                "targets": alt_targets if is_ready else [],
+                "reason": (
+                    "READY"
+                    if is_ready
+                    else str(contingency_source.get("reason") or "INCOMPLETE_SOURCE_DERIVED_LEVELS")
+                ),
+            }
     watch = scenario.pop("watch_levels", ())
     failure = {
         "trigger_text": (
@@ -1182,6 +1238,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         no_trade_reason=no_trade_reason,
         price_reference=price_reference,
         alternative_scenario=alternative_scenario,
+        contingency_plan=contingency_plan,
     )
 
 
@@ -1254,13 +1311,130 @@ def _price_reference_lines(
     return lines
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
-    """Render the same canonical market card to Telegram and Discord."""
+    """Render one desk-style analysis card shared by Telegram and Discord."""
     t = decision.telemetry
     p = decision.price_structure
     o = decision.options
     v = decision.volatility
     oi = decision.oi
     c = decision.catalyst
+
+    def _signed(value: Any) -> str:
+        number = _n(value)
+        return f"{number:+,.2f}" if number is not None else "—"
+
+    def _money_millions(value: Any) -> str:
+        number = _n(value)
+        if number is None:
+            return "ยังไม่มีข้อมูล"
+        sign = "+" if number >= 0 else "−"
+        return f"{sign}${abs(number) / 1_000_000:,.2f}M"
+
+    regime_names = {
+        "บีบตัวในกรอบ": "Compression",
+        "กำลังบีบตัว": "Compression",
+        "แกว่งในกรอบ": "Range",
+        "ผันผวนเร่งตัว": "Expansion",
+        "กำลังเลือกทางเหนือกรอบ": "Upside Expansion",
+        "กำลังเลือกทางใต้กรอบ": "Downside Expansion",
+        "กวาดสภาพคล่องแล้วรอดูแรงดึงกลับ": "Liquidity Sweep",
+        "ข้อมูลยังไม่พร้อม": "Data Degraded",
+    }
+    regime = regime_names.get(decision.market_state, "Transition")
+
+    cfd = t.get("cfd")
+    fut = t.get("fut")
+    basis = t.get("basis")
+    iv = t.get("atm_iv")
+    dte = t.get("dte")
+    max_pain = o.get("max_pain")
+    gex = _n(o.get("net_gex"))
+    gamma_flip = _n(o.get("gamma_flip"))
+
+    low, high = p.get("range_low"), p.get("range_high")
+    if low is not None and high is not None and cfd is not None:
+        location_text = (
+            f"ราคา CFD อยู่ที่ <b>{_fmt(cfd)}</b> ภายในกรอบ "
+            f"<b>{_fmt(low)}–{_fmt(high)}</b>"
+        )
+        dist_high = _n(p.get("dist_to_high"))
+        dist_low = _n(p.get("dist_to_low"))
+        if dist_high is not None and dist_low is not None:
+            if min(dist_high, dist_low) <= 2:
+                location_text += " และกำลังทดสอบขอบกรอบที่ต้องจับตา"
+            else:
+                location_text += " โดยยังมีระยะห่างจากขอบกรอบ"
+    else:
+        location_text = (
+            f"ราคา CFD อยู่ที่ <b>{_fmt(cfd)}</b> แต่ยังไม่มีกรอบระยะสั้น "
+            "ที่ยืนยันได้จากข้อมูลรอบนี้"
+        )
+
+    if gex is not None and gex < 0:
+        gamma_thesis = (
+            f"Net GEX อยู่ในฝั่ง <b>Negative Gamma ({_money_millions(gex)})</b> "
+            "ตามสมมติฐาน Dealer Hedging แรง hedge อาจขยายการเคลื่อนไหวเมื่อราคา "
+            "Breakout หรือ Breakdown ผ่านระดับสำคัญได้จริง"
+        )
+    elif gex is not None and gex > 0:
+        gamma_thesis = (
+            f"Net GEX อยู่ในฝั่ง <b>Positive Gamma ({_money_millions(gex)})</b> "
+            "ตามสมมติฐาน Dealer Hedging แรง hedge มีแนวโน้มช่วยหน่วงความผันผวน "
+            "และเพิ่มโอกาสที่ราคาจะกลับเข้าหาค่าเฉลี่ยบริเวณ Strike ที่มี OI หนาแน่น"
+        )
+    else:
+        gamma_thesis = (
+            "ยังไม่มีค่า Net GEX ที่ยืนยันได้ จึงยังสรุปทิศทางแรง Dealer Hedging "
+            "จาก Gamma ไม่ได้"
+        )
+
+    liquidity_labels = {
+        "BUY_SIDE_SWEEP": "มีหลักฐานการกวาดสภาพคล่องฝั่งซื้อ แต่ยังต้องรอ Price Reaction",
+        "SELL_SIDE_SWEEP": "มีหลักฐานการกวาดสภาพคล่องฝั่งขาย แต่ยังต้องรอ Price Reaction",
+    }
+    liquidity_note = liquidity_labels.get(p.get("liquidity_event"), "")
+    if p.get("liquidity_gate") != "SWEEP_DETECTED":
+        liquidity_note = ""
+
+    if decision.action == "WAIT":
+        strategy_text = (
+            "<b>กลยุทธ์หลัก:</b> รอให้ราคาทดสอบขอบกรอบและยืนยันด้วย Price Action "
+            "ไม่ไล่ราคาในช่วงกลางกรอบ และไม่ใช้ OI เพียงอย่างเดียวเลือกทิศทาง"
+        )
+    elif decision.action in {"BUY", "SELL"}:
+        strategy_text = (
+            f"<b>กลยุทธ์หลัก:</b> ระบบอนุญาตให้ดำเนินการฝั่ง "
+            f"<b>{decision.action}</b> ตาม Entry, Stop Loss และ Risk Gate "
+            "ของแผนที่ผ่านการตรวจสอบเท่านั้น"
+        )
+    else:
+        strategy_text = (
+            f"<b>กลยุทธ์หลัก:</b> <b>งดเปิดสถานะใหม่</b> — "
+            f"{decision.no_trade_reason or 'ข้อมูลสำคัญหรือเกณฑ์ความเสี่ยงยังไม่ผ่าน'}"
+        )
+
+    catalyst_summary = str(
+        c.get("summary")
+        or "รอบนี้ยังไม่พบข่าวระดับ High/Critical ที่ผ่านการตรวจสอบเพียงพอจะเปลี่ยนภาพหลัก"
+    )
+    news_lines: list[str] = []
+    for item in (c.get("items") or [])[:3]:
+        if not isinstance(item, dict):
+            continue
+        headline = str(item.get("headline") or "").strip()
+        if not headline:
+            continue
+        source = f" · {item.get('source')}" if item.get("source") else ""
+        impact = str(item.get("impact") or "HIGH").upper()
+        line = f"• <b>{impact}</b> — {headline}{source}"
+        if item.get("actual_forecast"):
+            line += f"\n  {item['actual_forecast']}"
+        if item.get("gold_bias"):
+            line += f"\n  ผลต่อทองคำ: {item['gold_bias']}"
+        news_lines.append(line)
+    catalyst_block = catalyst_summary
+    if news_lines:
+        catalyst_block += "\n" + "\n".join(news_lines)
 
     selected_levels = []
     seen_roles: set[str] = set()
@@ -1274,95 +1448,114 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
             selected_levels.append(item)
         if len(selected_levels) >= 5:
             break
-
-    rendered_levels = [
-        f"{_fmt(item.get('price'))} ({item.get('label') or 'ระดับสำคัญ'})"
+    level_lines = [
+        f"• <b>{_fmt(item.get('price'))}</b> — {item.get('label') or 'ระดับสำคัญ'}"
         for item in selected_levels
     ]
-    level_text = "\n".join(rendered_levels) if rendered_levels else "ยังไม่มีระดับราคาที่เชื่อถือได้จากข้อมูลรอบนี้"
+    level_block = "\n".join(level_lines) if level_lines else "ยังไม่มีระดับราคาที่เชื่อถือได้จากข้อมูลรอบนี้"
 
-    if p.get("range_low") is not None and p.get("range_high") is not None:
-        low, high = p.get("range_low"), p.get("range_high")
-        location_text = f"ราคาทองคำอยู่ที่ {_fmt(t.get('cfd'))} ภายในกรอบ {_fmt(low)}–{_fmt(high)}"
-        if p.get("dist_to_high") is not None and p.get("dist_to_low") is not None:
-            if min(p.get("dist_to_high"), p.get("dist_to_low")) <= 2:
-                location_text += " และกำลังเข้าใกล้ขอบกรอบที่ต้องจับตา"
-            else:
-                location_text += " และยังไม่ชิดขอบกรอบ"
-    else:
-        location_text = f"ราคาทองคำอยู่ที่ {_fmt(t.get('cfd'))} แต่ข้อมูลรอบนี้ยังระบุกรอบหลักไม่ได้"
-
-    market_read = (
-        f"{location_text} ขณะที่ภาพรวมตลาดอยู่ในภาวะ{decision.market_state.lower()}. "
-        "จึงควรรอให้ราคาทดสอบและยืนยันระดับสำคัญก่อนเพิ่มความเสี่ยง"
-        if decision.action == "WAIT"
-        else f"{location_text} โดยภาวะตลาดขณะนี้อยู่ในช่วง{decision.market_state.lower()}."
-    )
-    liquidity_labels = {
-        "BUY_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งซื้อ แต่ยังต้องรอให้ราคายืนยันก่อนเพิ่มความเสี่ยง",
-        "SELL_SIDE_SWEEP": "พบการกวาดสภาพคล่องฝั่งขาย แต่ยังต้องรอให้ราคายืนยันก่อนเพิ่มความเสี่ยง",
-    }
-    if p.get("liquidity_gate") == "SWEEP_DETECTED":
-        liquidity_note = liquidity_labels.get(p.get("liquidity_event"))
-        if liquidity_note:
-            market_read += " " + liquidity_note + "."
-
-    options_lines = [
-        str(o.get("summary") or "ข้อมูล Options ยังไม่เพียงพอสำหรับสรุปโครงสร้าง"),
-        f"IV { _fmt(v.get('iv'))}% · DTE {_fmt(t.get('dte'))} วัน · {v.get('vol_regime') or 'Volatility Regime ยังไม่ชัด'}",
-        f"Put Wall {_fmt(o.get('put_wall'))} · Call Wall {_fmt(o.get('call_wall'))}",
-        f"ΔOI ตาม Strike (จำนวนสัญญาที่เปลี่ยนแปลง ไม่ใช่ระยะห่างจากราคาปัจจุบัน): {oi.get('nearby_strikes_context') or 'ยังไม่มีข้อมูลที่ใช้สรุปได้'}",
-        "OI เป็นยอดสะสมที่เผยแพร่ ใช้ดูโครงสร้าง ไม่ใช่คำสั่งซื้อขายหรือหลักฐานว่าเป็นฝั่งผู้ซื้อ/ผู้ขาย",
+    detail_lines = [
+        str(item).strip()
+        for item in (o.get("detail_lines") or [])
+        if str(item).strip()
     ]
-    options_lines.extend(str(x) for x in (o.get("detail_lines") or []) if str(x).strip())
-    options_read = "\n".join(options_lines)
 
-    news_items = c.get("items") or []
-    news_lines = []
-    for item in news_items[:3]:
-        headline = str(item.get("headline") or "").strip()
-        if not headline:
-            continue
-        source = f" · {item.get('source')}" if item.get("source") else ""
-        impact = str(item.get("impact") or "HIGH")
-        detail = f"{impact} — {headline}{source}"
-        if item.get("actual_forecast"):
-            detail += f"\n   {item['actual_forecast']}"
-        if item.get("gold_bias"):
-            detail += f"\n   ผลต่อทองคำ: {item['gold_bias']}"
-        news_lines.append(detail)
-    if news_lines:
-        catalyst_read = f"{c.get('summary') or 'ข่าวที่ผ่านการตรวจสอบ'}\n" + "\n".join(news_lines)
-    else:
-        catalyst_read = c.get("summary") or "ไม่พบข่าววันนี้ระดับสูงที่ผ่านการตรวจสอบและมีข้อมูลเพียงพอจะเปลี่ยนภาพทองคำ"
+    def take_details(prefixes: tuple[str, ...]) -> list[str]:
+        selected: list[str] = []
+        for line in detail_lines:
+            if line.lower().startswith(tuple(prefix.lower() for prefix in prefixes)):
+                selected.append(line)
+        return selected
 
-    summary = (
-        "ตลาดยังไม่เลือกทิศทางชัดเจน จึงควรรอการตอบสนองบริเวณขอบกรอบ แทนการไล่ราคาในช่วงกลางกรอบ"
-        if decision.action == "WAIT"
-        else "เงื่อนไขของระบบสอดคล้องกับแผนที่กำหนดไว้ แต่ต้องดำเนินการตามจุดเข้าและการควบคุมความเสี่ยงเท่านั้น"
-        if decision.action in {"BUY", "SELL"}
-        else (decision.no_trade_reason or "ยังไม่เปิดสถานะใหม่จนกว่าข้อมูลสำคัญและเงื่อนไขความเสี่ยงจะผ่าน")
+    def render_detail_group(title: str, lines: list[str]) -> str:
+        if not lines:
+            return ""
+        return "<b>" + title + "</b>\n" + "\n".join(f"• {line}" for line in lines)
+
+    gamma_details = take_details(("Delta/DEX:", "Gamma/GEX:", "Gamma Flip:"))
+    greek_details = take_details(("Vega", "Theta", "Vanna", "Charm", "Vol Surface:"))
+    positioning_details = take_details((
+        "Dealer Hedge:",
+        "Squeeze:",
+        "Strike ใกล้ ATM",
+        "ATM / ITM / OTM:",
+        "Pinning Watch:",
+        "Pinning:",
+    ))
+    caveat_details = take_details(("ข้อจำกัด:",))
+
+    walls = []
+    if o.get("put_wall") is not None:
+        walls.append(f"Put Wall <b>{_fmt(o.get('put_wall'))}</b>")
+    if o.get("call_wall") is not None:
+        walls.append(f"Call Wall <b>{_fmt(o.get('call_wall'))}</b>")
+    wall_line = " · ".join(walls) if walls else "ยังไม่มี Wall ที่ยืนยันได้"
+
+    options_blocks = [
+        render_detail_group("Gamma Exposure and Dealer Hedging", gamma_details),
+        render_detail_group("Volatility Surface and Greeks", greek_details),
+        render_detail_group("Positioning, Moneyness and Pinning", positioning_details),
+        "<b>Options Walls</b>\n" + wall_line,
+        (
+            "<b>Intraday ΔOI by Strike</b>\n"
+            + str(oi.get("nearby_strikes_context") or "ยังไม่มีข้อมูล ΔOI ราย Strike ที่ใช้สรุปได้")
+            + "\nOI เป็นยอดคงค้างที่เผยแพร่ ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย "
+            "และไม่ใช่หลักฐาน Inventory จริงของ Dealer"
+        ),
+    ]
+    if caveat_details:
+        options_blocks.append("\n".join(caveat_details))
+    options_blocks = [block for block in options_blocks if block and block.strip()]
+
+    net_gex_line = (
+        f" • <b>Net GEX:</b> {_money_millions(gex)}"
+        if gex is not None else ""
+    )
+    gamma_regime = str(o.get("gamma_regime") or "ยังไม่ชัด")
+    gamma_context = (
+        f" • <b>Gamma Regime:</b> {gamma_regime}"
+        + (f" • <b>Gamma Flip:</b> {_fmt(gamma_flip)} ({o.get('gamma_flip_relation')})" if gamma_flip is not None else "")
     )
 
     reference_lines = _price_reference_lines(decision.price_reference)
-    line_one = f"CFD {_fmt(t.get('cfd'))} | Futures {_fmt(t.get('fut'))}"
-    line_two = f"Basis {_fmt(t.get('basis'))} | IV {_fmt(t.get('atm_iv'))}% | DTE {_fmt(t.get('dte'))} วัน"
+    header = [
+        f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict} น.</b>",
+        f"<b>Regime:</b> {regime} ({decision.market_state})",
+        f"<b>CFD:</b> {_fmt(cfd)} | <b>Fut:</b> {_fmt(fut)} | <b>Basis:</b> {_signed(basis)}",
+        f"<b>IV:</b> {_fmt(iv)}% | <b>DTE:</b> {_fmt(dte)} วัน | <b>Max Pain:</b> {_fmt(max_pain)}",
+    ]
+    if reference_lines:
+        header.extend(reference_lines)
+
+    thesis_parts = [
+        location_text + ".",
+        gamma_thesis + ".",
+    ]
+    if liquidity_note:
+        thesis_parts.append(liquidity_note + ".")
+    thesis_parts.extend([
+        f"<b>ข่าวและปัจจัยวันนี้:</b> {catalyst_block}",
+        strategy_text,
+    ])
+    executive_thesis = "\n\n".join(thesis_parts)
+
     text = (
-        f"📊 XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.\n"
-        f"สถานะตลาด: {decision.market_state} · คำสั่งตอนนี้: {_customer_action_label(decision.action)} "
-        f"· ความมั่นใจ: {_customer_confidence_label(decision.confidence)}\n"
-        f"{line_one}\n{line_two}\n"
-        + ("\n" + "\n".join(reference_lines) + "\n" if reference_lines else "\n")
-        + f"\nภาพตลาด — {market_read}\n\n"
-        + f"Options และความผันผวน — {options_read}\n\n"
-        + f"ข่าวและปัจจัยแวดล้อม — {catalyst_read}\n\n"
-        + f"ระดับราคาที่ควรติดตาม —\n{level_text}\n\n"
-        + f"มุมมองของระบบ — {summary}"
+        "\n".join(header)
+        + "\n\n<b>1. Executive Thesis (ภาพรวมและกลยุทธ์)</b>\n"
+        + executive_thesis
+        + "\n\n<b>ระดับราคาที่ควรติดตาม</b>\n"
+        + level_block
+        + "\n\n<b>2. Derivatives and Volatility Microstructure Analysis</b>\n"
+        + gamma_regime + net_gex_line
+        + "\n" + gamma_context
+        + "\n\n"
+        + "\n\n".join(options_blocks)
     )
     return sanitize_customer_card(text, card="analysis")
 
+
 def render_trade_plan_card(decision: DecisionObject) -> str:
-    """Render conditional order type, five targets, stop distance and reward/risk."""
+    """Render the deterministic primary plan and a strictly gated contingency."""
     s = decision.primary_scenario
     failure = decision.failure_scenario
 
@@ -1390,18 +1583,29 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         e, sl = _n(entry), _n(stop)
         return abs(e - sl) if e is not None and sl is not None else None
 
-    def level_lines(side: str, entry: Any, stop: Any, targets: list[Any]) -> list[str]:
+    def level_lines(
+        heading: str,
+        side: str,
+        entry: Any,
+        stop: Any,
+        targets: list[Any],
+    ) -> list[str]:
         distance = risk_distance(entry, stop)
-        sl_text = f"SL: {_fmt(stop)}" + (f" ({distance:.2f} $)" if distance is not None else "")
+        sl_text = f"• <b>SL:</b> {_fmt(stop)}"
+        if distance is not None:
+            sl_text += f" ({distance:.2f} $)"
         lines = [
-            "ระดับแผนหลัก",
-            f"Entry: {_fmt(entry)}",
+            f"<b>{heading}</b>",
+            f"• <b>Entry:</b> {_fmt(entry)}",
             sl_text,
         ]
-        for idx in range(5):
-            target = targets[idx] if idx < len(targets) else None
-            rr = rr_text(side, entry, stop, target) if target is not None else None
-            target_text = f"TP{idx + 1}: {_fmt(target)}"
+        available_targets = [
+            target for target in list(targets or [])[:5]
+            if _n(target) is not None
+        ]
+        for idx, target in enumerate(available_targets, 1):
+            rr = rr_text(side, entry, stop, target)
+            target_text = f"• <b>TP{idx}:</b> {_fmt(target)}"
             if rr:
                 target_text += f" ({rr})"
             lines.append(target_text)
@@ -1416,22 +1620,23 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         hit_tps = {int(x) for x in active_trade.get("hit_tps") or [] if str(x).isdigit()}
         distance = risk_distance(entry, stop)
         lines = [
-            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} น.",
-            f"สถานะ: ถือ {side} อยู่",
-            f"Entry: {_fmt(entry)}",
-            f"SL: {_fmt(stop)}" + (f" ({distance:.2f} $)" if distance is not None else ""),
+            f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
+            f"<b>สถานะ:</b> ถือ {side} อยู่",
+            f"• <b>Entry:</b> {_fmt(entry)}",
+            f"• <b>SL:</b> {_fmt(stop)}" + (f" ({distance:.2f} $)" if distance is not None else ""),
         ]
-        for idx in range(5):
-            target = targets[idx] if idx < len(targets) else None
-            value = f"TP{idx + 1}: {_fmt(target)}"
-            rr = rr_text(side, entry, stop, target) if target is not None else None
+        for idx, target in enumerate(targets, 1):
+            if _n(target) is None:
+                continue
+            value = f"• <b>TP{idx}:</b> {_fmt(target)}"
+            rr = rr_text(side, entry, stop, target)
             if rr:
                 value += f" ({rr})"
-            if idx + 1 in hit_tps:
+            if idx in hit_tps:
                 value += " (ถึงเป้าแล้ว)"
             lines.append(value)
         lines.extend([
-            "ให้คง Stop Loss ของสถานะเดิม และปรับตามกฎเมื่อราคาไปถึงเป้าหมายแรก",
+            "ตั้ง Stop Loss ตามสถานะเดิม และปรับตามกฎเมื่อราคาไปถึงเป้าหมายแรก",
             f"แผนนี้มีผลถึง {decision.expires_at_ict}",
         ])
         if reference_block:
@@ -1454,19 +1659,19 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             order_label = order_type if order_type in {"BUY LIMIT", "BUY STOP", "SELL LIMIT", "SELL STOP"} else "WAIT"
             targets = [s.get(f"tp{idx}") for idx in range(1, 6)]
             lines = [
-                f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} น.",
+                f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
                 *reference_lines,
-                f"สถานะ: งดเปิดสถานะใหม่ — {reason}",
-                f"แผนเดิม (ยังไม่อนุญาตให้เปิด) — {order_label}",
-                *level_lines(direction, s.get("entry_price"), s.get("sl"), targets),
+                f"<b>สถานะ:</b> งดเปิดสถานะใหม่ — {reason}",
+                f"<b>แผนเดิม (ยังไม่อนุญาตให้เปิด) — {order_label}</b>",
+                *level_lines("ระดับแผนหลัก", direction, s.get("entry_price"), s.get("sl"), targets),
                 "คงระดับ Entry/SL/TP เดิมไว้ แต่ต้องยืนยัน Spot Reference ใหม่ก่อนเปิดสถานะ; ห้ามใช้ราคาอ้างอิงที่ STALE หรือ INVALID เป็นราคา execution",
                 f"แผนนี้มีผลถึง {decision.expires_at_ict}",
             ]
             return sanitize_customer_card("\n".join(lines), card="trade")
         lines = [
-            f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} น.",
+            f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
             *reference_lines,
-            f"สถานะ: งดเปิดสถานะใหม่ เนื่องจาก{reason}.",
+            f"<b>สถานะ:</b> งดเปิดสถานะใหม่ เนื่องจาก{reason}.",
             "ให้รอจนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้และระบบประเมินแผนใหม่",
             f"แผนนี้มีผลถึง {decision.expires_at_ict}",
         ]
@@ -1503,29 +1708,31 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     targets = [s.get(f"tp{idx}") for idx in range(1, 6)]
     plan_complete = bool(s.get("plan_complete"))
     if plan_complete:
-        plan_lines = level_lines(direction if direction in {"BUY", "SELL"} else "WAIT", entry, stop, targets)
+        plan_lines = level_lines("ระดับแผนหลัก", direction if direction in {"BUY", "SELL"} else "WAIT", entry, stop, targets)
         if s.get("max_chase") is not None:
-            plan_lines.append(f"ไม่ไล่ราคาเมื่อเกิน {_fmt(s.get('max_chase'))}")
+            plan_lines.append(f"• ไม่ไล่ราคาเมื่อเกิน <b>{_fmt(s.get('max_chase'))}</b>")
     else:
         plan_lines = [
-            "ระดับราคา Entry / SL / TP ยังไม่ครบจากข้อมูลที่ยืนยันได้",
+            "ระดับ Entry / SL / TP ยังไม่ครบจากข้อมูลที่ยืนยันได้",
             "จึงยังไม่ควรนำไปตั้งคำสั่งล่วงหน้า",
         ]
 
-    alternative = decision.alternative_scenario or {}
-    alternative_lines = []
-    if alternative and alternative.get("direction") in {"BUY", "SELL"}:
+    alternative = decision.contingency_plan or decision.alternative_scenario or {}
+    alternative_lines: list[str] = []
+    if alternative and str(alternative.get("direction") or "").upper() in {"BUY", "SELL"}:
         alt_side = str(alternative.get("direction")).upper()
         alt_type = str(alternative.get("order_type") or "").replace("_", " ").strip()
-        alt_label = "LONG" if alt_side == "BUY" else "SHORT"
-        alt_type_label = f" · {alt_type}" if alt_type else ""
-        alt_route_label = f" · {alternative.get('route')}" if alternative.get("route") else ""
+        alt_route = str(alternative.get("route") or "").strip()
+        alt_label = alt_type or alt_side
+        route_suffix = f" · {alt_route}" if alt_route else ""
         alternative_lines = [
-            f"แผนทางเลือก — {alt_label} (Contingency only){alt_type_label}{alt_route_label}: ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน"
+            f"<b>แผนทางเลือก — {alt_label}{route_suffix} (Contingency Only)</b>",
+            "ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน",
         ]
-        if alternative.get("plan_complete"):
+        if bool(alternative.get("is_ready")):
             alt_targets = [alternative.get(f"tp{idx}") for idx in range(1, 6)]
             alternative_lines.extend(level_lines(
+                "ระดับแผนทางเลือก",
                 alt_side,
                 alternative.get("entry_price"),
                 alternative.get("sl"),
@@ -1533,9 +1740,13 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             ))
         else:
             alternative_lines.append("ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้")
-        alt_conditions = [str(x).strip() for x in list(alternative.get("conditions") or [])[:2] if str(x).strip()]
+        alt_conditions = [
+            str(x).strip()
+            for x in list(alternative.get("conditions") or [])[:3]
+            if str(x).strip()
+        ]
         if alt_conditions:
-            alternative_lines.append("เงื่อนไข: " + " จากนั้น ".join(alt_conditions))
+            alternative_lines.append("<b>เงื่อนไขเปิดใช้:</b> " + " จากนั้น ".join(alt_conditions))
 
     watch = list(failure.get("watch_levels") or [])[:2]
     watch_text = " และ ".join(_fmt(x) for x in watch) if watch else "ระดับที่ระบุในแผนหลัก"
@@ -1549,13 +1760,13 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     )
 
     lines = [
-        f"🎯 XAUUSD TRADE PLAN — {decision.as_of_ict} น.",
+        f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
         *reference_lines,
-        f"สถานะ: {status_label} · แผนหลัก — {order_label}",
-        f"พิจารณาเข้าเมื่อ{condition_text} ครบแล้วเท่านั้น",
+        f"<b>สถานะ:</b> {status_label} · <b>แผนหลัก — {order_label}</b>",
+        f"<b>เงื่อนไขเข้า:</b> {condition_text} ครบแล้วเท่านั้น",
         *plan_lines,
         *alternative_lines,
-        f"หากสถานการณ์ไม่เป็นไปตามแผน {failure_text}. ระดับที่ควรติดตามคือ {watch_text}.",
+        f"<b>เงื่อนไขยกเลิก:</b> {failure_text}. ระดับที่ควรติดตามคือ {watch_text}.",
         "เมื่อเปิดสถานะให้ตั้ง Stop Loss ทันที และเมื่อถึงเป้าหมายแรกให้เลื่อน Stop Loss ตามกฎของระบบ; หากข้อมูลสำคัญเป็น STALE หรือ INVALID จะไม่เปิดสถานะใหม่",
         price_basis_note,
         f"แผนนี้มีผลถึง {decision.expires_at_ict}",
