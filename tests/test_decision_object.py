@@ -808,6 +808,29 @@ def test_contingency_explicit_false_suppresses_all_alternative_numeric_levels():
     assert "3,786.00" not in card
 
 
+def test_contingency_rejects_wrong_side_stop_and_hides_partial_condition_prices():
+    parsed = _parsed()
+    execution = parsed["raw_series"]["canonical_execution_plan"]
+    execution["alternative_setup"] = {
+        "route": "SELL_REJECTION",
+        "side": "SHORT",
+        "order_type": "SELL_LIMIT",
+        "state": "ARMED",
+        "trigger": 3796.00,
+        "stop": 3790.00,
+        "targets": [3786.00, 3781.00, 3776.00, 3771.00, 3766.00],
+        "conditions": ["M15 ปฏิเสธระดับ 3,796.00"],
+    }
+
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.contingency_plan["is_ready"] is False
+    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    for value in ("3,796.00", "3,790.00", "3,786.00", "3,781.00", "3,776.00", "3,771.00", "3,766.00"):
+        assert value not in card
+
+
 def test_contingency_placeholder_is_shown_when_no_alternative_route_exists():
     parsed = _parsed()
     execution = parsed["raw_series"]["canonical_execution_plan"]
