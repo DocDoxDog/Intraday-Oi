@@ -73,7 +73,8 @@ def build_v4_scenarios(
     source_quality_ok = decision.data_truth == "FRESH" and price_reference_ok
 
     execution = (
-        (parsed.get("raw_series") or {}).get("canonical_execution_plan") or {}
+        (parsed.get("raw_series") or {}).get("canonical_execution_plan")
+        or ((ai_result.get("trade_plan") or {}).get("execution_plan") or {})
     )
     permission = str(
         execution.get("trade_permission")
