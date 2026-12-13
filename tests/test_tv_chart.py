@@ -146,9 +146,21 @@ def test_tv_chart_uses_reference_history_and_future_lane_constants():
 
 
 def test_tv_chart_filters_flat_dead_candles_before_latest_slice():
+    from datetime import datetime, timedelta, timezone
     import src.tv_chart as tv_chart
-    parsed = _parsed()
-    rows = parsed["technical_context"]["ohlcv"]["m15"]
+
+    start = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+    rows = []
+    for index in range(192):
+        stamp = start + timedelta(minutes=15 * index)
+        rows.append({
+            "datetime": stamp.isoformat().replace("+00:00", "Z"),
+            "open": 3740.0 + index * 0.1,
+            "high": 3744.0 + index * 0.1,
+            "low": 3737.0 + index * 0.1,
+            "close": 3742.0 + index * 0.1,
+            "volume": 1000 + index,
+        })
     rows.insert(0, {
         "datetime": "2026-12-08T00:00:00Z",
         "open": 3600.0, "high": 3600.0, "low": 3600.0, "close": 3600.0,
@@ -157,8 +169,9 @@ def test_tv_chart_filters_flat_dead_candles_before_latest_slice():
         "datetime": "2026-12-08T00:15:00Z",
         "open": 3600.0, "high": 3600.0, "low": 3600.0, "close": 3600.0,
     })
+    parsed = {"technical_context": {"ohlcv": {"m15": rows}}}
     candles = tv_chart._extract_candles(parsed, "m15", 115)
-    assert len(candles) == 115  # material OHLC bars inside the maintenance window are retained
+    assert len(candles) == 115
     assert all(not (c["high"] == c["low"] and c["open"] == c["close"]) for c in candles)
 
 def test_tv_chart_oi_profile_is_right_anchored_and_both_bars_extend_left():
