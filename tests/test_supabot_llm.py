@@ -115,7 +115,7 @@ def test_gemini_25_flash_sends_temperature_config(monkeypatch):
         response_schema=None,
     )
     generation = captured["body"]["generationConfig"]
-    assert generation["temperature"] == 0.2
+    assert generation["temperature"] == 0.1
     assert captured["url"].endswith("/models/gemini-2.5-flash:generateContent")
 
 
