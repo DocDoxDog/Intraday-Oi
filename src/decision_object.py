@@ -1788,19 +1788,29 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         if decision.price_reference else ""
     )
 
-    lines = [
+    header_group = "\n".join([
         f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
         *reference_lines,
         f"<b>สถานะ:</b> {status_label} · <b>แผนหลัก — {order_label}</b>",
         f"<b>เงื่อนไขเข้า:</b> {condition_text} ครบแล้วเท่านั้น",
-        *plan_lines,
-        *alternative_lines,
+    ])
+    groups = [header_group, "\n".join(plan_lines)]
+    if alternative_lines:
+        groups.append("\n".join(alternative_lines))
+    groups.extend([
         f"<b>เงื่อนไขยกเลิก:</b> {failure_text}. ระดับที่ควรติดตามคือ {watch_text}.",
-        "เมื่อเปิดสถานะให้ตั้ง Stop Loss ทันที และเมื่อถึงเป้าหมายแรกให้เลื่อน Stop Loss ตามกฎของระบบ; หากข้อมูลสำคัญเป็น STALE หรือ INVALID จะไม่เปิดสถานะใหม่",
+        (
+            "เมื่อเปิดสถานะให้ตั้ง Stop Loss ทันที และเมื่อถึงเป้าหมายแรกให้เลื่อน "
+            "Stop Loss ตามกฎของระบบ; หากข้อมูลสำคัญเป็น STALE หรือ INVALID "
+            "จะไม่เปิดสถานะใหม่"
+        ),
         price_basis_note,
         f"แผนนี้มีผลถึง {decision.expires_at_ict}",
-    ]
-    return sanitize_customer_card("\n".join(x for x in lines if x), card="trade")
+    ])
+    return sanitize_customer_card(
+        "\n\n".join(group for group in groups if group.strip()),
+        card="trade",
+    )
 
 __all__ = [
     "DecisionObject",
