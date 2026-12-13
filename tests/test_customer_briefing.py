@@ -44,11 +44,11 @@ def test_customer_commentary_can_render_shared_decision_object():
     ai = {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}}
     decision = build_decision_object(parsed, ai)
     article = render_market_commentary(parsed, ai, decision=decision)
-    assert "📊 XAUUSD MARKET ANALYSIS" in article
-    assert "คำสั่งตอนนี้: รอ" in article
-    assert "Options และความผันผวน" in article
+    assert "🏛️ <b>XAUUSD ANALYSIS" in article
+    assert "<b>Regime:</b>" in article and "Compression" in article
+    assert "Derivatives and Volatility Microstructure Analysis" in article
     assert "OI เป็นยอดสะสมที่เผยแพร่" in article
-    assert "Positive Gamma" not in article
+    assert "Positive Gamma" in article or "Negative Gamma" in article
     assert "GOLD MARKET COMMENTARY" not in article
 
 
@@ -66,10 +66,10 @@ def test_customer_trade_plan_can_render_shared_decision_object():
     }
     decision = build_decision_object(parsed, {})
     text = render_trade_plan(parsed, {}, decision=decision)
-    assert "🎯 XAUUSD TRADE PLAN" in text
-    assert "Entry: 3,764.90" in text
-    assert "SL: 3,757.40" in text
-    assert "TP1: 3,774.90" in text
+    assert "🎯 <b>XAUUSD TRADE PLAN" in text
+    assert "<b>Entry:</b> 3,764.90" in text
+    assert "<b>SL:</b> 3,757.40" in text
+    assert "<b>TP1:</b> 3,774.90" in text
 
 
 def test_macro_news_only_emits_fresh_high_medium_items():
@@ -150,10 +150,10 @@ def test_telegram_formatters_use_same_three_card_language_layer():
     }
     decision = build_decision_object(parsed, ai)
     commentary, plan, news = _render_unified_customer_messages(parsed, ai, decision)
-    assert "📊 XAUUSD MARKET ANALYSIS" in commentary
-    assert "🎯 XAUUSD TRADE PLAN" in plan
-    assert "Entry: 3,764.90" in plan
-    assert "CFD 3,754.40" in commentary
+    assert "🏛️ <b>XAUUSD ANALYSIS" in commentary
+    assert "🎯 <b>XAUUSD TRADE PLAN" in plan
+    assert "<b>Entry:</b> 3,764.90" in plan
+    assert "<b>CFD:</b> 3,754.40" in commentary
     assert news == ""
 
 

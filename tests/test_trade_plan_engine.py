@@ -358,6 +358,23 @@ def test_wait_range_keeps_two_opposite_boundaries_as_oco():
     assert {x["order_type"] for x in plan["pending_orders"]} == {"BUY_STOP", "SELL_STOP"}
 
 
+def test_long_support_contingency_can_be_ready_with_five_structural_targets():
+    state = _state(price=4160.0)
+    # Remove the higher-priority reclaim route so the tactical alternative is
+    # explicitly the LONG_SUPPORT setup carrying the LONG_SUPPORT side label.
+    state["market_map"]["long_reclaim_trigger"] = None
+    state["market_map"]["long_support_trade_targets"] = [
+        4220.0, 4230.0, 4240.0, 4250.0, 4260.0,
+    ]
+    plan = build_trade_execution_plan(state)
+
+    assert plan["primary_setup"]["route"] == "SELL_BREAKDOWN"
+    assert plan["alternative_setup"]["route"] == "BUY_SUPPORT"
+    assert plan["alternative_setup"]["side"].startswith("LONG")
+    assert plan["contingency_plan"]["is_ready"] is True
+    assert len(plan["contingency_plan"]["targets"]) == 5
+
+
 def test_pending_plan_survives_risk_gate_warning_without_publishing_contingency():
     state = _state(price=4190.0)
     state["market_map"]["long_reclaim_trade_targets"] = [4205.0]
@@ -412,3 +429,46 @@ def test_pending_publication_contract_allows_range_oco():
 
     assert kept == orders
     assert rejected == []
+
+
+def test_validate_pending_orders_preserves_five_structural_targets():
+    from src.trade_plan_engine import validate_pending_orders
+
+    order = {
+        "role": "PRIMARY",
+        "side": "LONG",
+        "entry": 100.0,
+        "stop": 95.0,
+        "targets": [110.0, 120.0, 130.0, 140.0, 150.0],
+    }
+
+    valid, rejected = validate_pending_orders([order])
+
+    assert not rejected
+    assert valid[0]["targets"] == [110.0, 120.0, 130.0, 140.0, 150.0]
+    assert valid[0]["rr"] == [2.0, 4.0, 6.0, 8.0, 10.0]
+
+
+def test_contingency_readiness_requires_five_source_derived_targets():
+    ready_state = _state(price=4190.0)
+    ready_state["market_map"]["short_rejection_trade_targets"] = [
+        4160.0, 4150.0, 4140.0, 4130.0, 4120.0,
+    ]
+    ready = build_trade_execution_plan(ready_state)
+
+    assert ready["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert ready["contingency_plan"]["is_ready"] is True
+    assert ready["contingency_plan"]["targets"] == [
+        4160.0, 4150.0, 4140.0, 4130.0, 4120.0,
+    ]
+    assert len(ready["contingency_plan"]["rr"]) == 5
+
+    incomplete_state = _state(price=4190.0)
+    incomplete_state["market_map"]["short_rejection_trade_targets"] = [4160.0, 4150.0]
+    incomplete = build_trade_execution_plan(incomplete_state)
+
+    assert incomplete["alternative_setup"]["route"] == "SELL_REJECTION"
+    assert incomplete["contingency_plan"]["is_ready"] is False
+    assert incomplete["contingency_plan"]["targets"] == [4160.0, 4150.0]
+    # Source-derived partial levels remain internal evidence; presentation is
+    # gated by is_ready and must not expose this incomplete price ladder.

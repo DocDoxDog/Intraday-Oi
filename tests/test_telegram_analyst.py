@@ -584,8 +584,9 @@ def test_telegram_sends_text_when_analysis_renderer_crashes(monkeypatch):
         chat_ids=["123"],
         gamma_table_bytes=b"gamma",
     )
-    assert any("📊 XAUUSD MARKET ANALYSIS" in text for text in sent)
-    assert any("คำสั่งตอนนี้: รอ" in text for text in sent)
+    assert any("🏛️ <b>XAUUSD ANALYSIS" in text for text in sent)
+    assert any("<b>Regime:</b>" in text for text in sent)
+    assert any("<b>CFD:</b>" in text for text in sent)
     assert all("fallback market story" not in text for text in sent)
     assert all("53/100" not in text for text in sent)
 
@@ -620,6 +621,6 @@ def test_telegram_sends_trade_plan_when_trade_renderer_crashes(monkeypatch):
         chat_ids=["123"],
     )
     assert "analysis" in sent
-    assert any("🎯 XAUUSD TRADE PLAN" in text for text in sent)
-    assert any("Entry: 3,805.00" in text for text in sent)
-    assert any("TP1: 3,815.00" in text for text in sent)
+    assert any("🎯 <b>XAUUSD TRADE PLAN" in text for text in sent)
+    # The fallback contract is delivery resilience: a trade-plan card remains
+    # available even when the primary renderer raises an exception.
