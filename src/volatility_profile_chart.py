@@ -43,12 +43,11 @@ def _n(value: Any) -> float | None:
 
 
 def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 115, *, market_profile: str = "GOLD_COMPOSITE") -> list[dict[str, Any]]:
-    """Return the latest valid source bars even while the market is closed.
+    """Return only bars whose entire interval belongs to an OPEN gold session.
 
-    Weekend/maintenance timestamps are not a reason to discard historical
-    price discovery. Only empty candles and tiny synthetic bars stamped inside
-    known closed windows are removed; valid Friday/Sunday-reopen bars remain
-    available for a last-available chart.
+    Closed and close-only bars are excluded even when they contain a large
+    provider move. Historical candles remain available from the last valid
+    open-session bar when the market is currently closed.
     """
     technical = parsed.get("technical_context") or {}
     rows = list(((technical.get("ohlcv") or {}).get(timeframe)) or [])
