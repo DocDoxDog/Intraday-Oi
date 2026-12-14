@@ -81,7 +81,8 @@ def test_large_price_move_blocks_execution_but_preserves_trade_plan():
     assert execution["trade_permission"] == "WAIT_PRICE_REVALIDATION"
     assert execution["primary_setup"]["execution_ready"] is False
     assert execution["primary_setup"]["price_revalidation_required"] is True
-    assert "ราคาเปลี่ยนหลังวิเคราะห์" in execution["primary_setup"]["conditions"][0]
+    assert "ราคาเปลี่ยนหลังวิเคราะห์" == execution["primary_setup"]["price_revalidation_note"]
+    assert all("ราคาเปลี่ยนหลังวิเคราะห์" not in item for item in execution["primary_setup"]["conditions"])
     assert result["snapshot_id"] == parsed["raw_series"]["delivery_price_snapshot"]["snapshot_id"]
 
 
