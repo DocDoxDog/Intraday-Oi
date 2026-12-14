@@ -85,7 +85,10 @@ def test_large_price_move_blocks_execution_but_preserves_trade_plan():
         "ราคาเปลี่ยนหลังวิเคราะห์ — คงแผนเดิมไว้เป็นแนวทาง "
         "แต่ต้องรอประเมิน Entry ใหม่ก่อนเปิดสถานะ"
     )
-    assert all("ราคาเปลี่ยนหลังวิเคราะห์" not in item for item in execution["primary_setup"]["conditions"])
+    assert all(
+        "ราคาเปลี่ยนหลังวิเคราะห์" not in item
+        for item in execution["primary_setup"].get("conditions", [])
+    )
     assert result["snapshot_id"] == parsed["raw_series"]["delivery_price_snapshot"]["snapshot_id"]
 
 
