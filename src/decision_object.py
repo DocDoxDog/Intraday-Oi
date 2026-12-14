@@ -1363,7 +1363,7 @@ def _price_reference_lines(
     raw_snapshot_id = str(price_reference.get("snapshot_id") or "").strip()
     snapshot_id = raw_snapshot_id[:12] if raw_snapshot_id else "UNAVAILABLE"
     quality = str(price_reference.get("quality_status") or "UNKNOWN").upper()
-    if quality in {"FRESH"} and price is not None:
+    if quality == "FRESH" and price is not None:
         return []
     price_label = _fmt(price) if price is not None else "unavailable"
     lines = [
