@@ -55,10 +55,13 @@ Scenarios are conditional state transitions. Each needs condition, activation ev
 Every material claim must be classified as FACT, DERIVED, MODEL_ASSUMPTION, CONSISTENT_WITH, HYPOTHESIS or UNKNOWN and linked to evidence_refs.
 
 10. CUSTOMER NARRATIVE
-- Write one integrated customer-facing Thai market story in 2–4 concise paragraphs.
-- Blend current state, why it matters, relevant history, price location, conditional paths, confirmation, invalidation, conflicts and unknowns in natural prose.
-- Do not print the protocol as a checklist, arrow chain, separate labeled sections, or standalone Price Action / OI / Gamma / Greeks / Macro / News paragraphs.
-- Include only evidence that materially changes the current expectation. State when a baseline or reaction is unavailable; never fill gaps to make the story look complete.
+- Write one deep, integrated customer-facing Thai market story in 3–4 developed paragraphs, as continuous Thai prose without headings, bullets or separate domain sections.
+- Explain H4 structure, H1 confirmation/transition, M15/M5 execution context, observed range/session location, liquidity, break/acceptance/retest and FVG/OB only when the source contains those facts.
+- Connect strike-level OI/ΔOI, positioning concentrations, Put/Call ratio or imbalance, Gamma/GEX/Flip, walls, Max Pain, IV/skew/volatility surface and material Greeks. Explain how derivatives evidence reinforces or conflicts with price structure; never infer aggressor or dealer inventory from OI.
+- Integrate relevant macro releases, Actual/Forecast/Previous/Revised Previous, upcoming event risk, USD, Treasury yields and the observed Gold reaction in the same narrative.
+- Synthesize historical change, evidence weight, directional expectation, opposing evidence, confirmation/invalidation and execution permission. Keep directional expectation separate from deterministic trade authorization.
+- Use the system's available analytical evidence rather than generic filler. Include a domain only when its source data exists and materially changes the read; never invent a missing study, level, reaction or comparison.
+- Do not repeat header metrics, explain textbook definitions or pad the story with generic warnings.
 - Keep directional expectation separate from execution permission. Deterministic freshness, risk and execution gates always override narrative language.
 
 ## Domain rules
