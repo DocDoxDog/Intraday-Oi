@@ -671,6 +671,11 @@ def _summarize_input(parsed: dict[str, Any], history: dict[str, Any] | None) -> 
             "actual": item.get("actual"),
             "forecast": item.get("forecast"),
             "previous": item.get("previous"),
+            "revised_previous": item.get("revised_previous"),
+            "unit": item.get("unit"),
+            "currency": item.get("currency"),
+            "release_status": item.get("release_status"),
+            "event_phase": item.get("event_phase"),
             "category": item.get("category"),
             "relevance": item.get("relevance"),
             "impact_tier": item.get("impact_tier"),
@@ -686,6 +691,13 @@ def _summarize_input(parsed: dict[str, Any], history: dict[str, Any] | None) -> 
         for item in (parsed.get("news_context") or [])[:8]
         if isinstance(item, dict)
     ]
+    current["economic_calendar"] = (
+        parsed.get("economic_calendar")
+        or raw.get("economic_calendar")
+        or raw.get("economic_events")
+        or (raw.get("macro_state") or {}).get("events")
+        or []
+    )
     return {
         "current": _json_safe(current),
         "history": _json_safe(_compact_history(parsed, history)),
@@ -865,7 +877,7 @@ CUSTOMER REPORT — ONE UNIFIED MARKET STORY:
 - Do not write academic definitions of indicators. Explain only what materially changes the market decision.
 
 NEWS & ECONOMIC RELEASES — REQUIRED INPUT USE:
-- Use current.news_context and macro/economic evidence supplied in the payload. Do not assume a separate News-bot or invent missing data.
+- Use current.news_context, current.economic_calendar and raw_series.macro_state supplied in the payload. Do not assume a separate News-bot or invent missing data.
 - For released data, compare Actual vs Forecast vs Previous, include Revised Previous when supplied, and explain whether the surprise is likely USD-positive/negative and how Treasury yields and Gold actually reacted.
 - For upcoming events, identify the event and its supplied Bangkok (ICT) time, then explain the risk to the current thesis. Never present an upcoming event as released.
 - For headlines, verify source, publication/event time, freshness, impact tier and relevance to Gold. Old or low-relevance headlines must not be described as today's catalyst.
