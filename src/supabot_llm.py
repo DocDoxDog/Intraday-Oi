@@ -871,7 +871,7 @@ NEWS & ECONOMIC RELEASES — REQUIRED INPUT USE:
 - For headlines, verify source, publication/event time, freshness, impact tier and relevance to Gold. Old or low-relevance headlines must not be described as today's catalyst.
 - Distinguish the macro mechanism from observed market reaction. A hot CPI print does not automatically mean Gold must fall; confirm with USD, yields and actual Gold price response.
 - If Actual/Forecast/Previous or reaction data is absent, say the relevant comparison/reaction is unavailable; never fabricate values or claim there was no event merely because the feed is empty.
-- Integrate important news and economic releases inside narrative.market_analysis. Do not create a separate customer-facing news message or a separate News paragraph/card.
+- Integrate important news and economic releases inside narrative.now. Do not create a separate customer-facing news message or a separate News paragraph/card.
 
 NARRATIVE CONTRACT:
 - narrative.now is the complete customer-ready Thai market analysis, 2–4 concise paragraphs, integrating NOW → CHANGE → WHY → CONFLICT → MACRO/NEWS → ACTION in natural prose. This is the primary field rendered to Telegram.
