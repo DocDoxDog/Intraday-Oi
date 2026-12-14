@@ -202,7 +202,7 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
     analysis, trade_plan = render_customer_report(parsed, ai_result, decision)
 
     assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
-    assert "CFD: 4,142.00 | FUT: 4,156.64 | BASIS: 14.64" in analysis
+    assert "CFD: 4,142.00 | FUT: 4,156.64 | BASIS: +14.64" in analysis
     assert "IV: 21.69% | DTE: 0.99 วัน" in analysis
     assert "NET GEX:" in analysis and "GAMMA:" in analysis
     assert "PUT WALL:" in analysis and "CALL WALL:" in analysis
