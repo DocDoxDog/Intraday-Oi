@@ -469,52 +469,38 @@ def _render_unified_customer_messages(
     decision: DecisionObject,
     *,
     include_news: bool = True,
-) -> tuple[str, str, str, str]:
-    """Render the production V4 bundle from one canonical DecisionObject."""
-    from src.market_analyst_v4 import render_v4_bundle
+) -> tuple[str, str, str]:
+    """Render one paragraph-style Market Analysis, one deterministic Trade Plan, and gated news."""
+    from src.market_analyst_v4 import render_customer_report
 
     try:
-        market_read, market_map, scenario_plan = render_v4_bundle(
+        analysis_message, trade_plan_message = render_customer_report(
             parsed, ai_result, decision
         )
     except Exception as exc:
         print(
-            f"⚠️ V4 customer renderer failed: {type(exc).__name__}: {exc}; "
-            "using fail-closed V4 delivery cards",
+            f"⚠️ Customer report renderer failed: {type(exc).__name__}: {exc}; "
+            "using fail-closed report and trade plan",
             flush=True,
         )
         as_of = decision.as_of_ict or "--:--"
-        market_read = "\n".join([
-            "<b>OI BOT — MARKET READ · V4</b>",
-            f"📊 <b>XAUUSD MARKET ANALYSIS — {as_of} ICT</b>",
-            "<b>Market Regime:</b> DEGRADED · <b>Expectation:</b> UNKNOWN · "
-            "<b>Execution:</b> NO TRADE · <b>Confidence:</b> ต่ำ",
-            "V4 renderer unavailable — ไม่สามารถสร้าง Market Read ที่ผ่านการตรวจสอบได้",
-            "งดเปิดสถานะใหม่จนกว่าระบบวิเคราะห์จะกลับมาทำงานปกติ",
-            "<code>market-analyst-v4-scenario-first · telegram-v4-three-card</code>",
+        analysis_message = "\\n".join([
+            "<b>OI BOT:</b>",
+            f"🏛️ <b>XAUUSD ANALYSIS — {as_of} น.</b>",
+            "<b>สถานะตลาด:</b> ข้อมูลยังไม่พร้อม · <b>คำสั่งตอนนี้:</b> NO TRADE · <b>ความมั่นใจ:</b> ต่ำ",
+            "รอบนี้ระบบไม่สามารถสร้างบทวิเคราะห์ที่ผ่านการตรวจสอบได้ จึงไม่ใช้ข้อความเก่าหรือข้อมูลสำรองมาสรุปแทน",
+            "กรุณารอรอบวิเคราะห์ใหม่ก่อนพิจารณาเปิดสถานะ",
         ])
-        market_map = "\n".join([
-            "<b>OI BOT — MARKET MAP · V4</b>",
-            f"📍 <b>XAUUSD STRUCTURE MAP — {as_of} ICT</b>",
-            "Structural Support / Resistance: UNKNOWN",
-            "Gamma Context: UNKNOWN — ไม่ใช้ระดับ Gamma เป็น Execution Target",
-            "Market Map renderer failed; do not infer missing levels.",
+        trade_plan_message = "\\n".join([
+            f"🎯 <b>XAUUSD TRADE PLAN — {as_of} น.</b>",
+            "<b>สถานะ:</b> งดเปิดสถานะใหม่ — Customer Report renderer ทำงานไม่สำเร็จ",
+            "ไม่แสดง Entry, SL หรือ TP จากรอบที่สร้างรายงานไม่สมบูรณ์",
         ])
-        scenario_plan = "\n".join([
-            "<b>OI BOT — SCENARIO / TRADE PLAN · V4</b>",
-            f"🎯 <b>XAUUSD CONDITIONAL TRADE PLAN — {as_of} ICT</b>",
-            "<b>Overall Scenario State:</b> DATA_INSUFFICIENT",
-            "<b>System Execution Decision:</b> NO TRADE",
-            "<b>LONG SCENARIO:</b> UNKNOWN",
-            "<b>SHORT SCENARIO:</b> UNKNOWN",
-            "<b>ENTRY PERMISSION: BLOCKED</b> · V4_RENDERER_FAILURE",
-            "ไม่แสดง Entry/SL/TP เดิมเมื่อ Scenario Engine ทำงานไม่สำเร็จ",
-        ])
-    event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
-    card3_due = bool(event_state.get("customer_card_alert_actions"))
-    news_message = render_macro_news(parsed, ai_result) if include_news and card3_due else ""
-    return market_read, market_map, scenario_plan, news_message
 
+    event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
+    news_due = bool(event_state.get("customer_card_alert_actions"))
+    news_message = render_macro_news(parsed, ai_result) if include_news and news_due else ""
+    return analysis_message, trade_plan_message, news_message
 
 def send(
     parsed: dict,
@@ -534,16 +520,15 @@ def send(
     recipient_success_callback: Callable[[str], None] | None = None,
     include_news: bool = True,
 ) -> None:
-    """Send the analyst bundle in deterministic customer order.
+    """Send the paragraph-style analyst report, deterministic trade plan, news, and six charts.
 
-    1. Market Read
-    2. Market Map
-    3. Scenario / Trade Plan
-    4. News / Event
-    5. Charts
+    1. Market Analysis — Executive Thesis and Derivatives / Volatility Microstructure
+    2. XAUUSD Trade Plan
+    3. News / Event, only when the customer news gate has an alert
+    4. Charts in the fixed six-image order
 
-    Card 1 and Card 2 are rendered from one DecisionObject created once per
-    delivery cycle. Charts remain presentation-only.
+    Both text reports use one DecisionObject created once per delivery cycle.
+    Charts remain presentation-only.
     """
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
@@ -556,12 +541,12 @@ def send(
         raise RuntimeError("ไม่มี authorized chat_ids ให้ส่ง")
 
     decision = build_decision_object(parsed, ai_result)
-    market_read_message, market_map_message, scenario_plan_message, news_message = _render_unified_customer_messages(
+    analysis_message, trade_plan_message, news_message = _render_unified_customer_messages(
         parsed, ai_result, decision, include_news=include_news
     )
     print(
-        "📦 Customer report versions: analyst=market-analyst-v4-scenario-first "
-        "renderer=telegram-v4-three-card",
+        "📦 Customer report versions: analyst=market-analyst-v4 "
+        "renderer=telegram-paragraph-report",
         flush=True,
     )
     errors: list[str] = []
@@ -569,8 +554,8 @@ def send(
         sent_messages = 0
         photo_failures: list[str] = []
         try:
-            # 1. V4 Market Read
-            for chunk in _chunk(market_read_message):
+            # 1. Paragraph-style Market Analysis
+            for chunk in _chunk(analysis_message):
                 _post_with_retry(
                     TELEGRAM_API.format(token=token),
                     {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
@@ -578,8 +563,8 @@ def send(
                 sent_messages += 1
                 time.sleep(0.25)
 
-            # 2. V4 Market Map
-            for chunk in _chunk(market_map_message):
+            # 2. Deterministic XAUUSD Trade Plan
+            for chunk in _chunk(trade_plan_message):
                 _post_with_retry(
                     TELEGRAM_API.format(token=token),
                     {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
@@ -587,16 +572,7 @@ def send(
                 sent_messages += 1
                 time.sleep(0.25)
 
-            # 3. V4 Scenario / Trade Plan
-            for chunk in _chunk(scenario_plan_message):
-                _post_with_retry(
-                    TELEGRAM_API.format(token=token),
-                    {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
-                )
-                sent_messages += 1
-                time.sleep(0.25)
-
-            # 4. News / Event
+            # 3. News / Event
             if news_message.strip():
                 for chunk in _chunk(news_message):
                     _post_with_retry(
