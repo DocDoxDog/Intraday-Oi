@@ -17,8 +17,17 @@ def test_telegram_skips_empty_macro_news_card(monkeypatch):
         "basis_diff": 25.10,
         "vol": 37.03,
         "dte": 0.43,
-        "news_context": [],
+        "news_context": [{
+            "headline": "US CPI",
+            "source": "Economic Calendar",
+            "actual": "3.1%",
+            "forecast": "2.9%",
+            "previous": "2.8%",
+            "impact_tier": "HIGH",
+            "freshness": "FRESH",
+        }],
         "raw_series": {
+            "news_event": {"customer_card_alert_actions": [{"headline": "US CPI", "impact_tier": "HIGH"}]},
             "market_state": {
                 "levels": {"support_current": 3749.90, "resistance_current": 3764.90},
                 "technical": {
@@ -34,6 +43,11 @@ def test_telegram_skips_empty_macro_news_card(monkeypatch):
         },
     }
     ai = {
+        "_market_analyst_v3": {
+            "narrative": {
+                "now": "ราคาทองกำลังรอทิศทาง โดย CPI Actual 3.1% สูงกว่า Forecast 2.9% ต้องดู USD, Treasury yields และปฏิกิริยาทองคำก่อนสรุป",
+            }
+        },
         "trade_plan": {
             "execution_plan": {
                 "state": "WAIT",
@@ -57,6 +71,8 @@ def test_telegram_skips_empty_macro_news_card(monkeypatch):
     assert "Executive Thesis" not in sent[0]
     assert "Derivatives and Volatility Microstructure Analysis" not in sent[0]
     assert "🎯 <b>XAUUSD TRADE PLAN —" in sent[1]
+    assert "CPI Actual 3.1%" in sent[0]
+    assert "Forecast 2.9%" in sent[0]
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)
 
 
