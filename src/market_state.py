@@ -250,6 +250,17 @@ def _validated_option_walls(
     call_source = "GEX" if call_wall is not None else "UNAVAILABLE"
     put_source = "GEX" if put_wall is not None else "UNAVAILABLE"
 
+    # A coincident call/put wall is one combined options zone, not two
+    # independently mislocated directional walls. Preserve that source fact.
+    if (
+        call_wall is not None
+        and put_wall is not None
+        and call_wall > 0
+        and put_wall > 0
+        and abs(call_wall - put_wall) <= 0.25
+    ):
+        return call_wall, put_wall, call_source, put_source
+
     if cfd is not None and (call_wall is None or call_wall <= 0 or call_wall <= cfd):
         candidates = []
         for row in rows if isinstance(rows, list) else []:
