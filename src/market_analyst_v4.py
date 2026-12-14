@@ -567,16 +567,13 @@ def render_customer_report(
     if isinstance(unified, str) and unified.strip():
         paragraphs = [escape(unified.strip(), quote=False)]
     else:
-        # Compatibility bridge for older model responses without the unified field.
-        paragraphs = _narrative_paragraphs(
-            ai_result,
-            ("change", "why", "conflict", "macro", "derivatives", "positioning", "action"),
-        )
+        # V5 must never silently fall back to the legacy multi-section narrative.
+        paragraphs = []
 
     if not paragraphs:
         paragraphs = [
-            "รอบนี้ไม่มีบทวิเคราะห์จาก AI ที่ผ่านการตรวจสอบ "
-            "จึงไม่สร้างข้อสรุปจากข้อมูลที่ไม่ครบ และไม่อนุญาตให้เปิดสถานะใหม่"
+            "รอบนี้ AI ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียวที่ผ่านการตรวจสอบ "
+            "ระบบจึงงดใช้ข้อความวิเคราะห์รูปแบบเก่าและไม่อนุญาตให้เปิดสถานะใหม่"
         ]
 
     analysis = "\n".join(header) + "\n\n" + "\n\n".join(paragraphs)

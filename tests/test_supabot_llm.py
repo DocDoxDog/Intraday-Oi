@@ -285,3 +285,8 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
     assert captured["envelope"]["evidence"]["itb:news:latest"]["payload"]["economic_calendar"][0]["event"] == "US CPI"
     assert "INFLATION" in news["market_channels"]
     assert "news_policy" in captured["dynamic"]
+    instruction = captured["dynamic"]["desk_note_instruction"]
+    assert "one integrated customer-facing Thai market story" in instruction
+    assert "ย่อหน้าที่สอง" not in instruction
+    assert "NOW → CHANGE → WHY → CONFLICT → ACTION" not in instruction
+    assert captured["dynamic"]["priority"] == ["ONE_UNIFIED_MARKET_STORY"]
