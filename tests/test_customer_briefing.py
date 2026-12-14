@@ -126,7 +126,7 @@ def test_breakout_pending_uses_midpoint_stop_and_skips_sub_one_r_tp():
     assert buy["rr"][0] >= 1.0
 
 
-def test_telegram_formatters_use_same_three_card_language_layer():
+def test_telegram_formatters_use_paragraph_market_report_language_layer():
     from src.telegram import _render_unified_customer_messages
     from src.decision_object import build_decision_object
 
@@ -149,13 +149,14 @@ def test_telegram_formatters_use_same_three_card_language_layer():
         }
     }
     decision = build_decision_object(parsed, ai)
-    market_read, market_map, scenario_plan, news = _render_unified_customer_messages(parsed, ai, decision)
-    assert "MARKET READ · V4" in market_read
-    assert "MARKET MAP · V4" in market_map
-    assert "SCENARIO / TRADE PLAN · V4" in scenario_plan
-    assert "<b>CFD:</b> 3,754.40" in market_read
-    assert "ENTRY PERMISSION: BLOCKED" in scenario_plan or "ENTRY PERMISSION: ALLOWED" in scenario_plan
-    assert "<b>Entry:</b>" not in scenario_plan
+    analysis, trade_plan, news = _render_unified_customer_messages(parsed, ai, decision)
+
+    assert "<b>OI BOT:</b>" in analysis
+    assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
+    assert "<b>Executive Thesis</b>" in analysis
+    assert "<b>2. Derivatives and Volatility Microstructure Analysis</b>" in analysis
+    assert "<b>CFD:</b> 3,754.40" in analysis
+    assert "🎯 <b>XAUUSD TRADE PLAN —" in trade_plan
     assert news == ""
 
 

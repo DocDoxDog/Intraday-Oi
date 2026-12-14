@@ -51,10 +51,12 @@ def test_telegram_skips_empty_macro_news_card(monkeypatch):
         recipient_success_callback=lambda _cid: None,
     )
 
-    assert len(sent) == 3
-    assert "<b>OI BOT — MARKET READ · V4</b>" in sent[0]
-    assert "<b>OI BOT — MARKET MAP · V4</b>" in sent[1]
-    assert "<b>OI BOT — SCENARIO / TRADE PLAN · V4</b>" in sent[2]
+    assert len(sent) == 2
+    assert "<b>OI BOT:</b>" in sent[0]
+    assert "🏛️ <b>XAUUSD ANALYSIS —" in sent[0]
+    assert "<b>Executive Thesis</b>" in sent[0]
+    assert "<b>2. Derivatives and Volatility Microstructure Analysis</b>" in sent[0]
+    assert "🎯 <b>XAUUSD TRADE PLAN —" in sent[1]
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)
 
 

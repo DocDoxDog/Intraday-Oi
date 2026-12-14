@@ -6,14 +6,20 @@ permission from the LLM or the scenario renderer.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from html import escape
 from typing import Any
 
 from src.analyst_scenario_engine import build_market_scenarios
-from src.decision_object import DecisionObject
+from src.decision_object import (
+    DecisionObject,
+    render_market_analysis_card,
+    render_trade_plan_card,
+    sanitize_customer_card,
+)
 
 ANALYST_VERSION = "market-analyst-v4-scenario-first"
-RENDERER_VERSION = "telegram-v4-three-card"
+RENDERER_VERSION = "telegram-paragraph-report"
 
 
 def _n(value: Any) -> float | None:
@@ -467,3 +473,109 @@ def render_v4_bundle(
         render_market_map(parsed, ai_result, decision, scenarios),
         render_scenario_trade_plan(parsed, ai_result, decision, scenarios),
     )
+
+def _narrative_paragraphs(ai_result: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
+    """Return distinct, plain-text analyst paragraphs in the requested reading order."""
+    v3 = ai_result.get("_market_analyst_v3") or {}
+    narrative = v3.get("narrative") or {}
+    paragraphs: list[str] = []
+    seen: set[str] = set()
+    for key in keys:
+        value = narrative.get(key)
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        if not value:
+            continue
+        fingerprint = " ".join(value.casefold().split())
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        paragraphs.append(escape(value, quote=False))
+    return paragraphs
+
+
+def _append_section_paragraphs(report: str, heading: str, paragraphs: list[str]) -> str:
+    """Append analyst prose inside an existing report section without new mini-cards."""
+    if not paragraphs:
+        return report
+    marker = f"<b>{heading}</b>"
+    marker_at = report.find(marker)
+    if marker_at < 0:
+        return report
+    body_start = marker_at + len(marker)
+    next_section = report.find("\n\n<b>", body_start)
+    addition = "\n\n" + "\n\n".join(paragraphs)
+    if next_section < 0:
+        return report.rstrip() + addition
+    return report[:next_section] + addition + report[next_section:]
+
+
+def render_customer_report(
+    parsed: dict[str, Any],
+    ai_result: dict[str, Any],
+    decision: DecisionObject,
+) -> tuple[str, str]:
+    """Render the requested paragraph-style Market Analysis and deterministic Trade Plan.
+
+    The existing DecisionObject remains the only source of displayed prices and
+    execution levels. V4 scenario validation is an additional, stricter gate:
+    it may downgrade an immediate BUY/SELL to a conditional WAIT, but can never
+    grant execution permission.
+    """
+    scenarios = build_v4_scenarios(parsed, ai_result, decision)
+
+    analysis = render_market_analysis_card(decision)
+    analysis = analysis.replace(
+        "📊 <b>XAUUSD MARKET ANALYSIS —",
+        "🏛️ <b>XAUUSD ANALYSIS —",
+    )
+    analysis = analysis.replace(
+        "<b>1. Executive Thesis (ภาพรวมและกลยุทธ์)</b>",
+        "<b>Executive Thesis</b>",
+    )
+    analysis = _append_section_paragraphs(
+        analysis,
+        "Executive Thesis",
+        _narrative_paragraphs(
+            ai_result,
+            ("now", "change", "why", "conflict", "action", "macro"),
+        ),
+    )
+    analysis = _append_section_paragraphs(
+        analysis,
+        "2. Derivatives and Volatility Microstructure Analysis",
+        _narrative_paragraphs(ai_result, ("derivatives", "positioning")),
+    )
+    analysis = sanitize_customer_card(analysis, card="analysis")
+
+    trade_decision = decision
+    gate_note = ""
+    if decision.action in {"BUY", "SELL"}:
+        side_key = "long" if decision.action == "BUY" else "short"
+        scenario = (scenarios.get("scenarios") or {}).get(side_key) or {}
+        gate = scenario.get("risk_gate") or {}
+        if gate.get("entry_permitted") is not True:
+            reason = str(gate.get("reason") or "SCENARIO_GATE_NOT_PASSED")
+            trade_decision = replace(
+                decision,
+                action="WAIT",
+                no_trade_reason=(
+                    f"Scenario validation ยังไม่อนุญาตให้เปิด {decision.action} ทันที "
+                    f"({reason})"
+                ),
+            )
+            gate_note = (
+                "\n\n<b>Scenario Validation:</b> ระบบปรับคำสั่งเป็น WAIT "
+                "เพราะเงื่อนไขยืนยันของ Scenario Engine ยังไม่ผ่านครบ "
+                f"({_safe(reason)})."
+            )
+
+    trade_plan = render_trade_plan_card(trade_decision)
+    if gate_note:
+        trade_plan = sanitize_customer_card(
+            trade_plan + gate_note,
+            card="trade",
+        )
+    return analysis, trade_plan
+

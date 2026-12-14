@@ -154,7 +154,7 @@ def test_no_trade_does_not_leak_raw_execution_fields_even_when_execution_exists(
         assert token not in text
 
 
-def test_telegram_bundle_order_is_v4_read_map_scenario_news_then_charts(monkeypatch):
+def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
     import src.telegram as telegram
     import src.market_analyst_v4 as v4
 
@@ -162,7 +162,7 @@ def test_telegram_bundle_order_is_v4_read_map_scenario_news_then_charts(monkeypa
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(telegram, "build_decision_object", lambda parsed, ai: build_decision_object(parsed, ai))
-    monkeypatch.setattr(v4, "render_v4_bundle", lambda parsed, ai, decision: ("MARKET_READ", "MARKET_MAP", "SCENARIO"))
+    monkeypatch.setattr(v4, "render_customer_report", lambda parsed, ai, decision: ("ANALYSIS", "TRADE_PLAN"))
     monkeypatch.setattr(telegram, "render_macro_news", lambda parsed, ai: "NEWS")
     monkeypatch.setattr(telegram, "_post_with_retry", lambda url, payload, **kwargs: order.append(payload["text"]))
     monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *args, **kwargs: order.append("CHART"))
@@ -180,7 +180,8 @@ def test_telegram_bundle_order_is_v4_read_map_scenario_news_then_charts(monkeypa
         gamma_table_bytes=b"1",
     )
 
-    assert order[:5] == ["MARKET_READ", "MARKET_MAP", "SCENARIO", "NEWS", "CHART"]
+    assert order[:4] == ["ANALYSIS", "TRADE_PLAN", "NEWS", "CHART"]
+
 
 
 def test_customer_card_sanitizer_preserves_paragraphs_and_collapses_excess_blank_lines():
@@ -200,7 +201,7 @@ def test_telegram_routine_bundle_can_skip_triggered_news_card(monkeypatch):
     order = []
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(telegram, "build_decision_object", lambda parsed, ai: build_decision_object(parsed, ai))
-    monkeypatch.setattr(v4, "render_v4_bundle", lambda parsed, ai, decision: ("MARKET_READ", "MARKET_MAP", "SCENARIO"))
+    monkeypatch.setattr(v4, "render_customer_report", lambda parsed, ai, decision: ("ANALYSIS", "TRADE_PLAN"))
     monkeypatch.setattr(telegram, "render_macro_news", lambda parsed, ai: "NEWS")
     monkeypatch.setattr(telegram, "_post_with_retry", lambda url, payload, **kwargs: order.append(payload["text"]))
 
@@ -210,7 +211,8 @@ def test_telegram_routine_bundle_can_skip_triggered_news_card(monkeypatch):
     }
     telegram.send(parsed, {}, chat_ids=["123"], include_news=False)
 
-    assert order == ["MARKET_READ", "MARKET_MAP", "SCENARIO"]
+    assert order == ["ANALYSIS", "TRADE_PLAN"]
+
 
 
 def test_runtime_quality_stale_issue_fails_closed_even_when_status_is_pass():
