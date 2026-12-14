@@ -1751,7 +1751,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         conditions = [
             str(item).strip()
             for item in list(s.get("conditions") or [])[:4]
-            if str(item).strip() and not re.search(r"\\d", str(item))
+            if str(item).strip() and not re.search(r"\d", str(item))
         ]
         condition_text = " จากนั้น ".join(conditions) or "รอสัญญาณยืนยันตามทิศทางของแผน"
         cancel_text = str(s.get("failure_action") or "").strip()
@@ -1763,7 +1763,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         if cancel_text:
             lines.append(f"<b>ยกเลิกแผน:</b> {cancel_text}")
         lines.append(f"แผนนี้มีผลถึง {decision.expires_at_ict}")
-        return sanitize_customer_card("\\n".join(lines), card="trade")
+        return sanitize_customer_card("\n".join(lines), card="trade")
 
     execution_state = str(s.get("execution_state") or "WAIT").upper()
     state_labels = {
