@@ -216,6 +216,39 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
 
 
 
+
+def test_customer_report_replaces_thin_llm_story_with_source_bound_integrated_fallback():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state["flow"] = {"oi_change_put": 120.0, "oi_change_call": 95.0}
+    state["volatility"] = {"iv": 22.5}
+    state["liquidity"] = {"gate": "WAITING", "preferred_event": "BUY_SIDE_SWEEP"}
+    parsed["raw_series"]["market_psychology"] = {
+        "squeeze": {"status": "DEVELOPING", "score": 3, "direction": "DOWN"},
+        "price_journey": {
+            "timeframes": {
+                "m15": {"origin_close": 4138.0, "move_from_origin": 4.0}
+            }
+        },
+    }
+    ai_result = {
+        "_market_analyst_v3": {
+            "narrative": {
+                "market_analysis": "โครงสร้างราคายังเป็นขาลงและรอสัญญาณยืนยัน"
+            }
+        }
+    }
+
+    decision = build_decision_object(parsed, ai_result)
+    analysis, _ = render_customer_report(parsed, ai_result, decision)
+
+    assert "โครงสร้างราคายังเป็นขาลงและรอสัญญาณยืนยัน" not in analysis
+    for token in ("H4", "H1", "M15", "M5", "OI", "Gamma", "IV", "สภาพคล่อง"):
+        assert token in analysis
+    assert "มุมมองออปชันและสถานะคงค้าง" not in analysis
+    assert "Gamma / IV / Liquidity" not in analysis
+
+
 def test_customer_report_never_falls_back_to_legacy_fragmented_analysis():
     parsed = _parsed()
     ai_result = {
