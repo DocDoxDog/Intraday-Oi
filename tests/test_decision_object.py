@@ -606,6 +606,42 @@ def test_failed_delivery_quote_is_labelled_stale_and_hides_new_entry_levels():
     assert "Snapshot:" not in trade
     assert "not Exness XAUUSDm execution price" not in trade
 
+
+
+
+def test_stale_price_plan_keeps_sell_trigger_condition_not_refresh_diagnostic():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "price": 3802.5,
+        "symbol": "XAU/USD",
+        "source": "twelve_data",
+        "quality_status": "MOVED_AFTER_ANALYSIS",
+    }
+    parsed["raw_series"]["canonical_execution_plan"] = {
+        "state": "WAIT",
+        "trade_permission": "WAIT_PRICE_REVALIDATION",
+        "primary_setup": {
+            "side": "SHORT",
+            "route": "SHORT_BREAKDOWN",
+            "trigger": 3780.0,
+            "stop": 3790.0,
+            "targets": [3770.0, 3760.0],
+            "conditions": ["waiting_for_buy_side_sweep"],
+            "preferred_liquidity_event": "BUY_SIDE_SWEEP",
+            "execution_ready": False,
+        },
+    }
+
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert "WAIT — รอสัญญาณ SELL" in card
+    assert "รอให้ราคากวาดสภาพคล่องฝั่งซื้อ แล้วเกิดแรงปฏิเสธกลับลง" in card
+    assert "ราคาเปลี่ยนหลังวิเคราะห์" not in card
+    assert "ราคาอ้างอิงรอบส่งไม่ผ่านการตรวจสอบ" not in card
+    assert "Entry:" not in card and "SL:" not in card and "TP1:" not in card
+
+
 def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous_orders():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"]["trade_permission"] = "WAIT_CONFIRMATION"
