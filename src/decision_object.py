@@ -1802,10 +1802,8 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     alternative_direction = str(alternative.get("direction") or "NONE").upper()
     has_contingency_contract = bool(
         alternative
-        and (
-            "is_ready" in alternative
-            or alternative_direction in {"BUY", "SELL"}
-        )
+        and alternative.get("is_ready") is True
+        and alternative_direction in {"BUY", "SELL"}
     )
     if has_contingency_contract:
         alt_side = alternative_direction

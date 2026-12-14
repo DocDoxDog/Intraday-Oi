@@ -154,7 +154,7 @@ def test_no_trade_does_not_leak_raw_execution_fields_even_when_execution_exists(
         assert token not in text
 
 
-def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
+def test_telegram_bundle_order_is_two_reports_then_four_charts(monkeypatch):
     import src.telegram as telegram
     import src.market_analyst_v4 as v4
 
@@ -178,9 +178,14 @@ def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
         {},
         chat_ids=["123"],
         gamma_table_bytes=b"1",
+        gamma_table_full_bytes=b"2",
+        screenshot_bytes=b"oi",
+        market_story_bytes=b"story",
+        market_story_h1_bytes=b"h1",
+        smc_chart_bytes=b"structure",
     )
 
-    assert order[:4] == ["ANALYSIS", "TRADE_PLAN", "NEWS", "CHART"]
+    assert order == ["ANALYSIS", "TRADE_PLAN", "CHART", "CHART", "CHART", "CHART"]
 
 
 
@@ -622,12 +627,12 @@ def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous
     assert decision.alternative_scenario["direction"] == "SELL"
     assert decision.alternative_scenario["trade_permission"] == "CONTINGENCY_ONLY"
     assert "แผนหลัก — BUY STOP" in card
-    assert "แผนทางเลือก — SELL LIMIT · SHORT_REJECTION (Contingency Only)" in card
-    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    assert "แผนทางเลือก" not in card
+    assert "ระดับเข้าและจุดออกยังไม่ครบ" not in card
     assert "Entry: 3,776.33" not in card
     assert "SL: 3,782.33" not in card
     assert "TP1: 3,766.33" not in card
-    assert "ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน" in card
+    assert "ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน" not in card
 
 
 def test_gamma_regime_prefers_spot_side_of_flip_when_net_gex_conflicts():
@@ -804,7 +809,8 @@ def test_contingency_explicit_false_suppresses_all_alternative_numeric_levels():
     card = render_trade_plan_card(decision)
 
     assert decision.contingency_plan["is_ready"] is False
-    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    assert "แผนทางเลือก" not in card
+    assert "ระดับเข้าและจุดออกยังไม่ครบ" not in card
     assert "3,796.00" not in card
     assert "SL: 3,802.00" not in card
     assert "3,786.00" not in card
@@ -828,12 +834,13 @@ def test_contingency_rejects_wrong_side_stop_and_hides_partial_condition_prices(
     card = render_trade_plan_card(decision)
 
     assert decision.contingency_plan["is_ready"] is False
-    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    assert "แผนทางเลือก" not in card
+    assert "ระดับเข้าและจุดออกยังไม่ครบ" not in card
     for value in ("3,796.00", "3,790.00", "3,786.00", "3,781.00", "3,776.00", "3,771.00", "3,766.00"):
         assert value not in card
 
 
-def test_contingency_placeholder_is_shown_when_no_alternative_route_exists():
+def test_contingency_placeholder_is_omitted_when_no_alternative_route_exists():
     parsed = _parsed()
     execution = parsed["raw_series"]["canonical_execution_plan"]
     execution["contingency_plan"] = {
@@ -846,8 +853,8 @@ def test_contingency_placeholder_is_shown_when_no_alternative_route_exists():
     card = render_trade_plan_card(decision)
 
     assert decision.contingency_plan["is_ready"] is False
-    assert "แผนทางเลือก — CONTINGENCY (Contingency Only)" in card
-    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    assert "แผนทางเลือก" not in card
+    assert "ระดับเข้าและจุดออกยังไม่ครบ" not in card
     assert "Entry: -" not in card
     assert "SL: -" not in card
 

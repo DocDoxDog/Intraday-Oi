@@ -18,6 +18,7 @@ def test_telegram_success_calls_audit(monkeypatch):
         gamma_table_full_bytes=fake,
         screenshot_bytes=fake,
         volatility_profile_bytes=fake,
+        market_story_h1_bytes=fake,
         smc_chart_bytes=fake,
         audit_callback=lambda *args: events.append(args),
     )

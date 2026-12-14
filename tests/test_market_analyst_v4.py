@@ -201,13 +201,46 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
     decision = build_decision_object(parsed, ai_result)
     analysis, trade_plan = render_customer_report(parsed, ai_result, decision)
 
-    assert "<b>OI BOT:</b>" in analysis
     assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
-    assert "<b>Executive Thesis</b>" in analysis
+    assert "CFD: 4,142.00 | FUT: 4,156.64 | BASIS: +14.64" in analysis
+    assert "IV: 21.69% | DTE: 0.99 วัน" in analysis
+    assert "NET GEX:" in analysis and "GAMMA:" in analysis
+    assert "PUT WALL:" in analysis and "CALL WALL:" in analysis
     assert "ราคากำลังทดสอบขอบบนของกรอบ" in analysis
-    assert "Gamma เชิงลบทำให้การเคลื่อนไหว" in analysis
-    assert "<b>2. Derivatives and Volatility Microstructure Analysis</b>" in analysis
-    assert "IV ระยะสั้นสะท้อนความไม่แน่นอน" in analysis
-    assert "NOW</b>" not in analysis and "CHANGE</b>" not in analysis
+    assert "IV ระยะสั้นสะท้อนความไม่แน่นอน" not in analysis
+    assert "Executive Thesis" not in analysis
+    assert "Derivatives and Volatility Microstructure Analysis" not in analysis
+    assert "ข่าวและปัจจัยวันนี้" not in analysis
     assert "🎯 <b>XAUUSD TRADE PLAN —" in trade_plan
 
+
+
+
+def test_customer_report_uses_one_integrated_macro_aware_story():
+    parsed = _parsed()
+    story = (
+        "ราคาทองยังแกว่งในกรอบและยังไม่มีแรงยืนยันให้เลือกทาง "
+        "ตัวเลข CPI ออกมาสูงกว่าคาดเมื่อเทียบ Actual 3.1% กับ Forecast 2.9% "
+        "แต่ Previous ที่ปรับแก้แล้วต้องใช้ค่าจากแหล่งข้อมูลจริง "
+        "จึงต้องดู USD และ Treasury yields พร้อมปฏิกิริยาทองคำก่อนให้น้ำหนักฝั่งขาย "
+        "ตอนนี้ WAIT จนกว่าจะมีการยืนยันที่ขอบกรอบ"
+    )
+    ai_result = {
+        "_market_analyst_v3": {
+            "narrative": {
+                "now": story,
+                "change": "ข้อมูล baseline ยังไม่ครบ",
+                "why": "ข้อความสนับสนุนภายในที่ไม่ควรแสดงซ้ำ",
+                "macro": "ข้อความ macro ซ้ำที่ไม่ควรแสดงเป็น section แยก",
+            }
+        }
+    }
+    decision = build_decision_object(parsed, ai_result)
+    analysis, _ = render_customer_report(parsed, ai_result, decision)
+
+    assert analysis.count(story) == 1
+    assert "Actual 3.1%" in analysis
+    assert "Forecast 2.9%" in analysis
+    assert "baseline ยังไม่ครบ" not in analysis
+    assert "ข้อความ macro ซ้ำ" not in analysis
+    assert analysis.count("🏛️ <b>XAUUSD ANALYSIS") == 1

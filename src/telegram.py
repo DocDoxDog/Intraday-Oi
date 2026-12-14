@@ -497,9 +497,11 @@ def _render_unified_customer_messages(
             "ไม่แสดง Entry, SL หรือ TP จากรอบที่สร้างรายงานไม่สมบูรณ์",
         ])
 
-    event_state = (parsed.get("raw_series") or {}).get("news_event") or {}
-    news_due = bool(event_state.get("customer_card_alert_actions"))
-    news_message = render_macro_news(parsed, ai_result) if include_news and news_due else ""
+    # Customer delivery is intentionally limited to two text messages.
+    # News and economic releases are incorporated into narrative.market_analysis;
+    # render_macro_news remains available for explicit event-alert workflows.
+    _ = include_news
+    news_message = ""
     return analysis_message, trade_plan_message, news_message
 
 
@@ -521,15 +523,14 @@ def send(
     recipient_success_callback: Callable[[str], None] | None = None,
     include_news: bool = True,
 ) -> None:
-    """Send the paragraph-style analyst report, deterministic trade plan, news, and six charts.
+    """Send two customer text reports followed by four fixed-order charts.
 
-    1. Market Analysis — Executive Thesis and Derivatives / Volatility Microstructure
-    2. XAUUSD Trade Plan
-    3. News / Event, only when the customer news gate has an alert
-    4. Charts in the fixed six-image order
+    1. Unified XAUUSD Market Analysis (including macro/news)
+    2. Deterministic XAUUSD Trade Plan
+    3. Four charts: QuikStrike OI, Market Story, H1 Story, Price Action
 
-    Both text reports use one DecisionObject created once per delivery cycle.
-    Charts remain presentation-only.
+    Gamma table generation and data remain available internally but are not
+    part of customer delivery. Both reports use one DecisionObject per cycle.
     """
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
@@ -546,8 +547,8 @@ def send(
         parsed, ai_result, decision, include_news=include_news
     )
     print(
-        "📦 Customer report versions: analyst=market-analyst-v4 "
-        "renderer=telegram-paragraph-report",
+        "📦 Customer report versions: analyst=market-analyst-v5 "
+        "renderer=telegram-unified-market-story-v5",
         flush=True,
     )
     errors: list[str] = []
@@ -591,20 +592,14 @@ def send(
                 sent_for.add(cid)
                 delivery_state["customer_news_card_sent_for"] = sorted(sent_for)
 
-            # 4. Charts
+            # 4. Customer charts — fixed four-image order.
+            # Gamma table inputs/generators are intentionally retained but not delivered.
             photo_jobs = [
-                (gamma_table_bytes, gamma_table_url, "GOLD GAMMA TABLE — Multi-Expiration"),
-                (gamma_table_full_bytes, gamma_table_full_url, "GOLD GAMMA TABLE — FULL DATA"),
                 (screenshot_bytes, screenshot_url, "QUIKSTRIKE OI — Source Screenshot"),
                 (market_story_bytes or volatility_profile_bytes, None, "GOLD MARKET STORY — Price Journey & Positioning"),
+                (market_story_h1_bytes, None, "GOLD MARKET STORY H1 — Context & Positioning"),
+                (smc_chart_bytes, None, "GOLD PRICE ACTION — MARKET STRUCTURE"),
             ]
-            if market_story_h1_bytes:
-                photo_jobs.append(
-                    (market_story_h1_bytes, None, "GOLD MARKET STORY H1 — Context & Positioning")
-                )
-            photo_jobs.append(
-                (smc_chart_bytes, None, "GOLD PRICE ACTION — MARKET STRUCTURE")
-            )
 
             photo_requested = any(image_bytes or image_url for image_bytes, image_url, _ in photo_jobs)
             for image_bytes, image_url, caption in photo_jobs:
