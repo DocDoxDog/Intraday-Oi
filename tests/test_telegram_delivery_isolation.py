@@ -28,7 +28,7 @@ def test_send_continues_after_one_recipient_failure(monkeypatch):
     else:
         raise AssertionError("expected aggregated delivery error")
 
-    assert sent == ["good", "good", "good"]
+    assert sent == ["good", "good"]
     assert delivered == ["good"]
 
 
@@ -59,5 +59,5 @@ def test_send_quarantines_stale_cached_recipient_and_continues(monkeypatch, tmp_
         recipient_success_callback=lambda _: None,
     )
 
-    assert sent == ["456", "456", "456"]
+    assert sent == ["456", "456"]
     assert load_cached_chat_ids(path=cache) == ["456"]
