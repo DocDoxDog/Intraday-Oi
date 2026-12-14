@@ -329,7 +329,7 @@ def build_deterministic_fallback(
             "เหตุผลประกอบคือ " + why + (" " + positioning_story if positioning_story else "")
             + " " + macro_story
             + ((" ประเด็นที่ยังขัดแย้งคือ " + conflict_story) if conflict_story else ""),
-            final_idea := (
+            (
                 "ดังนั้น " + (
                     "คง Expectation ฝั่งลง แต่รอ Buy-side liquidity sweep และ bearish reaction ก่อนพิจารณา Short"
                     if htf == "BEARISH" else
