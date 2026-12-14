@@ -984,3 +984,27 @@ def test_primary_plan_with_invalid_stop_or_target_geometry_is_incomplete():
     assert "ระดับ Entry / SL / TP ยังไม่ครบ" in card
     assert "Entry: 3,790.00" not in card
     assert "SL: 3,780.00" not in card
+
+
+
+def test_trade_plan_card_keeps_only_actionable_plan_details_without_repeated_risk_advice():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"]["primary_setup"].update({
+        "side": "SHORT",
+        "order_type": "SELL_LIMIT",
+        "state": "ARMED",
+        "entry": 3790.0,
+        "stop": 3798.0,
+        "targets": [3780.0, 3775.0, 3770.0, 3765.0, 3760.0],
+        "conditions": ["ราคาทดสอบแนวต้าน", "M15 ปิดกลับลง"],
+    })
+
+    card = render_trade_plan_card(build_decision_object(parsed, {}))
+
+    assert "แผนหลัก — SELL LIMIT" in card
+    assert "Entry:" in card and "SL:" in card and "TP1:" in card
+    assert "เงื่อนไขเข้า:" in card
+    assert "ยกเลิกแผนเมื่อ:" in card
+    assert "หมดอายุ:" in card
+    assert "ตั้ง Stop Loss ทันที" not in card
+    assert "Stop Loss ตามกฎของระบบ" not in card
