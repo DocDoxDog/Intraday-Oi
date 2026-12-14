@@ -595,9 +595,12 @@ def test_failed_delivery_quote_is_labelled_stale_and_hides_new_entry_levels():
     assert decision.price_reference["quality_status"] == "STALE"
     assert decision.confidence == "LOW"
     assert "unavailable" in analysis
-    assert "STALE" in trade
-    assert "งดเปิดสถานะใหม่" in trade
+    assert "STALE" not in trade
+    assert "WAIT — รอสัญญาณ BUY" in trade
     assert "Entry:" not in trade and "SL:" not in trade and "TP1:" not in trade
+    assert "unavailable" not in trade
+    assert "Snapshot:" not in trade
+    assert "not Exness XAUUSDm execution price" not in trade
 
 def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous_orders():
     parsed = _parsed()
@@ -918,11 +921,22 @@ def test_stale_spot_quote_hides_complete_pending_plan_but_not_active_trade():
         "received_at": "2026-12-09T16:00:05+00:00",
         "quality_status": "STALE",
     }
+    parsed["raw_series"]["canonical_execution_plan"]["primary_setup"].update({
+        "side": "SHORT",
+        "conditions": [
+            "Buy-side Liquidity Sweep",
+            "Bearish Reaction",
+            "M15 ปิดต่ำกว่า 3,700.00",
+        ],
+    })
     decision = build_decision_object(parsed, {})
     card = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
-    assert "งดเปิดสถานะใหม่" in card
+    assert "WAIT — รอสัญญาณ SELL" in card
+    assert "Buy-side Liquidity Sweep จากนั้น Bearish Reaction" in card
+    assert "3,700.00" not in card
+    assert "STALE" not in card and "Snapshot:" not in card
     for token in ("BUY STOP", "SELL STOP", "BUY LIMIT", "SELL LIMIT", "Entry:", "SL:", "TP1:"):
         assert token not in card
 
