@@ -1,5 +1,5 @@
 from src.decision_object import build_decision_object
-from src.market_analyst_v4 import build_v4_scenarios, render_v4_bundle
+from src.market_analyst_v4 import build_v4_scenarios, render_customer_report, render_v4_bundle
 
 
 def _parsed(*, truth="FRESH", cfd=4142.0):
@@ -177,3 +177,33 @@ def test_v4_deduplicates_repeated_v3_narrative_sections():
     read, _, _ = render_v4_bundle(parsed, ai_result, decision)
 
     assert read.count(repeated) == 1
+
+def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative():
+    parsed = _parsed()
+    ai_result = {
+        "_market_analyst_v3": {
+            "narrative": {
+                "now": "ราคากำลังทดสอบขอบบนของกรอบจากข้อมูลรอบล่าสุด",
+                "change": "เมื่อเทียบกับ snapshot ก่อนหน้า แรงซื้อเริ่มชะลอลง",
+                "why": "Gamma เชิงลบทำให้การเคลื่อนไหวหลังหลุดระดับสำคัญมีโอกาสขยายตัว",
+                "conflict": "โครงสร้าง H4 ยังเป็นขาขึ้น แต่แรงส่งระยะสั้นอ่อนลง",
+                "action": "รอการยืนยันจากราคาแทนการไล่ตามการเคลื่อนไหว",
+                "macro": "ตลาดกำลังติดตามข้อมูลเศรษฐกิจสหรัฐฯ และทิศทาง Treasury yields",
+                "derivatives": "IV ระยะสั้นสะท้อนความไม่แน่นอนที่สูงขึ้นใกล้วันหมดอายุ",
+                "positioning": "การกระจุกตัวของ OI เป็นเพียงบริบท ไม่ใช่หลักฐานยืนยัน Inventory ของ Dealer",
+            }
+        }
+    }
+    decision = build_decision_object(parsed, ai_result)
+    analysis, trade_plan = render_customer_report(parsed, ai_result, decision)
+
+    assert "<b>OI BOT:</b>" in analysis
+    assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
+    assert "<b>Executive Thesis</b>" in analysis
+    assert "ราคากำลังทดสอบขอบบนของกรอบ" in analysis
+    assert "Gamma เชิงลบทำให้การเคลื่อนไหว" in analysis
+    assert "<b>2. Derivatives and Volatility Microstructure Analysis</b>" in analysis
+    assert "IV ระยะสั้นสะท้อนความไม่แน่นอน" in analysis
+    assert "NOW</b>" not in analysis and "CHANGE</b>" not in analysis
+    assert "🎯 <b>XAUUSD TRADE PLAN —" in trade_plan
+\n
