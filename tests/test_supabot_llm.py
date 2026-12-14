@@ -290,7 +290,10 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
     assert "INFLATION" in news["market_channels"]
     assert "news_policy" in captured["dynamic"]
     instruction = captured["dynamic"]["desk_note_instruction"]
-    assert "one integrated customer-facing Thai market story" in instruction
+    assert "one deep, integrated customer-facing Thai market story" in instruction
+    assert "3–4 developed paragraphs" in instruction
+    assert "strike-level OI/Delta-OI" in instruction
+    assert "USD/yields and actual Gold reaction" in instruction
     assert "ย่อหน้าที่สอง" not in instruction
     assert "NOW → CHANGE → WHY → CONFLICT → ACTION" not in instruction
     assert captured["dynamic"]["priority"] == ["ONE_UNIFIED_MARKET_STORY"]
