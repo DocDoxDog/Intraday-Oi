@@ -1744,24 +1744,34 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         return sanitize_customer_card("\n".join(lines), card="trade")
 
     if decision.action == "NO TRADE":
-        # Keep the directional setup visible while the execution gate is
-        # closed. Never publish numeric levels from a stale/unverified quote.
-        direction = str(s.get("direction") or "NONE").upper()
-        side = direction if direction in {"BUY", "SELL"} else ""
-        conditions = [
-            str(item).strip()
-            for item in list(s.get("conditions") or [])[:4]
-            if str(item).strip() and not re.search(r"\d", str(item))
-        ]
-        condition_text = " จากนั้น ".join(conditions) or "รอสัญญาณยืนยันตามทิศทางของแผน"
-        cancel_text = str(s.get("failure_action") or "").strip()
-        lines = [
-            f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
-            f"<b>สถานะ:</b> WAIT" + (f" — รอสัญญาณ {side}" if side else ""),
-            f"<b>เงื่อนไขเข้า:</b> {condition_text}",
-        ]
-        if cancel_text:
-            lines.append(f"<b>ยกเลิกแผน:</b> {cancel_text}")
+        # A stale spot reference blocks execution, not the display of a
+        # non-numeric conditional setup. Other risk/data blocks stay NO TRADE.
+        stale_reference = (
+            decision.no_trade_reason == "ราคาอ้างอิง Spot ไม่ผ่าน freshness gate"
+            or str(decision.price_reference.get("quality_status") or "").upper()
+            in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}
+        )
+        lines = [f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>"]
+        if stale_reference:
+            direction = str(s.get("direction") or "NONE").upper()
+            side = direction if direction in {"BUY", "SELL"} else ""
+            conditions = [
+                str(item).strip()
+                for item in list(s.get("conditions") or [])[:4]
+                if str(item).strip() and not re.search(r"\d", str(item))
+            ]
+            condition_text = " จากนั้น ".join(conditions) or "รอสัญญาณยืนยันตามทิศทางของแผน"
+            cancel_text = str(s.get("failure_action") or "").strip()
+            lines.extend([
+                f"<b>สถานะ:</b> WAIT" + (f" — รอสัญญาณ {side}" if side else ""),
+                f"<b>เงื่อนไขเข้า:</b> {condition_text}",
+            ])
+            if cancel_text:
+                lines.append(f"<b>ยกเลิกแผน:</b> {cancel_text}")
+        else:
+            lines.append("<b>สถานะ:</b> งดเปิดสถานะใหม่")
+            if decision.no_trade_reason:
+                lines.append(f"เหตุผล: {decision.no_trade_reason}")
         lines.append(f"แผนนี้มีผลถึง {decision.expires_at_ict}")
         return sanitize_customer_card("\n".join(lines), card="trade")
 
