@@ -547,8 +547,8 @@ def send(
         parsed, ai_result, decision, include_news=include_news
     )
     print(
-        "📦 Customer report versions: analyst=market-analyst-v4 "
-        "renderer=telegram-paragraph-report",
+        "📦 Customer report versions: analyst=market-analyst-v5 "
+        "renderer=telegram-unified-market-story-v5",
         flush=True,
     )
     errors: list[str] = []
