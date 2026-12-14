@@ -874,8 +874,8 @@ NEWS & ECONOMIC RELEASES — REQUIRED INPUT USE:
 - Integrate important news and economic releases inside narrative.market_analysis. Do not create a separate customer-facing news message or a separate News paragraph/card.
 
 NARRATIVE CONTRACT:
-- Add narrative.market_analysis: one complete customer-ready Thai analysis, 2–4 concise paragraphs, integrating NOW → CHANGE → WHY → CONFLICT → MACRO/NEWS → ACTION in natural prose. This is the primary field rendered to Telegram.
-- Keep existing narrative fields (now, change, why, conflict, action, macro, derivatives, positioning) for internal compatibility, but do not write them as separate customer-facing sections.
+- narrative.now is the complete customer-ready Thai market analysis, 2–4 concise paragraphs, integrating NOW → CHANGE → WHY → CONFLICT → MACRO/NEWS → ACTION in natural prose. This is the primary field rendered to Telegram.
+- Keep existing narrative fields (change, why, conflict, action, macro, derivatives, positioning) for internal compatibility and evidence traceability; do not write them as separate customer-facing sections.
 
 EPISTEMIC LABELS:
 - FACT: directly observed source data.
@@ -930,10 +930,9 @@ long and short are objects describing only conditions, confirmation and risk; do
 invent numeric entry/stop/target values and do not override deterministic gates.
 
 narrative must contain concise Thai strings:
-market_analysis, now, change, why, conflict, action, macro, derivatives, positioning.
-market_analysis is mandatory and is the only primary customer-facing narrative.
-It must follow the CUSTOMER REPORT — ONE UNIFIED MARKET STORY contract above.
-Keep compatibility fields distinct; do not repeat the same paragraph.
+now, change, why, conflict, action, macro, derivatives, positioning.
+now is mandatory and must contain the complete unified customer-facing market story.
+Other fields remain concise internal support fields and must not repeat the full story.
 
 why_not_long and why_not_short: concise evidence-based reasons.
 uncertainties: missing, stale, conflicting or model-dependent evidence.
