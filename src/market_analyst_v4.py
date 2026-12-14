@@ -19,7 +19,7 @@ from src.decision_object import (
 )
 
 ANALYST_VERSION = "market-analyst-v4-scenario-first"
-RENDERER_VERSION = "telegram-v4-three-card"
+RENDERER_VERSION = "telegram-paragraph-report"
 
 
 def _n(value: Any) -> float | None:
