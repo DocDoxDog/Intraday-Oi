@@ -281,5 +281,7 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
     assert news["unit"] == "%"
     assert news["release_status"] == "UPCOMING"
     assert captured["envelope"]["input_payload"]["market_snapshot"]["economic_calendar"][0]["event"] == "US CPI"
+    assert "itb:news:latest" in captured["envelope"]["input_refs"]
+    assert captured["envelope"]["evidence"]["itb:news:latest"]["payload"]["economic_calendar"][0]["event"] == "US CPI"
     assert "INFLATION" in news["market_channels"]
     assert "news_policy" in captured["dynamic"]
