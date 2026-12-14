@@ -585,7 +585,7 @@ def test_spot_snapshot_is_shared_by_analysis_and_trade_cards_and_lowers_confiden
     assert "Entry:" not in trade and "SL:" not in trade and "TP1:" not in trade
 
 
-def test_failed_delivery_quote_is_labelled_stale_without_dropping_trade_levels():
+def test_failed_delivery_quote_is_labelled_stale_and_hides_new_entry_levels():
     parsed = _parsed()
     decision = build_decision_object(parsed, {"price_refresh": {"status": "FAILED"}})
 
