@@ -95,7 +95,10 @@ def test_fallback_emits_a_complete_unified_customer_story_when_llm_is_unavailabl
     assert story == narrative["now"]
     assert "4,171.60" in story
     assert "Gamma เป็นลบ" in story
+    assert "H4" in story and "H1" in story and "M15" in story and "M5" in story
     assert "OI เพิ่มขึ้นทั้งฝั่ง Put และ Call" in story
+    assert "Call/Put OI ratio" in story
+    assert "ATM IV" in story
     assert "Buy-side liquidity sweep" in story
     assert "Spot freshness" in story
     assert "ยังไม่มี historical baseline" in story
