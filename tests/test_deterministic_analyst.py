@@ -99,4 +99,4 @@ def test_fallback_emits_a_complete_unified_customer_story_when_llm_is_unavailabl
     assert "Buy-side liquidity sweep" in story
     assert "Spot freshness" in story
     assert "ยังไม่มี historical baseline" in story
-    assert len([part for part in story.split("\\n\\n") if part.strip()]) <= 4
+    assert story.count("\n\n") <= 3
