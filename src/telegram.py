@@ -502,6 +502,7 @@ def _render_unified_customer_messages(
     news_message = render_macro_news(parsed, ai_result) if include_news and news_due else ""
     return analysis_message, trade_plan_message, news_message
 
+
 def send(
     parsed: dict,
     ai_result: dict,
