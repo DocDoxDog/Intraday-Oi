@@ -243,6 +243,10 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
             "actual": None,
             "forecast": "2.7%",
             "previous": "2.9%",
+            "revised_previous": "3.0%",
+            "unit": "%",
+            "currency": "USD",
+            "release_status": "UPCOMING",
             "category": "MACRO",
             "relevance": "HIGH",
             "impact_tier": "CRITICAL",
@@ -255,6 +259,13 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
             "freshness": "FRESH",
             "rights_status": "SOURCE_POLICY_REVIEW",
         }],
+        "economic_calendar": [{
+            "event": "US CPI",
+            "event_time": "2026-12-08T03:45:00+00:00",
+            "forecast": "2.7%",
+            "previous": "2.9%",
+            "impact": "HIGH",
+        }],
         "raw_series": {"strike_rows": [], "totals": {}, "gex": {}},
     }
 
@@ -266,5 +277,9 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
     assert news["gold_bias"] == "POTENTIALLY_NEGATIVE"
     assert news["event_type"] == "SCHEDULED_CALENDAR"
     assert news["novelty"] == "NEW"
+    assert news["revised_previous"] == "3.0%"
+    assert news["unit"] == "%"
+    assert news["release_status"] == "UPCOMING"
+    assert captured["envelope"]["input_payload"]["market_snapshot"]["economic_calendar"][0]["event"] == "US CPI"
     assert "INFLATION" in news["market_channels"]
     assert "news_policy" in captured["dynamic"]
