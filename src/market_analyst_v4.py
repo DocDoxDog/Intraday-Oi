@@ -575,7 +575,7 @@ def render_customer_report(
             "จึงไม่สร้างข้อสรุปจากข้อมูลที่ไม่ครบ และไม่อนุญาตให้เปิดสถานะใหม่"
         ]
 
-    analysis = "\\n".join(header) + "\\n\\n" + "\\n\\n".join(paragraphs)
+    analysis = "\n".join(header) + "\n\n" + "\n\n".join(paragraphs)
     analysis = sanitize_customer_card(analysis, card="analysis")
 
     trade_decision = decision
