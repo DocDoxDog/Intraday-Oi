@@ -1897,14 +1897,9 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     if alternative_lines:
         groups.append("\n".join(alternative_lines))
     groups.extend([
-        f"<b>เงื่อนไขยกเลิก:</b> {failure_text}. ระดับที่ควรติดตามคือ {watch_text}.",
-        (
-            "เมื่อเปิดสถานะให้ตั้ง Stop Loss ทันที และเมื่อถึงเป้าหมายแรกให้เลื่อน "
-            "Stop Loss ตามกฎของระบบ; หากข้อมูลสำคัญเป็น STALE หรือ INVALID "
-            "จะไม่เปิดสถานะใหม่"
-        ),
+        f"<b>ยกเลิกแผนเมื่อ:</b> {failure_text}. ระดับเฝ้าระวัง: {watch_text}.",
         price_basis_note,
-        f"แผนนี้มีผลถึง {decision.expires_at_ict}",
+        f"หมดอายุ: {decision.expires_at_ict}",
     ])
     return sanitize_customer_card(
         "\n\n".join(group for group in groups if group.strip()),

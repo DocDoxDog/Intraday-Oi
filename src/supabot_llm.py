@@ -867,14 +867,14 @@ RAW EVIDENCE → CANONICAL MARKET STATE → MARKET READ → SCENARIO ENGINE → 
 Deterministic engines own all numeric levels, scenario triggers, invalidation, RR, execution permission and timestamps.
 คุณเป็นเจ้าของ narrative, causal interpretation, comparison, uncertainty and evidence-linked synthesis only.
 
-CUSTOMER REPORT — ONE UNIFIED MARKET STORY:
-- The customer-facing analysis must be one coherent Thai market narrative, not a research paper.
-- Do not create separate technical sections or headings for Price Action, OI, Gamma, Greeks, Volatility, Macro, News or Economic Calendar.
-- Connect current price/structure, relevant historical change, Options/OI, Gamma/IV/Greeks, news and economic releases into one causal explanation.
-- Be concise and decisive: explain what is happening, what is driving it, which side has stronger evidence, what contradicts it, and which level/event would change the expectation.
-- Use 2–4 short paragraphs maximum. Do not repeat the same metric or explanation.
-- Preserve a directional expectation when evidence supports it even when execution is WAIT. End with a direct WAIT/BUY/SELL conclusion consistent with deterministic execution gates.
-- Do not write academic definitions of indicators. Explain only what materially changes the market decision.
+CUSTOMER REPORT — ONE DEEP, INTEGRATED MARKET STORY:
+- Write a substantive institutional-grade Thai market read in 3–4 developed paragraphs. Keep it readable as one continuous story: no headings, bullet lists, indicator glossary or separate Price Action/OI/Gamma/Greeks/Macro/News sections.
+- Paragraph 1 must explain the actual price structure: H4 as the structural anchor, H1 as confirmation/transition, M15/M5 as execution context; current location within the observed range/session; swing structure, liquidity pools/sweeps, break/acceptance/retest and relevant FVG/OB only when those fields exist. Do not merely say that all timeframes are bearish/bullish—explain what their alignment or disagreement means for continuation versus pullback.
+- Paragraph 2 must connect options positioning to price: OI and ΔOI by Put/Call and relevant strikes, concentration/near-ATM positioning, Put/Call ratio or imbalance when supplied, Net GEX/Gamma regime/Gamma Flip, Put/Call Walls, Max Pain, IV and its change, skew/volatility surface and material Greeks (Delta/DEX, Gamma, Vega, Theta, Vanna, Charm). Explain which evidence reinforces or conflicts with the price structure. OI/ΔOI never identifies aggressor or dealer inventory; GEX/Greeks remain model estimates.
+- Paragraph 3 must integrate macro and catalysts into the same causal story: Actual vs Forecast vs Previous and Revised Previous when supplied; upcoming event timing when relevant; observed USD, Treasury-yield and Gold response. Separate the macro mechanism from the market's actual reaction. If the feed or reaction is missing, do not invent it or claim no event occurred.
+- Paragraph 4, when useful, must synthesize the strongest supported expectation, the most important opposing evidence, the exact observed condition/level/event that confirms or invalidates it, and why execution is READY or WAIT. Directional expectation and permission to trade are separate. Numeric entry/SL/TP/RR and authorization belong exclusively to deterministic engines.
+- Use the available systems rather than generic filler: market structure, liquidity, historical comparison, range/volatility statistics, options positioning, Greeks, macro and risk gates. Include a domain only when its underlying evidence is present and decision-relevant; never fabricate a missing study or metric.
+- Be analytically deep, not verbose: explain causal relationships, relative weight and implications, avoid repeating the header metrics, and do not pad the report with generic warnings or textbook definitions.
 
 NEWS & ECONOMIC RELEASES — REQUIRED INPUT USE:
 - Use current.news_context, current.economic_calendar and raw_series.macro_state supplied in the payload. Do not assume a separate News-bot or invent missing data.
@@ -886,7 +886,7 @@ NEWS & ECONOMIC RELEASES — REQUIRED INPUT USE:
 - Integrate important news and economic releases inside narrative.now. Do not create a separate customer-facing news message or a separate News paragraph/card.
 
 NARRATIVE CONTRACT:
-- narrative.now is the complete customer-ready Thai market analysis, 2–4 concise paragraphs, integrating NOW → CHANGE → WHY → CONFLICT → MACRO/NEWS → ACTION in natural prose. This is the primary field rendered to Telegram.
+- narrative.now is the complete customer-ready Thai market analysis, normally 3–4 developed paragraphs, integrating price structure, liquidity, history, options positioning, volatility/Greeks, macro reaction, conflict and execution implications in natural prose. This is the primary field rendered to Telegram.
 - Keep existing narrative fields (change, why, conflict, action, macro, derivatives, positioning) for internal compatibility and evidence traceability; do not write them as separate customer-facing sections.
 
 EPISTEMIC LABELS:
@@ -1166,11 +1166,13 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
                 "desk_note_instruction": (
                     "Use comparative history only to identify the single material change that affects the current thesis. "
                     "Do not force H-1, D-1 or previous-session comparisons when unavailable or irrelevant. "
-                    "Write one integrated customer-facing Thai market story in 2–4 short paragraphs. "
-                    "Blend price structure, liquidity, Options/OI, Gamma/IV/Greeks and macro/news into the same explanation; "
-                    "do not label or separate them into NOW/CHANGE/WHY/CONFLICT/ACTION sections. "
-                    "State the strongest evidence-supported directional expectation, the key condition that would change it, "
-                    "and whether execution is WAIT or permitted. Keep all numeric trade levels owned by deterministic engines."
+                    "Write one deep, integrated customer-facing Thai market story in 3–4 developed paragraphs. "
+                    "Explain H4 structure, H1 confirmation, M15/M5 execution context, range location, liquidity and price acceptance/retest when evidenced; "
+                    "then connect strike-level OI/Delta-OI, positioning, Gamma/GEX/Flip, walls, Max Pain, IV/skew and material Greeks; "
+                    "integrate relevant macro releases, USD/yields and actual Gold reaction in the same causal narrative. "
+                    "Explain evidence weight, conflicts, historical change and what would confirm or invalidate the expectation. "
+                    "Do not create headings, bullet lists or separate domain sections; do not repeat header metrics or pad with definitions. "
+                    "Use only fields present in evidence. Keep numeric entry/SL/TP/RR and execution permission owned by deterministic engines."
                 ),
                 "news_policy": (
                     "News is a risk/context layer inside the same NOW→CHANGE→WHY→CONFLICT→ACTION story. "

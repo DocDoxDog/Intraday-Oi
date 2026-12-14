@@ -214,9 +214,26 @@ def build_deterministic_fallback(
         if net_gex is not None and net_gex > 0
         else ""
     )
+    timeframe_names = {"h4": "H4", "h1": "H1", "m15": "M15", "m5": "M5"}
+    timeframe_story = " ".join(
+        f"{timeframe_names[tf]} {('ขาขึ้น' if trends.get(tf) == 'bullish' else 'ขาลง' if trends.get(tf) == 'bearish' else 'ยังไม่ชัด')}"
+        for tf in ("h4", "h1", "m15", "m5")
+        if tf in trends
+    )
+    timeframe_implication = (
+        " โดย H4 เป็นกรอบกำหนดโครงสร้างหลัก, H1 ใช้ตรวจการยืนยันหรือการพักตัว "
+        "และ M15/M5 ใช้หาจังหวะ execution; การเรียงตัวไปทางเดียวกันเพิ่มน้ำหนัก continuation "
+        "แต่ยังต้องเห็น break/acceptance หรือ retest ยืนยัน"
+        if all(trends.get(tf) in {"bullish", "bearish"} for tf in ("h4", "h1", "m15", "m5"))
+        and len({trends.get(tf) for tf in ("h4", "h1", "m15", "m5")}) == 1
+        else " ความไม่สอดคล้องระหว่างกรอบใหญ่กับกรอบย่อยต้องแยกว่าเป็น pullback หรือการเปลี่ยนโครงสร้างก่อนให้น้ำหนัก continuation"
+        if htf != "MIXED" and any(trends.get(tf) in {"bullish", "bearish"} and trends.get(tf) != htf.lower() for tf in ("h1", "m15", "m5"))
+        else ""
+    )
     overview = (
         f"ตอนนี้ทองอยู่แถว {_fmt(current_price)} และโครงสร้างหลักเป็น{direction_text}{range_text}."
-        f"{gamma_story}"
+        + (f" ภาพหลายกรอบเวลา: {timeframe_story}." if timeframe_story else "")
+        + timeframe_implication + f"{gamma_story}"
         + (f" IV อยู่ที่ {_fmt(iv,2)}%." if iv is not None else "")
         + (f" DTE เหลือ {_fmt(dte,2)} วัน." if dte is not None else "")
     )
@@ -249,6 +266,17 @@ def build_deterministic_fallback(
         why_parts.append("ความผันผวนระยะสั้นเริ่มลดลงเมื่อเทียบกับชั่วโมงก่อน")
     if skew_value is not None and skew_value > 0:
         why_parts.append("Put Skew ยังเอียงไปทาง downside สะท้อนการจ่าย premium เพื่อป้องกันความเสี่ยงฝั่งลง")
+    if iv is not None and dte is not None:
+        why_parts.append(
+            f"ATM IV {_fmt(iv,2)}% กับ DTE {_fmt(dte,2)} วันบอกว่าตลาดกำลัง price ความเสี่ยงในช่วงอายุสัญญาที่เหลือ "
+            "แต่ IV เพียงค่าเดียวไม่บอกทิศทาง และต้องอ่านร่วมกับ skew กับ realized movement"
+        )
+    iv_realized = _num(q_vol.get("iv_minus_realized_proxy"))
+    if iv_realized is not None:
+        why_parts.append(
+            f"ส่วนต่าง IV เทียบ realized-volatility proxy อยู่ที่ {_fmt(iv_realized,4)} "
+            "ใช้ประเมิน premium ของความผันผวน ไม่ใช่สัญญาณขึ้นหรือลงโดยลำพัง"
+        )
     if put_change is not None and call_change is not None and put_change > 0 and call_change > 0:
         why_parts.append("OI เพิ่มทั้งสองฝั่ง จึงสะท้อนกิจกรรมของสถานะมากกว่าจะบอกว่าใครเป็น aggressor")
     why = " ".join(why_parts) or "หลักฐาน options/volatility ที่ใช้ขยายเหตุผลยังไม่ครบ"
@@ -298,6 +326,24 @@ def build_deterministic_fallback(
         )
     conflict_story = " ".join(conflict_parts)
 
+    oi_quant_parts = []
+    call_put_ratio = _num(q_oi.get("call_put_ratio"))
+    oi_imbalance = _num(q_oi.get("imbalance"))
+    gex_per_oi = _num(q_gamma.get("gex_per_total_oi"))
+    if call_put_ratio is not None:
+        oi_quant_parts.append(f"Call/Put OI ratio {_fmt(call_put_ratio,3)}")
+    if oi_imbalance is not None:
+        oi_quant_parts.append(f"OI imbalance {_fmt(oi_imbalance,3)}")
+    if churn is not None:
+        oi_quant_parts.append(f"source churn {_fmt(churn,2)}")
+    if gex_per_oi is not None:
+        oi_quant_parts.append(f"GEX ต่อ Total OI {_fmt(gex_per_oi,2)}")
+    oi_quant_story = (
+        " มิติประกอบจากข้อมูลเชิงปริมาณคือ " + ", ".join(oi_quant_parts)
+        + " ซึ่งช่วยบอกความหนาแน่น/ความไม่สมดุลของ positioning แต่ไม่ใช่หลักฐานระบุผู้ริเริ่มธุรกรรม"
+        if oi_quant_parts else ""
+    )
+
     news_parts = []
     for item in fresh_news[:2]:
         headline = str(item.get("headline") or "").strip()
@@ -327,7 +373,7 @@ def build_deterministic_fallback(
         paragraph for paragraph in (
             overview + " " + history_story,
             "เหตุผลประกอบคือ " + why + (" " + positioning_story if positioning_story else "")
-            + " " + macro_story
+            + oi_quant_story + " " + macro_story
             + ((" ประเด็นที่ยังขัดแย้งคือ " + conflict_story) if conflict_story else ""),
             (
                 "ดังนั้น " + (
