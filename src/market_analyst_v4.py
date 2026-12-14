@@ -87,14 +87,14 @@ def _deterministic_customer_story(
         "กลยุทธ์",
     }
     paragraphs = []
-    for block in str(article or "").split("\\n\\n"):
+    for block in str(article or "").split("\n\n"):
         lines = [line.strip() for line in block.splitlines() if line.strip()]
         if lines and lines[0] in section_titles:
             lines = lines[1:]
         paragraph = " ".join(lines).strip()
         if paragraph:
             paragraphs.append(paragraph)
-    return "\\n\\n".join(paragraphs)
+    return "\n\n".join(paragraphs)
 
 
 def _n(value: Any) -> float | None:
