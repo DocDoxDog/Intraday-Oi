@@ -270,3 +270,23 @@ def test_customer_report_uses_one_integrated_macro_aware_story():
     assert "baseline ยังไม่ครบ" not in analysis
     assert "ข้อความ macro ซ้ำ" not in analysis
     assert analysis.count("🏛️ <b>XAUUSD ANALYSIS") == 1
+
+
+
+def test_customer_report_uses_deterministic_unified_narrative_when_gemini_fails():
+    from src.deterministic_analyst import build_deterministic_fallback
+
+    parsed = _parsed()
+    fallback = build_deterministic_fallback(
+        parsed,
+        {},
+        error="LLM_TASK_FAILED:market.analyst_v3:GEMINI_HTTP_ERROR:HTTP_429",
+    )
+    decision = build_decision_object(parsed, fallback)
+    analysis, _ = render_customer_report(parsed, fallback, decision)
+
+    expected = fallback["_market_analyst_v3"]["narrative"]["market_analysis"]
+    assert expected in analysis
+    assert "ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียว" not in analysis
+    assert "NOW" not in analysis
+    assert "CHANGE" not in analysis
