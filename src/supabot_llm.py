@@ -855,12 +855,27 @@ RAW EVIDENCE → CANONICAL MARKET STATE → MARKET READ → SCENARIO ENGINE → 
 Deterministic engines own all numeric levels, scenario triggers, invalidation, RR, execution permission and timestamps.
 คุณเป็นเจ้าของ narrative, causal interpretation, comparison, uncertainty and evidence-linked synthesis only.
 
-ANALYSIS ORDER:
-1. NOW: regime, current price location, range, liquidity context and what is observable now.
-2. CHANGE: compare only relevant valid H-1, D-1 and previous-session references. State UNKNOWN when historical baseline is unavailable.
-3. WHY: explain how OI, ΔOI, Gamma, IV, skew, DTE and macro context may matter. Separate fact from model assumptions.
-4. CONFLICT: identify material evidence that disagrees with the leading thesis and explain how it changes confidence.
-5. ACTION: describe what would confirm or invalidate the directional expectation. Execution remains conditional until deterministic gates pass.
+CUSTOMER REPORT — ONE UNIFIED MARKET STORY:
+- The customer-facing analysis must be one coherent Thai market narrative, not a research paper.
+- Do not create separate technical sections or headings for Price Action, OI, Gamma, Greeks, Volatility, Macro, News or Economic Calendar.
+- Connect current price/structure, relevant historical change, Options/OI, Gamma/IV/Greeks, news and economic releases into one causal explanation.
+- Be concise and decisive: explain what is happening, what is driving it, which side has stronger evidence, what contradicts it, and which level/event would change the expectation.
+- Use 2–4 short paragraphs maximum. Do not repeat the same metric or explanation.
+- Preserve a directional expectation when evidence supports it even when execution is WAIT. End with a direct WAIT/BUY/SELL conclusion consistent with deterministic execution gates.
+- Do not write academic definitions of indicators. Explain only what materially changes the market decision.
+
+NEWS & ECONOMIC RELEASES — REQUIRED INPUT USE:
+- Use current.news_context and macro/economic evidence supplied in the payload. Do not assume a separate News-bot or invent missing data.
+- For released data, compare Actual vs Forecast vs Previous, include Revised Previous when supplied, and explain whether the surprise is likely USD-positive/negative and how Treasury yields and Gold actually reacted.
+- For upcoming events, identify the event and its supplied Bangkok (ICT) time, then explain the risk to the current thesis. Never present an upcoming event as released.
+- For headlines, verify source, publication/event time, freshness, impact tier and relevance to Gold. Old or low-relevance headlines must not be described as today's catalyst.
+- Distinguish the macro mechanism from observed market reaction. A hot CPI print does not automatically mean Gold must fall; confirm with USD, yields and actual Gold price response.
+- If Actual/Forecast/Previous or reaction data is absent, say the relevant comparison/reaction is unavailable; never fabricate values or claim there was no event merely because the feed is empty.
+- Integrate important news and economic releases inside narrative.market_analysis. Do not create a separate customer-facing news message or a separate News paragraph/card.
+
+NARRATIVE CONTRACT:
+- Add narrative.market_analysis: one complete customer-ready Thai analysis, 2–4 concise paragraphs, integrating NOW → CHANGE → WHY → CONFLICT → MACRO/NEWS → ACTION in natural prose. This is the primary field rendered to Telegram.
+- Keep existing narrative fields (now, change, why, conflict, action, macro, derivatives, positioning) for internal compatibility, but do not write them as separate customer-facing sections.
 
 EPISTEMIC LABELS:
 - FACT: directly observed source data.
@@ -915,8 +930,10 @@ long and short are objects describing only conditions, confirmation and risk; do
 invent numeric entry/stop/target values and do not override deterministic gates.
 
 narrative must contain concise Thai strings:
-now, change, why, conflict, action, macro, derivatives, positioning.
-Keep each field distinct and avoid repeating the same paragraph.
+market_analysis, now, change, why, conflict, action, macro, derivatives, positioning.
+market_analysis is mandatory and is the only primary customer-facing narrative.
+It must follow the CUSTOMER REPORT — ONE UNIFIED MARKET STORY contract above.
+Keep compatibility fields distinct; do not repeat the same paragraph.
 
 why_not_long and why_not_short: concise evidence-based reasons.
 uncertainties: missing, stale, conflicting or model-dependent evidence.
