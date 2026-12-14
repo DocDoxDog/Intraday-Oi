@@ -84,6 +84,10 @@ def test_fallback_emits_a_complete_unified_customer_story_when_llm_is_unavailabl
                 "flow": {"oi_put": 1098, "oi_call": 1324, "oi_change_put": 422, "oi_change_call": 503},
                 "gamma": {"net_gex": -12_000_000, "call_wall": 4170.1, "put_wall": 4145.1},
                 "decision_framework": {"steps": {"8_decision": "WAIT_MIXED_STRUCTURE"}},
+                "quant_metrics": {
+                    "open_interest": {"call_put_ratio": 1.2, "imbalance": 0.14},
+                    "gamma": {"gex_per_total_oi": -0.03},
+                },
             },
         },
         "news_context": [],
