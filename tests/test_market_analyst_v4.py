@@ -1,5 +1,5 @@
 from src.decision_object import build_decision_object
-from src.market_analyst_v4 import build_v4_scenarios, render_customer_report, render_v4_bundle
+from src.market_analyst_v4 import (\n    build_v4_scenarios,\n    render_customer_report,\n    render_v4_bundle,\n)
 
 
 def _parsed(*, truth="FRESH", cfd=4142.0):
