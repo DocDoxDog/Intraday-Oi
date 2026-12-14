@@ -1157,21 +1157,19 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
             static_prefix=V4_STATIC_PROMPT,
             dynamic={
                 "format": "market-analyst-v3-evidence-first-json",
-                "priority": ["NOW", "CHANGE", "WHY", "CONFLICT", "ACTION"],
+                "priority": ["ONE_UNIFIED_MARKET_STORY"],
                 "output_contract": "market-analyst.v3",
                 "liquidity_context": (payload["current"].get("raw_series") or {}).get("market_state", {}).get("liquidity") or {},
                 "comparative_history": payload["history"],
                 "desk_note_schedule": desk_context,
                 "desk_note_instruction": (
-                    f"วิเคราะห์ตามรอบ {desk_context['slot']} แต่ reference ต้องเลือกจากบริบท session/day/intrasession ไม่ใช่ยึดเวลาเป็นตัวเลือก. "
-                    "ต้องอ่าน H-1 + D-1 + PREVIOUS_SESSION เป็น baseline ร่วมกันก่อนเลือกสิ่งที่เปลี่ยนสำคัญ; เลือกเพียง change ที่กระทบ thesis และอย่า dump baseline. "
-                    "SESSION_TRANSITION = session ก่อนหน้า, DAY_OPEN = วันก่อน, INTRASESSION = snapshot ล่าสุดก่อนหน้า. "
-                    "บทความต้องเดินเรื่อง NOW → CHANGE → WHY → CONFLICT → ACTION ตาม customer article contract. "
-                    "ย่อหน้าแรกต้องบอก current price + range/liquidity สำคัญ + Gamma/IV เฉพาะข้อมูลที่มีจริง. "
-                    "ย่อหน้าที่สองต้องขึ้นต้นด้วยสิ่งที่เปลี่ยนสำคัญตอนนี้และเทียบ reference ที่เลือกจริง. "
-                    "จากนั้นอธิบายว่า Gamma/OI/IV/DTE ทำไมทำให้โซนนั้นสำคัญ โดยห้ามตีความ OI เป็น aggressor. "
-                    "จบด้วย liquidity sweep → reaction → entry และ external liquidity target. "
-                    "ถ้า sweep ยังไม่เกิด ให้คง Bearish/Bullish thesis และบอกว่าไม่ไล่ราคา."
+                    "Use comparative history only to identify the single material change that affects the current thesis. "
+                    "Do not force H-1, D-1 or previous-session comparisons when unavailable or irrelevant. "
+                    "Write one integrated customer-facing Thai market story in 2–4 short paragraphs. "
+                    "Blend price structure, liquidity, Options/OI, Gamma/IV/Greeks and macro/news into the same explanation; "
+                    "do not label or separate them into NOW/CHANGE/WHY/CONFLICT/ACTION sections. "
+                    "State the strongest evidence-supported directional expectation, the key condition that would change it, "
+                    "and whether execution is WAIT or permitted. Keep all numeric trade levels owned by deterministic engines."
                 ),
                 "news_policy": (
                     "News is a risk/context layer inside the same NOW→CHANGE→WHY→CONFLICT→ACTION story. "
