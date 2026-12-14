@@ -234,7 +234,7 @@ def build_deterministic_fallback(
                "ตำแหน่งเมื่อเทียบกับโซนสำคัญยังไม่เปลี่ยนชัดเจน")
         )
     else:
-        history_story = "ตั้งแต่ช่วงก่อนหน้า โครงสร้างยังไม่เปลี่ยนอย่างมีนัยสำคัญจาก baseline ที่ระบบยืนยันได้"
+        history_story = "ยังไม่มี historical baseline ที่ผ่านการตรวจสอบ จึงยังยืนยันการเปลี่ยนแปลงจากรอบก่อนหน้าไม่ได้"
     history_story = " ".join(comparison_bits) if comparison_bits else history_story
 
     why_parts = []
@@ -260,8 +260,97 @@ def build_deterministic_fallback(
     if news:
         evidence_refs.append("itb:news:latest")
 
+    positioning_story = ""
+    if put_change is not None and call_change is not None:
+        if put_change > 0 and call_change > 0:
+            positioning_story = (
+                "OI เพิ่มขึ้นทั้งฝั่ง Put และ Call สะท้อนกิจกรรมของสถานะทั้งสองฝั่ง "
+                "แต่ ΔOI ไม่สามารถระบุ aggressor หรือยืนยัน dealer inventory ได้"
+            )
+        elif put_change < 0 and call_change < 0:
+            positioning_story = (
+                "OI ลดลงทั้งฝั่ง Put และ Call แต่ข้อมูลนี้เพียงอย่างเดียวยังระบุไม่ได้ว่า "
+                "เป็นการปิดสถานะฝั่งใดหรือใครเป็นผู้เริ่มธุรกรรม"
+            )
+        else:
+            positioning_story = (
+                "การเปลี่ยนแปลง OI ของ Put และ Call ไม่สอดคล้องกัน "
+                "จึงใช้เป็นบริบทประกอบ ไม่ใช่หลักฐานยืนยันทิศทางหรือ aggressor"
+            )
+    elif put_change is not None or call_change is not None:
+        positioning_story = (
+            "ข้อมูล ΔOI มีให้เพียงบางส่วน จึงยังสรุปภาพ positioning ทั้งสองฝั่งไม่ได้"
+        )
+
+    conflict_story = ""
+    conflict_parts = []
+    if h4 in {"bullish", "bearish"} and h1 in {"bullish", "bearish"} and h4 != h1:
+        conflict_parts.append(
+            f"โครงสร้าง H4 เป็น {h4} แต่ H1 เป็น {h1} ทำให้ต้องให้น้ำหนัก H4 เป็นกรอบหลักและรอ H1 ยืนยัน"
+        )
+    if basis is not None and abs(basis) > 10:
+        conflict_parts.append(
+            "Basis ระหว่าง Futures กับ CFD ยังสูง จึงต้องระวังการเทียบระดับข้าม instrument"
+        )
+    if put_change is not None and call_change is not None and put_change > 0 and call_change > 0:
+        conflict_parts.append(
+            "OI เพิ่มทั้งสองฝั่ง แต่ยังไม่มีข้อมูล aggressor ที่ยืนยันแรงซื้อหรือแรงขาย"
+        )
+    conflict_story = " ".join(conflict_parts)
+
+    news_parts = []
+    for item in fresh_news[:2]:
+        headline = str(item.get("headline") or "").strip()
+        if not headline:
+            continue
+        release = ""
+        actual = item.get("actual")
+        forecast = item.get("forecast")
+        previous = item.get("previous")
+        if actual not in (None, "") and forecast not in (None, ""):
+            release = f" Actual {actual} เทียบ Forecast {forecast}"
+            if previous not in (None, ""):
+                release += f" และ Previous {previous}"
+        news_parts.append(f"{headline}{release}")
+    macro_story = (
+        "มี catalyst ที่ผ่านเกณฑ์ freshness ได้แก่ " + "; ".join(news_parts)
+        + " แต่ต้องตรวจ USD, Treasury yields และปฏิกิริยาราคาทองจริงก่อนสรุปผลต่อทิศทาง"
+        if news_parts else
+        "รอบนี้ไม่มีข่าวที่ผ่านเกณฑ์ freshness ในชุดข้อมูลที่ใช้ จึงไม่ยก headline เก่ามาเป็น catalyst"
+    )
+
+    execution_story = (
+        "แม้มี directional expectation ตามโครงสร้าง แต่การเปิดสถานะยังต้องผ่าน Spot freshness, "
+        "price confirmation และ deterministic risk gate ก่อนทุกครั้ง"
+    )
+    customer_story = "\n\n".join(
+        paragraph for paragraph in (
+            overview + " " + history_story,
+            "เหตุผลประกอบคือ " + why + (" " + positioning_story if positioning_story else "")
+            + " " + macro_story
+            + ((" ประเด็นที่ยังขัดแย้งคือ " + conflict_story) if conflict_story else ""),
+            final_idea := (
+                "ดังนั้น " + (
+                    "คง Expectation ฝั่งลง แต่รอ Buy-side liquidity sweep และ bearish reaction ก่อนพิจารณา Short"
+                    if htf == "BEARISH" else
+                    "คง Expectation ฝั่งขึ้น แต่รอ Sell-side liquidity sweep และ bullish reaction ก่อนพิจารณา Long"
+                    if htf == "BULLISH" else
+                    "ยังไม่เลือกฝั่งจนกว่าจะมี liquidity event และ price response ที่ชัดเจน"
+                )
+                + " " + execution_story
+            ),
+        )
+        if paragraph.strip()
+    )
+
     return {
         "analysis_status": status,
+        "_market_analyst_v3": {
+            "narrative": {
+                "market_analysis": customer_story,
+                "now": customer_story,
+            }
+        },
         "market_overview": overview,
         "market_regime": "TRANSITION_UNCERTAIN" if htf == "MIXED" else htf,
         "macro": (
