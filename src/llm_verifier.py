@@ -183,8 +183,13 @@ def verify_output(
 
     # Deterministic levels are explicit governed inputs. They remain valid
     # price references even when the model cites a broader evidence ref.
+    deterministic_evidence = (
+        envelope.get("evidence", {}).get("itb:oi:deterministic") or {}
+    )
     governed_levels = (
-        envelope.get("input_payload", {}).get("deterministic_levels") or []
+        deterministic_evidence.get("deterministic_levels")
+        or envelope.get("input_payload", {}).get("deterministic_levels")
+        or []
     )
     governed_level_numbers = {
         number
