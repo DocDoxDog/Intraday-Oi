@@ -25,7 +25,7 @@ except ImportError:
 
 DEFAULT_GATEWAY_PATH = "/internal/v1/llm/generate"
 TASK = "market.analyst_v3"
-PROMPT_VERSION = "intraday-oi-market-analyst-v4-scenario-first-v1"
+PROMPT_VERSION = "intraday-oi-market-analyst-v5-unified-market-story-v1"
 DATASET_VERSION = "quikstrike-oi-view-v2"
 CALCULATION_VERSION = "intraday-oi-calcs-v1"
 
