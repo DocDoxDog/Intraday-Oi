@@ -180,35 +180,6 @@ def _wall_fallback(
     )
     return call, put
 
-    def to_cfd(value: Any) -> float | None:
-        strike = _n(value)
-        return None if strike is None else strike - fut + cfd
-
-    if call_wall is None or call_wall <= 0 or call_wall <= cfd:
-        candidates = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            level = to_cfd(row.get("strike"))
-            oi = _n(row.get("oiCall"))
-            if level is not None and level > cfd and oi is not None:
-                candidates.append((oi, -abs(level - cfd), level))
-        if candidates:
-            call_wall = max(candidates, key=lambda x: (x[0], x[1]))[2]
-
-    if put_wall is None or put_wall <= 0 or put_wall >= cfd:
-        candidates = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            level = to_cfd(row.get("strike"))
-            oi = _n(row.get("oiPut"))
-            if level is not None and level < cfd and oi is not None:
-                candidates.append((oi, -abs(level - cfd), level))
-        if candidates:
-            put_wall = max(candidates, key=lambda x: (x[0], x[1]))[2]
-    return call_wall, put_wall
-
 
 def _validated_walls(
     parsed: dict[str, Any],
