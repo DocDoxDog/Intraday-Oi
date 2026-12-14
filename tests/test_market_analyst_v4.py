@@ -206,4 +206,4 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
     assert "IV ระยะสั้นสะท้อนความไม่แน่นอน" in analysis
     assert "NOW</b>" not in analysis and "CHANGE</b>" not in analysis
     assert "🎯 <b>XAUUSD TRADE PLAN —" in trade_plan
-\n
+
