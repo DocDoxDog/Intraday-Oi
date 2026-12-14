@@ -647,10 +647,14 @@ def render_customer_report(
                 story = deterministic_story
         paragraphs = [escape(story, quote=False)]
     else:
-        # Do not fall back to legacy fragmented sections. A source-bound
-        # integrated note is permitted only when the deterministic writer has
-        # enough enriched evidence to build one.
-        deterministic_story = _deterministic_customer_story(parsed, narrative, ai_result)
+        # Do not fall back to legacy fragmented sections. The deterministic
+        # writer needs the enriched psychology layer as evidence, not only
+        # headline telemetry, before it may author a complete market note.
+        psychology = (parsed.get("raw_series") or {}).get("market_psychology") or {}
+        deterministic_story = (
+            _deterministic_customer_story(parsed, narrative, ai_result)
+            if psychology else ""
+        )
         paragraphs = [escape(deterministic_story, quote=False)] if deterministic_story else []
 
     if not paragraphs:
