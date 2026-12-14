@@ -18,8 +18,8 @@ from src.decision_object import (
     sanitize_customer_card,
 )
 
-ANALYST_VERSION = "market-analyst-v4-scenario-first"
-RENDERER_VERSION = "telegram-paragraph-report"
+ANALYST_VERSION = "market-analyst-v5-unified-story"
+RENDERER_VERSION = "telegram-unified-market-story-v5"
 
 
 def _n(value: Any) -> float | None:
@@ -533,6 +533,10 @@ def render_customer_report(
         sign = "+" if number >= 0 else "-"
         return f"{sign}$" + f"{abs(number) / 1_000_000:,.2f}M"
 
+    def signed(value: Any) -> str:
+        number = _n(value)
+        return f"{number:+,.2f}" if number is not None else "—"
+
     gamma_regime = str(options.get("gamma_regime") or "UNKNOWN").strip()
     gamma_labels = {
         "เร่งการแกว่ง": "NEGATIVE",
@@ -553,7 +557,7 @@ def render_customer_report(
 
     header = [
         f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict} น.</b>",
-        f"CFD: {display(cfd)} | FUT: {display(fut)} | BASIS: {display(basis)}",
+        f"CFD: {display(cfd)} | FUT: {display(fut)} | BASIS: {signed(basis)}",
         f"IV: {display(iv)}% | DTE: {display(dte)} วัน | MAX PAIN: {display(max_pain)}",
         f"NET GEX: {money_millions(net_gex)} | GAMMA: {escape(gamma_regime)}",
         f"PUT WALL: {display(put_wall)} | CALL WALL: {display(call_wall)}",
