@@ -504,8 +504,8 @@ def _append_section_paragraphs(report: str, heading: str, paragraphs: list[str])
     if marker_at < 0:
         return report
     body_start = marker_at + len(marker)
-    next_section = report.find("\\n\\n<b>", body_start)
-    addition = "\\n\\n" + "\\n\\n".join(paragraphs)
+    next_section = report.find("\n\n<b>", body_start)
+    addition = "\n\n" + "\n\n".join(paragraphs)
     if next_section < 0:
         return report.rstrip() + addition
     return report[:next_section] + addition + report[next_section:]
@@ -566,7 +566,7 @@ def render_customer_report(
                 ),
             )
             gate_note = (
-                "\\n\\n<b>Scenario Validation:</b> ระบบปรับคำสั่งเป็น WAIT "
+                "\n\n<b>Scenario Validation:</b> ระบบปรับคำสั่งเป็น WAIT "
                 "เพราะเงื่อนไขยืนยันของ Scenario Engine ยังไม่ผ่านครบ "
                 f"({_safe(reason)})."
             )
