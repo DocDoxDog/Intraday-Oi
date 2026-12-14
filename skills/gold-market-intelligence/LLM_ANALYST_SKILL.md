@@ -55,7 +55,11 @@ Scenarios are conditional state transitions. Each needs condition, activation ev
 Every material claim must be classified as FACT, DERIVED, MODEL_ASSUMPTION, CONSISTENT_WITH, HYPOTHESIS or UNKNOWN and linked to evidence_refs.
 
 10. CUSTOMER NARRATIVE
-CURRENT STATE → WHY IT MATTERS → CURRENT LOCATION → PATH IF HOLD → PATH IF BREAK → WHAT CONFIRMS → WHAT INVALIDATES → WHAT IS UNKNOWN.
+- Write one integrated customer-facing Thai market story in 2–4 concise paragraphs.
+- Blend current state, why it matters, relevant history, price location, conditional paths, confirmation, invalidation, conflicts and unknowns in natural prose.
+- Do not print the protocol as a checklist, arrow chain, separate labeled sections, or standalone Price Action / OI / Gamma / Greeks / Macro / News paragraphs.
+- Include only evidence that materially changes the current expectation. State when a baseline or reaction is unavailable; never fill gaps to make the story look complete.
+- Keep directional expectation separate from execution permission. Deterministic freshness, risk and execution gates always override narrative language.
 
 ## Domain rules
 

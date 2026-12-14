@@ -59,3 +59,44 @@ def test_fallback_is_conditional_and_not_raw_dump():
     assert "dealer" in out["market_psychology"]
     assert "raw metrics" not in out["market_overview"]
     assert out["evidence_refs"] == ["itb:oi:deterministic", "itb:oi:history"]
+
+
+
+def test_fallback_emits_a_complete_unified_customer_story_when_llm_is_unavailable():
+    parsed = {
+        "future_price": 4201.5,
+        "cfd_price": 4171.6,
+        "basis_diff": 29.9,
+        "dte": 0.2,
+        "vol": 22.96,
+        "technical_context": {
+            "timeframes": {
+                "h4": {"trend": "bearish"},
+                "h1": {"trend": "bullish"},
+                "m15": {"trend": "bearish"},
+                "m5": {"trend": "bearish"},
+            }
+        },
+        "raw_series": {
+            "totals": {},
+            "gex": {"net_gex": -12_000_000, "call_wall": 4170.1, "put_wall": 4145.1},
+            "market_state": {
+                "flow": {"oi_put": 1098, "oi_call": 1324, "oi_change_put": 422, "oi_change_call": 503},
+                "gamma": {"net_gex": -12_000_000, "call_wall": 4170.1, "put_wall": 4145.1},
+                "decision_framework": {"steps": {"8_decision": "WAIT_MIXED_STRUCTURE"}},
+            },
+        },
+        "news_context": [],
+    }
+    out = build_deterministic_fallback(parsed, {}, error="GEMINI_HTTP_ERROR:HTTP_429")
+
+    narrative = out["_market_analyst_v3"]["narrative"]
+    story = narrative["market_analysis"]
+    assert story == narrative["now"]
+    assert "4,171.60" in story
+    assert "Gamma เป็นลบ" in story
+    assert "OI เพิ่มขึ้นทั้งฝั่ง Put และ Call" in story
+    assert "Buy-side liquidity sweep" in story
+    assert "Spot freshness" in story
+    assert "ยังไม่มี historical baseline" in story
+    assert story.count("\n\n") <= 3

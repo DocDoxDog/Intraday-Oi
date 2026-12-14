@@ -68,7 +68,10 @@ def test_builds_governed_envelope(monkeypatch):
     assert envelope["data_status"]=="VALID"
     assert envelope["output_schema_version"]=="market-analyst.v3"
     assert envelope["input_refs"]==["itb:oi:deterministic","itb:oi:history"]
-    assert "deterministic_levels" in envelope["input_payload"]
+    assert "market_snapshot" not in envelope["input_payload"]
+    assert "comparative_history" not in envelope["input_payload"]
+    assert "deterministic_levels" not in envelope["input_payload"]
+    assert "deterministic_levels" in envelope["evidence"]["itb:oi:deterministic"]
     assert captured["dynamic"]["derived_numeric_policy"].startswith("Do not calculate or emit new RR/R-multiple")
     assert "deterministic execution layer owns those calculations" in captured["dynamic"]["derived_numeric_policy"]
     assert result["short_bias"]=="WAIT"
@@ -270,7 +273,7 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
     }
 
     supabot_llm.analyze_with_supabot(parsed)
-    news = captured["envelope"]["input_payload"]["market_snapshot"]["news_context"][0]
+    news = captured["envelope"]["evidence"]["itb:news:latest"]["payload"]["items"][0]
 
     assert news["impact_tier"] == "CRITICAL"
     assert news["news_score"] == 94
@@ -280,7 +283,8 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
     assert news["revised_previous"] == "3.0%"
     assert news["unit"] == "%"
     assert news["release_status"] == "UPCOMING"
-    assert captured["envelope"]["input_payload"]["market_snapshot"]["economic_calendar"][0]["event"] == "US CPI"
+    assert "news_context" not in captured["envelope"]["evidence"]["itb:oi:deterministic"]["payload"]
+    assert "economic_calendar" not in captured["envelope"]["evidence"]["itb:oi:deterministic"]["payload"]
     assert "itb:news:latest" in captured["envelope"]["input_refs"]
     assert captured["envelope"]["evidence"]["itb:news:latest"]["payload"]["economic_calendar"][0]["event"] == "US CPI"
     assert "INFLATION" in news["market_channels"]

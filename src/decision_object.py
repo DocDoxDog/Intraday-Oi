@@ -525,7 +525,27 @@ def _scenario(
         "execution_state": execution_state,
         "trade_permission": str(execution.get("trade_permission") or "").upper(),
         "preferred_liquidity_event": preferred_event,
-        "plan_complete": entry is not None and stop is not None and bool(targets),
+        "plan_complete": (
+            direction in {"BUY", "SELL"}
+            and entry is not None
+            and stop is not None
+            and (
+                stop < entry if direction == "BUY"
+                else stop > entry
+            )
+            and bool(targets)
+            and len(set(targets)) == len(targets)
+            and all(
+                target > entry if direction == "BUY" else target < entry
+                for target in targets
+            )
+            and all(
+                targets[index] < targets[index + 1]
+                if direction == "BUY"
+                else targets[index] > targets[index + 1]
+                for index in range(len(targets) - 1)
+            )
+        ),
         "conditions": tuple(deduped[:4]),
         "entry_note": "เข้าหลังเงื่อนไขครบ" if entry is not None else "ยังไม่มีจุดเข้า",
         "entry_price": entry,
@@ -1343,7 +1363,7 @@ def _price_reference_lines(
     raw_snapshot_id = str(price_reference.get("snapshot_id") or "").strip()
     snapshot_id = raw_snapshot_id[:12] if raw_snapshot_id else "UNAVAILABLE"
     quality = str(price_reference.get("quality_status") or "UNKNOWN").upper()
-    if quality in {"FRESH"} and price is not None:
+    if quality == "FRESH" and price is not None:
         return []
     price_label = _fmt(price) if price is not None else "unavailable"
     lines = [
@@ -1354,7 +1374,7 @@ def _price_reference_lines(
         if active_trade:
             lines.append("Spot reference ไม่สด/ยืนยันไม่ได้ — การจัดการสถานะเดิมยังยึด Entry/SL/TP ของออเดอร์เดิม")
         else:
-            lines.append("ราคาอ้างอิงไม่สด/ยืนยันไม่ได้ — เก็บ Entry/SL/TP เดิมไว้ แต่ต้องยืนยันราคาใหม่ก่อนเปิดสถานะ")
+            lines.append("ราคาอ้างอิงไม่สด/ยืนยันไม่ได้ — ไม่ใช้ระดับ Entry/SL/TP เดิมสำหรับการเปิดสถานะใหม่ ต้องยืนยันราคาและคำนวณแผนใหม่ก่อน")
     return lines
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
@@ -1729,25 +1749,9 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             if decision.data_truth in {"STALE", "INVALID", "PARTIAL"}
             else "เงื่อนไขความเสี่ยงยังไม่ผ่าน"
         )
-        reference_quality = str(decision.price_reference.get("quality_status") or "").upper()
-        quote_blocked = bool(decision.price_reference) and reference_quality in {
-            "STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"
-        }
-        if quote_blocked and bool(s.get("plan_complete")):
-            direction = str(s.get("direction") or "NONE").upper()
-            order_type = str(s.get("order_type") or "").upper().replace("_", " ").strip()
-            order_label = order_type if order_type in {"BUY LIMIT", "BUY STOP", "SELL LIMIT", "SELL STOP"} else "WAIT"
-            targets = [s.get(f"tp{idx}") for idx in range(1, 6)]
-            lines = [
-                f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
-                *reference_lines,
-                f"<b>สถานะ:</b> งดเปิดสถานะใหม่ — {reason}",
-                f"<b>แผนเดิม (ยังไม่อนุญาตให้เปิด) — {order_label}</b>",
-                *level_lines("ระดับแผนหลัก", direction, s.get("entry_price"), s.get("sl"), targets),
-                "คงระดับ Entry/SL/TP เดิมไว้ แต่ต้องยืนยัน Spot Reference ใหม่ก่อนเปิดสถานะ; ห้ามใช้ราคาอ้างอิงที่ STALE หรือ INVALID เป็นราคา execution",
-                f"แผนนี้มีผลถึง {decision.expires_at_ict}",
-            ]
-            return sanitize_customer_card("\n".join(lines), card="trade")
+        # A blocked quote invalidates publication of every new-entry level.
+        # Keep the active-trade branch above intact, but never show a stale
+        # pending setup as a reusable plan for a new position.
         lines = [
             f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
             *reference_lines,
@@ -1800,38 +1804,76 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     alternative = decision.contingency_plan or decision.alternative_scenario or {}
     alternative_lines: list[str] = []
     alternative_direction = str(alternative.get("direction") or "NONE").upper()
+    alt_order_type = str(alternative.get("order_type") or "").upper().replace("_", " ").strip()
+    alt_entry = _n(alternative.get("entry_price"))
+    alt_stop = _n(alternative.get("sl"))
+    alt_targets = [
+        _n(alternative.get(f"tp{idx}"))
+        for idx in range(1, 6)
+    ]
+    alt_reward_side = bool(
+        alt_entry is not None
+        and all(
+            target is not None
+            and (target > alt_entry if alternative_direction == "BUY" else target < alt_entry)
+            for target in alt_targets
+        )
+    )
+    alt_stop_valid = bool(
+        alt_entry is not None
+        and alt_stop is not None
+        and (
+            alt_stop < alt_entry if alternative_direction == "BUY"
+            else alt_stop > alt_entry if alternative_direction == "SELL"
+            else False
+        )
+    )
+    alt_targets_ordered = bool(
+        all(target is not None for target in alt_targets)
+        and len(set(alt_targets)) == 5
+        and all(
+            alt_targets[index] < alt_targets[index + 1]
+            if alternative_direction == "BUY"
+            else alt_targets[index] > alt_targets[index + 1]
+            for index in range(4)
+        )
+    )
+    alt_type_matches_side = (
+        alt_order_type in {"BUY LIMIT", "BUY STOP"}
+        if alternative_direction == "BUY"
+        else alt_order_type in {"SELL LIMIT", "SELL STOP"}
+        if alternative_direction == "SELL"
+        else False
+    )
     has_contingency_contract = bool(
         alternative
         and alternative.get("is_ready") is True
         and alternative_direction in {"BUY", "SELL"}
+        and alt_type_matches_side
+        and alt_stop_valid
+        and alt_reward_side
+        and alt_targets_ordered
     )
     if has_contingency_contract:
-        alt_side = alternative_direction
-        alt_type = str(alternative.get("order_type") or "").replace("_", " ").strip()
         alt_route = str(alternative.get("route") or "").strip()
-        alt_label = alt_type or (alt_side if alt_side in {"BUY", "SELL"} else "CONTINGENCY")
         route_suffix = f" · {alt_route}" if alt_route else ""
         alternative_lines = [
-            f"<b>แผนทางเลือก — {alt_label}{route_suffix} (Contingency Only)</b>",
+            f"<b>แผนทางเลือก — {alt_order_type}{route_suffix} (Contingency Only)</b>",
             "ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน",
         ]
-        if bool(alternative.get("is_ready")) and alt_side in {"BUY", "SELL"}:
-            alt_targets = [alternative.get(f"tp{idx}") for idx in range(1, 6)]
-            alternative_lines.extend(level_lines(
-                "ระดับแผนทางเลือก",
-                alt_side,
-                alternative.get("entry_price"),
-                alternative.get("sl"),
-                alt_targets,
-            ))
-        else:
-            alternative_lines.append("ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้")
+        alternative_lines.extend(level_lines(
+            "ระดับแผนทางเลือก",
+            alternative_direction,
+            alt_entry,
+            alt_stop,
+            alt_targets,
+        ))
         alt_conditions = [
             str(x).strip()
             for x in list(alternative.get("conditions") or [])[:3]
             if str(x).strip()
         ]
-        if alt_conditions and bool(alternative.get("is_ready")):
+        if alt_conditions:
             alternative_lines.append("<b>เงื่อนไขเปิดใช้:</b> " + " จากนั้น ".join(alt_conditions))
 
     watch = list(failure.get("watch_levels") or [])[:2]
