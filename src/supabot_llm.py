@@ -1090,7 +1090,7 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
         "itb:oi:deterministic",
         "itb:oi:history",
     ]
-    if payload["current"].get("news_context"):
+    if payload["current"].get("news_context") or payload["current"].get("economic_calendar"):
         input_refs.append("itb:news:latest")
     evidence = {
         "itb:oi:deterministic": {
@@ -1113,9 +1113,12 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
                 "source": "governed_macro_news_feeds",
                 "observed_at": as_of,
                 "ingestion_time": as_of,
-                "payload": {"items": payload["current"].get("news_context") or []},
+                "payload": {
+                    "items": payload["current"].get("news_context") or [],
+                    "economic_calendar": payload["current"].get("economic_calendar") or [],
+                },
             }
-        } if payload["current"].get("news_context") else {}),
+        } if (payload["current"].get("news_context") or payload["current"].get("economic_calendar")) else {}),
     }
 
     envelope = {
