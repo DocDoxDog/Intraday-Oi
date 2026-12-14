@@ -103,6 +103,8 @@ def audit_analysis(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[st
         raw_value = _n((raw.get("gex") or {}).get(raw_key))
         if canonical is None or raw_value is None or future is None or cfd is None:
             continue
+        if str(gamma.get(f"{state_key}_source") or "GEX").upper() == "OI_POSITIONING_FALLBACK":
+            continue
         expected = raw_value - future + cfd
         if abs(canonical - expected) > 0.25:
             issues.append(f"GAMMA_COORDINATE_MISMATCH_{state_key.upper()}")

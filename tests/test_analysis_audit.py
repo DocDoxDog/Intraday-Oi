@@ -1,5 +1,5 @@
 from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_failure
-from src.market_state import _levels
+from src.market_state import _gamma_state, _levels
 
 
 def _base_state():
@@ -187,3 +187,28 @@ def test_levels_keep_nearest_chain_node_when_multi_expiry_has_a_far_node():
     levels = _levels(parsed)
     assert levels["support_current"] == 3746.0
     assert levels["gamma_wall_down_chain"][0] == 3726.0
+
+
+
+def test_reversed_raw_walls_use_source_oi_fallback_consistently_for_audit():
+    parsed = _base_state()
+    parsed["raw_series"]["gex"]["call_wall"] = 3750.0
+    parsed["raw_series"]["gex"]["put_wall"] = 3800.0
+    parsed["raw_series"]["strike_rows"] = [
+        {"strike": 3815.0, "oiCall": 1500.0, "oiPut": 100.0},
+        {"strike": 3775.0, "oiCall": 100.0, "oiPut": 2000.0},
+    ]
+    gamma = _gamma_state(parsed, {})
+    levels = _levels(parsed)
+    parsed["raw_series"]["market_state"]["gamma"] = gamma
+    parsed["raw_series"]["market_state"]["levels"] = levels
+
+    assert gamma["call_wall_source"] == "OI_POSITIONING_FALLBACK"
+    assert gamma["put_wall_source"] == "OI_POSITIONING_FALLBACK"
+    assert levels["resistance_main"] > parsed["cfd_price"]
+    assert levels["support_main"] < parsed["cfd_price"]
+    assert levels["support_main"] < levels["resistance_main"]
+    audit = audit_analysis(parsed, _ready_ai())
+    assert "OPTION_WALLS_REVERSED" not in audit["issues"]
+    assert "GAMMA_COORDINATE_MISMATCH_CALL_WALL" not in audit["issues"]
+    assert "GAMMA_COORDINATE_MISMATCH_PUT_WALL" not in audit["issues"]

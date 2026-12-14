@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 import re
 
-from src.market_state import desk_note_schedule
+from src.market_state import desk_note_schedule, _validated_option_walls
 
 
 TRUTH_VALUES = {"FRESH", "STALE", "PARTIAL", "INVALID"}
@@ -171,39 +171,14 @@ def _wall_fallback(
     call_wall: float | None,
     put_wall: float | None,
 ) -> tuple[float | None, float | None]:
-    raw = parsed.get("raw_series") or {}
-    rows = raw.get("oi_positioning_rows") or raw.get("strike_rows") or []
-    if cfd is None or fut is None or not isinstance(rows, list):
-        return call_wall, put_wall
-
-    def to_cfd(value: Any) -> float | None:
-        strike = _n(value)
-        return None if strike is None else strike - fut + cfd
-
-    if call_wall is None or call_wall <= 0 or call_wall <= cfd:
-        candidates = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            level = to_cfd(row.get("strike"))
-            oi = _n(row.get("oiCall"))
-            if level is not None and level > cfd and oi is not None:
-                candidates.append((oi, -abs(level - cfd), level))
-        if candidates:
-            call_wall = max(candidates, key=lambda x: (x[0], x[1]))[2]
-
-    if put_wall is None or put_wall <= 0 or put_wall >= cfd:
-        candidates = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            level = to_cfd(row.get("strike"))
-            oi = _n(row.get("oiPut"))
-            if level is not None and level < cfd and oi is not None:
-                candidates.append((oi, -abs(level - cfd), level))
-        if candidates:
-            put_wall = max(candidates, key=lambda x: (x[0], x[1]))[2]
-    return call_wall, put_wall
+    call, put, _call_source, _put_source = _validated_option_walls(
+        parsed,
+        cfd=cfd,
+        future=fut,
+        call_wall=call_wall,
+        put_wall=put_wall,
+    )
+    return call, put
 
 
 def _validated_walls(
@@ -1755,12 +1730,41 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         if stale_reference:
             direction = str(s.get("direction") or "NONE").upper()
             side = direction if direction in {"BUY", "SELL"} else ""
-            conditions = [
+            raw_conditions = [
                 str(item).strip()
                 for item in list(s.get("conditions") or [])[:4]
                 if str(item).strip() and not re.search(r"\d", str(item))
             ]
-            condition_text = " จากนั้น ".join(conditions) or "รอสัญญาณยืนยันตามทิศทางของแผน"
+            condition_labels = {
+                "WAITING_FOR_BUY_SIDE_SWEEP": "รอให้ราคากวาดสภาพคล่องฝั่งซื้อ แล้วเกิดแรงปฏิเสธกลับลง",
+                "WAITING_FOR_SELL_SIDE_SWEEP": "รอให้ราคากวาดสภาพคล่องฝั่งขาย แล้วเกิดแรงตอบสนองกลับขึ้น",
+                "LIQUIDITY_BUY_SIDE_SWEEP_DETECTED": "เกิดการกวาดสภาพคล่องฝั่งซื้อแล้ว รอการยืนยันแรงขายกลับลง",
+                "LIQUIDITY_SELL_SIDE_SWEEP_DETECTED": "เกิดการกวาดสภาพคล่องฝั่งขายแล้ว รอการยืนยันแรงซื้อกลับขึ้น",
+            }
+            conditions = [
+                condition_labels.get(item.upper().replace(" ", "_").replace("-", "_"), item)
+                for item in raw_conditions
+            ]
+            route = str(s.get("route") or "").upper()
+            preferred_event = str(s.get("preferred_liquidity_event") or "").upper()
+            if not conditions:
+                if preferred_event == "BUY_SIDE_SWEEP" and side == "SELL":
+                    conditions = ["รอให้ราคากวาดสภาพคล่องฝั่งซื้อ แล้วเกิดแรงปฏิเสธกลับลง"]
+                elif preferred_event == "SELL_SIDE_SWEEP" and side == "BUY":
+                    conditions = ["รอให้ราคากวาดสภาพคล่องฝั่งขาย แล้วเกิดแรงตอบสนองกลับขึ้น"]
+                else:
+                    route_conditions = {
+                        "SHORT_BREAKDOWN": "ราคาหลุดแนวรับ แล้ว retest กลับขึ้นไม่ผ่าน",
+                        "SELL_BREAKDOWN": "ราคาหลุดแนวรับ แล้ว retest กลับขึ้นไม่ผ่าน",
+                        "SHORT_REJECTION": "ราคาทดสอบแนวต้านแล้วถูกปฏิเสธ",
+                        "SELL_REJECTION": "ราคาทดสอบแนวต้านแล้วถูกปฏิเสธ",
+                        "LONG_RECLAIM": "ราคากลับขึ้นเหนือระดับสำคัญ แล้ว retest ยืนได้",
+                        "BUY_BREAKOUT": "ราคาเบรกขึ้นเหนือแนวต้าน แล้ว retest ยืนได้",
+                        "LONG_SUPPORT": "ราคาทดสอบแนวรับแล้วมีแรงตอบสนองกลับขึ้น",
+                        "BUY_SUPPORT": "ราคาทดสอบแนวรับแล้วมีแรงตอบสนองกลับขึ้น",
+                    }
+                    conditions = [route_conditions.get(route, "รอสัญญาณยืนยันตามทิศทางของแผน")]
+            condition_text = " จากนั้น ".join(conditions[:3])
             cancel_text = str(s.get("failure_action") or "").strip()
             lines.extend([
                 f"<b>สถานะ:</b> WAIT" + (f" — รอสัญญาณ {side}" if side else ""),

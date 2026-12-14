@@ -224,6 +224,70 @@ def _next_gamma_walls(parsed: dict[str, Any], *, above: bool, anchor: float | No
     return _unique_sorted(values, reverse=not above)
 
 
+def _validated_option_walls(
+    parsed: dict[str, Any],
+    *,
+    cfd: float | None,
+    future: float | None,
+    call_wall: float | None,
+    put_wall: float | None,
+) -> tuple[float | None, float | None, str, str]:
+    """Keep call/put walls in their semantic price regions.
+
+    If a source wall lands on the wrong side of CFD after basis conversion,
+    use the highest-OI source strike on the appropriate side. The fallback is
+    explicitly labelled so the audit does not compare it to the raw GEX wall.
+    """
+    raw = parsed.get("raw_series") or {}
+    rows = raw.get("oi_positioning_rows") or raw.get("strike_rows") or []
+
+    def source_level(row: dict[str, Any]) -> float | None:
+        strike = _num(row.get("strike"))
+        if strike is None or future is None or cfd is None:
+            return None
+        return round(strike - future + cfd, 5)
+
+    call_source = "GEX" if call_wall is not None else "UNAVAILABLE"
+    put_source = "GEX" if put_wall is not None else "UNAVAILABLE"
+
+    # A coincident call/put wall is one combined options zone, not two
+    # independently mislocated directional walls. Preserve that source fact.
+    if (
+        call_wall is not None
+        and put_wall is not None
+        and call_wall > 0
+        and put_wall > 0
+        and abs(call_wall - put_wall) <= 0.25
+    ):
+        return call_wall, put_wall, call_source, put_source
+
+    if cfd is not None and (call_wall is None or call_wall <= 0 or call_wall <= cfd):
+        candidates = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            level = source_level(row)
+            oi = _num(row.get("oiCall"))
+            if level is not None and level > cfd and oi is not None and oi >= 0:
+                candidates.append((oi, -abs(level - cfd), level))
+        call_wall = max(candidates, key=lambda item: (item[0], item[1]))[2] if candidates else None
+        call_source = "OI_POSITIONING_FALLBACK" if candidates else "UNAVAILABLE"
+
+    if cfd is not None and (put_wall is None or put_wall <= 0 or put_wall >= cfd):
+        candidates = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            level = source_level(row)
+            oi = _num(row.get("oiPut"))
+            if level is not None and level < cfd and oi is not None and oi >= 0:
+                candidates.append((oi, -abs(level - cfd), level))
+        put_wall = max(candidates, key=lambda item: (item[0], item[1]))[2] if candidates else None
+        put_source = "OI_POSITIONING_FALLBACK" if candidates else "UNAVAILABLE"
+
+    return call_wall, put_wall, call_source, put_source
+
+
 def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
     """Build a collision-safe market map in one CFD coordinate.
 
@@ -247,10 +311,15 @@ def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
             "level_collision": None,
         }
 
-    call_wall = _num(gex.get("call_wall"))
-    put_wall = _num(gex.get("put_wall"))
-    resistance_main = _cfd_level(call_wall, future, cfd)
-    support_main = _cfd_level(put_wall, future, cfd)
+    resistance_main, support_main, resistance_main_source, support_main_source = (
+        _validated_option_walls(
+            parsed,
+            cfd=cfd,
+            future=future,
+            call_wall=_cfd_level(gex.get("call_wall"), future, cfd),
+            put_wall=_cfd_level(gex.get("put_wall"), future, cfd),
+        )
+    )
 
     zones = raw.get("multi_expiry_gamma_zones") or {}
     above_nodes = [
@@ -322,9 +391,11 @@ def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
         "version": "levels-v2",
         "resistance_far": next_up[0] if next_up else None,
         "resistance_main": resistance_main,
+        "resistance_main_source": resistance_main_source,
         "resistance_current": resistance_current,
         "support_current": support_current,
         "support_main": support_main,
+        "support_main_source": support_main_source,
         "support_deep": next_down[0] if next_down else None,
         "gamma_wall_up_next": next_up[0] if next_up else None,
         "gamma_wall_down_next": next_down[0] if next_down else None,
@@ -376,6 +447,13 @@ def _gamma_state(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, A
     future = _num(parsed.get("future_price"))
     cfd = _num(parsed.get("cfd_price"))
     to_cfd = lambda value: _cfd_level(value, future, cfd)
+    call_wall, put_wall, call_wall_source, put_wall_source = _validated_option_walls(
+        parsed,
+        cfd=cfd,
+        future=future,
+        call_wall=to_cfd(gex.get("call_wall")),
+        put_wall=to_cfd(gex.get("put_wall")),
+    )
     return {
         "net_gex": _num(gex.get("net_gex")),
         "call_gex": _num(gex.get("call_gex_total")),
@@ -386,8 +464,10 @@ def _gamma_state(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, A
         "gamma_flip": to_cfd(gex.get("gamma_flip")),
         "positive_zone": to_cfd(zones.get("highest_positive_gamma")),
         "negative_zone": to_cfd(zones.get("highest_negative_gamma")),
-        "call_wall": to_cfd(gex.get("call_wall")),
-        "put_wall": to_cfd(gex.get("put_wall")),
+        "call_wall": call_wall,
+        "put_wall": put_wall,
+        "call_wall_source": call_wall_source,
+        "put_wall_source": put_wall_source,
         # Multi-expiry concentrations are evidence for acceleration/regime
         # analysis. Keep them in the same CFD coordinate as walls so the
         # narrative layer never has to invent or re-convert prices.
@@ -600,6 +680,9 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
             "sweep": context.get("sweep"),
         }
 
+    gamma_state = _gamma_state(parsed, history)
+    levels_state = _levels(parsed)
+
     raw["market_state"] = {
         "flow": {
             "oi_put": current["put"],
@@ -634,7 +717,7 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
             "iv_term_structure": _iv_term_structure(parsed),
             "skew": _skew(parsed),
         },
-        "gamma": _gamma_state(parsed, history),
+        "gamma": gamma_state,
         "dex": dex_state,
         "history": _history_for(parsed, history),
         "technical": technical_summary,
@@ -675,7 +758,7 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
             "basis": _num(parsed.get("basis_diff")),
             "dte": _num(parsed.get("dte")),
         },
-        "levels": _levels(parsed),
+        "levels": levels_state,
         "cfd_complete": (
             _num(parsed.get("future_price")) is not None
             and _num(parsed.get("cfd_price")) is not None
