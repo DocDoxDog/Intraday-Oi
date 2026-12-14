@@ -100,7 +100,7 @@ function Kpi({label,value,sub,tone}:{label:string;value:string;sub?:string;tone?
 export function CmeLive({data}:{data:Any}) {
   const c=data?.cme; const [mode,setMode]=useState<Mode>("cfd"); const scrollRef=useRef<HTMLDivElement|null>(null);
   const clocks=useMemo(()=>Array.isArray(data?.dataClock?.entries)?data.dataClock.entries:[],[data]);
-  if(!c||!Array.isArray(c.rows)||!c.rows.length) return <section className="kt-wrap" id="cme"><div className="kt-card"><span className="eyebrow">CME Data</span><h1>ข้อมูลทางการจาก CME</h1><div className="kt-empty">ยังไม่มี OI รายสไตรค์ใน snapshot ล่าสุด</div></div></section>;
+  if(!c||!Array.isArray(c.rows)||!c.rows.length) return <section className="kt-wrap" id="cme"><div className="kt-card"><span className="eyebrow">CME / QUIKSTRIKE</span><h1>ข้อมูล CME / QuikStrike</h1><div className="kt-empty">ยังไม่มี OI รายสไตรค์ใน snapshot ล่าสุด</div></div></section>;
   const updated=data?.observedAt?new Date(data.observedAt).toLocaleString("th-TH",{timeZone:"Asia/Bangkok",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short"}):"—";
   const oiAsOf=clocks.find((x:Any)=>String(x.name??"").toLowerCase().includes("oi"))?.as_of??null;
   const ratio=c.totals?.ratioPutCall; const callHeavy=n(ratio)?ratio<1:null; const price=priceOf(c,mode);
@@ -108,7 +108,7 @@ export function CmeLive({data}:{data:Any}) {
   const cols=(data?.gamma?.columns??[]).slice(0,4);
   return <section className="kt-wrap" id="cme">
     <div className="kt-card">
-      <div className="kt-head"><div><span className="eyebrow">CME Data</span><h1>ข้อมูลทางการจาก CME</h1></div><div className="kt-seg"><button className={mode==="cfd"?"on":""} onClick={()=>setMode("cfd")}>CFD · XAUUSD</button><button className={mode==="fut"?"on":""} onClick={()=>setMode("fut")}>Futures · GC</button></div></div>
+      <div className="kt-head"><div><span className="eyebrow">CME / QUIKSTRIKE</span><h1>ข้อมูล CME / QuikStrike</h1></div><div className="kt-seg"><button className={mode==="cfd"?"on":""} onClick={()=>setMode("cfd")}>CFD · XAUUSD</button><button className={mode==="fut"?"on":""} onClick={()=>setMode("fut")}>Futures · GC</button></div></div>
       <div className="kt-chips">{oiAsOf&&<span>OI ณ {String(oiAsOf).slice(0,10)}</span>}<span>อัปเดต {updated} ICT</span><span>Basis {signed(c.basis)} ณ snapshot</span>{n(c.dte)&&<span>DTE {Number(c.dte).toFixed(1)}</span>}</div>
       {cols.length>0&&<div className="kt-pills">{cols.map((x:Any,i:number)=><span key={x.code} className={"kt-pill"+(i===0?" on":"")}>{x.code}{n(x.dte)?" · "+Math.round(x.dte)+" วัน":""}</span>)}</div>}
       <div className="kt-kpis">
