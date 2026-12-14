@@ -154,7 +154,7 @@ def test_no_trade_does_not_leak_raw_execution_fields_even_when_execution_exists(
         assert token not in text
 
 
-def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
+def test_telegram_bundle_order_is_two_reports_then_four_charts(monkeypatch):
     import src.telegram as telegram
     import src.market_analyst_v4 as v4
 
@@ -178,9 +178,14 @@ def test_telegram_bundle_order_is_analysis_trade_news_then_charts(monkeypatch):
         {},
         chat_ids=["123"],
         gamma_table_bytes=b"1",
+        gamma_table_full_bytes=b"2",
+        screenshot_bytes=b"oi",
+        market_story_bytes=b"story",
+        market_story_h1_bytes=b"h1",
+        smc_chart_bytes=b"structure",
     )
 
-    assert order[:4] == ["ANALYSIS", "TRADE_PLAN", "NEWS", "CHART"]
+    assert order == ["ANALYSIS", "TRADE_PLAN", "CHART", "CHART", "CHART", "CHART"]
 
 
 
