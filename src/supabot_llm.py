@@ -1092,6 +1092,11 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
     ]
     if payload["current"].get("news_context") or payload["current"].get("economic_calendar"):
         input_refs.append("itb:news:latest")
+    deterministic_evidence = dict(payload["current"])
+    # Keep news in its own governed evidence reference instead of serializing
+    # the same headlines/calendar a second time inside the market snapshot.
+    deterministic_evidence.pop("news_context", None)
+    deterministic_evidence.pop("economic_calendar", None)
     evidence = {
         "itb:oi:deterministic": {
             "source": "cme_quikstrike",
@@ -1099,7 +1104,7 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
             "ingestion_time": as_of,
             "dataset_version": DATASET_VERSION,
             "calculation_version": CALCULATION_VERSION,
-            "payload": payload["current"],
+            "payload": deterministic_evidence,
             "deterministic_levels": payload["deterministic_levels"],
         },
         "itb:oi:history": {
@@ -1134,12 +1139,9 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
         "prompt_version": PROMPT_VERSION,
         "input_refs": input_refs,
         "input_payload": {
-            "market_snapshot": payload["current"],
-            "comparative_history": payload["history"],
-                        "reference_selection": payload["history"].get("reference_selection") or {},
-            "liquidity_context": (payload["current"].get("raw_series") or {}).get("market_state", {}).get("liquidity") or {},
+            # Full market/history/news evidence is carried once in the
+            # evidence map. Keep only the supplemental reasoning context here.
             "deep_reasoning_context": payload["deep_reasoning"],
-            "deterministic_levels": payload["deterministic_levels"],
             "data_limitations": payload["data_limitations"],
         },
         "evidence": evidence,
@@ -1159,8 +1161,7 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
                 "format": "market-analyst-v3-evidence-first-json",
                 "priority": ["ONE_UNIFIED_MARKET_STORY"],
                 "output_contract": "market-analyst.v3",
-                "liquidity_context": (payload["current"].get("raw_series") or {}).get("market_state", {}).get("liquidity") or {},
-                "comparative_history": payload["history"],
+                "reference_selection": payload["history"].get("reference_selection") or {},
                 "desk_note_schedule": desk_context,
                 "desk_note_instruction": (
                     "Use comparative history only to identify the single material change that affects the current thesis. "
@@ -1182,9 +1183,8 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
                     "and SELL requires a buy-side liquidity sweep. No sweep means keep the directional thesis "
                     "but describe the trade as PENDING; never replace this with generic WAIT/neutral language."
                 ),
-                "numeric_level_policy": "PRICE CLAIMS MAY USE ONLY VALUES PRESENT IN deterministic_levels OR current market snapshot. Do not invent, interpolate, calculate, or introduce any new price number.",
+                "numeric_level_policy": "PRICE CLAIMS MAY USE ONLY VALUES PRESENT IN evidence.itb:oi:deterministic.deterministic_levels OR evidence.itb:oi:deterministic.payload. Do not invent, interpolate, calculate, or introduce any new price number.",
                 "derived_numeric_policy": "Do not calculate or emit new RR/R-multiple, percentages, ratios, probabilities, distances, expected-move values, or other derived numbers. The deterministic execution layer owns those calculations.",
-                "allowed_price_levels": payload["deterministic_levels"],
             },
         )
     except LocalSupaBOTError as exc:
