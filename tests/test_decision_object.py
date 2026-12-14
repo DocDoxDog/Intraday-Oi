@@ -937,7 +937,7 @@ def test_stale_spot_quote_hides_complete_pending_plan_but_not_active_trade():
     active = build_decision_object(parsed, {})
     active_card = render_trade_plan_card(active)
     assert "ถือ BUY อยู่" in active_card
-    assert "Entry: 3,788.00" in active_card
+    assert "<b>Entry:</b> 3,788.00" in active_card
 
 
 def test_renderer_rejects_contingency_placeholder_even_when_flagged_ready():
