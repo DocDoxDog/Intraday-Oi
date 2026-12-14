@@ -216,6 +216,32 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
 
 
 
+def test_customer_report_never_falls_back_to_legacy_fragmented_analysis():
+    parsed = _parsed()
+    ai_result = {
+        "_market_analyst_v3": {
+            "narrative": {
+                "change": "LEGACY CHANGE SECTION",
+                "why": "LEGACY WHY SECTION",
+                "macro": "LEGACY MACRO SECTION",
+                "derivatives": "LEGACY DERIVATIVES SECTION",
+                "positioning": "LEGACY POSITIONING SECTION",
+                "action": "LEGACY ACTION SECTION",
+            }
+        }
+    }
+    decision = build_decision_object(parsed, ai_result)
+    analysis, _ = render_customer_report(parsed, ai_result, decision)
+
+    assert "LEGACY CHANGE SECTION" not in analysis
+    assert "LEGACY WHY SECTION" not in analysis
+    assert "LEGACY MACRO SECTION" not in analysis
+    assert "LEGACY DERIVATIVES SECTION" not in analysis
+    assert "LEGACY POSITIONING SECTION" not in analysis
+    assert "LEGACY ACTION SECTION" not in analysis
+    assert "ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียว" in analysis
+
+
 def test_customer_report_uses_one_integrated_macro_aware_story():
     parsed = _parsed()
     story = (
