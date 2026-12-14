@@ -22,6 +22,81 @@ ANALYST_VERSION = "market-analyst-v5-unified-story"
 RENDERER_VERSION = "telegram-unified-market-story-v5"
 
 
+def _customer_story_has_required_coverage(story: str, parsed: dict[str, Any]) -> bool:
+    """Reject overly thin LLM prose when enriched market evidence is available."""
+    raw = parsed.get("raw_series") or {}
+    psychology = raw.get("market_psychology") or {}
+    if not psychology:
+        return True
+
+    body = str(story or "").strip()
+    if len(body) < 420:
+        return False
+
+    state = raw.get("market_state") or {}
+    technical = state.get("technical") or (parsed.get("technical_context") or {}).get("timeframes") or {}
+    flow = state.get("flow") or {}
+    gamma = state.get("gamma") or {}
+    volatility = state.get("volatility") or {}
+    liquidity = state.get("liquidity") or {}
+    lower = body.lower()
+
+    required: list[tuple[str, ...]] = []
+    for tf in ("h4", "h1", "m15", "m5"):
+        if (technical.get(tf) or {}).get("trend"):
+            required.append((tf,))
+
+    if any(
+        flow.get(key) is not None
+        for key in ("oi_change_put", "oi_change_call", "delta_oi_put", "delta_oi_call")
+    ):
+        required.append(("oi", "open interest", "ออปชัน"))
+
+    if gamma.get("net_gex") is not None:
+        required.append(("gamma", "แกมมา"))
+
+    if volatility.get("iv") is not None or parsed.get("vol") is not None:
+        required.append(("iv", "ความผันผวน"))
+
+    if liquidity.get("gate") in {"WAITING", "SWEEP_PENDING"}:
+        required.append(("สภาพคล่อง", "กวาด", "sweep"))
+
+    if psychology.get("squeeze"):
+        required.append(("squeeze", "บีบตัว"))
+
+    return all(any(token in lower for token in alternatives) for alternatives in required)
+
+
+def _deterministic_customer_story(
+    parsed: dict[str, Any],
+    narrative: dict[str, Any],
+    ai_result: dict[str, Any],
+) -> str:
+    """Build a source-bound integrated fallback without domain headings."""
+    try:
+        from src.customer_narrative_writer import build_human_article
+
+        article = build_human_article(parsed, narrative, ai_result)
+    except Exception:
+        return ""
+
+    section_titles = {
+        "โครงสร้างราคาและโมเมนตัม",
+        "มุมมองออปชันและสถานะคงค้าง (OI)",
+        "Gamma / IV / Liquidity",
+        "กลยุทธ์",
+    }
+    paragraphs = []
+    for block in str(article or "").split("\\n\\n"):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if lines and lines[0] in section_titles:
+            lines = lines[1:]
+        paragraph = " ".join(lines).strip()
+        if paragraph:
+            paragraphs.append(paragraph)
+    return "\\n\\n".join(paragraphs)
+
+
 def _n(value: Any) -> float | None:
     if value is None or value == "" or isinstance(value, bool):
         return None
@@ -565,10 +640,18 @@ def render_customer_report(
 
     unified = narrative.get("market_analysis") or narrative.get("now")
     if isinstance(unified, str) and unified.strip():
-        paragraphs = [escape(unified.strip(), quote=False)]
+        story = unified.strip()
+        if not _customer_story_has_required_coverage(story, parsed):
+            deterministic_story = _deterministic_customer_story(parsed, narrative, ai_result)
+            if deterministic_story:
+                story = deterministic_story
+        paragraphs = [escape(story, quote=False)]
     else:
-        # V5 must never silently fall back to the legacy multi-section narrative.
-        paragraphs = []
+        # Do not fall back to legacy fragmented sections. A source-bound
+        # integrated note is permitted only when the deterministic writer has
+        # enough enriched evidence to build one.
+        deterministic_story = _deterministic_customer_story(parsed, narrative, ai_result)
+        paragraphs = [escape(deterministic_story, quote=False)] if deterministic_story else []
 
     if not paragraphs:
         paragraphs = [
