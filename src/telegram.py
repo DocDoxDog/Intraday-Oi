@@ -484,14 +484,14 @@ def _render_unified_customer_messages(
             flush=True,
         )
         as_of = decision.as_of_ict or "--:--"
-        analysis_message = "\\n".join([
+        analysis_message = "\n".join([
             "<b>OI BOT:</b>",
             f"🏛️ <b>XAUUSD ANALYSIS — {as_of} น.</b>",
             "<b>สถานะตลาด:</b> ข้อมูลยังไม่พร้อม · <b>คำสั่งตอนนี้:</b> NO TRADE · <b>ความมั่นใจ:</b> ต่ำ",
             "รอบนี้ระบบไม่สามารถสร้างบทวิเคราะห์ที่ผ่านการตรวจสอบได้ จึงไม่ใช้ข้อความเก่าหรือข้อมูลสำรองมาสรุปแทน",
             "กรุณารอรอบวิเคราะห์ใหม่ก่อนพิจารณาเปิดสถานะ",
         ])
-        trade_plan_message = "\\n".join([
+        trade_plan_message = "\n".join([
             f"🎯 <b>XAUUSD TRADE PLAN — {as_of} น.</b>",
             "<b>สถานะ:</b> งดเปิดสถานะใหม่ — Customer Report renderer ทำงานไม่สำเร็จ",
             "ไม่แสดง Entry, SL หรือ TP จากรอบที่สร้างรายงานไม่สมบูรณ์",
