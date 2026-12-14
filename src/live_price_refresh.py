@@ -71,10 +71,7 @@ def _block_new_entries(ai_result: dict[str, Any], reason: str) -> None:
         setup["state"] = "WAIT"
         setup["trade_permission"] = "WAIT_PRICE_REVALIDATION"
         setup["price_revalidation_required"] = True
-        conditions = list(setup.get("conditions") or [])
-        if note not in conditions:
-            conditions.append(note)
-        setup["conditions"] = conditions
+        setup["price_revalidation_note"] = note
 
     trade_plan["status"] = "WAIT"
     trade_plan["direction"] = "WAIT"
