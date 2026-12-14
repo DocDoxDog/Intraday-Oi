@@ -559,14 +559,14 @@ def render_customer_report(
         f"PUT WALL: {display(put_wall)} | CALL WALL: {display(call_wall)}",
     ]
 
-    unified = narrative.get("market_analysis")
+    unified = narrative.get("market_analysis") or narrative.get("now")
     if isinstance(unified, str) and unified.strip():
         paragraphs = [escape(unified.strip(), quote=False)]
     else:
-        # Backward-compatible bridge while the updated prompt rolls out.
+        # Compatibility bridge for older model responses without the unified field.
         paragraphs = _narrative_paragraphs(
             ai_result,
-            ("now", "change", "why", "conflict", "macro", "derivatives", "positioning", "action"),
+            ("change", "why", "conflict", "macro", "derivatives", "positioning", "action"),
         )
 
     if not paragraphs:
