@@ -581,8 +581,8 @@ def test_spot_snapshot_is_shared_by_analysis_and_trade_cards_and_lowers_confiden
     assert "รับข้อมูล 11:00 ICT" in analysis and "รับข้อมูล 11:00 ICT" in trade
     assert "XAU/USD" in analysis and "XAU/USD" in trade
     assert "not Exness XAUUSDm execution price" in analysis
-    assert "ต้องยืนยันราคาใหม่ก่อนเปิดสถานะ" in trade
-    assert "Entry:" in trade and "SL:" in trade and "TP1:" in trade
+    assert "คำนวณแผนใหม่ก่อน" in trade
+    assert "Entry:" not in trade and "SL:" not in trade and "TP1:" not in trade
 
 
 def test_failed_delivery_quote_is_labelled_stale_without_dropping_trade_levels():
@@ -596,7 +596,8 @@ def test_failed_delivery_quote_is_labelled_stale_without_dropping_trade_levels()
     assert decision.confidence == "LOW"
     assert "unavailable" in analysis
     assert "STALE" in trade
-    assert "Entry:" in trade and "SL:" in trade and "TP1:" in trade
+    assert "งดเปิดสถานะใหม่" in trade
+    assert "Entry:" not in trade and "SL:" not in trade and "TP1:" not in trade
 
 def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous_orders():
     parsed = _parsed()
@@ -903,3 +904,83 @@ def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
     assert "ราคาอ้างอิง XAU/USD" not in analysis
     assert "ราคาอ้างอิง XAU/USD" not in trade
     assert "<b>CFD:</b> 3,785.53 | <b>Futures:</b> 3,809.20" in analysis
+
+
+
+def test_stale_spot_quote_hides_complete_pending_plan_but_not_active_trade():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "snapshot_id": "stale-pending-plan",
+        "symbol": "XAU/USD",
+        "source": "twelve_data",
+        "price": 3785.0,
+        "market_timestamp": "2026-12-09T16:00:00+00:00",
+        "received_at": "2026-12-09T16:00:05+00:00",
+        "quality_status": "STALE",
+    }
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.action == "NO TRADE"
+    assert "งดเปิดสถานะใหม่" in card
+    for token in ("BUY STOP", "SELL STOP", "BUY LIMIT", "SELL LIMIT", "Entry:", "SL:", "TP1:"):
+        assert token not in card
+
+    parsed["raw_series"]["active_trade_state"] = {
+        "status": "RUNNING",
+        "side": "LONG",
+        "entry": 3788.0,
+        "active_stop": 3789.0,
+        "targets": [3800.0],
+        "hit_tps": [],
+    }
+    active = build_decision_object(parsed, {})
+    active_card = render_trade_plan_card(active)
+    assert "ถือ BUY อยู่" in active_card
+    assert "Entry: 3,788.00" in active_card
+
+
+def test_renderer_rejects_contingency_placeholder_even_when_flagged_ready():
+    from dataclasses import replace
+
+    decision = build_decision_object(_parsed(), {})
+    malformed = {
+        "is_ready": True,
+        "direction": "SELL",
+        "order_type": "Sel/buy limit stop",
+        "route": "UNVALIDATED",
+        "entry_price": None,
+        "sl": None,
+        "tp1": None,
+        "tp2": None,
+        "tp3": None,
+        "tp4": None,
+        "tp5": None,
+        "conditions": ["placeholder"],
+    }
+    decision = replace(decision, contingency_plan=malformed, alternative_scenario={})
+    card = render_trade_plan_card(decision)
+
+    assert "แผนทางเลือก" not in card
+    assert "Sel/buy limit stop" not in card
+    assert "Entry: -" not in card
+    assert "SL: -" not in card
+    assert "placeholder" not in card
+
+
+def test_primary_plan_with_invalid_stop_or_target_geometry_is_incomplete():
+    parsed = _parsed()
+    parsed["raw_series"]["canonical_execution_plan"]["primary_setup"] = {
+        "side": "SHORT",
+        "order_type": "SELL_LIMIT",
+        "entry": 3790.0,
+        "stop": 3780.0,
+        "targets": [3785.0, 3784.0],
+    }
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.primary_scenario["plan_complete"] is False
+    assert "ระดับ Entry / SL / TP ยังไม่ครบ" in card
+    assert "Entry: 3,790.00" not in card
+    assert "SL: 3,780.00" not in card
