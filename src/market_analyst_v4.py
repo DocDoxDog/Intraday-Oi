@@ -516,41 +516,69 @@ def render_customer_report(
     ai_result: dict[str, Any],
     decision: DecisionObject,
 ) -> tuple[str, str]:
-    """Render the requested paragraph-style Market Analysis and deterministic Trade Plan.
-
-    The existing DecisionObject remains the only source of displayed prices and
-    execution levels. V4 scenario validation is an additional, stricter gate:
-    it may downgrade an immediate BUY/SELL to a conditional WAIT, but can never
-    grant execution permission.
-    """
+    """Render the compact V5 customer report and deterministic trade plan."""
     scenarios = build_v4_scenarios(parsed, ai_result, decision)
+    telemetry = decision.telemetry or {}
+    options = decision.options or {}
+    narrative = ((ai_result.get("_market_analyst_v3") or {}).get("narrative") or {})
 
-    analysis = render_market_analysis_card(decision)
-    analysis = analysis.replace(
-        "📊 <b>XAUUSD MARKET ANALYSIS —",
-        "🏛️ <b>XAUUSD ANALYSIS —",
-    )
-    analysis = analysis.replace(
-        "<b>1. Executive Thesis (ภาพรวมและกลยุทธ์)</b>",
-        "<b>Executive Thesis</b>",
-    )
-    analysis = _append_section_paragraphs(
-        analysis,
-        "Executive Thesis",
-        _narrative_paragraphs(
+    def display(value: Any) -> str:
+        number = _n(value)
+        return f"{number:,.2f}" if number is not None else "—"
+
+    def money_millions(value: Any) -> str:
+        number = _n(value)
+        if number is None:
+            return "—"
+        sign = "+" if number >= 0 else "-"
+        return f"{sign}$" + f"{abs(number) / 1_000_000:,.2f}M"
+
+    gamma_regime = str(options.get("gamma_regime") or "UNKNOWN").strip()
+    gamma_labels = {
+        "เร่งการแกว่ง": "NEGATIVE",
+        "หน่วงการแกว่ง": "POSITIVE",
+        "ไม่ชัด": "UNKNOWN",
+        "ยังไม่ชัด": "UNKNOWN",
+    }
+    gamma_regime = gamma_labels.get(gamma_regime, gamma_regime.upper())
+    cfd = telemetry.get("cfd")
+    fut = telemetry.get("fut")
+    basis = telemetry.get("basis")
+    iv = telemetry.get("atm_iv")
+    dte = telemetry.get("dte")
+    max_pain = options.get("max_pain")
+    net_gex = options.get("net_gex")
+    put_wall = options.get("put_wall")
+    call_wall = options.get("call_wall")
+
+    header = [
+        f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict} น.</b>",
+        f"CFD: {display(cfd)} | FUT: {display(fut)} | BASIS: {display(basis)}",
+        f"IV: {display(iv)}% | DTE: {display(dte)} วัน | MAX PAIN: {display(max_pain)}",
+        f"NET GEX: {money_millions(net_gex)} | GAMMA: {escape(gamma_regime)}",
+        f"PUT WALL: {display(put_wall)} | CALL WALL: {display(call_wall)}",
+    ]
+
+    unified = narrative.get("market_analysis")
+    if isinstance(unified, str) and unified.strip():
+        paragraphs = [escape(unified.strip(), quote=False)]
+    else:
+        # Backward-compatible bridge while the updated prompt rolls out.
+        paragraphs = _narrative_paragraphs(
             ai_result,
-            ("now", "change", "why", "conflict", "action", "macro"),
-        ),
-    )
-    analysis = _append_section_paragraphs(
-        analysis,
-        "2. Derivatives and Volatility Microstructure Analysis",
-        _narrative_paragraphs(ai_result, ("derivatives", "positioning")),
-    )
+            ("now", "change", "why", "conflict", "macro", "derivatives", "positioning", "action"),
+        )
+
+    if not paragraphs:
+        paragraphs = [
+            "รอบนี้ไม่มีบทวิเคราะห์จาก AI ที่ผ่านการตรวจสอบ "
+            "จึงไม่สร้างข้อสรุปจากข้อมูลที่ไม่ครบ และไม่อนุญาตให้เปิดสถานะใหม่"
+        ]
+
+    analysis = "\\n".join(header) + "\\n\\n" + "\\n\\n".join(paragraphs)
     analysis = sanitize_customer_card(analysis, card="analysis")
 
     trade_decision = decision
-    gate_note = ""
     if decision.action in {"BUY", "SELL"}:
         side_key = "long" if decision.action == "BUY" else "short"
         scenario = (scenarios.get("scenarios") or {}).get(side_key) or {}
@@ -561,21 +589,10 @@ def render_customer_report(
                 decision,
                 action="WAIT",
                 no_trade_reason=(
-                    f"Scenario validation ยังไม่อนุญาตให้เปิด {decision.action} ทันที "
+                    f"Scenario validation ยังไม่อนุญาตให้เปิด {decision.action} "
                     f"({reason})"
                 ),
             )
-            gate_note = (
-                "\n\n<b>Scenario Validation:</b> ระบบปรับคำสั่งเป็น WAIT "
-                "เพราะเงื่อนไขยืนยันของ Scenario Engine ยังไม่ผ่านครบ "
-                f"({_safe(reason)})."
-            )
 
     trade_plan = render_trade_plan_card(trade_decision)
-    if gate_note:
-        trade_plan = sanitize_customer_card(
-            trade_plan + gate_note,
-            card="trade",
-        )
     return analysis, trade_plan
-
