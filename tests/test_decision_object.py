@@ -627,8 +627,8 @@ def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous
     assert decision.alternative_scenario["direction"] == "SELL"
     assert decision.alternative_scenario["trade_permission"] == "CONTINGENCY_ONLY"
     assert "แผนหลัก — BUY STOP" in card
-    assert "แผนทางเลือก — SELL LIMIT · SHORT_REJECTION (Contingency Only)" in card
-    assert "ระดับเข้าและจุดออกยังไม่ครบ จึงยังไม่เปิดใช้แผนนี้" in card
+    assert "แผนทางเลือก" not in card
+    assert "ระดับเข้าและจุดออกยังไม่ครบ" not in card
     assert "Entry: 3,776.33" not in card
     assert "SL: 3,782.33" not in card
     assert "TP1: 3,766.33" not in card
