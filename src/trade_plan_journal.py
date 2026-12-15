@@ -317,6 +317,7 @@ def build_signal_plan_ledger_rows(
             "tp2": targets[1] if len(targets) > 1 else None,
             "tp3": targets[2] if len(targets) > 2 else None,
             "tp4": targets[3] if len(targets) > 3 else None,
+            "tp5": targets[4] if len(targets) > 4 else None,
             "regime_label": _signal_regime(parsed),
             "session_label": _signal_session(as_of),
             "gc_xau_basis": basis,
