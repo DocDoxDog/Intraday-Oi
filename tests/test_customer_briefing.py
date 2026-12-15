@@ -157,7 +157,9 @@ def test_telegram_formatters_use_paragraph_market_report_language_layer():
     assert "CFD: 3,754.40 | FUT: 3,779.50 | BASIS: +25.10" in analysis
     assert "Executive Thesis" not in analysis
     assert "Derivatives and Volatility Microstructure Analysis" not in analysis
-    assert "🎯 <b>XAUUSD TRADE PLAN —" in trade_plan
+    assert "TRADE TICKET" in trade_plan
+    assert "Side: BUY" in trade_plan and "Order type: BUY_STOP" in trade_plan
+    assert "TP5: 3,814.90" in trade_plan
     assert news == ""
 
 
