@@ -33,6 +33,10 @@ class NewsItem:
     forecast_source: str | None = None
     previous_source: str | None = None
     calendar_retrieved_at: datetime | None = None
+    surprise_status: str = "UNAVAILABLE"
+    surprise_value: str | None = None
+    surprise_unit: str | None = None
+    surprise_direction: str | None = None
     language: str = "en"
     category: str = "UNKNOWN"
     entities: tuple[str,...] = ()
@@ -83,6 +87,10 @@ class NewsItem:
             "forecast_source": self.forecast_source,
             "previous_source": self.previous_source,
             "calendar_retrieved_at": self.calendar_retrieved_at.isoformat() if self.calendar_retrieved_at else None,
+            "surprise_status": self.surprise_status,
+            "surprise_value": self.surprise_value,
+            "surprise_unit": self.surprise_unit,
+            "surprise_direction": self.surprise_direction,
             "category": self.category,
             "relevance": relevance,
             "rights_status": "SOURCE_POLICY_REVIEW",
