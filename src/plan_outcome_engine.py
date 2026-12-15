@@ -481,15 +481,19 @@ def _fetch_paged_rows(
 
 def summarize_paper_outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Summarize genuinely filled/closed OHLC paper outcomes, not live P&L."""
-    wins = losses = breakeven = unfilled_expired = invalidated = 0
+    wins = losses = breakeven = unfilled_expired = invalidated = not_triggered = 0
     for row in rows or []:
         status = str(row.get("status") or "").upper()
         if status == "INVALIDATED":
             invalidated += 1
             continue
-        if status == "EXPIRED_UNFILLED" or not row.get("entry_hit_at"):
-            if status in {"EXPIRED_UNFILLED", "NOT_TRIGGERED"}:
-                unfilled_expired += 1
+        if status == "EXPIRED_UNFILLED":
+            unfilled_expired += 1
+            continue
+        if status == "NOT_TRIGGERED":
+            not_triggered += 1
+            continue
+        if not row.get("entry_hit_at"):
             continue
         if status in {"TP1", "TP2", "TP3", "TP4", "WIN"}:
             wins += 1
@@ -515,6 +519,7 @@ def summarize_paper_outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "losses": losses,
         "breakeven": breakeven,
         "unfilled_expired": unfilled_expired,
+        "not_triggered": not_triggered,
         "invalidated": invalidated,
         "win_rate_status": "SUPPRESSED_INSUFFICIENT_SAMPLE" if sample < 30 else "SUPPRESSED_WIDE_UNCERTAINTY",
     }
