@@ -178,5 +178,10 @@ def _crt_range(parsed: dict[str, Any]) -> dict[str, Any] | None:
 
 def render_smc_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
     """Render the uncluttered, close-confirmed SMC structure chart."""
-    from src.smc_chart_v2 import render_smc_chart_v2
-    return render_smc_chart_v2(parsed, timeframe)
+    import os
+
+    if os.getenv("OI_SMC_V2", "").strip() in {"1", "true", "yes"}:
+        from src.smc_chart_v2 import render_smc_chart_v2
+        return render_smc_chart_v2(parsed, timeframe)
+    from src.smc_chart_v3 import render_smc_technique_chart
+    return render_smc_technique_chart(parsed, timeframe)

@@ -1,0 +1,494 @@
+"""SMC technique map: one price panel + a technique board.
+
+Layout (same visual language as the market-story chart):
+  * top board: ten chips (SMC, ICT, CRT, ELLIOTT, WYCKOFF, MSNR, TDT, AMDX,
+    TURTLE, LIQUIDITY), each with its direction and a one-line read;
+  * one panel: candles, faint OI profile, price axis and live tag together;
+  * only a few overlays per technique, plus gold "confluence" zones where
+    two or more techniques agree on the same price.
+
+Set OI_SMC_LAYERS="smc,ict,..." to draw a subset of overlays (the board always
+shows every technique). OI_SMC_V2=1 restores the previous minimal renderer.
+"""
+from __future__ import annotations
+
+import os
+from io import BytesIO
+from typing import Any
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch, Rectangle
+from matplotlib.ticker import FuncFormatter, MultipleLocator
+
+from src import technique_engine as te
+from src.plan_overlay import load_plan_view
+from src.tv_chart import (
+    BG, DOWN, GRID, LEFT_MARGIN, FUTURE_SLOTS, MONO, MUTED, TEXT, UP,
+    _draw_candles, _draw_header, _draw_oi_overlay, _extract_candles,
+    _extract_oi_profile, _fmt, _gutter_pill, _ict_date, _ict_label, _n,
+    _spot_reference_price, _tick_step,
+)
+
+BARS = 115
+HISTORY = 250
+MIN_BARS = 30
+GOLD = "#facc15"
+BULL_C, BEAR_C, NEUT_C = "#4ade80", "#f87171", "#94a3b8"
+KZ_COLORS = {"ASIA": "#8b5cf6", "LONDON": "#38bdf8", "NY AM": "#f59e0b", "NY PM": "#fb7185"}
+STATUS_COLOR = {te.BULL: BULL_C, te.BEAR: BEAR_C, te.NEUTRAL: NEUT_C, te.NONE: "#475569"}
+STATUS_MARK = {te.BULL: "▲", te.BEAR: "▼", te.NEUTRAL: "●", te.NONE: "–"}
+BOARD_SUB = {
+    "SMC": "structure", "ICT": "sessions · OTE", "CRT": "candle range", "ELLIOTT": "wave count",
+    "WYCKOFF": "range · events", "MSNR": "A / V levels", "TDT": "time dilation count",
+    "AMDX": "Asia → London", "TURTLE": "false break", "LIQUIDITY": "BSL / SSL",
+}
+
+
+def _layers() -> set[str]:
+    raw = os.getenv("OI_SMC_LAYERS", "").strip().lower()
+    if not raw:
+        return {t.lower() for t in te.TECHNIQUES}
+    return {part.strip() for part in raw.split(",") if part.strip()}
+
+
+def _draw_board(fig: Any, techniques: dict[str, dict[str, Any]]) -> None:
+    x0, w, gap = 0.012, 0.1855, 0.0075
+    rows_y = (0.828, 0.770)
+    h = 0.050
+    for n, name in enumerate(te.TECHNIQUES):
+        item = techniques.get(name) or te._empty()
+        col, row = n % 5, n // 5
+        x = x0 + col * (w + gap)
+        y = rows_y[row]
+        color = STATUS_COLOR.get(item["status"], NEUT_C)
+        fig.add_artist(FancyBboxPatch(
+            (x, y), w, h, boxstyle="round,pad=0.0,rounding_size=0.006",
+            transform=fig.transFigure, facecolor="#131a24", edgecolor=color,
+            linewidth=1.15 if item["status"] in (te.BULL, te.BEAR) else 0.8, alpha=0.97,
+        ))
+        fig.text(x + 0.008, y + h - 0.009, name, color=MUTED, fontsize=8.4, fontweight="bold",
+                 fontfamily=MONO, va="top")
+        fig.text(x + w - 0.008, y + h - 0.009, BOARD_SUB[name], color="#64748b", fontsize=7.4,
+                 ha="right", va="top")
+        fig.text(x + 0.008, y + 0.008, f"{STATUS_MARK[item['status']]} {item['headline']}",
+                 color=color if item["status"] != te.NEUTRAL else TEXT, fontsize=11.2,
+                 fontweight="bold", va="bottom")
+
+
+# ------------------------------------------------------------- overlays
+_RL: list[float] = []
+
+
+def _x(index: int, off: int) -> int:
+    return index - off
+
+
+def _inside(ax, y: float) -> bool:
+    lo, hi = ax.get_ylim()
+    return lo <= y <= hi
+
+
+def _rlabel(ax, y, text, color, size=8.4, right=None):
+    """Level label on the right edge; stacked so two labels never overlap."""
+    lo, hi = ax.get_ylim()
+    if not lo <= y <= hi:
+        return
+    gap = (hi - lo) * 0.021
+    pos = y
+    for k in range(0, 7):
+        for sign in ((1,) if k == 0 else (1, -1)):
+            trial = y + sign * k * gap
+            if lo <= trial <= hi and all(abs(trial - other) >= gap for other in _RL):
+                pos = trial
+                break
+        else:
+            continue
+        break
+    _RL.append(pos)
+    x1 = ax.get_xlim()[1] - 0.5
+    ax.annotate(text, (x1, pos), xytext=(0, 0), textcoords="offset points", color=color, fontsize=size,
+                fontfamily=MONO, fontweight="bold", ha="right", va="center", zorder=15, annotation_clip=False,
+                bbox=dict(boxstyle="round,pad=0.16", facecolor="#0b1118", edgecolor=color, linewidth=0.6, alpha=0.92))
+
+
+def _label(ax, x, y, text, color, *, va="bottom", ha="left", size=8.8, dy=0, bg=True):
+    ax.annotate(
+        text, (x, y), xytext=(0, dy), textcoords="offset points", color=color, fontsize=size,
+        fontfamily=MONO, fontweight="bold", ha=ha, va=va, zorder=15, annotation_clip=False,
+        bbox=dict(boxstyle="round,pad=0.16", facecolor="#0b1118", edgecolor="none", alpha=0.85) if bg else None,
+    )
+
+
+def _draw_smc(ax, res, off, right):
+    for ob in res.get("order_blocks", [])[:2]:
+        x0 = max(_x(ob["index"], off), 0)
+        c = BULL_C if ob["side"] == te.BULL else BEAR_C
+        ax.add_patch(Rectangle((x0, ob["low"]), right - x0, ob["high"] - ob["low"], facecolor=c,
+                               edgecolor=c, alpha=0.13, linewidth=0.9, zorder=1.6))
+        _rlabel(ax, (ob["high"] + ob["low"]) / 2, f"OB {ob['low']:.0f}-{ob['high']:.0f}", c)
+    for z in res.get("fvg", [])[:2]:
+        x0 = max(_x(z["index"], off) - 2, 0)
+        c = "#38bdf8"
+        ax.add_patch(Rectangle((x0, z["low"]), right - x0, z["high"] - z["low"], facecolor=c,
+                               edgecolor=c, alpha=0.12, linewidth=0.6, zorder=1.5))
+        _rlabel(ax, (z["high"] + z["low"]) / 2, f"FVG {z['low']:.0f}-{z['high']:.0f}", c)
+    for e in res.get("events", [])[-3:]:
+        x0, x1 = max(_x(e["pivot_index"], off), 0), _x(e["break_index"], off)
+        if x1 < 0:
+            continue
+        c = "#fb923c" if e["type"] == "CHoCH" else (BULL_C if e["direction"] == te.BULL else BEAR_C)
+        ax.plot([x0, x1], [e["level"], e["level"]], color=c, linewidth=1.5, linestyle=(0, (4, 3)), zorder=6)
+        _label(ax, (x0 + x1) / 2, e["level"], e["type"], c, va="bottom" if e["direction"] == te.BULL else "top",
+               ha="center", dy=2 if e["direction"] == te.BULL else -2)
+    dr = res.get("dealing_range")
+    if dr:
+        ax.axhline(dr["eq"], color="#64748b", linewidth=0.9, linestyle=":", zorder=1.2)
+        _gutter_pill(ax, dr["eq"], f"EQ {dr['eq']:.1f} {dr['location'][:4]}", "#94a3b8", size=8.6)
+
+
+def _draw_ict(ax, res, off, right, count, top):
+    span = ax.get_ylim()
+    for band in res.get("killzones", []):
+        x0, x1 = _x(band["i0"], off), _x(band["i1"], off)
+        if x1 < 0:
+            continue
+        x0 = max(x0, 0)
+        c = KZ_COLORS.get(band["name"], "#94a3b8")
+        ax.axvspan(x0 - 0.5, x1 + 0.5, ymin=0, ymax=1, color=c, alpha=0.035, linewidth=0, zorder=0.6)
+        ax.axvspan(x0 - 0.5, x1 + 0.5, ymin=0.968, ymax=1, color=c, alpha=0.75, linewidth=0, zorder=2)
+        if x1 - x0 >= 3:
+            ax.text((x0 + x1) / 2, span[1] - (span[1] - span[0]) * 0.0165, band["name"], color="#0b1118",
+                    fontsize=7.6, fontweight="bold", fontfamily=MONO, ha="center", va="center", zorder=3)
+    ote = res.get("ote")
+    if ote:
+        x0 = max(_x(ote["to"], off), 0)
+        c = "#c084fc"
+        ax.add_patch(Rectangle((x0, ote["low"]), right - x0, ote["high"] - ote["low"], facecolor=c,
+                               edgecolor=c, alpha=0.12, linewidth=0.8, zorder=1.4))
+        _rlabel(ax, (ote["low"] + ote["high"]) / 2, f"OTE {'buy' if ote['side'] == te.BULL else 'sell'}", c)
+
+
+def _draw_crt(ax, res, off, right):
+    if not res.get("c1"):
+        return
+    c1, c2 = res["c1"], res["c2"]
+    x0, x1 = max(_x(c1["i0"], off), 0), _x(c2["i1"], off)
+    if x1 < 0:
+        return
+    c = BEAR_C if res["side"] == te.BEAR else BULL_C
+    ax.add_patch(Rectangle((x0, c1["low"]), max(x1 - x0, 1), c1["high"] - c1["low"], facecolor="#94a3b8",
+                           edgecolor="#cbd5e1", alpha=0.07, linewidth=0.9, linestyle="--", zorder=1.3))
+    ax.plot([x0, x1], [res["eq"], res["eq"]], color="#cbd5e1", linewidth=0.8, linestyle=":", zorder=2)
+    ext = c2["high"] if res["side"] == te.BEAR else c2["low"]
+    ax.plot([_x(c2["i0"], off), x1], [ext, ext], color=c, linewidth=1.1, zorder=6)
+    _label(ax, x0 + 0.4, c1["high"], f"CRT {res['tf']} · {res['state'].lower()}", "#cbd5e1", va="bottom", size=8.4)
+    if res["state"] in {"PENDING", "FORMING"}:
+        ax.plot([x1, right], [res["target"], res["target"]], color=c, linewidth=1.0, linestyle=(0, (3, 2)), zorder=5)
+        _rlabel(ax, res["target"], f"CRT TP2 {res['target']:.1f}", c)
+        _rlabel(ax, res["eq"], f"CRT TP1 {res['eq']:.1f}", "#cbd5e1")
+
+
+def _draw_elliott(ax, res, off):
+    piv = [p for p in res.get("pivots", [])]
+    if not piv:
+        return
+    names = res.get("labels") or [str(i) for i in range(len(piv))]
+    pts = [(_x(p["index"], off), p["price"], names[i] if i < len(names) else str(i), p["type"]) for i, p in enumerate(piv)]
+    vis = [pt for pt in pts if pt[0] >= 0]
+    if len(vis) < 2:
+        return
+    ax.plot([v[0] for v in vis], [v[1] for v in vis], color="#fbbf24", linewidth=1.4, alpha=0.9, zorder=5.5)
+    for (i0, y0), (i1, y1) in res.get("lines", []):
+        ax.plot([_x(i0, off), _x(i1, off)], [y0, y1], color="#fbbf24", linewidth=1.0, linestyle=(0, (4, 3)),
+                alpha=0.7, zorder=5)
+    for x, y, name, t in vis:
+        ax.annotate(name, (x, y), xytext=(0, 10 if t == "H" else -10), textcoords="offset points",
+                    color="#0b1118", fontsize=8.0 if len(name) > 2 else 8.6, fontweight="bold", fontfamily=MONO,
+                    ha="center", va="center",
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor="#fbbf24", edgecolor="none"), zorder=14)
+    x0 = vis[0][0]
+    ax.annotate(f"EW {res.get('pattern', '')} · {res.get('confidence', '')}", (x0, vis[0][1]), xytext=(0, 24 if vis[0][3] == "L" else -24),
+                textcoords="offset points", color="#fbbf24", fontsize=8.2, fontweight="bold", fontfamily=MONO,
+                ha="left", zorder=14)
+    tgt = res.get("target")
+    if tgt is not None:
+        ax.plot([vis[-1][0], vis[-1][0] + 8], [tgt, tgt], color="#fbbf24", linewidth=1.0, linestyle=":", zorder=5)
+        _rlabel(ax, tgt, f"EW tgt {tgt:.1f}", "#fbbf24")
+    inv = res.get("invalidation")
+    if inv is not None and _inside(ax, inv):
+        _rlabel(ax, inv, f"EW inval {inv:.1f}", "#f87171")
+
+
+def _draw_tdt(ax, res, off):
+    for m in res.get("marks", []):
+        x = _x(m["index"], off)
+        if x < 0:
+            continue
+        key = m["count"] in (7, 13, 21)
+        ax.annotate(str(m["count"]), (x, 0.012), xycoords=("data", "axes fraction"), color="#0b1118" if key else "#e2e8f0",
+                    fontsize=8.2, fontweight="bold", fontfamily=MONO, ha="center", va="bottom", zorder=13,
+                    bbox=dict(boxstyle="round,pad=0.16", facecolor="#a78bfa" if key else "#334155", edgecolor="none"))
+
+
+def _draw_plan(ax, plan, current, right, count):
+    long_ = plan["side"] == "LONG"
+    filled = plan["mode"] == "FILLED"
+    x0 = max(count - 22, 0) if filled else count - 1
+    solid = (0, ()) if filled else (0, (5, 3))
+    tag = f"{plan['side']} {plan['status']}" + (f" {plan['r']:+.2f}R" if filled and plan.get("r") is not None else "")
+    ent_c, sl_c, tp_c = "#60a5fa", "#f87171", "#4ade80"
+    tp_top = plan["targets"][0]["price"]
+    ax.add_patch(Rectangle((x0, min(plan["entry"], tp_top)), right - x0, abs(tp_top - plan["entry"]), facecolor=tp_c,
+                           edgecolor="none", alpha=0.07 if filled else 0.05, zorder=1.4))
+    ax.add_patch(Rectangle((x0, min(plan["entry"], plan["stop"])), right - x0, abs(plan["entry"] - plan["stop"]),
+                           facecolor=sl_c, edgecolor="none", alpha=0.07 if filled else 0.05, zorder=1.4))
+    for lv, c, name in [(plan["entry"], ent_c, "ENTRY"), (plan["stop"], sl_c, "SL")]:
+        ax.plot([x0, right], [lv, lv], color=c, linewidth=1.5 if filled else 1.1, linestyle=solid, zorder=9)
+        _rlabel(ax, lv, f"{name} {lv:.1f}", c)
+    if plan.get("active_stop") is not None:
+        a = plan["active_stop"]
+        ax.plot([x0, right], [a, a], color="#fbbf24", linewidth=1.1, linestyle=(0, (2, 2)), zorder=9)
+        _rlabel(ax, a, f"SL now {a:.1f}", "#fbbf24")
+    for t in plan["targets"]:
+        c = tp_c
+        ax.plot([x0, right], [t["price"], t["price"]], color=c, linewidth=1.1 if not t["hit"] else 1.6,
+                linestyle=solid if t["hit"] or filled else (0, (3, 3)), alpha=1.0 if t["hit"] else 0.8, zorder=9)
+        _rlabel(ax, t["price"], f"{t['label']} {t['price']:.1f}" + (" ✓" if t["hit"] else ""), c)
+    ax.annotate(f"PLAN · {tag}", (x0 + 0.3, plan["entry"]), xytext=(0, 12 if long_ else -12), textcoords="offset points",
+                color="#e2e8f0", fontsize=8.8, fontweight="bold", fontfamily=MONO, ha="left", va="center", zorder=16,
+                bbox=dict(boxstyle="round,pad=0.2", facecolor="#0b1118", edgecolor=ent_c, linewidth=0.8))
+
+
+def _draw_wyckoff(ax, res, off, right):
+    rg = res.get("range")
+    if not rg:
+        return
+    x0 = max(_x(rg["i0"], off), 0)
+    ax.add_patch(Rectangle((x0, rg["low"]), right - x0, rg["high"] - rg["low"], facecolor="#60a5fa",
+                           edgecolor="#60a5fa", alpha=0.07, linewidth=0.9, linestyle=(0, (6, 3)), zorder=1.2))
+    _label(ax, x0 + 0.5, rg["high"], f"WYCKOFF {rg['bias']}", "#93c5fd", va="bottom", size=8.4)
+    for ev in res.get("events", []):
+        x = _x(ev["index"], off)
+        if x < 0:
+            continue
+        c = BULL_C if ev["side"] == te.BULL else BEAR_C
+        up = ev["side"] == te.BULL
+        ax.annotate(ev["type"], (x, ev["price"]), xytext=(0, -26 if up else 26), textcoords="offset points",
+                    color=c, fontsize=8.8, fontweight="bold", fontfamily=MONO, ha="center",
+                    arrowprops=dict(arrowstyle="-|>", color=c, lw=1.1), zorder=14,
+                    bbox=dict(boxstyle="round,pad=0.18", facecolor="#0b1118", edgecolor=c, linewidth=0.8))
+
+
+def _draw_msnr(ax, res, off, right):
+    for lv in res.get("levels", []):
+        if not _inside(ax, lv["price"]):
+            continue
+        x0 = max(_x(lv["index"], off), 0)
+        c = "#f472b6" if lv["kind"] == "A" else "#2dd4bf"
+        ax.plot([x0, right], [lv["price"], lv["price"]], color=c, linewidth=1.0, zorder=3, alpha=0.9)
+        _rlabel(ax, lv["price"], f"{lv['kind']} {lv['price']:.1f}", c)
+
+
+def _draw_amdx(ax, res, off, right):
+    a = res.get("asia")
+    if not a:
+        return
+    x0, x1 = max(_x(a["i0"], off), 0), _x(a["i1"], off)
+    if x1 < 0:
+        return
+    ax.add_patch(Rectangle((x0, a["low"]), max(x1 - x0, 1), a["high"] - a["low"], facecolor="#8b5cf6",
+                           edgecolor="#a78bfa", alpha=0.10, linewidth=0.9, zorder=1.3))
+    ax.plot([x1, right], [a["high"], a["high"]], color="#a78bfa", linewidth=0.8, linestyle=":", zorder=2)
+    ax.plot([x1, right], [a["low"], a["low"]], color="#a78bfa", linewidth=0.8, linestyle=":", zorder=2)
+    _label(ax, x0 + 0.4, a["high"], "AMDX · A (Asia)", "#c4b5fd", va="bottom", size=8.4)
+    m = res.get("manip")
+    if m:
+        mx = _x(m["index"], off)
+        if mx >= 0:
+            up = m["side"] == "HIGH"
+            ax.annotate("M", (mx, m["price"]), xytext=(0, 14 if up else -14), textcoords="offset points",
+                        color="#c4b5fd", fontsize=9.2, fontweight="bold", fontfamily=MONO, ha="center",
+                        arrowprops=dict(arrowstyle="-|>", color="#c4b5fd", lw=1.0), zorder=14,
+                        bbox=dict(boxstyle="round,pad=0.18", facecolor="#0b1118", edgecolor="#a78bfa", linewidth=0.8))
+        tg = res.get("targets") or {}
+        for key, name, dash in (("d", "D", (0, (5, 3))), ("x", "X", (0, (1.5, 3)))):
+            y = tg.get(key)
+            if y is not None:
+                if not _inside(ax, y):
+                    continue
+                ax.plot([max(mx, 0), right], [y, y], color="#a78bfa", linewidth=0.9, linestyle=dash, zorder=2)
+                _rlabel(ax, y, f"{name} {y:.1f}", "#c4b5fd")
+
+
+def _draw_turtle(ax, res, off):
+    if res.get("level") is None or not _inside(ax, res["level"]):
+        return
+    x = _x(res["index"], off)
+    if x < 0:
+        return
+    c = BULL_C if res["side"] == te.BULL else BEAR_C
+    ax.plot([max(x - 17, 0), x], [res["level"], res["level"]], color=c, linewidth=1.1, linestyle=(0, (2, 2)), zorder=6)
+    up = res["side"] == te.BULL
+    ax.annotate("TS", (x, res["stop"]), xytext=(0, -16 if up else 16), textcoords="offset points", color=c,
+                fontsize=8.8, fontweight="bold", fontfamily=MONO, ha="center",
+                arrowprops=dict(arrowstyle="-|>", color=c, lw=1.0), zorder=14,
+                bbox=dict(boxstyle="round,pad=0.18", facecolor="#0b1118", edgecolor=c, linewidth=0.8))
+
+
+def _draw_liquidity(ax, res, off, right, count):
+    shown = 0
+    items = [x for x in res.get("items", []) if _inside(ax, x["level"])]
+    for it in sorted(items, key=lambda x: (x.get("swept", False), abs(x["level"] - ax.get_ylim()[0]))):
+        swept = bool(it.get("swept"))
+        if swept and shown >= 3:
+            continue
+        c = "#64748b" if swept else ("#fda4af" if it["side"] == "BSL" else "#93c5fd")
+        x0 = max(_x(it.get("last_pivot_index", 0), off), 0) if it.get("source") == "POOL" else 0
+        ax.plot([x0, right], [it["level"], it["level"]], color=c, linewidth=0.95,
+                linestyle=(0, (7, 4)) if not swept else (0, (1, 3)), zorder=3, alpha=0.9)
+        name = it["source"] if it.get("source") in {"PDH", "PDL"} else it["side"]
+        _rlabel(ax, it["level"], f"{'✕ ' if swept else '$ '}{name} {it['level']:.1f}", c)
+        shown += 1
+
+
+def _draw_confluence(ax, zones, right):
+    for z in zones[:3]:
+        pad = max((ax.get_ylim()[1] - ax.get_ylim()[0]) * 0.004, 0.3)
+        lo, hi = z["low"] - pad, z["high"] + pad
+        ax.add_patch(Rectangle((0, lo), right, hi - lo, facecolor=GOLD, edgecolor=GOLD, alpha=0.075,
+                               linewidth=0.7, zorder=1.1))
+        chips = "+".join(t[:4] for t in z["techniques"])
+        ax.annotate(f"★{z['score']} {chips}", (-LEFT_MARGIN + 0.35, z["mid"]), xytext=(0, 0),
+                    textcoords="offset points", transform=ax.get_yaxis_transform(), color="#0b1118", fontsize=9.0,
+                    fontweight="bold", fontfamily=MONO, ha="left", va="center", annotation_clip=False, zorder=16,
+                    bbox=dict(boxstyle="round,pad=0.26,rounding_size=0.5", facecolor=GOLD, edgecolor=GOLD))
+
+
+# ---------------------------------------------------------------- render
+def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -> bytes:
+    tf = str(timeframe or "m15").lower()
+    if tf not in {"m15", "h1"}:
+        raise ValueError(f"SMC_UNSUPPORTED_TIMEFRAME:{tf}")
+    history = _extract_candles(parsed, tf, HISTORY)
+    if len(history) < MIN_BARS:
+        raise ValueError(f"SMC_{tf.upper()}_NOT_ENOUGH_CANDLES:{len(history)}")
+
+    spot = _spot_reference_price(parsed)
+    current = spot or _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or history[-1]["close"]
+    candles = history[-(72 if tf == "h1" else BARS):]
+    off = len(history) - len(candles)
+    count = len(candles)
+
+    analysis = te.analyze(history, tf, float(current), parsed) if len(history) >= 40 else {"techniques": {}, "confluence": []}
+    techniques = analysis.get("techniques", {})
+    zones = analysis.get("confluence", [])
+    layers = _layers()
+    _RL.clear()
+
+    lows = [c["low"] for c in candles] + [float(current)]
+    highs_ = [c["high"] for c in candles] + [float(current)]
+    plan = load_plan_view(parsed)
+    lo, hi = min(lows), max(highs_)
+    if plan:
+        reach = max((hi - lo) * 1.2, 30.0)
+        for lv in [plan["entry"], plan["stop"], *[t["price"] for t in plan["targets"][:2]]]:
+            if abs(lv - float(current)) <= reach:
+                lo, hi = min(lo, lv), max(hi, lv)
+    pad = max((hi - lo) * 0.10, 4.0)
+    low, high = lo - pad, hi + pad
+
+    futures = _n(parsed.get("future_price"))
+    basis = futures - current if spot is not None and futures is not None else _n(parsed.get("basis_diff"))
+    if basis is None and futures is not None:
+        basis = futures - current
+
+    fig = plt.figure(figsize=(18.0, 12.2), facecolor=BG)
+    ax = fig.add_axes([0.012, 0.075, 0.947, 0.672], facecolor=BG)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.spines["right"].set_visible(True)
+    ax.spines["right"].set_color("#394352")
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color=GRID, linewidth=0.48, alpha=0.52)
+    ax.grid(axis="x", color=GRID, linewidth=0.45, alpha=0.40)
+
+    right = count + FUTURE_SLOTS
+    ax.set_xlim(-LEFT_MARGIN, right)
+    ax.set_ylim(low, high)
+    ax.tick_params(axis="x", colors=TEXT, labelsize=9.4, length=0, pad=4)
+    ax.tick_params(axis="y", left=True, labelleft=True, right=True, labelright=True, colors="#e2e8f0",
+                   labelsize=9.4, length=3, pad=4)
+    ax.yaxis.set_major_locator(MultipleLocator(_tick_step(high - low, 24, (5.0, 10.0, 20.0, 25.0, 50.0, 100.0))))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+
+    _draw_header(fig, parsed, tf, title="GOLD TECHNIQUE MAP", current_price=float(current), last_bar_time=candles[-1].get("datetime") or candles[-1].get("time"))
+    _draw_board(fig, techniques)
+
+    profile = _extract_oi_profile(parsed, basis if basis is not None else 0.0)
+    if profile:
+        _draw_oi_overlay(ax, profile, low, high, current=current, frac=0.20, labels=False, alpha_scale=0.55)
+
+    _draw_candles(ax, candles)
+
+    if techniques:
+        if "smc" in layers:
+            _draw_smc(ax, techniques["SMC"], off, right)
+        if "ict" in layers:
+            _draw_ict(ax, techniques["ICT"], off, right, count, high)
+        if "crt" in layers:
+            _draw_crt(ax, techniques["CRT"], off, right)
+        if "wyckoff" in layers:
+            _draw_wyckoff(ax, techniques["WYCKOFF"], off, right)
+        if "amdx" in layers:
+            _draw_amdx(ax, techniques["AMDX"], off, right)
+        if "msnr" in layers:
+            _draw_msnr(ax, techniques["MSNR"], off, right)
+        if "liquidity" in layers:
+            _draw_liquidity(ax, techniques["LIQUIDITY"], off, right, count)
+        if "turtle" in layers:
+            _draw_turtle(ax, techniques["TURTLE"], off)
+        if "elliott" in layers:
+            _draw_elliott(ax, techniques["ELLIOTT"], off)
+        if "tdt" in layers:
+            _draw_tdt(ax, techniques["TDT"], off)
+        _draw_confluence(ax, zones, right)
+
+    if plan:
+        _draw_plan(ax, plan, current, right, count)
+    ax.axhline(current, color="#22c55e", linewidth=1.1, linestyle=(0, (1.5, 2.5)), zorder=20)
+    ax.annotate(
+        f" {_fmt(current)} ", xy=(1.0, current), xycoords=("axes fraction", "data"), xytext=(3, 0),
+        textcoords="offset points", color="#ffffff", fontsize=11.5, fontweight="bold", ha="left", va="center",
+        annotation_clip=False, zorder=24,
+        bbox=dict(boxstyle="square,pad=0.22", facecolor="#16a34a", edgecolor="#16a34a", linewidth=0.5),
+    )
+
+    # Time axis (Bangkok / ICT).
+    final_tick = count - 1
+    interval = max(1, count // 8)
+    gap = max(6, count // 14)
+    ticks = [i for i in range(0, count, interval) if abs(i - final_tick) >= gap] + [final_tick]
+    labels, prev = [], None
+    for i in ticks:
+        d = _ict_date(candles[i]["datetime"])
+        labels.append(_ict_label(candles[i]["datetime"], with_date=(prev is not None and d != prev)))
+        prev = d
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(labels)
+
+    fig.text(0.015, 0.030,
+             f"{tf.upper()} · {count} bars · time = ICT (UTC+7) · sessions use New York clock · "
+             "★ = zone where ≥2 techniques agree",
+             color=MUTED, fontsize=8.4, va="bottom")
+    fig.text(0.985, 0.030,
+             "Elliott and Wyckoff are heuristic candidates, not forecasts · OI bars are faint context",
+             color=MUTED, fontsize=7.8, ha="right", va="bottom")
+
+    out = BytesIO()
+    fig.savefig(out, format="png", dpi=220, facecolor=BG, bbox_inches="tight", pad_inches=0.035,
+                pil_kwargs={"compress_level": 9})
+    plt.close(fig)
+    return out.getvalue()

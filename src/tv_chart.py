@@ -551,9 +551,10 @@ def _price_window(
         high += deficit * up_share
     if current is not None:
         proximity = span * 0.20
+        reach = span + proximity if timeframe == "m15" else span * 0.45
         for setup in setups:
             for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
-                if abs(level - current) <= span + proximity:
+                if abs(level - current) <= reach:
                     low = min(low, level)
                     high = max(high, level)
     return low, high
@@ -808,6 +809,8 @@ def _draw_oi_overlay(
     current: float | None = None,
     *,
     frac: float = 0.40,
+    labels: bool = True,
+    alpha_scale: float = 1.0,
 ) -> None:
     """GAX-style OI profile drawn on the price chart itself.
 
@@ -831,7 +834,7 @@ def _draw_oi_overlay(
         c = float(row.get("call") or 0.0)
         pu = float(row.get("put") or 0.0)
         weight = max(c, pu) / max_oi
-        alpha = 0.26 + 0.64 * min(1.0, weight * 3.0)
+        alpha = (0.26 + 0.64 * min(1.0, weight * 3.0)) * alpha_scale
         if c > 0:
             ax.barh(y + h / 2, -(c / max_oi) * span, left=x1, height=h,
                     color="#3b82f6", alpha=alpha, linewidth=0, zorder=2.2)
@@ -851,7 +854,7 @@ def _draw_oi_overlay(
     )
     gap = max((high - low) * 0.030, step * 1.9)
     chosen: list[dict[str, Any]] = []
-    for row in ranked:
+    for row in (ranked if labels else []):
         total = float(row.get("call") or 0.0) + float(row.get("put") or 0.0)
         if total < max_oi * 0.05 or len(chosen) >= 26:
             continue
@@ -1149,10 +1152,9 @@ def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) 
                 zorder=2,
             )
             ax.text(
-                0.02 if label == "+GAMMA" else 0.18,
+                -LEFT_MARGIN + 0.35 if label == "+GAMMA" else 1.5,
                 _label_y(strike, low, high),
                 f"{label} {_fmt(strike)}",
-                transform=ax.get_yaxis_transform(),
                 color=TEXT,
                 fontsize=9.6,
                 fontweight="bold",
@@ -1210,7 +1212,7 @@ def _gutter_pill(ax: Any, y: float, text: str, color: str, column: int = 0, size
         (0.015 + column * 0.12, y),
         xytext=(0, 0),
         textcoords="offset points",
-        transform=ax.get_yaxis_transform(),
+        xycoords=ax.get_yaxis_transform(),
         color=color,
         fontsize=size,
         fontfamily=MONO,
@@ -1264,7 +1266,7 @@ def _draw_structure_lines(
                 ("P-WALL", put_wall, RED_Z, "solid"),
             ]
         )
-    specs.append(("FLIP", gamma_flip, "#f5b942", "solid"))
+    specs.append(("FLIP", gamma_flip, ORANGE, "solid"))
     if max_pain is not None:
         specs.append(("MAX PAIN", max_pain, MAXPAIN, "dotted"))
     # Main LIVE badge is drawn on the right price spine; keep the left gutter marker only.
@@ -1312,7 +1314,7 @@ def _draw_structure_lines(
         _gutter_pill(ax, label_level, f"{_PILL_NAMES.get(label, label)} {level:.1f}", color)
 
 
-def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, *, current_price: float | None = None, last_bar_time: Any = None, live_bar: bool = False) -> None:
+def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, title: str = "GOLD MARKET", *, current_price: float | None = None, last_bar_time: Any = None, live_bar: bool = False) -> None:
     snapshot = _delivery_snapshot(parsed)
     spot_reference = _spot_reference_price(parsed)
     cfd_equivalent = _n(parsed.get("cfd_price"))
@@ -1336,7 +1338,7 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, *, current_pr
     fig.text(
         0.015,
         0.965,
-        f"GOLD MARKET — {time_label} ICT",
+        f"{title} — {time_label} ICT",
         color=TEXT,
         fontsize=16.5,
         fontweight="bold",
@@ -1418,12 +1420,12 @@ def _draw_regime_zones(ax: Any, state: dict[str, Any], low: float, high: float, 
         ax.axhspan(low, flip, color=RED_Z, alpha=0.055, zorder=0)
         for text, y, col, va in (("+GAX ZONE", high, GREEN_Z, "top"), ("-GAX ZONE", low, RED_Z, "bottom")):
             ax.annotate(text, (0.015, y), xytext=(0, -6 if va == "top" else 6), textcoords="offset points",
-                        transform=ax.get_yaxis_transform(), color=col, fontsize=9.4, fontweight="bold", ha="left", va=va,
+                        xycoords=ax.get_yaxis_transform(), color=col, fontsize=9.4, fontweight="bold", ha="left", va=va,
                         bbox=dict(boxstyle="round,pad=0.28", facecolor=BG, edgecolor=col, linewidth=1.0, alpha=0.95), zorder=16)
     elif colour != MUTED:
         tint = GREEN_Z if colour == GREEN_Z else RED_Z
         ax.axhspan(low, high, color=tint, alpha=0.035, zorder=0)
-        ax.annotate(label, (0.015, high), xytext=(0, -6), textcoords="offset points", transform=ax.get_yaxis_transform(),
+        ax.annotate(label, (0.015, high), xytext=(0, -6), textcoords="offset points", xycoords=ax.get_yaxis_transform(),
                     color=tint, fontsize=9.4, fontweight="bold", ha="left", va="top",
                     bbox=dict(boxstyle="round,pad=0.28", facecolor=BG, edgecolor=tint, linewidth=1.0, alpha=0.95), zorder=16)
 
@@ -1448,7 +1450,7 @@ def _draw_kpi_strip(fig: Any, parsed: dict[str, Any], state: dict[str, Any], cur
         ("PUT / CALL WALL", f"{_fmt(pw, 0)} / {_fmt(cw, 0)}" if pw is not None and cw is not None else "n/a", TEXT, ""),
         ("NET GAX (M)", f"{net / 1e6:+.1f}M" if net is not None else "n/a", (UP if (net or 0) >= 0 else DOWN) if net is not None else MUTED, ""),
     ]
-    x0, y0, w, h, gap = 0.012, 0.842, 0.1855, 0.062, 0.0075
+    x0, y0, w, h, gap = 0.012, 0.832, 0.1855, 0.058, 0.0075
     for i, (title, value, col, sub) in enumerate(tiles):
         x = x0 + i * (w + gap)
         fig.add_artist(FancyBboxPatch((x, y0), w, h, boxstyle="round,pad=0.0,rounding_size=0.006", transform=fig.transFigure,
@@ -1563,8 +1565,8 @@ def render_tv_chart(
     profile = _extract_oi_profile(parsed, basis or 0.0)
 
     fig = plt.figure(figsize=(18.0, 11.9), dpi=CHART_DPI, facecolor=BG)
-    ax = fig.add_axes([0.012, 0.085, 0.941, 0.735], facecolor=BG)
-    price_scale = fig.add_axes([0.956, 0.085, 0.034, 0.735], sharey=ax, facecolor=BG)
+    # One panel: candles, OI profile and the price scale share a single axes.
+    ax = fig.add_axes([0.012, 0.085, 0.947, 0.735], facecolor=BG)
 
     for axis in (ax,):
         for spine in axis.spines.values():
@@ -1601,24 +1603,19 @@ def render_tv_chart(
     ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
     ax.grid(axis="x", color=GRID, linewidth=0.45, alpha=0.46)
 
-    for spine in price_scale.spines.values():
-        spine.set_visible(False)
-    price_scale.spines["right"].set_visible(True)
-    price_scale.spines["right"].set_color("#394352")
-    price_scale.spines["right"].set_linewidth(1.0)
-    price_scale.tick_params(
-        axis="y", right=True, labelright=True, left=False, labelleft=False,
+    ax.spines["right"].set_visible(True)
+    ax.spines["right"].set_color("#394352")
+    ax.spines["right"].set_linewidth(1.0)
+    ax.tick_params(
+        axis="y", which="major", right=True, labelright=True,
         colors="#e2e8f0", labelsize=9.6, length=3, pad=4,
     )
-    price_scale.yaxis.set_major_locator(MultipleLocator(_tick_step(high - low, 45, (5.0, 10.0, 20.0, 25.0, 50.0))))
-    price_scale.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
-    price_scale.tick_params(axis="x", bottom=False, top=False, labelbottom=False, labeltop=False)
 
     _draw_regime_zones(ax, display_state, low, high, current)
     _draw_flow_guides(ax, candles, timeframe)
     _draw_candles(ax, candles)
     _draw_gamma_blocks(ax, display_state, low, high)
-    _draw_structure_lines(ax, display_state, low, high, current, max_pain=_max_pain_cfd(state, basis))
+    _draw_structure_lines(ax, display_state, low, high, current, max_pain=_max_pain_cfd(display_state, basis))
 
     range_low, range_high = _active_range_bounds(display_state)
     if range_low is not None and range_high is not None:
@@ -1633,10 +1630,10 @@ def render_tv_chart(
             # so identical levels remain readable on narrow mobile renders.
             ax.annotate(
                 f"ACTIVE RANGE {_fmt(range_low)} – {_fmt(range_high)}",
-                (0.20, range_high),
+                (0.27, range_high),
                 xytext=(0, 3),
                 textcoords="offset points",
-                transform=ax.get_yaxis_transform(),
+                xycoords=ax.get_yaxis_transform(),
                 color="#7dd3fc",
                 fontsize=8.2,
                 fontweight="bold",
@@ -1695,20 +1692,21 @@ def render_tv_chart(
     # Current price marker in the main chart.
     if current is not None and low <= current <= high:
         ax.axhline(current, color="#22c55e", linewidth=1.1, linestyle=(0, (1.5, 2.5)), alpha=1.0, zorder=20)
-        price_scale.axhline(current, color="#22c55e", linewidth=1.2, alpha=1.0, zorder=20)
-        price_scale.text(
-            0.01,
-            current,
+        # Live tag sits in the axis label column of the same panel (no floating box).
+        ax.annotate(
             f" {_fmt(current)} ",
-            transform=price_scale.get_yaxis_transform(),
+            xy=(1.0, current),
+            xycoords=("axes fraction", "data"),
+            xytext=(3, 0),
+            textcoords="offset points",
             color="#ffffff",
             fontsize=11.5,
             fontweight="bold",
             ha="left",
             va="center",
-            clip_on=False,
+            annotation_clip=False,
             zorder=24,
-            bbox=dict(boxstyle="round,pad=0.28,rounding_size=0.25", facecolor="#16a34a", edgecolor="#16a34a", linewidth=0.75),
+            bbox=dict(boxstyle="square,pad=0.22", facecolor="#16a34a", edgecolor="#16a34a", linewidth=0.5),
         )
 
     # Time axis.
@@ -1736,8 +1734,8 @@ def render_tv_chart(
     # GAX-style OI profile overlaid on the chart (right-anchored, grows left).
     _draw_oi_overlay(ax, profile, low, high, current=current)
     ax.text(
-        0.995, 1.012, "OI PROFILE · C = CALL  P = PUT  (± = ΔOI)",
-        transform=ax.transAxes, color=MUTED, fontsize=8.4, ha="right", va="bottom",
+        0.995, 0.992, "OI PROFILE · C = CALL  P = PUT  (± = ΔOI)",
+        transform=ax.transAxes, color=MUTED, fontsize=8.4, ha="right", va="top", zorder=18,
         fontfamily=MONO,
     )
 
