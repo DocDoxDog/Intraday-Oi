@@ -39,7 +39,7 @@ def _parsed(*, truth: str | None = None) -> dict:
                 "side": "LONG",
                 "trigger": 3791.33,
                 "stop": 3786.33,
-                "targets": [3801.33, 3806.33, 3811.33, 3816.33],
+                "targets": [3801.33, 3806.33, 3811.33, 3816.33, 3821.33],
                 "max_chase": 3792.80,
                 "execution_ready": False,
             },
