@@ -201,7 +201,7 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
     decision = build_decision_object(parsed, ai_result)
     analysis, trade_plan = render_customer_report(parsed, ai_result, decision)
 
-    assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
+    assert "📊 <b>XAUUSD MARKET ANALYSIS —" in analysis
     assert "CFD: 4,142.00 | FUT: 4,156.64 | BASIS: +14.64" in analysis
     assert "IV: 21.69% | DTE: 0.99 วัน" in analysis
     assert "NET GEX:" in analysis and "GAMMA:" in analysis
@@ -302,7 +302,7 @@ def test_customer_report_uses_one_integrated_macro_aware_story():
     assert "Forecast 2.9%" in analysis
     assert "baseline ยังไม่ครบ" not in analysis
     assert "ข้อความ macro ซ้ำ" not in analysis
-    assert analysis.count("🏛️ <b>XAUUSD ANALYSIS") == 1
+    assert analysis.count("📊 <b>XAUUSD MARKET ANALYSIS") == 1
 
 
 
