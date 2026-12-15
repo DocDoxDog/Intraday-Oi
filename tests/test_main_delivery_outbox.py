@@ -91,11 +91,15 @@ def test_telegram_event_sender_sends_only_claimed_recipients(monkeypatch):
             {"chat-2": "IN_PROGRESS"},
         ),
     )
-    monkeypatch.setattr(
-        main,
-        "_make_outbox_delivery_audit",
-        lambda **kwargs: (lambda status, recipient, count, error: None),
-    )
+    def fake_audit(**_kwargs):
+        callback = lambda status, recipient, count, error: (
+            callback.sent_recipients.add(recipient) if status == "SENT" else None
+        )
+        callback.sent_recipients = set()
+        callback.finalized_recipients = set()
+        return callback
+
+    monkeypatch.setattr(main, "_make_outbox_delivery_audit", fake_audit)
     monkeypatch.setattr(
         main.telegram,
         "send_news",
@@ -112,7 +116,7 @@ def test_telegram_event_sender_sends_only_claimed_recipients(monkeypatch):
     )
 
     assert sent == ["chat-1"]
-    assert result == set()
+    assert result == {"chat-1"}
 
 
 def test_line_event_sender_sends_only_claimed_recipients(monkeypatch):
@@ -125,11 +129,15 @@ def test_line_event_sender_sends_only_claimed_recipients(monkeypatch):
             {"line-2": "SENT"},
         ),
     )
-    monkeypatch.setattr(
-        main,
-        "_make_outbox_delivery_audit",
-        lambda **kwargs: (lambda status, recipient, count, error: None),
-    )
+    def fake_audit(**_kwargs):
+        callback = lambda status, recipient, count, error: (
+            callback.sent_recipients.add(recipient) if status == "SENT" else None
+        )
+        callback.sent_recipients = set()
+        callback.finalized_recipients = set()
+        return callback
+
+    monkeypatch.setattr(main, "_make_outbox_delivery_audit", fake_audit)
     monkeypatch.setattr(
         main.line,
         "send_news",
@@ -146,4 +154,4 @@ def test_line_event_sender_sends_only_claimed_recipients(monkeypatch):
     )
 
     assert sent == ["line-1"]
-    assert result == set()
+    assert result == {"line-1"}
