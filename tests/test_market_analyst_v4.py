@@ -211,7 +211,7 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
     assert "Executive Thesis" not in analysis
     assert "Derivatives and Volatility Microstructure Analysis" not in analysis
     assert "ข่าวและปัจจัยวันนี้" not in analysis
-    assert "🎯 <b>XAUUSD TRADE PLAN —" in trade_plan
+    assert trade_plan == ""
 
 
 
