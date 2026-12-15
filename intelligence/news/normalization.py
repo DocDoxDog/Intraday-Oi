@@ -107,7 +107,7 @@ def validate_surprise(
 def normalize_news(raw:dict, *,detected_at:datetime)->NewsItem:
     headline=str(raw.get("headline") or "").strip(); source=str(raw.get("source") or "").strip(); url=str(raw.get("url") or "").strip(); published=raw.get("published_at")
     if not headline or not source or not url or not isinstance(published,datetime) or published.tzinfo is None: raise ValueError("INVALID_NEWS_ITEM")
-    canonical=re.sub(r"\\s+"," ",headline).strip().lower()
+    canonical=re.sub(r"\s+"," ",headline).strip().lower()
     calendar = raw.get("calendar") or {}
     source_event_id = str(
         raw.get("external_id")
