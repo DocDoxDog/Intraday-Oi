@@ -16,6 +16,9 @@ from typing import Any
 
 from .deep_reasoning import build_deep_reasoning_context
 from .market_state import desk_note_schedule
+from .decision_object import ImmutableDecisionObject
+from .trade_plan_engine import build_trade_execution_plan
+from .llm_gateway import _schema_version_for_task
 
 try:
     from .local_supabot import LocalSupaBOTError, generate_market_narrative
@@ -1086,6 +1089,28 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
     payload["desk_note_context"] = desk_context
     payload["deep_reasoning"] = build_deep_reasoning_context(parsed, history)
 
+    raw_series = parsed.get("raw_series") or {}
+    market_state = raw_series.get("market_state") or {}
+    deterministic_plan = (
+        raw_series.get("canonical_execution_plan")
+        or raw_series.get("deterministic_execution_plan")
+    )
+    if not isinstance(deterministic_plan, dict) or not deterministic_plan:
+        deterministic_plan = build_trade_execution_plan(market_state)
+    allowed_level_prices = [
+        item.get("price")
+        for item in (payload.get("deterministic_levels") or [])
+        if isinstance(item, dict) and item.get("price") is not None
+    ]
+    immutable_decision = ImmutableDecisionObject.from_execution_plan(
+        deterministic_plan,
+        allowed_price_levels=allowed_level_prices,
+    )
+    decision_lock = immutable_decision.to_dict()
+    payload["decision_authority_lock"] = decision_lock
+    raw_series["deterministic_execution_plan"] = deterministic_plan
+    parsed["raw_series"] = raw_series
+
     input_refs = [
         "itb:oi:deterministic",
         "itb:oi:history",
@@ -1133,7 +1158,15 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
         "repo": "DocDoxDog/Intraday-Oi",
         "product": product,
         "as_of": as_of,
-        "data_status": "VALID",
+        "data_status": (
+            "DEGRADED"
+            if (
+                str((raw_series.get("runtime_quality") or {}).get("status") or "").upper()
+                in {"BLOCKED", "DEGRADED", "ERROR"}
+                or (raw_series.get("runtime_quality") or {}).get("delivery_allowed") is False
+            )
+            else str(parsed.get("data_status") or "VALID").upper()
+        ),
         "dataset_version": DATASET_VERSION,
         "calculation_version": CALCULATION_VERSION,
         "prompt_version": PROMPT_VERSION,
@@ -1143,12 +1176,16 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
             # evidence map. Keep only the supplemental reasoning context here.
             "deep_reasoning_context": payload["deep_reasoning"],
             "data_limitations": payload["data_limitations"],
+            "decision_authority_lock": decision_lock,
+            "deterministic_levels": payload["deterministic_levels"],
         },
         "evidence": evidence,
         "model_policy": {
             "provider": "gemini",
             "selection": "local_supaBOT_task_router",
-            "execution_authority": "deterministic_engine_only",
+            "execution_authority": "immutable_deterministic_decision_object",
+            "llm_can_modify_entry_stop_targets_rr": False,
+            "risk_gate_authority": "deterministic_engine_only",
         },
         "output_schema_version": "market-analyst.v3",
     }
@@ -1160,6 +1197,14 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
             dynamic={
                 "format": "market-analyst-v3-evidence-first-json",
                 "priority": ["ONE_UNIFIED_MARKET_STORY"],
+                "decision_authority_lock": decision_lock,
+                "decision_authority_lock_policy": (
+                    "This lock is immutable and owned by deterministic execution. "
+                    "Do not change direction, order_type, entry_price, stop_loss, TP1-TP5, "
+                    "risk_gate_status, execution_state, trade_permission, execution_ready, "
+                    "rr_ratio or allowed_price_levels. Never upgrade PENDING/BLOCKED risk "
+                    "or execution state into READY."
+                ),
                 "output_contract": "market-analyst.v3",
                 "reference_selection": payload["history"].get("reference_selection") or {},
                 "desk_note_schedule": desk_context,
@@ -1213,6 +1258,9 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
     }
     output["llm_run_id"] = result.get("run_id")
     output["llm_verification"] = result.get("verification")
+    output["decision_authority_lock"] = decision_lock
+    output["narrative_source"] = result.get("narrative_source") or "llm"
+    output["schema_version"] = result.get("schema_version") or _schema_version_for_task(TASK)
     output["evidence_refs"] = claims.get("evidence_refs", [])
     output["data_limitations"] = (
         list(output.get("data_limitations") or [])
