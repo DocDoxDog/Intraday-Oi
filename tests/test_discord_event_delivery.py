@@ -317,3 +317,54 @@ def test_discord_scenario_block_uses_canonical_execution_plan(monkeypatch):
     }
     monkeypatch.setattr(discord, "format_trade_scenarios", lambda plan: str(plan))
     assert "3783.49" in discord._scenario_block(parsed, {})
+
+
+def test_weekly_discord_report_is_split_and_idempotent(monkeypatch, tmp_path):
+    path = tmp_path / "weekly-discord-state.json"
+    _enable(monkeypatch, str(path))
+    sent = []
+    monkeypatch.setattr(discord, "_post_webhook", lambda chunk, files=None: sent.append(chunk))
+    now = datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)
+    report = "<b>GOLD WEEKLY RECAP</b>\n\n" + ("Weekly research body " * 220)
+
+    assert discord.send_weekly_report("weekly_recap", report, now=now) is True
+    first_count = len(sent)
+    assert first_count > 1
+    assert all(0 < len(chunk) <= discord.DISCORD_MESSAGE_LIMIT for chunk in sent)
+    assert "GOLD WEEKLY RECAP" in "\n".join(sent)
+    assert "".join(sent).replace(" ", "").replace("\n", "") == (
+        discord._to_discord_markdown(report).replace(" ", "").replace("\n", "")
+    )
+    assert discord.send_weekly_report("weekly_recap", report, now=now) is False
+    assert len(sent) == first_count
+
+
+def test_weekly_discord_report_retries_only_unsent_chunks(monkeypatch, tmp_path):
+    path = tmp_path / "weekly-discord-state.json"
+    _enable(monkeypatch, str(path))
+    sent = []
+    attempted = {"count": 0}
+
+    def flaky_post(chunk, files=None):
+        attempted["count"] += 1
+        if attempted["count"] == 2:
+            raise RuntimeError("simulated second chunk failure")
+        sent.append(chunk)
+
+    monkeypatch.setattr(discord, "_post_webhook", flaky_post)
+    now = datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)
+    report = "Weekly section\n\n" + ("Long body " * 260)
+
+    try:
+        discord.send_weekly_report("weekly_recap", report, now=now)
+    except RuntimeError as exc:
+        assert "second chunk" in str(exc)
+    else:
+        raise AssertionError("expected partial delivery failure")
+
+    expected_chunks = discord._split_message(discord._to_discord_markdown(report))
+    assert sent == expected_chunks[:1]
+
+    assert discord.send_weekly_report("weekly_recap", report, now=now) is True
+    assert sent == expected_chunks
+    assert attempted["count"] == len(expected_chunks) + 1
