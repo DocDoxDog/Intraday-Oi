@@ -188,6 +188,7 @@ def test_weekly_delivery_skips_recipients_after_successful_send(monkeypatch, tmp
     monkeypatch.setattr(weekly, "build_weekly_report", lambda *_args, **_kwargs: "WEEKLY REPORT")
     monkeypatch.delenv("OI_DRY_RUN", raising=False)
     monkeypatch.setattr(weekly, "WEEKLY_DELIVERY_STATE_PATH", tmp_path / "weekly_delivery_state.json")
+    monkeypatch.setenv("OI_ACTIVE_TELEGRAM_CHAT_IDS", "")
     monkeypatch.setattr(supabase_client, "get_active_chat_ids", lambda: ["telegram-1"])
     monkeypatch.setattr(supabase_client, "get_active_line_user_ids", lambda: ["line-1"])
     monkeypatch.setattr(supabase_client, "record_delivery_event", lambda **_kwargs: None)
@@ -230,3 +231,22 @@ def test_weekly_delivery_skips_recipients_after_successful_send(monkeypatch, tmp
     assert second["status"] == "NO_NEW_DELIVERIES"
     assert telegram_sends == ["telegram-1"]
     assert line_sends == ["line-1"]
+
+
+def test_weekly_delivery_fails_closed_when_idempotency_state_is_corrupt(monkeypatch, tmp_path):
+    import src.weekly_intelligence as weekly
+
+    monkeypatch.setattr(weekly, "build_weekly_report", lambda *_args, **_kwargs: "WEEKLY REPORT")
+    monkeypatch.delenv("OI_DRY_RUN", raising=False)
+    state_path = tmp_path / "weekly_delivery_state.json"
+    state_path.write_text("{broken", encoding="utf-8")
+    monkeypatch.setattr(weekly, "WEEKLY_DELIVERY_STATE_PATH", state_path)
+
+    result = weekly.send_weekly_report(
+        "weekly_recap",
+        now=datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "STATE_UNAVAILABLE"
+    assert result["channels"] == {}
+    assert "delivery_state:RuntimeError" in result["errors"]
