@@ -48,59 +48,23 @@ def generate_market_narrative(
         raise LocalSupaBOTError("GATEWAY_CLAIMS_INVALID")
 
     schema = _schema_for_task(str(envelope.get("task") or "market.narrative"))
+    decision_lock = (envelope.get("input_payload") or {}).get("decision_authority_lock")
     try:
         verification = verify_output(
             envelope=envelope,
             output=claims,
             schema=schema,
+            decision_object=decision_lock,
         )
     except LLMVerificationError as exc:
-        # One governed repair pass: keep verification strict, but let the same
-        # LLM correct unsupported numeric claims instead of immediately falling
-        # back to DEGRADED. The repair sees the exact evidence again.
-        repair_prompt = (
-            static_prefix.strip()
-            + "\n\nCORRECTION PASS — the previous JSON was rejected by the verifier."
-            + f"\nVerifier error: {exc}"
-            + "\nRewrite the full JSON contract."
-            + "\nRemove or replace every unsupported numeric price with an exact value from the governed evidence payloads, including deterministic_levels."
-            + "\nDo not calculate new prices. Do not round into new values; the renderer handles display formatting."
-            + "\nAlso remove every unsupported derived numeric claim such as RR/R-multiple, percentage, ratio, probability, distance, expected move, or heuristic number. Replace it with qualitative wording."
-            + "\nDo not calculate RR yourself; deterministic execution owns RR."
-            + "\nUnsupported values reported by verifier MUST disappear from the repaired JSON unless they are exact evidence values."
-            + "\nKeep all analysis sections and make trade_plan CONDITIONAL when a trigger has not occurred."
-            + "\nPrevious JSON:\n"
-            + __import__("json").dumps(claims, ensure_ascii=False, default=str)
-        )
-        try:
-            repaired = gateway.generate(
-                envelope,
-                static_prefix=repair_prompt,
-                dynamic_suffix=dynamic,
-            )
-            claims = repaired.get("claims")
-            if not isinstance(claims, (dict, list)):
-                raise LocalSupaBOTError("GATEWAY_CLAIMS_INVALID_AFTER_REPAIR")
-            result = repaired
-            verification = verify_output(
-                envelope=envelope,
-                output=claims,
-                schema=schema,
-            )
-        except LLMVerificationError as repair_exc:
-            result["status"] = "VERIFICATION_FAILED"
-            result["error_code"] = f"{exc};REPAIR:{repair_exc}"
-            _persist_non_blocking(result, envelope, None)
-            raise LocalSupaBOTError(
-                f"LLM_VERIFICATION_FAILED:{repair_exc}"
-            ) from repair_exc
-        except Exception as repair_exc:
-            result["status"] = "VERIFICATION_FAILED"
-            result["error_code"] = f"{exc};REPAIR:{repair_exc}"
-            _persist_non_blocking(result, envelope, None)
-            raise LocalSupaBOTError(
-                f"LLM_VERIFICATION_FAILED:{repair_exc}"
-            ) from repair_exc
+        # Verification is a safety gate, not a repair prompt. The caller will
+        # use the deterministic analyst fallback for this failed narrative.
+        result["status"] = "VERIFICATION_FAILED"
+        result["error_code"] = f"LLM_VERIFICATION_REJECTED:{exc}"
+        _persist_non_blocking(result, envelope, None)
+        raise LocalSupaBOTError(
+            f"LLM_VERIFICATION_REJECTED:{exc}"
+        ) from exc
 
     result["verification"] = verification
     _persist_non_blocking(result, envelope, verification)
