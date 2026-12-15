@@ -102,3 +102,86 @@ def test_breaking_stage_is_durable_and_idempotent():
     assert filter_market_news_actions(
         [action], stages={uid: "BREAKING_SENT"}
     ) == []
+
+
+def test_market_news_persists_source_validated_neutral_surprise():
+    row = build_market_news_row(
+        _calendar_action(
+            actual="3.1%",
+            forecast="2.9%",
+            actual_source="forexfactory_html",
+            forecast_source="forexfactory_json",
+            published_at="2026-12-09T16:30:00+00:00",
+        )
+    )
+
+    assert row is not None
+    assert row["surprise_status"] == "VALIDATED"
+    assert row["surprise_value"] == "0.2"
+    assert row["surprise_unit"] == "%"
+    assert row["surprise_direction"] == "ABOVE"
+    assert row["actual_source"] == "forexfactory_html"
+    assert row["forecast_source"] == "forexfactory_json"
+
+
+def test_market_news_does_not_compare_actual_and_forecast_with_different_units():
+    row = build_market_news_row(
+        _calendar_action(
+            actual="3.1%",
+            forecast="3.1",
+            actual_source="official_actual",
+            forecast_source="official_forecast",
+            published_at="2026-12-09T16:30:00+00:00",
+        )
+    )
+
+    assert row is not None
+    assert row["surprise_status"] == "UNIT_MISMATCH"
+    assert row["surprise_value"] is None
+    assert row["surprise_direction"] is None
+
+
+def test_market_news_does_not_infer_surprise_without_source_provenance():
+    row = build_market_news_row(
+        _calendar_action(
+            actual="3.1",
+            forecast="2.9",
+            published_at="2026-12-09T16:30:00+00:00",
+        )
+    )
+
+    assert row is not None
+    assert row["surprise_status"] == "SOURCE_UNVERIFIED"
+    assert row["surprise_value"] is None
+
+
+def test_news_normalization_keeps_surprise_status_and_release_timestamp_separate():
+    from intelligence.news.normalization import normalize_news
+
+    published = datetime(2026, 12, 9, 16, 30, tzinfo=timezone.utc)
+    item = normalize_news(
+        {
+            "headline": "US CPI",
+            "source": "Forex Factory",
+            "url": "https://example.test/cpi",
+            "published_at": published,
+            "event_time": published,
+            "calendar": {
+                "actual": "3.1%",
+                "forecast": "2.9%",
+                "actual_source": "forexfactory_html",
+                "forecast_source": "forexfactory_json",
+                "data_status": "HTML_ENRICHED",
+                "retrieved_at": published,
+            },
+        },
+        detected_at=published,
+    )
+
+    legacy = item.as_legacy_dict()
+    assert legacy["event_time"] == published.isoformat()
+    assert legacy["published_at"] == published.isoformat()
+    assert legacy["calendar_retrieved_at"] == published.isoformat()
+    assert legacy["surprise_status"] == "VALIDATED"
+    assert legacy["surprise_value"] == "0.2"
+    assert legacy["surprise_direction"] == "ABOVE"
