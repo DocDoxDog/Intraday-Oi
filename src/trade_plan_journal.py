@@ -168,7 +168,7 @@ def _signal_identity_id(
         "order_type": str(order_type or "").strip().upper() or None,
         "entry_price": _signal_identity_number(entry),
         "stop_loss": _signal_identity_number(stop),
-        "targets": [_signal_identity_number(value) for value in targets[:4]],
+        "targets": [_signal_identity_number(value) for value in targets[:5]],
     }
     canonical = json.dumps(
         identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -275,7 +275,7 @@ def build_signal_plan_ledger_rows(
         as_of = _as_utc_datetime(plan.get("as_of"))
         if as_of is None:
             continue
-        targets = list(plan.get("targets") or [])[:4]
+        targets = list(plan.get("targets") or [])[:5]
         direction = str(plan.get("side") or "").upper()
         if direction in {"BUY", "BULLISH"}:
             direction = "LONG"
