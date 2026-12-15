@@ -1,6 +1,7 @@
 """Immutable trade-plan journal helpers."""
 from __future__ import annotations
 
+import json
 import math
 import uuid
 from datetime import datetime, timedelta, UTC
@@ -133,6 +134,48 @@ def build_plan_journal_rows(
     ]
 
 
+
+def _signal_identity_number(value: Any) -> str | None:
+    number = _num(value)
+    if number is None:
+        return None
+    # Stable decimal spelling avoids UUID changes from equivalent JSON number forms.
+    from decimal import Decimal
+
+    normalized = Decimal(str(number)).normalize()
+    return "0" if normalized == 0 else format(normalized, "f")
+
+
+def _signal_identity_id(
+    *,
+    as_of: datetime,
+    expires_at: datetime,
+    instrument: str,
+    route: str,
+    direction: str,
+    order_type: str | None,
+    entry: Any,
+    stop: Any,
+    targets: list[Any],
+) -> str:
+    identity = {
+        "version": "signal-identity-v1",
+        "as_of_ts_utc": as_of.astimezone(UTC).isoformat(timespec="microseconds"),
+        "expires_at_ts_utc": expires_at.astimezone(UTC).isoformat(timespec="microseconds"),
+        "instrument": str(instrument or "XAU/USD").strip().upper(),
+        "route": str(route or "UNSPECIFIED").strip().upper(),
+        "direction": str(direction or "").strip().upper(),
+        "order_type": str(order_type or "").strip().upper() or None,
+        "entry_price": _signal_identity_number(entry),
+        "stop_loss": _signal_identity_number(stop),
+        "targets": [_signal_identity_number(value) for value in targets[:5]],
+    }
+    canonical = json.dumps(
+        identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"intraday-oi:{canonical}"))
+
+
 _SIGNAL_BKK = ZoneInfo("Asia/Bangkok")
 
 
@@ -232,7 +275,7 @@ def build_signal_plan_ledger_rows(
         as_of = _as_utc_datetime(plan.get("as_of"))
         if as_of is None:
             continue
-        targets = list(plan.get("targets") or [])[:4]
+        targets = list(plan.get("targets") or [])[:5]
         direction = str(plan.get("side") or "").upper()
         if direction in {"BUY", "BULLISH"}:
             direction = "LONG"
@@ -241,24 +284,40 @@ def build_signal_plan_ledger_rows(
         if direction not in {"LONG", "SHORT"}:
             continue
         evidence = plan.get("evidence_snapshot") or {}
+        expires_at = as_of + timedelta(hours=max(1, int(expiry_hours)))
+        instrument = str(plan.get("instrument") or "XAU/USD")
+        route = str(plan.get("route") or "UNSPECIFIED")
+        order_type = str(plan.get("order_type") or "").upper() or None
+        entry_price = _num(plan.get("entry"))
+        stop_loss = _num(plan.get("stop"))
+        signal_id = _signal_identity_id(
+            as_of=as_of,
+            expires_at=expires_at,
+            instrument=instrument,
+            route=route,
+            direction=direction,
+            order_type=order_type,
+            entry=entry_price,
+            stop=stop_loss,
+            targets=targets,
+        )
         records.append({
-            "signal_id": str(uuid.uuid4()),
+            "signal_id": signal_id,
             "run_id": str(plan.get("run_id") or uuid.uuid4()),
             "as_of_ts_utc": as_of.isoformat(),
-            "expires_at_ts_utc": (
-                as_of + timedelta(hours=max(1, int(expiry_hours)))
-            ).isoformat(),
+            "expires_at_ts_utc": expires_at.isoformat(),
             "snapshot_id": snapshot_id,
-            "instrument": str(plan.get("instrument") or "XAU/USD"),
-            "route": str(plan.get("route") or "UNSPECIFIED"),
+            "instrument": instrument,
+            "route": route,
             "direction": direction,
-            "order_type": str(plan.get("order_type") or "").upper() or None,
-            "entry_price": _num(plan.get("entry")),
-            "stop_loss": _num(plan.get("stop")),
+            "order_type": order_type,
+            "entry_price": entry_price,
+            "stop_loss": stop_loss,
             "tp1": targets[0] if len(targets) > 0 else None,
             "tp2": targets[1] if len(targets) > 1 else None,
             "tp3": targets[2] if len(targets) > 2 else None,
             "tp4": targets[3] if len(targets) > 3 else None,
+            "tp5": targets[4] if len(targets) > 4 else None,
             "regime_label": _signal_regime(parsed),
             "session_label": _signal_session(as_of),
             "gc_xau_basis": basis,
@@ -267,6 +326,7 @@ def build_signal_plan_ledger_rows(
             "spread_at_signal": spread,
             "was_notified": bool(was_notified),
             "signal_snapshot": {
+                "identity_version": "signal-identity-v1",
                 "confidence": plan.get("confidence"),
                 "risk": plan.get("risk") or {},
                 "evidence_refs": plan.get("evidence_refs") or [],
@@ -288,10 +348,11 @@ def append_signal_plan_ledger(
     was_notified: bool = False,
     expiry_hours: int = 4,
 ) -> int:
-    """Append every generated route to the research ledger using INSERT only.
+    """Persist each signal once using its deterministic identity key.
 
-    This deliberately does not inspect or mutate trade_plan_journal. Live
-    lifecycle gating must never suppress a research signal observation.
+    Conflict handling is DO NOTHING: a repeated heartbeat cannot mutate the
+    original point-in-time evidence snapshot or notification flag. This
+    deliberately never inspects or mutates the live trade-plan journal.
     """
     rows = build_signal_plan_ledger_rows(
         parsed,
@@ -302,8 +363,12 @@ def append_signal_plan_ledger(
     )
     if not rows:
         return 0
-    result = client.table("signal_plan_ledger").insert(rows).execute()
-    return len(result.data or rows)
+    result = client.table("signal_plan_ledger").upsert(
+        rows,
+        on_conflict="signal_id",
+        ignore_duplicates=True,
+    ).execute()
+    return len(result.data or [])
 
 
 def persist_trade_plan_journal(

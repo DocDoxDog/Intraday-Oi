@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from src.continuous_improvement import build_report
+from src.plan_outcome_engine import fetch_paper_outcome_summary
+from src.supabase_client import get_client
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +55,25 @@ def _append_ledger(payload: dict[str, Any]) -> None:
         fh.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
 
 
+def _paper_outcomes() -> dict[str, Any]:
+    """Read research-only paper outcomes; never query the live trade journal."""
+    try:
+        summary = fetch_paper_outcome_summary(
+            get_client(),
+            horizon_seconds=4 * 3600,
+        )
+        summary["source_table"] = "trade_plan_paper_execution_runs"
+        return summary
+    except Exception as exc:
+        return {
+            "status": "UNAVAILABLE",
+            "source_table": "trade_plan_paper_execution_runs",
+            "closed_filled_count": 0,
+            "error": f"{type(exc).__name__}:{str(exc)[:300]}",
+            "basis": "OHLC_GROSS_PROXY_NOT_REALIZED_PNL",
+        }
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -61,13 +82,16 @@ def main() -> int:
 
     options_report = _read_json(OUT / "options_model_report.json")
     ci_passed = smoke_code == 0
+    paper_outcomes = _paper_outcomes()
+    trade_outcome_count = int(paper_outcomes.get("closed_filled_count") or 0)
 
     report = build_report(
         ci_passed=ci_passed,
         options_report=options_report,
         storage_report=None,
-        trade_outcome_count=0,
+        trade_outcome_count=trade_outcome_count,
     )
+    report["paper_outcomes"] = paper_outcomes
     report["timestamp_utc"] = datetime.now(timezone.utc).isoformat()
     report["commands"] = {
         "smoke_exit": smoke_code,

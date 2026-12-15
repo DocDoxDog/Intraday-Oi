@@ -172,3 +172,163 @@ def test_market_ohlcv_symbol_matches_persisted_warehouse_keys():
     assert _market_ohlcv_symbol("XAU/USD") == "XAUUSD"
     assert _market_ohlcv_symbol("XAUUSDm") == "XAUUSD"
     assert _market_ohlcv_symbol("GCZ6") == "GC"
+
+
+def test_paper_summary_excludes_unfilled_and_invalidated_from_win_rate():
+    from src.plan_outcome_engine import summarize_paper_outcomes
+
+    summary = summarize_paper_outcomes([
+        {"status": "TP1", "entry_hit_at": "2026-12-12T10:05:00+00:00", "gross_r": 1.0},
+        {"status": "SL", "entry_hit_at": "2026-12-12T10:05:00+00:00", "gross_r": -1.0},
+        {"status": "CLOSED", "entry_hit_at": "2026-12-12T10:05:00+00:00", "gross_r": -0.2},
+        {"status": "CLOSED", "entry_hit_at": "2026-12-12T10:05:00+00:00", "gross_r": 0.0},
+        {"status": "EXPIRED_UNFILLED", "entry_hit_at": None, "gross_r": None},
+        {"status": "INVALIDATED", "entry_hit_at": None, "gross_r": None},
+    ])
+
+    assert summary["closed_filled_count"] == 4
+    assert summary["wins"] == 1
+    assert summary["losses"] == 2
+    assert summary["breakeven"] == 1
+    assert summary["unfilled_expired"] == 1
+    assert summary["invalidated"] == 1
+    assert "win_rate_percent" not in summary
+    assert summary["win_rate_status"] == "SUPPRESSED_INSUFFICIENT_SAMPLE"
+    assert summary["basis"] == "OHLC_GROSS_PROXY_NOT_REALIZED_PNL"
+
+
+def test_paper_summary_uses_wilson_interval_and_hides_rate_for_truncated_history():
+    from src.plan_outcome_engine import fetch_paper_outcome_summary
+
+    rows = [
+        {
+            "signal_id": str(index),
+            "status": "TP1" if index < 700 else "SL",
+            "entry_hit_at": "2026-12-12T10:05:00+00:00",
+            "gross_r": 1.0 if index < 700 else -1.0,
+        }
+        for index in range(1100)
+    ]
+
+    class Query:
+        def __init__(self):
+            self.start = 0
+            self.end = len(rows)
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def order(self, *_args, **_kwargs): return self
+        def range(self, start, end):
+            self.start, self.end = start, end + 1
+            return self
+        def execute(self):
+            return type("Response", (), {"data": rows[self.start:self.end]})()
+
+    class Client:
+        def table(self, name):
+            assert name == "trade_plan_paper_execution_runs"
+            return Query()
+
+    full = fetch_paper_outcome_summary(Client())
+    assert full["status"] == "VALID"
+    assert full["closed_filled_count"] == 1100
+    assert full["win_rate_status"] == "AVAILABLE"
+    assert 0 < full["win_rate_percent"] < 100
+    assert full["win_rate_95ci"][0] < full["win_rate_percent"] < full["win_rate_95ci"][1]
+
+    capped = fetch_paper_outcome_summary(Client(), max_rows=1000)
+    assert capped["status"] == "PARTIAL_LIMIT_REACHED"
+    assert capped["truncated"] is True
+    assert "win_rate_percent" not in capped
+    assert capped["win_rate_status"] == "SUPPRESSED_INCOMPLETE_HISTORY"
+
+
+def test_evaluate_open_counts_only_filled_closures(monkeypatch):
+    import src.plan_outcome_engine as engine
+
+    signals = [
+        {
+            "signal_id": "unfilled",
+            "instrument": "XAU/USD",
+            "as_of_ts_utc": "2026-12-12T10:00:00+00:00",
+            "expires_at_ts_utc": "2026-12-12T14:00:00+00:00",
+            "direction": "LONG",
+            "entry_price": 100.0,
+            "stop_loss": 95.0,
+            "tp1": 105.0,
+        },
+        {
+            "signal_id": "filled",
+            "instrument": "XAU/USD",
+            "as_of_ts_utc": "2026-12-12T10:00:00+00:00",
+            "expires_at_ts_utc": "2026-12-12T14:00:00+00:00",
+            "direction": "LONG",
+            "entry_price": 100.0,
+            "stop_loss": 95.0,
+            "tp1": 105.0,
+        },
+    ]
+    written = []
+
+    class Query:
+        def __init__(self, table):
+            self.table_name = table
+            self.start = 0
+            self.end = 1000
+            self.payload = None
+        def select(self, *_args): return self
+        def lte(self, *_args): return self
+        def order(self, *_args, **_kwargs): return self
+        def eq(self, *_args): return self
+        def gte(self, *_args): return self
+        def in_(self, *_args): return self
+        def range(self, start, end):
+            self.start, self.end = start, end + 1
+            return self
+        def upsert(self, payload, **_kwargs):
+            self.payload = payload
+            return self
+        def execute(self):
+            if self.table_name == "signal_plan_ledger":
+                return type("Response", (), {"data": signals[self.start:self.end]})()
+            if self.table_name == "trade_plan_paper_execution_runs":
+                if self.payload:
+                    written.append(self.payload)
+                return type("Response", (), {"data": []})()
+            if self.table_name == "market_ohlcv":
+                return type("Response", (), {"data": []})()
+            raise AssertionError(self.table_name)
+
+    class Client:
+        def table(self, name):
+            return Query(name)
+
+    def grade(signal, *_args, **_kwargs):
+        if signal["signal_id"] == "unfilled":
+            return {"status": "EXPIRED_UNFILLED", "outcome_state": "EXPIRED_UNFILLED", "entry_hit_at": None}
+        return {"status": "TP1", "outcome_state": "TARGET_1", "entry_hit_at": "2026-12-12T10:05:00+00:00"}
+
+    monkeypatch.setattr(engine, "evaluate_plan", grade)
+    result = engine.evaluate_open_trade_plans(
+        Client(),
+        now=datetime(2026, 12, 12, 15, 0, tzinfo=timezone.utc),
+        max_plans=100,
+    )
+
+    assert result["evaluated"] == 2
+    assert result["filled"] == 1
+    assert result["closed"] == 1
+    assert result["unfilled_expired"] == 1
+    assert result["status"] == "VALID"
+    assert len(written) == 2
+
+
+def test_paper_summary_reports_not_triggered_separately_from_expired():
+    from src.plan_outcome_engine import summarize_paper_outcomes
+
+    summary = summarize_paper_outcomes([
+        {"status": "NOT_TRIGGERED", "entry_hit_at": None},
+        {"status": "EXPIRED_UNFILLED", "entry_hit_at": None},
+    ])
+    assert summary["not_triggered"] == 1
+    assert summary["unfilled_expired"] == 1
+    assert summary["closed_filled_count"] == 0

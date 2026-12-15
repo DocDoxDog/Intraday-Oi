@@ -15,13 +15,32 @@ class _InsertQuery:
     def __init__(self, client, table_name):
         self.client = client
         self.table_name = table_name
+        self._result = []
 
     def insert(self, rows):
         self.client.inserted[self.table_name] = rows
+        self._result = rows
+        return self
+
+    def upsert(self, rows, *, on_conflict=None, ignore_duplicates=False):
+        self.client.upsert_options = {
+            "on_conflict": on_conflict,
+            "ignore_duplicates": ignore_duplicates,
+        }
+        existing = self.client.inserted.setdefault(self.table_name, [])
+        existing_ids = {row.get("signal_id") for row in existing}
+        inserted = []
+        for row in rows:
+            if ignore_duplicates and row.get("signal_id") in existing_ids:
+                continue
+            existing.append(row)
+            existing_ids.add(row.get("signal_id"))
+            inserted.append(row)
+        self._result = inserted
         return self
 
     def execute(self):
-        return _Result(self.client.inserted.get(self.table_name, []))
+        return _Result(self._result)
 
 
 class _LedgerClient:
@@ -108,6 +127,10 @@ def test_append_only_ledger_records_even_when_active_plan_exists():
 
     assert written == 1
     assert client.tables_called == ["signal_plan_ledger"]
+    assert client.upsert_options == {
+        "on_conflict": "signal_id",
+        "ignore_duplicates": True,
+    }
     row = client.inserted["signal_plan_ledger"][0]
     assert row["run_id"] == "run-append-only-123"
     assert row["entry_price"] == 100.0
@@ -201,3 +224,38 @@ def test_gross_r_never_labeled_net_without_quote_fill():
 def test_numeric_parsers_reject_non_finite_values(value):
     assert _journal_num(value) is None
     assert _outcome_num(value) is None
+
+
+def test_repeated_signal_ledger_append_returns_zero_and_preserves_original_snapshot():
+    client = _LedgerClient()
+    parsed = {
+        "observed_at": "2026-12-12T10:00:00+00:00",
+        "symbol": "XAU/USD",
+        "technical_context": {"symbol": "XAU/USD"},
+    }
+    ai = {
+        "llm_run_id": "run-append-only-123",
+        "trade_plan": {
+            "execution_plan": {
+                "pending_orders": [{
+                    "route": "LONG_RECLAIM",
+                    "side": "LONG",
+                    "state": "PENDING",
+                    "entry": 100.0,
+                    "stop": 95.0,
+                    "targets": [105.0, 110.0],
+                    "order_type": "BUY_LIMIT",
+                }]
+            }
+        },
+    }
+
+    first = append_signal_plan_ledger(client, parsed, ai, was_notified=False)
+    original = client.inserted["signal_plan_ledger"][0]["signal_snapshot"]
+    ai["trade_plan"]["execution_plan"]["pending_orders"][0]["entry"] = 100.5
+    second = append_signal_plan_ledger(client, parsed, ai, was_notified=True)
+
+    assert first == 1
+    assert second == 1  # changed execution geometry represents a different signal
+    assert len(client.inserted["signal_plan_ledger"]) == 2
+    assert client.inserted["signal_plan_ledger"][0]["signal_snapshot"] == original

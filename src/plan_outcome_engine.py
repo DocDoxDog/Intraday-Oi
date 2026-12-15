@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 DEFAULT_HORIZON_HOURS = 4
 SIGNAL_FIELDS = (
     "signal_id,run_id,as_of_ts_utc,expires_at_ts_utc,instrument,route,direction,"
-    "order_type,entry_price,stop_loss,tp1,tp2,tp3,tp4,regime_label,session_label,"
+    "order_type,entry_price,stop_loss,tp1,tp2,tp3,tp4,tp5,regime_label,session_label,"
     "spread_at_signal,was_notified,signal_snapshot"
 )
 PAPER_EXECUTION_MODEL = "OHLC_TRIGGER_PROXY_V2"
@@ -150,7 +150,7 @@ def evaluate_plan(
     targets_value = plan.get("targets")
     if targets_value is None:
         targets_value = [
-            plan.get("tp1"), plan.get("tp2"), plan.get("tp3"), plan.get("tp4")
+            plan.get("tp1"), plan.get("tp2"), plan.get("tp3"), plan.get("tp4"), plan.get("tp5")
         ]
     targets = _targets(targets_value, side) if side in {"LONG", "SHORT"} else []
 
@@ -233,7 +233,7 @@ def evaluate_plan(
             "bars_in_lifetime": len(missed_bars),
             "entry": entry,
             "stop": stop,
-            "targets": targets[:4],
+            "targets": targets[:5],
             "pnl_basis": "NO_FILL_NO_PNL",
             "cost_adjusted": False,
         }
@@ -247,6 +247,8 @@ def evaluate_plan(
                 "tp1_hit_at": None,
                 "tp2_hit_at": None,
                 "tp3_hit_at": None,
+                "tp4_hit_at": None,
+                "tp5_hit_at": None,
                 "exit_price": None,
                 "gross_r": None,
                 "r_multiple": None,
@@ -289,16 +291,16 @@ def evaluate_plan(
         else entry_high is not None and entry_high >= stop
     )
     entry_bar_target_hit = (
-        entry_high is not None and any(entry_high >= target for target in targets[:4])
+        entry_high is not None and any(entry_high >= target for target in targets[:5])
         if side == "LONG"
-        else entry_low is not None and any(entry_low <= target for target in targets[:4])
+        else entry_low is not None and any(entry_low <= target for target in targets[:5])
     )
     base_snapshot = {
         "plan_time": plan_time.isoformat(),
         "plan_expiry": expiry_time.isoformat(),
         "entry": entry,
         "stop": stop,
-        "targets": targets[:4],
+        "targets": targets[:5],
         "pnl_basis": "GROSS_PRICE_ONLY",
         "cost_adjusted": False,
         "quote_fill_available": False,
@@ -346,7 +348,7 @@ def evaluate_plan(
                 mae = max(mae, (entry - low) / risk)
                 stop_hit = low <= stop
                 target_hit = next(
-                    (idx for idx, target in enumerate(targets[:4], start=1) if high >= target),
+                    (idx for idx, target in enumerate(targets[:5], start=1) if high >= target),
                     None,
                 )
             else:
@@ -354,7 +356,7 @@ def evaluate_plan(
                 mae = max(mae, (high - entry) / risk)
                 stop_hit = high >= stop
                 target_hit = next(
-                    (idx for idx, target in enumerate(targets[:4], start=1) if low <= target),
+                    (idx for idx, target in enumerate(targets[:5], start=1) if low <= target),
                     None,
                 )
         else:
@@ -452,6 +454,137 @@ def evaluate_plan(
     }
 
 
+def _fetch_paged_rows(
+    query_factory: Any,
+    *,
+    page_size: int = 1000,
+    max_rows: int = 10000,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Fetch ordered PostgREST rows in bounded pages and report cap truncation."""
+    size = max(1, min(1000, int(page_size)))
+    cap = max(1, int(max_rows))
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while offset < cap:
+        requested = min(size, cap - offset)
+        page = query_factory().range(offset, offset + requested - 1).execute().data or []
+        batch = [row for row in page if isinstance(row, dict)]
+        rows.extend(batch)
+        if len(page) < requested:
+            return rows, False
+        offset += len(page)
+        if not page:
+            return rows, False
+    # Probe one row beyond the cap so an exactly-full final page is not
+    # mistaken for a complete dataset.
+    extra = query_factory().range(cap, cap).execute().data or []
+    return rows, bool(extra)
+
+
+def summarize_paper_outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize genuinely filled/closed OHLC paper outcomes, not live P&L."""
+    wins = losses = breakeven = unfilled_expired = invalidated = not_triggered = 0
+    for row in rows or []:
+        status = str(row.get("status") or "").upper()
+        if status == "INVALIDATED":
+            invalidated += 1
+            continue
+        if status == "EXPIRED_UNFILLED":
+            unfilled_expired += 1
+            continue
+        if status == "NOT_TRIGGERED":
+            not_triggered += 1
+            continue
+        if not row.get("entry_hit_at"):
+            continue
+        if status in {"TP1", "TP2", "TP3", "TP4", "TP5", "WIN"}:
+            wins += 1
+        elif status in {"SL", "LOSS"}:
+            losses += 1
+        elif status in {"BREAKEVEN", "BE"}:
+            breakeven += 1
+        elif status == "CLOSED":
+            gross_r = _num(row.get("gross_r"))
+            if gross_r is not None and gross_r > 0:
+                wins += 1
+            elif gross_r is not None and gross_r < 0:
+                losses += 1
+            elif gross_r == 0:
+                breakeven += 1
+
+    sample = wins + losses + breakeven
+    result: dict[str, Any] = {
+        "execution_model": PAPER_EXECUTION_MODEL,
+        "basis": "OHLC_GROSS_PROXY_NOT_REALIZED_PNL",
+        "closed_filled_count": sample,
+        "wins": wins,
+        "losses": losses,
+        "breakeven": breakeven,
+        "unfilled_expired": unfilled_expired,
+        "not_triggered": not_triggered,
+        "invalidated": invalidated,
+        "win_rate_status": "SUPPRESSED_INSUFFICIENT_SAMPLE" if sample < 30 else "SUPPRESSED_WIDE_UNCERTAINTY",
+    }
+    if sample:
+        rate = wins / sample
+        z = 1.96
+        denominator = 1 + z * z / sample
+        center = (rate + z * z / (2 * sample)) / denominator
+        margin = (
+            z
+            * math.sqrt((rate * (1 - rate) / sample) + (z * z / (4 * sample * sample)))
+            / denominator
+        )
+        lower = max(0.0, center - margin)
+        upper = min(1.0, center + margin)
+        result["win_rate_95ci"] = [round(lower * 100, 1), round(upper * 100, 1)]
+        if sample >= 30 and (upper - lower) <= 0.40:
+            result["win_rate_percent"] = round(rate * 100, 1)
+            result["win_rate_status"] = "AVAILABLE"
+    else:
+        result["win_rate_95ci"] = None
+    return result
+
+
+def fetch_paper_outcome_summary(
+    client: Any,
+    *,
+    instrument: str | None = None,
+    horizon_seconds: int | None = None,
+    max_rows: int = 50000,
+) -> dict[str, Any]:
+    """Fetch closed paper rows for research reporting, isolated from live journals."""
+    def build_query():
+        query = (
+            client.table("trade_plan_paper_execution_runs")
+            .select("signal_id,status,entry_hit_at,gross_r")
+            .eq("execution_model", PAPER_EXECUTION_MODEL)
+            .order("evaluated_at", desc=True)
+        )
+        if instrument:
+            query = query.eq("instrument", instrument)
+        if horizon_seconds is not None:
+            query = query.eq("outcome_horizon_seconds", max(1, int(horizon_seconds)))
+        return query
+
+    rows, truncated = _fetch_paged_rows(
+        build_query,
+        page_size=1000,
+        max_rows=max_rows,
+    )
+    summary = summarize_paper_outcomes(rows)
+    summary.update({
+        "status": "PARTIAL_LIMIT_REACHED" if truncated else "VALID",
+        "rows_fetched": len(rows),
+        "truncated": truncated,
+    })
+    # A capped history is not a complete denominator; do not publish a win rate.
+    if truncated:
+        summary.pop("win_rate_percent", None)
+        summary["win_rate_status"] = "SUPPRESSED_INCOMPLETE_HISTORY"
+    return summary
+
+
 def evaluate_open_trade_plans(
     client: Any,
     *,
@@ -460,43 +593,77 @@ def evaluate_open_trade_plans(
     horizon_hours: int = DEFAULT_HORIZON_HOURS,
     max_plans: int = 1000,
 ) -> dict[str, Any]:
-    """Grade append-only signal observations into a separate paper-run ledger.
+    """Grade immutable signal observations into a separate gross-OHLC paper ledger.
 
     This is an OHLC signal-path proxy, not a bid/ask broker-fill simulator.
     It never mutates trade_plan_journal and never computes or labels net R.
     """
     now_dt = (now or datetime.now(UTC)).astimezone(UTC)
     horizon_seconds = max(1, int(horizon_hours) * 3600)
-    query = (
-        client.table("signal_plan_ledger")
-        .select(SIGNAL_FIELDS)
-        .lte("as_of_ts_utc", now_dt.isoformat())
-        .order("as_of_ts_utc", desc=True)
-        .limit(max(1, int(max_plans)))
+
+    def build_plan_query():
+        query = (
+            client.table("signal_plan_ledger")
+            .select(SIGNAL_FIELDS)
+            .lte("as_of_ts_utc", now_dt.isoformat())
+            .order("as_of_ts_utc", desc=True)
+        )
+        if instrument:
+            query = query.eq("instrument", instrument)
+        return query
+
+    plans, plans_truncated = _fetch_paged_rows(
+        build_plan_query,
+        page_size=1000,
+        max_rows=max(1, int(max_plans)),
     )
-    if instrument:
-        query = query.eq("instrument", instrument)
-    plans = query.execute().data or []
+    diagnostics: dict[str, Any] = {
+        "plans_requested": max(1, int(max_plans)),
+        "plans_fetched": len(plans),
+        "plans_truncated": plans_truncated,
+        "bars_fetched_by_instrument": {},
+        "bars_truncated_by_instrument": {},
+    }
     if not plans:
         return {
-            "version": "signal-outcome-v1",
-            "status": "NO_ELIGIBLE_SIGNALS",
+            "version": "signal-outcome-v2",
+            "status": "PARTIAL_LIMIT_REACHED" if plans_truncated else "NO_ELIGIBLE_SIGNALS",
             "evaluated": 0,
             "closed": 0,
+            "filled": 0,
+            "unfilled_expired": 0,
+            "invalidated": 0,
+            "not_triggered": 0,
             "not_ready": 0,
+            "diagnostics": diagnostics,
         }
 
-    existing = (
-        client.table("trade_plan_paper_execution_runs")
-        .select("signal_id,status")
-        .eq("execution_model", PAPER_EXECUTION_MODEL)
-        .eq("outcome_horizon_seconds", horizon_seconds)
-        .execute()
-        .data
-        or []
-    )
+    signal_ids = [
+        str(row.get("signal_id"))
+        for row in plans
+        if row.get("signal_id")
+    ]
+    existing: list[dict[str, Any]] = []
+    # Restrict outcome lookups to the current signal page and split IN filters
+    # into modest batches to avoid URL/query-size limits.
+    for start in range(0, len(signal_ids), 200):
+        id_batch = signal_ids[start:start + 200]
+        if not id_batch:
+            continue
+        rows = (
+            client.table("trade_plan_paper_execution_runs")
+            .select("signal_id,status")
+            .in_("signal_id", id_batch)
+            .eq("execution_model", PAPER_EXECUTION_MODEL)
+            .eq("outcome_horizon_seconds", horizon_seconds)
+            .execute()
+            .data
+            or []
+        )
+        existing.extend(row for row in rows if isinstance(row, dict))
+
     terminal_statuses = {
-        "EXPIRED_UNFILLED", "SL", "TP1", "TP2", "TP3", "TP4",
+        "EXPIRED_UNFILLED", "SL", "TP1", "TP2", "TP3", "TP4", "TP5",
         "CLOSED", "INVALIDATED",
     }
     terminal_ids = {
@@ -507,18 +674,24 @@ def evaluate_open_trade_plans(
     pending = [row for row in plans if str(row.get("signal_id")) not in terminal_ids]
     if not pending:
         return {
-            "version": "signal-outcome-v1",
-            "status": "ALREADY_GRADED",
+            "version": "signal-outcome-v2",
+            "status": "PARTIAL_LIMIT_REACHED" if plans_truncated else "ALREADY_GRADED",
             "evaluated": 0,
             "closed": 0,
+            "filled": 0,
+            "unfilled_expired": 0,
+            "invalidated": 0,
+            "not_triggered": 0,
             "not_ready": 0,
+            "diagnostics": diagnostics,
         }
 
     groups: dict[str, list[dict[str, Any]]] = {}
     for plan in pending:
         groups.setdefault(str(plan.get("instrument") or "XAU/USD"), []).append(plan)
 
-    evaluated = closed = not_ready = 0
+    evaluated = closed = filled = unfilled_expired = invalidated = not_triggered = not_ready = 0
+    any_bars_truncated = False
     for plan_instrument, group in groups.items():
         plan_times = [_dt(plan.get("as_of_ts_utc")) for plan in group]
         plan_times = [item for item in plan_times if item is not None]
@@ -526,20 +699,27 @@ def evaluate_open_trade_plans(
             continue
         start = min(plan_times)
         symbol = _market_ohlcv_symbol(plan_instrument)
-        stored_bars = (
-            client.table("market_ohlcv")
-            .select("ts_utc,open,high,low,close,is_closed")
-            .eq("symbol", symbol)
-            .eq("timeframe", "m5")
-            .eq("is_closed", True)
-            .gte("ts_utc", start.isoformat())
-            .lte("ts_utc", now_dt.isoformat())
-            .order("ts_utc", desc=False)
-            .limit(5000)
-            .execute()
-            .data
-            or []
+
+        def build_bar_query():
+            return (
+                client.table("market_ohlcv")
+                .select("ts_utc,open,high,low,close,is_closed")
+                .eq("symbol", symbol)
+                .eq("timeframe", "m5")
+                .eq("is_closed", True)
+                .gte("ts_utc", start.isoformat())
+                .lte("ts_utc", now_dt.isoformat())
+                .order("ts_utc", desc=False)
+            )
+
+        stored_bars, bars_truncated = _fetch_paged_rows(
+            build_bar_query,
+            page_size=1000,
+            max_rows=100000,
         )
+        any_bars_truncated = any_bars_truncated or bars_truncated
+        diagnostics["bars_fetched_by_instrument"][plan_instrument] = len(stored_bars)
+        diagnostics["bars_truncated_by_instrument"][plan_instrument] = bars_truncated
         bars = [
             {**row, "bar_time": row.get("ts_utc")}
             for row in stored_bars
@@ -554,6 +734,7 @@ def evaluate_open_trade_plans(
                 not_ready += 1
                 continue
             result_session = result.get("session") or signal.get("session_label")
+            status = str(result.get("status") or "").upper()
             payload = {
                 "signal_id": str(signal.get("signal_id")),
                 "instrument": plan_instrument,
@@ -569,6 +750,8 @@ def evaluate_open_trade_plans(
                 "tp1_hit_at": result.get("tp1_hit_at"),
                 "tp2_hit_at": result.get("tp2_hit_at"),
                 "tp3_hit_at": result.get("tp3_hit_at"),
+                "tp4_hit_at": result.get("tp4_hit_at"),
+                "tp5_hit_at": result.get("tp5_hit_at"),
                 "exit_price": result.get("exit_price"),
                 "gross_r": result.get("gross_r"),
                 "missed_mfe_r": result.get("missed_mfe_r"),
@@ -585,18 +768,38 @@ def evaluate_open_trade_plans(
                 on_conflict="signal_id,execution_model,outcome_horizon_seconds",
             ).execute()
             evaluated += 1
-            if str(result.get("status") or "").upper() != "NOT_TRIGGERED":
+            has_fill = bool(result.get("entry_hit_at"))
+            if has_fill and status in {"SL", "TP1", "TP2", "TP3", "TP4", "TP5", "CLOSED"}:
+                filled += 1
                 closed += 1
+            elif status == "EXPIRED_UNFILLED":
+                unfilled_expired += 1
+            elif status == "INVALIDATED":
+                invalidated += 1
+            elif status == "NOT_TRIGGERED":
+                not_triggered += 1
 
+    diagnostics["signal_history_truncated"] = plans_truncated
+    diagnostics["bar_history_truncated"] = any_bars_truncated
     return {
-        "version": "signal-outcome-v1",
-        "status": "VALID",
+        "version": "signal-outcome-v2",
+        "status": "PARTIAL_LIMIT_REACHED" if plans_truncated or any_bars_truncated else "VALID",
         "evaluated": evaluated,
         "closed": closed,
+        "filled": filled,
+        "unfilled_expired": unfilled_expired,
+        "invalidated": invalidated,
+        "not_triggered": not_triggered,
         "not_ready": not_ready,
         "horizon_hours": int(horizon_hours),
         "execution_model": PAPER_EXECUTION_MODEL,
+        "diagnostics": diagnostics,
     }
 
 
-__all__ = ["evaluate_open_trade_plans", "evaluate_plan"]
+__all__ = [
+    "evaluate_open_trade_plans",
+    "evaluate_plan",
+    "fetch_paper_outcome_summary",
+    "summarize_paper_outcomes",
+]
