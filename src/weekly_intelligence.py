@@ -735,10 +735,12 @@ def _load_weekly_delivery_state() -> dict[str, Any]:
         return {"sent": {}}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return {"sent": {}}
-    sent = payload.get("sent") if isinstance(payload, dict) else {}
-    return {"sent": sent if isinstance(sent, dict) else {}}
+    except (OSError, ValueError, TypeError) as exc:
+        raise RuntimeError("WEEKLY_DELIVERY_STATE_UNREADABLE") from exc
+    sent = payload.get("sent") if isinstance(payload, dict) else None
+    if not isinstance(sent, dict):
+        raise RuntimeError("WEEKLY_DELIVERY_STATE_INVALID_SCHEMA")
+    return {"sent": sent}
 
 
 def _save_weekly_delivery_state(state: dict[str, Any]) -> None:
@@ -833,7 +835,16 @@ def send_weekly_report(
     from src.recipient_memory import clean_chat_ids, load_cached_chat_ids
     from src import telegram, line
 
-    state = _load_weekly_delivery_state()
+    try:
+        state = _load_weekly_delivery_state()
+        # Fail closed before any channel call if the cache cannot be persisted.
+        _save_weekly_delivery_state(state)
+    except Exception as exc:
+        diagnostics["status"] = "STATE_UNAVAILABLE"
+        diagnostics["errors"].append(f"delivery_state:{type(exc).__name__}")
+        print("[weekly] delivery state unavailable; no customer channel was contacted", flush=True)
+        return diagnostics
+
     registry_available = False
     try:
         registry_ids = clean_chat_ids(get_active_chat_ids())
@@ -843,7 +854,11 @@ def send_weekly_report(
         diagnostics["errors"].append(
             f"telegram_registry:{type(exc).__name__}"
         )
-    cached_ids = load_cached_chat_ids()
+    try:
+        cached_ids = load_cached_chat_ids()
+    except Exception as exc:
+        cached_ids = []
+        diagnostics["errors"].append(f"telegram_cached_recipients:{type(exc).__name__}")
     configured = clean_chat_ids(
         str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
     )
