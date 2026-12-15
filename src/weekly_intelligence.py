@@ -24,6 +24,12 @@ import os
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from src.delivery_outbox import (
+    DeliveryClaim,
+    claim_delivery_outbox,
+    complete_delivery_outbox,
+    fail_delivery_outbox,
+)
 
 BANGKOK = timezone(timedelta(hours=7))
 UTC = timezone.utc
@@ -796,7 +802,7 @@ def send_weekly_report(
     now: datetime | None = None,
     dry_run: bool | None = None,
 ) -> dict[str, Any]:
-    """Build a weekly report and deliver idempotently with explicit diagnostics."""
+    """Build and deliver a weekly report under durable per-recipient claims."""
     current = now or datetime.now(UTC)
     if current.tzinfo is None:
         raise ValueError("WEEKLY_REPORT_TIME_MUST_BE_TIMEZONE_AWARE")
@@ -809,6 +815,12 @@ def send_weekly_report(
             "1", "true", "yes", "on",
         }
     week_key, report_key = _weekly_delivery_identity(mode, report, current)
+    phase = f"WEEKLY_{mode.upper()}"
+    payload_metadata = {
+        "mode": mode,
+        "week": week_key,
+        "report_chars": len(report),
+    }
     diagnostics: dict[str, Any] = {
         "mode": mode,
         "week": week_key,
@@ -833,11 +845,12 @@ def send_weekly_report(
         record_delivery_event,
     )
     from src.recipient_memory import clean_chat_ids, load_cached_chat_ids
-    from src import telegram, line
+    from src import telegram, line, discord
 
     try:
         state = _load_weekly_delivery_state()
-        # Fail closed before any channel call if the cache cannot be persisted.
+        # Fail closed before any channel call if the local recovery checkpoint
+        # cannot be read or persisted.
         _save_weekly_delivery_state(state)
     except Exception as exc:
         diagnostics["status"] = "STATE_UNAVAILABLE"
@@ -845,15 +858,116 @@ def send_weekly_report(
         print("[weekly] delivery state unavailable; no customer channel was contacted", flush=True)
         return diagnostics
 
+    def _claim(platform: str, recipient_id: str) -> DeliveryClaim:
+        return claim_delivery_outbox(
+            channel=platform,
+            recipient_id=recipient_id,
+            event_id=report_key,
+            phase=phase,
+            payload=payload_metadata,
+        )
+
+    def _record_audit(
+        platform: str,
+        recipient_id: str,
+        status: str,
+        count: int,
+        error: str | None,
+    ) -> None:
+        try:
+            record_delivery_event(
+                platform=platform,
+                recipient_id=recipient_id,
+                ref_id=report_key,
+                status=status,
+                message_count=count,
+                error=error,
+                source="weekly_intelligence",
+            )
+        except Exception as audit_error:
+            diagnostics["errors"].append(
+                f"{platform}_audit:{type(audit_error).__name__}"
+            )
+
+    def _finalize_claim(
+        platform: str,
+        recipient_id: str,
+        claim: DeliveryClaim,
+        status: str,
+        count: int,
+        error: str | None,
+    ) -> None:
+        try:
+            if str(status).upper() == "SENT":
+                finalized = complete_delivery_outbox(
+                    claim,
+                    channel=platform,
+                    recipient_id=recipient_id,
+                    event_id=report_key,
+                    phase=phase,
+                    message_count=count,
+                )
+                if not finalized:
+                    diagnostics["errors"].append(f"{platform}_outbox_complete:LEASE_LOST")
+                # The provider confirmed delivery. Keep the runner-local
+                # recovery checkpoint even if the subsequent outbox update fails.
+                _weekly_state_mark_sent(
+                    state,
+                    platform=platform,
+                    recipient_id=recipient_id,
+                    report_key=report_key,
+                    now=current,
+                )
+            else:
+                failed = fail_delivery_outbox(
+                    claim,
+                    channel=platform,
+                    recipient_id=recipient_id,
+                    event_id=report_key,
+                    phase=phase,
+                    message_count=count,
+                    error=error or status,
+                )
+                if not failed:
+                    diagnostics["errors"].append(f"{platform}_outbox_fail:LEASE_LOST")
+        except Exception as outbox_error:
+            diagnostics["errors"].append(
+                f"{platform}_outbox_finalize:{type(outbox_error).__name__}"
+            )
+        _record_audit(platform, recipient_id, status, count, error)
+
+    def _claim_recipients(
+        platform: str,
+        recipient_ids: list[str],
+    ) -> dict[str, DeliveryClaim]:
+        claims: dict[str, DeliveryClaim] = {}
+        denied: dict[str, str] = {}
+        for recipient_id in recipient_ids:
+            key = _weekly_state_key(platform, recipient_id, report_key)
+            if key in state["sent"]:
+                denied[recipient_id] = "LOCAL_ALREADY_SENT"
+                continue
+            try:
+                claim = _claim(platform, recipient_id)
+            except Exception as exc:
+                diagnostics["errors"].append(
+                    f"{platform}_outbox_claim:{type(exc).__name__}"
+                )
+                denied[recipient_id] = "OUTBOX_UNAVAILABLE"
+                continue
+            if claim.claimed:
+                claims[recipient_id] = claim
+            else:
+                denied[recipient_id] = claim.status
+        return claims, denied
+
     registry_available = False
     try:
         registry_ids = clean_chat_ids(get_active_chat_ids())
         registry_available = True
     except Exception as exc:
         registry_ids = []
-        diagnostics["errors"].append(
-            f"telegram_registry:{type(exc).__name__}"
-        )
+        diagnostics["errors"].append(f"telegram_registry:{type(exc).__name__}")
     try:
         cached_ids = load_cached_chat_ids()
     except Exception as exc:
@@ -867,122 +981,158 @@ def send_weekly_report(
     else:
         chat_ids = clean_chat_ids(list(cached_ids or []) + list(configured or []))
 
-    pending_chat_ids = [
-        cid for cid in chat_ids
-        if _weekly_state_key("telegram", cid, report_key) not in state["sent"]
-    ]
-    telegram_audit = 0
-
-    def _audit(platform: str):
-        def callback(status: str, recipient_id: str, count: int, error: str | None) -> None:
-            nonlocal telegram_audit
-            if platform == "telegram":
-                telegram_audit += 1
-            try:
-                record_delivery_event(
-                    platform=platform,
-                    recipient_id=recipient_id,
-                    ref_id=report_key,
-                    status=status,
-                    message_count=count,
-                    error=error,
-                    source="weekly_intelligence",
-                )
-            except Exception as audit_error:
-                diagnostics["errors"].append(
-                    f"{platform}_audit:{type(audit_error).__name__}"
-                )
-            if str(status).upper() == "SENT":
-                _weekly_state_mark_sent(
-                    state,
-                    platform=platform,
-                    recipient_id=recipient_id,
-                    report_key=report_key,
-                    now=current,
-                )
-        return callback
-
-    if pending_chat_ids:
+    telegram_claims, telegram_denied = _claim_recipients("telegram", chat_ids)
+    telegram_statuses: dict[str, str] = {}
+    if telegram_claims:
         try:
             from src.recipient_memory import save_authorized_chat_ids
             save_authorized_chat_ids(chat_ids)
         except Exception as exc:
-            diagnostics["errors"].append(
-                f"telegram_recipient_cache:{type(exc).__name__}"
-            )
+            diagnostics["errors"].append(f"telegram_recipient_cache:{type(exc).__name__}")
+
+        def telegram_audit(status: str, cid: str, count: int, error: str | None) -> None:
+            claim = telegram_claims.get(cid)
+            if claim is None:
+                return
+            normalized = str(status).upper()
+            telegram_statuses[cid] = normalized
+            _finalize_claim("telegram", cid, claim, normalized, count, error)
+
         try:
             telegram.send_news(
                 report,
-                chat_ids=pending_chat_ids,
-                audit_callback=_audit("telegram"),
+                chat_ids=list(telegram_claims),
+                audit_callback=telegram_audit,
             )
-            diagnostics["channels"]["telegram"] = {
-                "status": "SENT",
-                "recipients_attempted": len(pending_chat_ids),
-            }
         except Exception as exc:
-            diagnostics["channels"]["telegram"] = {
-                "status": "PARTIAL_OR_FAILED",
-                "recipients_attempted": len(pending_chat_ids),
-            }
-            diagnostics["errors"].append(
-                f"telegram_delivery:{type(exc).__name__}"
-            )
+            diagnostics["errors"].append(f"telegram_delivery:{type(exc).__name__}")
+            for cid, claim in telegram_claims.items():
+                if cid not in telegram_statuses:
+                    telegram_statuses[cid] = "FAILED"
+                    _finalize_claim(
+                        "telegram", cid, claim, "FAILED", 0,
+                        f"{type(exc).__name__}",
+                    )
+        diagnostics["channels"]["telegram"] = {
+            "status": (
+                "SENT" if telegram_statuses and all(v == "SENT" for v in telegram_statuses.values())
+                else "PARTIAL_OR_FAILED"
+            ),
+            "recipients_attempted": len(telegram_claims),
+            "recipients_skipped": telegram_denied,
+        }
     else:
         diagnostics["channels"]["telegram"] = {
-            "status": "ALREADY_SENT" if chat_ids else "NO_RECIPIENTS",
+            "status": (
+                "ALREADY_SENT" if chat_ids and all(v == "LOCAL_ALREADY_SENT" for v in telegram_denied.values())
+                else "OUTBOX_BLOCKED" if any(v == "OUTBOX_UNAVAILABLE" for v in telegram_denied.values())
+                else "ALREADY_SENT_OR_IN_PROGRESS" if telegram_denied
+                else "NO_RECIPIENTS"
+            ),
             "recipients_attempted": 0,
+            "recipients_skipped": telegram_denied,
         }
 
-    try:
-        from src import discord
-        discord_result = discord.send_weekly_report(mode, report, now=current)
-        diagnostics["channels"]["discord"] = {
-            "status": "SENT" if discord_result else "ALREADY_SENT_OR_DISABLED",
-        }
-    except Exception as exc:
-        diagnostics["channels"]["discord"] = {"status": "FAILED"}
-        diagnostics["errors"].append(f"discord_delivery:{type(exc).__name__}")
+    # The Discord digest uses its own per-chunk checkpoint as well as the
+    # recipient-level outbox claim. Together they cover runner restart midway
+    # through a multi-message digest.
+    if getattr(discord, "enabled", lambda: False)() and hasattr(discord, "send_weekly_report"):
+        discord_claims, discord_denied = _claim_recipients("discord", ["weekly-webhook"])
+        if discord_claims:
+            claim = discord_claims["weekly-webhook"]
+            try:
+                discord_result = discord.send_weekly_report(mode, report, now=current)
+                if discord_result:
+                    _finalize_claim("discord", "weekly-webhook", claim, "SENT", 1, None)
+                    diagnostics["channels"]["discord"] = {"status": "SENT"}
+                else:
+                    # False means the local per-chunk state already confirms
+                    # delivery or there were no unsent chunks.
+                    _finalize_claim("discord", "weekly-webhook", claim, "SENT", 0, None)
+                    diagnostics["channels"]["discord"] = {"status": "ALREADY_SENT"}
+            except Exception as exc:
+                _finalize_claim(
+                    "discord", "weekly-webhook", claim, "FAILED", 0,
+                    type(exc).__name__,
+                )
+                diagnostics["channels"]["discord"] = {"status": "FAILED"}
+                diagnostics["errors"].append(f"discord_delivery:{type(exc).__name__}")
+        else:
+            diagnostics["channels"]["discord"] = {
+                "status": "ALREADY_SENT_OR_IN_PROGRESS" if discord_denied else "NO_RECIPIENTS",
+                "recipients_skipped": discord_denied,
+            }
+    else:
+        diagnostics["channels"]["discord"] = {"status": "DISABLED_OR_SENDER_UNAVAILABLE"}
 
     try:
-        line_ids = get_active_line_user_ids()
+        line_ids = sorted({
+            str(cid).strip()
+            for cid in (get_active_line_user_ids() or [])
+            if str(cid).strip()
+        })
     except Exception as exc:
         line_ids = []
         diagnostics["errors"].append(f"line_registry:{type(exc).__name__}")
-    pending_line_ids = [
-        str(cid).strip()
-        for cid in line_ids or []
-        if str(cid).strip()
-        and _weekly_state_key("line", str(cid).strip(), report_key) not in state["sent"]
-    ]
-    if pending_line_ids:
+
+    line_claims, line_denied = _claim_recipients("line", line_ids)
+    line_statuses: dict[str, str] = {}
+    if line_claims:
+        def line_audit(status: str, cid: str, count: int, error: str | None) -> None:
+            claim = line_claims.get(cid)
+            if claim is None:
+                return
+            normalized = str(status).upper()
+            line_statuses[cid] = normalized
+            _finalize_claim("line", cid, claim, normalized, count, error)
+
         try:
             line.send_news(
                 report,
-                recipient_ids=pending_line_ids,
-                audit_callback=_audit("line"),
+                recipient_ids=list(line_claims),
+                audit_callback=line_audit,
             )
-            diagnostics["channels"]["line"] = {
-                "status": "SENT",
-                "recipients_attempted": len(pending_line_ids),
-            }
         except Exception as exc:
-            diagnostics["channels"]["line"] = {
-                "status": "PARTIAL_OR_FAILED",
-                "recipients_attempted": len(pending_line_ids),
-            }
             diagnostics["errors"].append(f"line_delivery:{type(exc).__name__}")
+            for cid, claim in line_claims.items():
+                if cid not in line_statuses:
+                    line_statuses[cid] = "FAILED"
+                    _finalize_claim(
+                        "line", cid, claim, "FAILED", 0,
+                        type(exc).__name__,
+                    )
+        diagnostics["channels"]["line"] = {
+            "status": (
+                "SENT" if line_statuses and all(v == "SENT" for v in line_statuses.values())
+                else "PARTIAL_OR_FAILED"
+            ),
+            "recipients_attempted": len(line_claims),
+            "recipients_skipped": line_denied,
+        }
     else:
         diagnostics["channels"]["line"] = {
-            "status": "ALREADY_SENT" if line_ids else "NO_RECIPIENTS",
+            "status": (
+                "ALREADY_SENT" if line_ids and all(v == "LOCAL_ALREADY_SENT" for v in line_denied.values())
+                else "OUTBOX_BLOCKED" if any(v == "OUTBOX_UNAVAILABLE" for v in line_denied.values())
+                else "ALREADY_SENT_OR_IN_PROGRESS" if line_denied
+                else "NO_RECIPIENTS"
+            ),
             "recipients_attempted": 0,
+            "recipients_skipped": line_denied,
         }
 
     states = [str(value.get("status")) for value in diagnostics["channels"].values()]
-    failed = any(state in {"FAILED", "PARTIAL_OR_FAILED"} for state in states)
+    failed = any(
+        state in {"FAILED", "PARTIAL_OR_FAILED", "OUTBOX_BLOCKED"}
+        for state in states
+    )
     delivered = any(state == "SENT" for state in states)
-    diagnostics["status"] = "PARTIAL" if failed and delivered else "FAILED" if failed else "SENT" if delivered else "NO_NEW_DELIVERIES"
-    diagnostics["telegram_audit_events"] = telegram_audit
+    diagnostics["status"] = (
+        "PARTIAL" if failed and delivered
+        else "FAILED" if failed
+        else "SENT" if delivered
+        else "NO_NEW_DELIVERIES"
+    )
     print(
         f"[weekly] status={diagnostics['status']} mode={mode} week={week_key} "
         + " ".join(f"{key}={value.get('status')}" for key, value in diagnostics["channels"].items()),
