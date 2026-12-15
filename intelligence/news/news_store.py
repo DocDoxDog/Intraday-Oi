@@ -187,7 +187,7 @@ def upsert_market_news(
     try:
         response = (
             db.table("market_news")
-             .select("news_uid,forecast,previous,actual,published_at_utc,alert_stage,surprise_status,surprise_value,surprise_unit,surprise_direction")
+            .select("news_uid,forecast,previous,actual,published_at_utc,alert_stage,surprise_status,surprise_value,surprise_unit,surprise_direction")
             .in_("news_uid", uids)
             .execute()
         )
