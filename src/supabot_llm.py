@@ -1190,6 +1190,11 @@ def analyze_with_supabot(parsed: dict[str, Any], history: dict[str, Any] | None 
         "output_schema_version": "market-analyst.v3",
     }
 
+    if envelope["data_status"] not in {"VALID", "OFFICIAL"}:
+        raise SupaBOTLLMError(
+            f"DATA_STATUS_NOT_PUBLISHABLE:{envelope['data_status']}"
+        )
+
     try:
         result = generate_market_narrative(
             envelope,
