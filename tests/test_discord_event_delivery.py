@@ -206,6 +206,14 @@ def _run_event(monkeypatch, post, images=None, state=None):
         open(path, "w", encoding="utf-8").write(json.dumps(state))
     _enable(monkeypatch, path)
     monkeypatch.setattr(discord.requests, "post", post)
+    monkeypatch.setattr(
+        discord,
+        "_post_event_part",
+        lambda event_id, phase, part_number, content, files=None: (
+            (discord._post_webhook(content, files), True)[1],
+            True,
+        ),
+    )
     monkeypatch.setattr(discord, "build_decision_object", lambda p, a: object())
     monkeypatch.setattr(discord, "render_market_analysis_card", lambda decision: "CARD1 " + ("บทวิเคราะห์ " * 120))
     monkeypatch.setattr(discord, "render_trade_plan_card", lambda decision: "CARD2 TRADE PLAN")
@@ -317,3 +325,102 @@ def test_discord_scenario_block_uses_canonical_execution_plan(monkeypatch):
     }
     monkeypatch.setattr(discord, "format_trade_scenarios", lambda plan: str(plan))
     assert "3783.49" in discord._scenario_block(parsed, {})
+
+
+def test_discord_event_part_claims_before_posting_and_completes_lease(monkeypatch):
+    from src.delivery_outbox import DeliveryClaim
+
+    calls = []
+    posted = []
+    claim = DeliveryClaim(
+        claimed=True, status="SENDING", delivery_id="d1",
+        lease_owner="lease", attempt_count=1, payload_hash="payload",
+    )
+    monkeypatch.setenv("OI_DISCORD_OUTBOX_RECIPIENT_ID", "gold-webhook")
+    monkeypatch.setattr(discord, "claim_delivery_outbox", lambda **kwargs: (calls.append(("claim", kwargs)) or claim))
+    monkeypatch.setattr(discord, "complete_delivery_outbox", lambda *args, **kwargs: (calls.append(("complete", kwargs)) or True))
+    monkeypatch.setattr(discord, "fail_delivery_outbox", lambda *args, **kwargs: calls.append(("fail", kwargs)))
+    monkeypatch.setattr(discord, "_post_webhook", lambda content, files=None: posted.append((content, files)))
+
+    complete, newly_sent = discord._post_event_part(
+        "calendar:event-1",
+        "POST_T5",
+        2,
+        "event body",
+        [("chart.png", b"image")],
+    )
+
+    assert complete is True and newly_sent is True
+    assert posted == [("event body", [("chart.png", b"image")])]
+    assert [kind for kind, _ in calls] == ["claim", "complete"]
+    claim_args = calls[0][1]
+    assert claim_args["channel"] == "discord"
+    assert claim_args["recipient_id"] == "gold-webhook"
+    assert claim_args["event_id"] == "calendar:event-1"
+    assert claim_args["phase"] == "POST_T5:PART:0002"
+    assert claim_args["payload"]["images"][0]["name"] == "chart.png"
+
+
+def test_discord_event_part_skips_already_sent_chunk_without_posting(monkeypatch):
+    from src.delivery_outbox import DeliveryClaim
+
+    sent = []
+    monkeypatch.setattr(
+        discord,
+        "claim_delivery_outbox",
+        lambda **kwargs: DeliveryClaim(
+            claimed=False, status="SENT", delivery_id="d1",
+            lease_owner="old", attempt_count=1, payload_hash="same",
+        ),
+    )
+    monkeypatch.setattr(discord, "_post_webhook", lambda *args, **kwargs: sent.append(args))
+
+    complete, newly_sent = discord._post_event_part(
+        "session:ASIA:2026-12-08", "SESSION", 1, "same chunk"
+    )
+
+    assert complete is True
+    assert newly_sent is False
+    assert sent == []
+
+
+def test_discord_event_part_fails_closed_when_claim_is_in_progress(monkeypatch):
+    import pytest
+    from src.delivery_outbox import DeliveryClaim, DeliveryOutboxUnavailable
+
+    sent = []
+    monkeypatch.setattr(
+        discord,
+        "claim_delivery_outbox",
+        lambda **kwargs: DeliveryClaim(
+            claimed=False, status="IN_PROGRESS", delivery_id="d1",
+            lease_owner="old", attempt_count=1, payload_hash="same",
+        ),
+    )
+    monkeypatch.setattr(discord, "_post_webhook", lambda *args, **kwargs: sent.append(args))
+
+    with pytest.raises(DeliveryOutboxUnavailable, match="DISCORD_EVENT_OUTBOX_IN_PROGRESS"):
+        discord._post_event_part("event-1", "BREAKING", 1, "body")
+    assert sent == []
+
+
+def test_discord_event_part_releases_lease_as_failed_when_webhook_errors(monkeypatch):
+    import pytest
+    from src.delivery_outbox import DeliveryClaim
+
+    failed = []
+    claim = DeliveryClaim(
+        claimed=True, status="SENDING", delivery_id="d1",
+        lease_owner="lease", attempt_count=1, payload_hash="payload",
+    )
+    monkeypatch.setattr(discord, "claim_delivery_outbox", lambda **kwargs: claim)
+    monkeypatch.setattr(discord, "complete_delivery_outbox", lambda *args, **kwargs: True)
+    monkeypatch.setattr(discord, "fail_delivery_outbox", lambda *args, **kwargs: (failed.append(kwargs) or True))
+    monkeypatch.setattr(discord, "_post_webhook", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")))
+
+    with pytest.raises(RuntimeError, match="offline"):
+        discord._post_event_part("event-1", "RELEASE", 1, "body")
+
+    assert len(failed) == 1
+    assert failed[0]["message_count"] == 0
+    assert failed[0]["error"] == "RuntimeError"
