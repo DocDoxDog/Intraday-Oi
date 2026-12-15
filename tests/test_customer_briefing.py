@@ -61,15 +61,16 @@ def test_customer_trade_plan_can_render_shared_decision_object():
             "order_type": "BUY_STOP",
             "entry": 3764.90,
             "stop": 3757.40,
-            "targets": [3774.90, 3784.90],
+            "targets": [3774.90, 3784.90, 3794.90, 3804.90, 3814.90],
         },
     }
     decision = build_decision_object(parsed, {})
     text = render_trade_plan(parsed, {}, decision=decision)
-    assert "🎯 <b>XAUUSD TRADE PLAN" in text
-    assert "<b>Entry:</b> 3,764.90" in text
-    assert "<b>SL:</b> 3,757.40" in text
-    assert "<b>TP1:</b> 3,774.90" in text
+    assert "TRADE TICKET" in text
+    assert "Side: BUY" in text and "Order type: BUY_STOP" in text
+    assert "Entry: 3,764.90" in text
+    assert "SL: 3,757.40" in text
+    assert "TP1: 3,774.90" in text and "TP5: 3,814.90" in text
 
 
 def test_macro_news_only_emits_fresh_high_medium_items():
@@ -141,7 +142,7 @@ def test_telegram_formatters_use_paragraph_market_report_language_layer():
                     "order_type": "BUY_STOP",
                     "entry": 3764.90,
                     "stop": 3757.40,
-                    "targets": [3774.90],
+                    "targets": [3774.90, 3784.90, 3794.90, 3804.90, 3814.90],
                     "rr": [1.33],
                     "risk_status": "PASS",
                 }],
@@ -151,7 +152,8 @@ def test_telegram_formatters_use_paragraph_market_report_language_layer():
     decision = build_decision_object(parsed, ai)
     analysis, trade_plan, news = _render_unified_customer_messages(parsed, ai, decision)
 
-    assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
+    assert "<b>OI BOT:</b>" in analysis
+    assert "📊 <b>XAUUSD MARKET ANALYSIS —" in analysis
     assert "CFD: 3,754.40 | FUT: 3,779.50 | BASIS: +25.10" in analysis
     assert "Executive Thesis" not in analysis
     assert "Derivatives and Volatility Microstructure Analysis" not in analysis
