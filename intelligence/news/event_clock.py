@@ -156,7 +156,7 @@ def canonical_event_id(item: dict[str, Any]) -> str:
         if leading_currency:
             currency = currency or leading_currency.group(1).upper()
             title_source = leading_currency.group(2)
-        normalized_title = " ".join(re.findall(r"\\w+", title_source.casefold(), flags=re.UNICODE))
+        normalized_title = " ".join(re.findall(r"\w+", title_source.casefold(), flags=re.UNICODE))
         if normalized_title:
             material = "|".join((
                 event_time.isoformat(timespec="seconds"),
