@@ -1361,9 +1361,9 @@ def _price_reference_lines(
     ]
     if quality in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}:
         if active_trade:
-            lines.append("Spot reference ไม่สด/ยืนยันไม่ได้ — การจัดการสถานะเดิมยังยึด Entry/SL/TP ของออเดอร์เดิม")
+            lines.append("Spot reference ไม่สดหรือยืนยันไม่ได้ — ค่าราคาอ้างอิงอาจเปลี่ยนแปลง แต่สถานะที่เปิดอยู่ยังคงอิงข้อมูลสถานะเดิม")
         else:
-            lines.append("ราคาอ้างอิงไม่สด/ยืนยันไม่ได้ — ไม่ใช้ระดับ Entry/SL/TP เดิมสำหรับการเปิดสถานะใหม่ ต้องยืนยันราคาและคำนวณแผนใหม่ก่อน")
+            lines.append("ราคาอ้างอิงไม่สดหรือยืนยันไม่ได้ — ภาพราคาปัจจุบันอาจเปลี่ยนแปลง จึงต้องประเมินข้อมูลใหม่เมื่อได้รับราคาอ้างอิงที่ตรวจสอบได้")
     return lines
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
@@ -1482,7 +1482,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
     if decision.data_truth in {"STALE", "INVALID", "PARTIAL"}:
         strategy_text = (
             "<b>ข้อจำกัดของหลักฐาน:</b> ข้อมูลบางส่วนไม่สดหรือไม่ครบ "
-            "จึงยังใช้ยืนยันภาพรวมเชิงทิศทางได้ไม่เต็มที่"
+            "จึงยังสรุปทิศทางได้ไม่เต็มที่ และไม่ควรใช้ข้อมูลชุดนี้ประกอบการเปิดสถานะใหม่"
         )
     elif decision.action == "WAIT":
         strategy_text = (
