@@ -192,6 +192,40 @@ def test_weekly_delivery_skips_recipients_after_successful_send(monkeypatch, tmp
     monkeypatch.setattr(supabase_client, "get_active_chat_ids", lambda: ["telegram-1"])
     monkeypatch.setattr(supabase_client, "get_active_line_user_ids", lambda: ["line-1"])
     monkeypatch.setattr(supabase_client, "record_delivery_event", lambda **_kwargs: None)
+    monkeypatch.setenv("V4_DISCORD", "1")
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
+    monkeypatch.setattr(discord, "enabled", lambda: True)
+    from src.delivery_outbox import DeliveryClaim
+    claimed_keys = set()
+    completed_keys = set()
+
+    def fake_claim(*, channel, recipient_id, event_id, phase, payload, **_kwargs):
+        key = (channel, recipient_id, event_id, phase)
+        if key in completed_keys or key in claimed_keys:
+            return DeliveryClaim(
+                claimed=False, status="SENT" if key in completed_keys else "IN_PROGRESS",
+                delivery_id="delivery-1", lease_owner="existing", attempt_count=1,
+                payload_hash="payload",
+            )
+        claimed_keys.add(key)
+        return DeliveryClaim(
+            claimed=True, status="SENDING", delivery_id="delivery-1",
+            lease_owner="lease-1", attempt_count=1, payload_hash="payload",
+        )
+
+    def fake_complete(claim, *, channel, recipient_id, event_id, phase, message_count, **_kwargs):
+        key = (channel, recipient_id, event_id, phase)
+        claimed_keys.discard(key)
+        completed_keys.add(key)
+        return True
+
+    def fake_fail(claim, *, channel, recipient_id, event_id, phase, **_kwargs):
+        claimed_keys.discard((channel, recipient_id, event_id, phase))
+        return True
+
+    monkeypatch.setattr(weekly, "claim_delivery_outbox", fake_claim)
+    monkeypatch.setattr(weekly, "complete_delivery_outbox", fake_complete)
+    monkeypatch.setattr(weekly, "fail_delivery_outbox", fake_fail)
     monkeypatch.setattr(recipient_memory, "clean_chat_ids", lambda values: sorted({str(value).strip() for value in values if str(value).strip()}))
     monkeypatch.setattr(recipient_memory, "load_cached_chat_ids", lambda: [])
     monkeypatch.setattr(recipient_memory, "save_authorized_chat_ids", lambda _values: None)
