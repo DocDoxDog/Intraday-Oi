@@ -192,7 +192,7 @@ def test_weekly_delivery_skips_recipients_after_successful_send(monkeypatch, tmp
     monkeypatch.setattr(supabase_client, "get_active_chat_ids", lambda: ["telegram-1"])
     monkeypatch.setattr(supabase_client, "get_active_line_user_ids", lambda: ["line-1"])
     monkeypatch.setattr(supabase_client, "record_delivery_event", lambda **_kwargs: None)
-    monkeypatch.setattr(recipient_memory, "clean_chat_ids", lambda values: sorted(set(values)))
+    monkeypatch.setattr(recipient_memory, "clean_chat_ids", lambda values: sorted({str(value).strip() for value in values if str(value).strip()}))
     monkeypatch.setattr(recipient_memory, "load_cached_chat_ids", lambda: [])
     monkeypatch.setattr(recipient_memory, "save_authorized_chat_ids", lambda _values: None)
 
