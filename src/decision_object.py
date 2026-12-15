@@ -1300,19 +1300,19 @@ def sanitize_customer_card(text: str, *, card: str) -> str:
         # paragraph that contains an order field, trigger or directional order
         # instruction instead of leaving a misleading fragment behind.
         forbidden = re.compile(
-            r"(?i)(?:\\bENTRY\\b|\\bSL\\s*:|\\bSTOP\\s*LOSS\\b|"
-            r"\\bTP[1-5]\\s*:|\\bTAKE\\s*PROFIT\\b|\\bTRIGGER\\b|"
-            r"\\b(?:BUY|SELL)\\s+(?:STOP|LIMIT|NOW)\\b|"
-            r"\\bORDER\\s*TYPE\\b|คำสั่ง\\s*(?:ซื้อ|ขาย)|จุดเข้า\\s*[:：])"
+            r"(?i)(?:\bENTRY\b|\bSL\s*:|\bSTOP\s*LOSS\b|"
+            r"\bTP[1-5]\s*:|\bTAKE\s*PROFIT\b|\bTRIGGER\b|"
+            r"\b(?:BUY|SELL)\s+(?:STOP|LIMIT|NOW)\b|"
+            r"\bORDER\s*TYPE\b|คำสั่ง\s*(?:ซื้อ|ขาย)|จุดเข้า\s*[:：])"
         )
-        out = "\\n\\n".join(
+        out = "\n\n".join(
             paragraph
-            for paragraph in re.split(r"\\n\\s*\\n", out)
+            for paragraph in re.split(r"\n\s*\n", out)
             if paragraph.strip() and not forbidden.search(paragraph)
         )
         for token in EXECUTION_TOKENS_CARD1:
             out = re.sub(re.escape(token), "", out, flags=re.IGNORECASE)
-    out = re.sub(r"\\n\\s*\\n\\s*\\n+", "\\n\\n", out)
+    out = re.sub(r"\n\s*\n\s*\n+", "\n\n", out)
     return out.strip()
 
 
