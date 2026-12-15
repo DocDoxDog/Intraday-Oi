@@ -21,6 +21,14 @@ def test_discord_required_bundle_includes_h1_chart(monkeypatch):
     captured = []
 
     monkeypatch.setattr(discord, "_post_webhook", lambda content, files=None, **kwargs: captured.append((content, files)))
+    monkeypatch.setattr(
+        discord,
+        "_post_event_part",
+        lambda event_id, phase, part_number, content, files=None: (
+            (captured.append((content, files)), True)[1],
+            True,
+        ),
+    )
     monkeypatch.setattr(discord, "_load_state", lambda: {"sent": {}, "last_signature": None})
     monkeypatch.setattr(discord, "_save_state", lambda state: None)
     monkeypatch.setattr(discord, "_prepare_discord_attachment", lambda name, data: data)

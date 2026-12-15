@@ -6,6 +6,7 @@ The analysis text is the same deterministic customer narrative used by Telegram.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -23,6 +24,13 @@ from src.decision_object import (
     render_trade_plan_card,
 )
 from src.customer_briefing import render_macro_news
+from src.delivery_outbox import (
+    DeliveryOutboxUnavailable,
+    claim_delivery_outbox,
+    complete_delivery_outbox,
+    fail_delivery_outbox,
+)
+from hashlib import sha256
 
 
 def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, Any]:
@@ -524,6 +532,53 @@ def _post_webhook(
     raise last_error or RuntimeError("discord delivery failed")
 
 
+def send_weekly_report(
+    mode: str,
+    report: str,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Send an idempotent weekly digest, retrying only unsent chunks."""
+    if not enabled():
+        return False
+    if mode not in {"weekly_recap", "weekly_plan"}:
+        raise ValueError(f"UNKNOWN_WEEKLY_MODE:{mode}")
+
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        raise ValueError("WEEKLY_REPORT_TIME_MUST_BE_TIMEZONE_AWARE")
+    current = current.astimezone(UTC)
+    content = _to_discord_markdown(report)
+    chunks = _split_message(content)
+    if not chunks:
+        return False
+
+    iso_year, iso_week, _ = current.isocalendar()
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+    report_key = f"weekly:{mode}:{iso_year}-W{iso_week:02d}:{digest}"
+    state = _load_state()
+    _prune_sent(state, current)
+    state.setdefault("sent", {})
+    delivered_any = False
+
+    for index, chunk in enumerate(chunks, start=1):
+        chunk_key = f"{report_key}:part:{index}"
+        if chunk_key in state["sent"]:
+            continue
+        _post_webhook(chunk)
+        state["sent"][chunk_key] = current.isoformat()
+        _save_state(state)
+        delivered_any = True
+
+    if delivered_any:
+        print(
+            f"✅ Discord weekly digest delivered: {mode} "
+            f"{iso_year}-W{iso_week:02d} ({len(chunks)} parts)",
+            flush=True,
+        )
+    return delivered_any
+
+
 def _fmt_price(value: Any) -> str:
     try:
         return f"{float(value):,.2f}"
@@ -576,6 +631,75 @@ def _scenario_block(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
     except Exception as exc:
         print(f"🟠 Discord trade-scenario block skipped: {type(exc).__name__}: {exc}", flush=True)
         return ""
+
+
+def _post_event_part(
+    event_id: str,
+    phase: str,
+    part_number: int,
+    content: str,
+    files: list[tuple[str, bytes]] | None = None,
+) -> tuple[bool, bool]:
+    """Claim and post exactly one Discord text/image part through the outbox.
+
+    Returns (complete, newly_sent). A previously SENT identical part counts as
+    complete but does not contact Discord again. A live lease or payload
+    conflict fails closed.
+    """
+    image_hashes = [
+        {"name": name, "sha256": sha256(data).hexdigest()}
+        for name, data in (files or [])
+    ]
+    payload = {
+        "content": str(content or ""),
+        "images": image_hashes,
+    }
+    part_phase = f"{str(phase or 'EVENT').upper()}:PART:{max(1, int(part_number)):04d}"
+    recipient = os.environ.get("OI_DISCORD_OUTBOX_RECIPIENT_ID", "default-webhook").strip()
+    claim = claim_delivery_outbox(
+        channel="discord",
+        recipient_id=recipient,
+        event_id=str(event_id),
+        phase=part_phase,
+        payload=payload,
+    )
+    if not claim.claimed:
+        if claim.status == "SENT":
+            return True, False
+        raise DeliveryOutboxUnavailable(f"DISCORD_EVENT_OUTBOX_{claim.status}")
+
+    try:
+        _post_webhook(content, files)
+    except Exception as exc:
+        try:
+            fail_delivery_outbox(
+                claim,
+                channel="discord",
+                recipient_id=recipient,
+                event_id=str(event_id),
+                phase=part_phase,
+                message_count=0,
+                error=type(exc).__name__,
+            )
+        except Exception as outbox_error:
+            print(
+                f"🟠 Discord outbox failure state unavailable for {event_id} part {part_number}: "
+                f"{type(outbox_error).__name__}",
+                flush=True,
+            )
+        raise
+
+    completed = complete_delivery_outbox(
+        claim,
+        channel="discord",
+        recipient_id=recipient,
+        event_id=str(event_id),
+        phase=part_phase,
+        message_count=1,
+    )
+    if not completed:
+        raise DeliveryOutboxUnavailable("DISCORD_EVENT_OUTBOX_LEASE_LOST_AFTER_SEND")
+    return True, True
 
 
 def send_event_updates(
@@ -675,28 +799,39 @@ def send_event_updates(
         chunks = _split_message("\n\n".join(x for x in parts if x))
         sent_chunks = 0
         delivery_complete = True
+        event_phase = str(item.get("context") or "EVENT").upper()
 
-        for position, chunk in enumerate(chunks):
+        for position, chunk in enumerate(chunks, start=1):
             try:
-                # Text is sent without attachments. Keeping charts out of the
-                # text message prevents Discord's multi-image mosaic layout.
-                _post_webhook(chunk)
+                # Text is sent without attachments. Each part is claimed
+                # independently so a retry never re-sends an earlier part.
+                _complete, newly_sent = _post_event_part(
+                    key, event_phase, position, chunk,
+                )
+                sent_chunks += int(newly_sent)
             except Exception as exc:
                 delivery_complete = False
-                print(f"⚠️ Discord delivery failed for {key} (part {position + 1}/{len(chunks)}): {exc}", flush=True)
+                print(
+                    f"⚠️ Discord delivery failed for {key} "
+                    f"(part {position}/{len(chunks)}): {type(exc).__name__}",
+                    flush=True,
+                )
                 break
-            sent_chunks += 1
 
         if delivery_complete and image_files:
             for image_index, (image_name, image_data) in enumerate(image_files, start=1):
+                part_number = len(chunks) + image_index
                 try:
                     label = f"📈 {image_index}/{len(image_files)} — {image_name.rsplit('.', 1)[0]}"
-                    _post_webhook(label, [(image_name, image_data)])
-                    sent_chunks += 1
+                    _complete, newly_sent = _post_event_part(
+                        key, event_phase, part_number, label, [(image_name, image_data)],
+                    )
+                    sent_chunks += int(newly_sent)
                 except Exception as exc:
                     delivery_complete = False
                     print(
-                        f"⚠️ Discord image delivery failed for {key} ({image_name}): {exc}",
+                        f"⚠️ Discord image delivery failed for {key} ({image_name}): "
+                        f"{type(exc).__name__}",
                         flush=True,
                     )
                     break

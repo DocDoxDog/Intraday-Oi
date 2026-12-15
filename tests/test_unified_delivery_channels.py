@@ -120,6 +120,11 @@ def test_discord_event_cards_build_one_shared_decision_object(monkeypatch):
     monkeypatch.setattr(discord, "render_trade_plan_card", lambda decision: "TRADE")
     monkeypatch.setattr(discord, "render_macro_news", lambda parsed, ai: "")
     monkeypatch.setattr(discord, "_post_webhook", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        discord,
+        "_post_event_part",
+        lambda event_id, phase, part_number, content, files=None: (True, True),
+    )
 
     delivered = discord.send_event_updates(_parsed(), {}, event_actions=[], images=[])
 
