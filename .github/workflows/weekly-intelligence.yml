@@ -14,10 +14,15 @@ on:
         options:
           - weekly_recap
           - weekly_plan
+      dry_run:
+        description: "Preview the report without contacting Telegram, Discord or LINE"
+        required: true
+        default: true
+        type: boolean
 
 concurrency:
   group: weekly-gold-intelligence
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   weekly:
@@ -38,6 +43,8 @@ jobs:
       DISCORD_TIMEOUT_SECONDS: "15"
       DISCORD_GLOBAL_COOLDOWN_MINUTES: "45"
       OI_DISCORD_EVENT_STATE_PATH: .runtime/discord_event_delivery.json
+      OI_WEEKLY_DELIVERY_STATE_PATH: .runtime/weekly_delivery_state.json
+      OI_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
       OI_RUN_MODE: ${{ inputs.weekly_mode || (github.event.schedule == '0 3 * * 6' && 'weekly_recap' || 'weekly_plan') }}
       PYTHONUNBUFFERED: "1"
     steps:
@@ -50,6 +57,14 @@ jobs:
           key: intraday-oi-weekly-discord-${{ github.run_id }}
           restore-keys: |
             intraday-oi-weekly-discord-
+
+      - name: Restore weekly recipient delivery state
+        uses: actions/cache/restore@v4
+        with:
+          path: .runtime/weekly_delivery_state.json
+          key: intraday-oi-weekly-delivery-${{ github.run_id }}
+          restore-keys: |
+            intraday-oi-weekly-delivery-
 
       - name: Restore durable Telegram recipient cache
         uses: actions/cache/restore@v4
@@ -93,10 +108,10 @@ jobs:
       - name: Compile weekly intelligence
         run: python -m compileall -q src scripts
 
-      - name: Test weekly policy and module
+      - name: Test weekly policy, report and delivery contract
         run: |
-          python -m pytest -q tests/test_run_policy.py
-          python -c "from src.weekly_intelligence import build_weekly_report; print('weekly module import OK')"
+          python -m pytest -q tests/test_run_policy.py tests/test_weekly_intelligence.py tests/test_discord_event_delivery.py
+          python -c "from src.weekly_intelligence import build_weekly_report, send_weekly_report; print('weekly module import OK')"
 
       - name: Run weekly intelligence
         run: python -m src.main
@@ -131,3 +146,10 @@ jobs:
         with:
           path: .runtime/discord_event_delivery.json
           key: intraday-oi-weekly-discord-${{ github.run_id }}
+
+      - name: Save weekly recipient delivery state
+        if: always() && hashFiles('.runtime/weekly_delivery_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .runtime/weekly_delivery_state.json
+          key: intraday-oi-weekly-delivery-${{ github.run_id }}
