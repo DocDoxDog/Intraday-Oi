@@ -15,7 +15,7 @@ def _plan(**overrides):
         "order_type": "BUY_LIMIT",
         "entry": 4200.0,
         "stop": 4190.0,
-        "targets": [4210.0, 4220.0, 4230.0, 4240.0],
+        "targets": [4210.0, 4220.0, 4230.0, 4240.0, 4250.0],
         "confidence": "MODERATE",
         "risk": {"status": "PASS"},
         "evidence_refs": ["PRICE", "OI"],
@@ -83,3 +83,18 @@ def test_append_signal_ledger_uses_insert_once_upsert_and_does_not_update_existi
         "on_conflict": "signal_id",
         "ignore_duplicates": True,
     }
+
+
+def test_signal_ledger_persists_fifth_target_and_identity_includes_it(monkeypatch):
+    plan = _plan()
+    monkeypatch.setattr(journal, "build_plan_journal_rows", lambda *_: [deepcopy(plan)])
+    parsed = {"observed_at": plan["as_of"]}
+    original = journal.build_signal_plan_ledger_rows(parsed, {}, snapshot_id=10)[0]
+
+    assert original["tp5"] == 4250.0
+
+    changed = _plan(targets=[4210.0, 4220.0, 4230.0, 4240.0, 4251.0])
+    monkeypatch.setattr(journal, "build_plan_journal_rows", lambda *_: [deepcopy(changed)])
+    next_signal = journal.build_signal_plan_ledger_rows(parsed, {}, snapshot_id=10)[0]
+
+    assert original["signal_id"] != next_signal["signal_id"]
