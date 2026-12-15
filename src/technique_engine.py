@@ -211,7 +211,8 @@ def _crt(rows, atr, current, timeframe):
     groups = _htf_groups(rows, timeframe)
     tf_name = "H4" if timeframe == "h1" else "H1"
     if len(groups) < 3:
-        return _empty("need HTF candles")+    # Last group is still forming; allow it as a live C2.
+        return _empty("need HTF candles")
+    # Last group is still forming; allow it as a live C2.
     for k in range(len(groups) - 1, 1, -1):
         c2, c1 = groups[k], groups[k - 1]
         forming = k == len(groups) - 1
