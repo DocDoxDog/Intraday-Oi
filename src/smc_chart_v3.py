@@ -24,6 +24,7 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 from matplotlib.ticker import FuncFormatter, MultipleLocator
 
 from src import technique_engine as te
+from src.plan_overlay import load_plan_view
 from src.tv_chart import (
     BG, DOWN, GRID, LEFT_MARGIN, FUTURE_SLOTS, MONO, MUTED, TEXT, UP,
     _draw_candles, _draw_header, _draw_oi_overlay, _extract_candles,
@@ -232,6 +233,35 @@ def _draw_tdt(ax, res, off):
                     bbox=dict(boxstyle="round,pad=0.16", facecolor="#a78bfa" if key else "#334155", edgecolor="none"))
 
 
+def _draw_plan(ax, plan, current, right, count):
+    long_ = plan["side"] == "LONG"
+    filled = plan["mode"] == "FILLED"
+    x0 = max(count - 22, 0) if filled else count - 1
+    solid = (0, ()) if filled else (0, (5, 3))
+    tag = f"{plan['side']} {plan['status']}" + (f" {plan['r']:+.2f}R" if filled and plan.get("r") is not None else "")
+    ent_c, sl_c, tp_c = "#60a5fa", "#f87171", "#4ade80"
+    tp_top = plan["targets"][0]["price"]
+    ax.add_patch(Rectangle((x0, min(plan["entry"], tp_top)), right - x0, abs(tp_top - plan["entry"]), facecolor=tp_c,
+                           edgecolor="none", alpha=0.07 if filled else 0.05, zorder=1.4))
+    ax.add_patch(Rectangle((x0, min(plan["entry"], plan["stop"])), right - x0, abs(plan["entry"] - plan["stop"]),
+                           facecolor=sl_c, edgecolor="none", alpha=0.07 if filled else 0.05, zorder=1.4))
+    for lv, c, name in [(plan["entry"], ent_c, "ENTRY"), (plan["stop"], sl_c, "SL")]:
+        ax.plot([x0, right], [lv, lv], color=c, linewidth=1.5 if filled else 1.1, linestyle=solid, zorder=9)
+        _rlabel(ax, lv, f"{name} {lv:.1f}", c)
+    if plan.get("active_stop") is not None:
+        a = plan["active_stop"]
+        ax.plot([x0, right], [a, a], color="#fbbf24", linewidth=1.1, linestyle=(0, (2, 2)), zorder=9)
+        _rlabel(ax, a, f"SL now {a:.1f}", "#fbbf24")
+    for t in plan["targets"]:
+        c = tp_c
+        ax.plot([x0, right], [t["price"], t["price"]], color=c, linewidth=1.1 if not t["hit"] else 1.6,
+                linestyle=solid if t["hit"] or filled else (0, (3, 3)), alpha=1.0 if t["hit"] else 0.8, zorder=9)
+        _rlabel(ax, t["price"], f"{t['label']} {t['price']:.1f}" + (" ✓" if t["hit"] else ""), c)
+    ax.annotate(f"PLAN · {tag}", (x0 + 0.3, plan["entry"]), xytext=(0, 12 if long_ else -12), textcoords="offset points",
+                color="#e2e8f0", fontsize=8.8, fontweight="bold", fontfamily=MONO, ha="left", va="center", zorder=16,
+                bbox=dict(boxstyle="round,pad=0.2", facecolor="#0b1118", edgecolor=ent_c, linewidth=0.8))
+
+
 def _draw_wyckoff(ax, res, off, right):
     rg = res.get("range")
     if not rg:
@@ -360,7 +390,13 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
 
     lows = [c["low"] for c in candles] + [float(current)]
     highs_ = [c["high"] for c in candles] + [float(current)]
+    plan = load_plan_view(parsed)
     lo, hi = min(lows), max(highs_)
+    if plan:
+        reach = max((hi - lo) * 1.2, 30.0)
+        for lv in [plan["entry"], plan["stop"], *[t["price"] for t in plan["targets"][:2]]]:
+            if abs(lv - float(current)) <= reach:
+                lo, hi = min(lo, lv), max(hi, lv)
     pad = max((hi - lo) * 0.10, 4.0)
     low, high = lo - pad, hi + pad
 
@@ -420,6 +456,8 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
             _draw_tdt(ax, techniques["TDT"], off)
         _draw_confluence(ax, zones, right)
 
+    if plan:
+        _draw_plan(ax, plan, current, right, count)
     ax.axhline(current, color="#22c55e", linewidth=1.1, linestyle=(0, (1.5, 2.5)), zorder=20)
     ax.annotate(
         f" {_fmt(current)} ", xy=(1.0, current), xycoords=("axes fraction", "data"), xytext=(3, 0),
