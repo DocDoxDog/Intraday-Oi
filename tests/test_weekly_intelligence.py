@@ -221,7 +221,7 @@ def test_weekly_delivery_skips_recipients_after_successful_send(monkeypatch, tmp
 
     monkeypatch.setattr(telegram, "send_news", fake_telegram)
     monkeypatch.setattr(line, "send_news", fake_line)
-    monkeypatch.setattr(discord, "send_weekly_report", fake_discord)
+    monkeypatch.setattr(discord, "send_weekly_report", fake_discord, raising=False)
     now = datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)
 
     first = weekly.send_weekly_report("weekly_recap", now=now)
