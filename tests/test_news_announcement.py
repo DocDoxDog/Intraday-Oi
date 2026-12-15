@@ -403,3 +403,67 @@ def test_normalization_maps_estimate_and_prev_aliases():
     row = item.as_legacy_dict()
     assert row["forecast"] == "95K"
     assert row["previous"] == "90K"
+
+
+def test_news_collection_health_distinguishes_partial_failure_from_no_news(monkeypatch):
+    from src.news_announcement import (
+        NewsSource,
+        collect_news_with_health,
+    )
+
+    sources = (
+        NewsSource("EMPTY_OK", "https://feed.test/empty.xml", "rss"),
+        NewsSource("BLOCKED", "https://feed.test/blocked.xml", "rss"),
+    )
+    monkeypatch.setattr("src.news_announcement.NEWS_SOURCES", sources)
+
+    class Response:
+        def __init__(self, body, content_type="application/rss+xml"):
+            self.text = body
+            self.headers = {"content-type": content_type}
+        def raise_for_status(self):
+            return None
+
+    def fake_get(url, **_kwargs):
+        if url.endswith("blocked.xml"):
+            return Response("<html>blocked</html>", "text/html")
+        return Response("<rss><channel></channel></rss>")
+
+    monkeypatch.setattr("src.news_announcement.requests.get", fake_get)
+    result = collect_news_with_health(
+        detected_at=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    )
+
+    assert result.items == []
+    assert result.status == "PARTIAL"
+    assert result.sources_attempted == 2
+    assert result.sources_succeeded == 1
+    assert result.sources_failed == 1
+    assert result.source_errors == ("BLOCKED:ValueError",)
+
+
+def test_news_collection_health_reports_no_news_only_when_all_sources_healthy(monkeypatch):
+    from src.news_announcement import (
+        NewsSource,
+        collect_news_with_health,
+    )
+
+    sources = (
+        NewsSource("EMPTY_A", "https://feed.test/a.xml", "rss"),
+        NewsSource("EMPTY_B", "https://feed.test/b.xml", "rss"),
+    )
+    monkeypatch.setattr("src.news_announcement.NEWS_SOURCES", sources)
+
+    class Response:
+        text = "<rss><channel></channel></rss>"
+        headers = {"content-type": "application/rss+xml"}
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr("src.news_announcement.requests.get", lambda *_args, **_kwargs: Response())
+    result = collect_news_with_health()
+
+    assert result.status == "NO_NEWS"
+    assert result.sources_attempted == 2
+    assert result.sources_succeeded == 2
+    assert result.sources_failed == 0
