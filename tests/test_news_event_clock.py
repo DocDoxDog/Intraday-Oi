@@ -175,3 +175,33 @@ def test_customer_news_card_stage_is_suppressed_but_released_stage_can_fire():
     released = select_customer_news_card_actions([released_row], now=now)
     assert released[0]["event_phase"] == "RELEASED"
     assert filter_unsent_actions(released, sent) == released
+
+
+def test_scheduled_event_identity_is_canonical_across_feed_sources():
+    from intelligence.news.event_clock import canonical_event_id, event_key
+
+    first = item(
+        "2026-12-15T13:30:00Z",
+        source="Forex Factory",
+        external_id="provider-a-123",
+        headline="USD — CPI",
+    )
+    second = item(
+        datetime(2026, 12, 15, 13, 30, tzinfo=UTC),
+        source="BLS Calendar",
+        external_id="provider-b-456",
+        headline="CPI",
+        currency="USD",
+    )
+
+    assert canonical_event_id(first) == canonical_event_id(second)
+    assert event_key(first, "PRE_T15") == event_key(second, "PRE_T15")
+    assert event_key(first, "PRE_T15") != event_key(second, "RELEASE")
+
+
+def test_canonical_scheduled_identity_changes_when_event_time_changes():
+    from intelligence.news.event_clock import canonical_event_id
+
+    first = item("2026-12-15T13:30:00Z", headline="USD — CPI")
+    later = item("2026-12-15T13:31:00Z", headline="USD — CPI")
+    assert canonical_event_id(first) != canonical_event_id(later)
