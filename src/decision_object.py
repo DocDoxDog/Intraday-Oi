@@ -1768,7 +1768,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
                 expires_at=decision.expires_at_ict,
             ),
         ]
-        return sanitize_customer_card("\\n".join(blocks), card="trade")
+        return sanitize_customer_card("\n".join(blocks), card="trade")
 
     if decision.action == "NO TRADE" or decision.data_truth != "FRESH":
         return ""
@@ -1803,7 +1803,7 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
                 expires_at=decision.expires_at_ict,
             ),
         ])
-    return sanitize_customer_card("\\n".join(blocks), card="trade")
+    return sanitize_customer_card("\n".join(blocks), card="trade")
 
 
 __all__ = [
