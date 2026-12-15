@@ -297,3 +297,84 @@ def test_news_context_reaches_analyst_with_ranked_fields(monkeypatch):
     assert "ย่อหน้าที่สอง" not in instruction
     assert "NOW → CHANGE → WHY → CONFLICT → ACTION" not in instruction
     assert captured["dynamic"]["priority"] == ["ONE_UNIFIED_MARKET_STORY"]
+
+
+def test_analyst_envelope_contains_immutable_five_target_execution_authority(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        supabot_llm,
+        "generate_market_narrative",
+        lambda envelope, static_prefix, dynamic: (
+            captured.update(envelope=envelope, dynamic=dynamic),
+            _fake_generate(envelope, static_prefix, dynamic),
+        )[1],
+    )
+    parsed = {
+        "product_symbol": "GC",
+        "contract": "GC",
+        "future_price": 4300,
+        "cfd_price": 4297,
+        "observed_at": "2026-12-15T08:00:00+00:00",
+        "raw_series": {
+            "market_state": {"levels": {"support_current": 4280, "resistance_current": 4320}},
+            "canonical_execution_plan": {
+                "state": "ARMED",
+                "trade_permission": "WAIT_CONFIRMATION",
+                "primary_setup": {
+                    "side": "LONG",
+                    "route": "LONG_RECLAIM",
+                    "order_type": "BUY_LIMIT",
+                    "state": "ARMED",
+                    "entry": 4290,
+                    "stop": 4270,
+                    "targets": [4310, 4320, 4330, 4340, 4350],
+                    "risk": {"status": "PASS"},
+                },
+            },
+            "strike_rows": [],
+            "totals": {},
+            "gex": {},
+        },
+    }
+
+    result = supabot_llm.analyze_with_supabot(parsed)
+    lock = captured["envelope"]["input_payload"]["decision_authority_lock"]
+
+    assert lock["version"] == "decision-authority.v2"
+    assert lock["direction"] == "LONG"
+    assert lock["order_type"] == "BUY_LIMIT"
+    assert lock["entry_price"] == "4290"
+    assert lock["stop_loss"] == "4270"
+    assert lock["targets"] == ["4310", "4320", "4330", "4340", "4350"]
+    assert lock["risk_gate_status"] == "PASS"
+    assert lock["trade_permission"] == "WAIT_CONFIRMATION"
+    assert lock["execution_ready"] is False
+    assert captured["dynamic"]["decision_authority_lock"] == lock
+    assert result["decision_authority_lock"] == lock
+
+
+def test_analyst_runtime_quality_degradation_is_not_sent_to_llm(monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        supabot_llm,
+        "generate_market_narrative",
+        lambda *args, **kwargs: (called.append(True) or _fake_generate(args[0],)),
+    )
+    parsed = {
+        "product_symbol": "GC",
+        "contract": "GC",
+        "raw_series": {
+            "runtime_quality": {"status": "DEGRADED", "delivery_allowed": False},
+            "market_state": {},
+            "strike_rows": [],
+            "totals": {},
+            "gex": {},
+        },
+    }
+
+    try:
+        supabot_llm.analyze_with_supabot(parsed)
+    except supabot_llm.SupaBOTLLMError:
+        pass
+
+    assert called == []
