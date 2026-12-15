@@ -18,7 +18,7 @@ def _calendar_field(calendar: dict, *keys: str) -> tuple[str | None, str | None]
 
 
 _MEASUREMENT_RE = re.compile(
-    r"^\\s*([+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|[+-]?\\.\\d+)\\s*([A-Za-z%]+)?\\s*$"
+    r"^\s*([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[+-]?\.\d+)\s*([A-Za-z%]+)?\s*$"
 )
 
 
@@ -144,7 +144,7 @@ def normalize_news(raw:dict, *,detected_at:datetime)->NewsItem:
             calendar_retrieved_at = None
 
     actual = _calendar_value("actual")
-    forecast_value, forecast_key = _calendar_field(calendar, "forecast", "consensus", "estimate")
+    forecast_value, _forecast_field_key = _calendar_field(calendar, "forecast", "consensus", "estimate")
     actual_source = calendar.get("actual_source")
     forecast_source = calendar.get("forecast_source")
     surprise = validate_surprise(
