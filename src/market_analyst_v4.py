@@ -631,7 +631,9 @@ def render_customer_report(
     call_wall = options.get("call_wall")
 
     header = [
-        f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict} น.</b>",
+        "<b>OI BOT:</b>",
+        f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>",
+        f"<b>สถานะตลาด:</b> {escape(decision.market_state)} · <b>คุณภาพข้อมูล:</b> {escape(decision.data_truth)}",
         f"CFD: {display(cfd)} | FUT: {display(fut)} | BASIS: {signed(basis)}",
         f"IV: {display(iv)}% | DTE: {display(dte)} วัน | MAX PAIN: {display(max_pain)}",
         f"NET GEX: {money_millions(net_gex)} | GAMMA: {escape(gamma_regime)}",
@@ -663,8 +665,20 @@ def render_customer_report(
             "ระบบจึงงดใช้ข้อความวิเคราะห์รูปแบบเก่าและไม่อนุญาตให้เปิดสถานะใหม่"
         ]
 
-    analysis = "\n".join(header) + "\n\n" + "\n\n".join(paragraphs)
+    safe_paragraphs = [
+        sanitize_customer_card(paragraph, card="analysis")
+        for paragraph in paragraphs
+    ]
+    safe_paragraphs = [item for item in safe_paragraphs if item]
+    if not safe_paragraphs:
+        # Deterministic evidence-backed prose replaces a narrative that
+        # contains ticket fields or execution instructions.
+        fallback = render_market_analysis_card(decision)
+        return fallback, render_trade_plan_card(decision)
+
+    analysis = "\n".join(header) + "\n\n" + "\n\n".join(safe_paragraphs)
     analysis = sanitize_customer_card(analysis, card="analysis")
+
 
     trade_decision = decision
     if decision.action in {"BUY", "SELL"}:
