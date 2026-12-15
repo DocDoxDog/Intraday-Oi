@@ -1303,7 +1303,7 @@ def sanitize_customer_card(text: str, *, card: str) -> str:
             r"(?i)(?:\bENTRY\b|\bSL\s*:|\bSTOP\s*LOSS\b|"
             r"\bTP[1-5]\s*:|\bTAKE\s*PROFIT\b|\bTRIGGER\b|"
             r"\b(?:BUY|SELL)\s+(?:STOP|LIMIT|NOW)\b|"
-            r"\bORDER\s*TYPE\b|คำสั่ง\s*(?:ซื้อ|ขาย)|จุดเข้า\s*[:：])"
+            r"\bORDER\s*TYPE\b|(?:เปิด|ส่ง)\s*คำสั่ง(?:ซื้อ|ขาย)|จุดเข้า\s*[:：])"
         )
         out = "\n\n".join(
             paragraph
