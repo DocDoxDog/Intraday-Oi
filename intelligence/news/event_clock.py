@@ -152,7 +152,7 @@ def canonical_event_id(item: dict[str, Any]) -> str:
             item.get("currency") or item.get("currency_code") or item.get("country") or ""
         ).strip().upper()
         title_source = headline
-        leading_currency = re.match(r"^([A-Z]{3})\\s*[-–—:]\\s*(.+)$", title_source, flags=re.I)
+        leading_currency = re.match(r"^([A-Z]{3})\s*[-–—:]\s*(.+)$", title_source, flags=re.I)
         if leading_currency:
             currency = currency or leading_currency.group(1).upper()
             title_source = leading_currency.group(2)
