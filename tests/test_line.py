@@ -76,7 +76,7 @@ def test_line_news_batches_long_report_and_audits_all_submitted_messages(monkeyp
         posted.append((recipient, list(messages)))
 
     monkeypatch.setattr(line, "_post_push", fake_push)
-    source = "ข่าว" * 26001
+    source = "N" * 26001
     line.send_news(
         source,
         recipient_ids=["user-1"],
