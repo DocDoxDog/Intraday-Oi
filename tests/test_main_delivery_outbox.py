@@ -100,11 +100,13 @@ def test_telegram_event_sender_sends_only_claimed_recipients(monkeypatch):
         return callback
 
     monkeypatch.setattr(main, "_make_outbox_delivery_audit", fake_audit)
-    monkeypatch.setattr(
-        main.telegram,
-        "send_news",
-        lambda message, *, chat_ids, audit_callback=None: sent.extend(chat_ids),
-    )
+    def fake_send_news(message, *, chat_ids, audit_callback=None):
+        sent.extend(chat_ids)
+        for cid in chat_ids:
+            if audit_callback:
+                audit_callback("SENT", cid, 1, None)
+
+    monkeypatch.setattr(main.telegram, "send_news", fake_send_news)
 
     result = main._send_telegram_event_with_outbox(
         "news alert",
@@ -138,11 +140,13 @@ def test_line_event_sender_sends_only_claimed_recipients(monkeypatch):
         return callback
 
     monkeypatch.setattr(main, "_make_outbox_delivery_audit", fake_audit)
-    monkeypatch.setattr(
-        main.line,
-        "send_news",
-        lambda message, *, recipient_ids, audit_callback=None: sent.extend(recipient_ids),
-    )
+    def fake_send_news(message, *, recipient_ids, audit_callback=None):
+        sent.extend(recipient_ids)
+        for cid in recipient_ids:
+            if audit_callback:
+                audit_callback("SENT", cid, 1, None)
+
+    monkeypatch.setattr(main.line, "send_news", fake_send_news)
 
     result = main._send_line_event_with_outbox(
         "news alert",
