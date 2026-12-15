@@ -61,25 +61,22 @@ def _parsed(*, truth: str | None = None) -> dict:
 
 
 def test_one_decision_object_drives_both_cards_without_contradiction():
-    parsed = _parsed()
-    decision = build_decision_object(parsed, {})
+    decision = build_decision_object(_parsed(), {})
     analysis = render_market_analysis_card(decision)
-    trade = render_trade_plan_card(decision)
+    ticket = render_trade_plan_card(decision)
 
     assert decision.action == "WAIT"
-    assert "<b>สถานะตลาด:</b>" in analysis and "บีบตัวในกรอบ" in analysis
-    assert "<b>สถานะ:</b> รอ" in trade
+    assert "<b>OI BOT:</b>" in analysis
+    assert f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>" in analysis
+    assert "<b>สถานะตลาด:</b>" in analysis
+    assert "คำสั่งตอนนี้" not in analysis
+    assert "ความมั่นใจ" not in analysis
     assert "\n\n<b>1. Executive Thesis" in analysis
     assert "\n\n<b>2. Derivatives and Volatility Microstructure Analysis</b>" in analysis
-    assert "<b>Entry:</b>" in trade and "<b>SL:</b>" in trade and "<b>TP1:</b>" in trade
-    assert "/100" not in analysis
-    assert "SL:" not in analysis
-    assert "TP1:" not in analysis
-    assert "BUY STOP" not in analysis
-    assert "SELL STOP" not in analysis
-    assert "ห้ามไล่ราคา" not in analysis
-
-
+    assert "TRADE TICKET" in ticket
+    assert "Side: BUY" in ticket and "Order type: BUY_STOP" in ticket
+    assert all(label in ticket for label in ("Entry:", "SL:", "TP1:", "TP2:", "TP3:", "TP4:", "TP5:"))
+    assert all(token not in analysis for token in ("Entry:", "SL:", "TP1:", "TP5:", "BUY STOP", "SELL STOP"))
 def test_card_one_contains_no_execution_fields_or_raw_state():
     decision = build_decision_object(_parsed(), {})
     text = render_market_analysis_card(decision)
@@ -100,39 +97,24 @@ def test_card_two_is_concise_and_does_not_duplicate_analysis():
     decision = build_decision_object(_parsed(), {})
     text = render_trade_plan_card(decision)
 
-    assert "🎯 <b>XAUUSD TRADE PLAN" in text
+    assert "TRADE TICKET" in text
+    assert "Side: BUY" in text and "Order type: BUY_STOP" in text
+    assert all(label in text for label in ("Entry:", "SL:", "TP1:", "TP5:", "Issued:", "Expires:"))
+    assert "เงื่อนไขเข้า" not in text
+    assert "ยกเลิกแผน" not in text
+    assert "RR" not in text
     assert "โครงสร้าง Options / OI / Volatility" not in text
-    assert "โครงสร้างราคาและโมเมนตัม" not in text
-    assert "SL:" in text
-    assert "TP1:" in text
-    assert "แผนหลัก — BUY STOP" in text
-    assert "{ " not in text
-
-
 def test_stale_data_fails_closed_and_suppresses_execution():
-    parsed = _parsed(truth="STALE")
-    decision = build_decision_object(parsed, {})
+    decision = build_decision_object(_parsed(truth="STALE"), {})
     analysis = render_market_analysis_card(decision)
-    trade = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
     assert "<b>สถานะตลาด:</b> ข้อมูลยังไม่พร้อม" in analysis
-    assert "<b>สถานะ:</b> งดเปิดสถานะใหม่" in trade
-    assert "WAIT — รอสัญญาณ" not in trade
-    assert "Entry:" not in trade
-    assert "SL:" not in trade
-    assert "TP1:" not in trade
-
-
+    assert render_trade_plan_card(decision) == ""
 def test_invalid_data_fails_closed():
-    parsed = _parsed(truth="INVALID")
-    decision = build_decision_object(parsed, {})
-
+    decision = build_decision_object(_parsed(truth="INVALID"), {})
     assert decision.action == "NO TRADE"
-    assert "<b>สถานะ:</b> งดเปิดสถานะใหม่" in render_trade_plan_card(decision)
-    assert "WAIT — รอสัญญาณ" not in render_trade_plan_card(decision)
-
-
+    assert render_trade_plan_card(decision) == ""
 def test_combined_wall_is_preserved_as_one_structural_zone():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3776.33
@@ -323,28 +305,29 @@ def test_active_trade_is_preserved_when_new_entry_is_blocked():
         "side": "LONG",
         "entry": 3788.0,
         "active_stop": 3789.0,
-        "targets": [3800.0],
+        "order_type": "BUY_STOP",
+        "targets": [3800.0, 3810.0, 3820.0, 3830.0, 3840.0],
         "hit_tps": [],
     }
     decision = build_decision_object(parsed, {})
-    text = render_trade_plan_card(decision)
+    ticket = render_trade_plan_card(decision)
 
     assert decision.action == "NO TRADE"
-    assert "<b>สถานะ:</b> ถือ BUY อยู่" in text
-    assert "<b>Entry:</b> 3,788.00" in text
-    assert "ให้รอจนกว่าข้อมูลสำคัญจะกลับมาใช้งานได้" not in text
-
-
+    assert "ACTIVE POSITION" in ticket
+    assert "Side: BUY" in ticket
+    assert "Entry: 3,788.00" in ticket
+    assert "TP5: 3,840.00" in ticket
 def test_partial_data_fails_closed_and_has_low_confidence():
     parsed = _parsed()
     parsed["raw_series"]["data_truth"] = "PARTIAL"
     decision = build_decision_object(parsed, {})
+    analysis = render_market_analysis_card(decision)
 
     assert decision.action == "NO TRADE"
     assert decision.confidence == "LOW"
-    assert "งดเปิดสถานะใหม่" in render_market_analysis_card(decision)
-
-
+    assert "ข้อมูลบางส่วนไม่สดหรือไม่ครบ" in analysis
+    assert "ไม่ควรใช้ข้อมูลชุดนี้ประกอบการเปิดสถานะใหม่" in analysis
+    assert render_trade_plan_card(decision) == ""
 def test_buy_stop_without_side_infers_long_direction():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"] = {
@@ -432,18 +415,10 @@ def test_armed_incomplete_route_is_described_but_does_not_publish_partial_levels
     }
 
     decision = build_decision_object(parsed, ai)
-    card = render_trade_plan_card(decision)
-
     assert decision.action == "WAIT"
     assert decision.primary_scenario["execution_state"] == "ARMED"
     assert decision.primary_scenario["plan_complete"] is False
-    assert "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข" in card
-    assert "ระดับ Entry / SL / TP ยังไม่ครบจากข้อมูลที่ยืนยันได้" in card
-    assert "Entry:" not in card
-    assert "SL:" not in card
-    assert "TP1:" not in card
-
-
+    assert render_trade_plan_card(decision) == ""
 def test_confirmed_primary_setup_requires_permission_before_action():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"] = {
@@ -483,17 +458,8 @@ def test_no_trade_setup_suppresses_partial_entry_stop_and_target_values():
     }
 
     decision = build_decision_object(parsed, {})
-    card = render_trade_plan_card(decision)
-
     assert decision.action == "NO TRADE"
-    assert "งดเปิดสถานะใหม่" in card
-    assert "WAIT — รอสัญญาณ" not in card
-    assert "3,780.00" not in card
-    assert "3,790.00" not in card
-    assert "3,760.00" not in card
-    assert "Entry:" not in card and "SL:" not in card and "TP1:" not in card
-
-
+    assert render_trade_plan_card(decision) == ""
 def test_route_only_execution_selects_route_matching_structural_bias():
     parsed = _parsed()
     parsed["raw_series"].pop("canonical_execution_plan", None)
@@ -534,13 +500,7 @@ def test_route_only_execution_selects_route_matching_structural_bias():
     assert decision.primary_scenario["entry_price"] == 105.0
     assert decision.primary_scenario["sl"] == 108.0
     assert decision.primary_scenario["tp1"] == 99.0
-    card = render_trade_plan_card(decision)
-    assert "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข" in card
-    assert "<b>Entry:</b> 105.00" in card
-    assert "<b>SL:</b> 108.00" in card
-    assert "<b>TP1:</b> 99.00" in card
-
-
+    assert render_trade_plan_card(decision) == ""
 def test_only_structured_liquidity_sweep_is_rendered_as_observed_evidence():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["liquidity"] = {
@@ -594,22 +554,13 @@ def test_failed_delivery_quote_is_labelled_stale_and_hides_new_entry_levels():
     decision = build_decision_object(parsed, {"price_refresh": {"status": "FAILED"}})
 
     analysis = render_market_analysis_card(decision)
-    trade = render_trade_plan_card(decision)
 
     assert decision.price_reference["quality_status"] == "STALE"
     assert decision.confidence == "LOW"
     assert "unavailable" in analysis
-    assert "STALE" not in trade
-    assert "WAIT — รอสัญญาณ BUY" in trade
-    assert "Entry:" not in trade and "SL:" not in trade and "TP1:" not in trade
-    assert "unavailable" not in trade
-    assert "Snapshot:" not in trade
-    assert "not Exness XAUUSDm execution price" not in trade
-
-
-
-
-def test_stale_price_plan_keeps_sell_trigger_condition_not_refresh_diagnostic():
+    assert "STALE" in analysis
+    assert render_trade_plan_card(decision) == ""
+def test_stale_price_plan_emits_no_new_ticket():
     parsed = _parsed()
     parsed["delivery_price_snapshot"] = {
         "price": 3802.5,
@@ -625,7 +576,7 @@ def test_stale_price_plan_keeps_sell_trigger_condition_not_refresh_diagnostic():
             "route": "SHORT_BREAKDOWN",
             "trigger": 3780.0,
             "stop": 3790.0,
-            "targets": [3770.0, 3760.0],
+            "targets": [3770.0, 3760.0, 3750.0, 3740.0, 3730.0],
             "conditions": ["waiting_for_buy_side_sweep"],
             "preferred_liquidity_event": "BUY_SIDE_SWEEP",
             "execution_ready": False,
@@ -633,16 +584,9 @@ def test_stale_price_plan_keeps_sell_trigger_condition_not_refresh_diagnostic():
     }
 
     decision = build_decision_object(parsed, {})
-    card = render_trade_plan_card(decision)
-
-    assert "WAIT — รอสัญญาณ SELL" in card
-    assert "รอให้ราคากวาดสภาพคล่องฝั่งซื้อ แล้วเกิดแรงปฏิเสธกลับลง" in card
-    assert "ราคาเปลี่ยนหลังวิเคราะห์" not in card
-    assert "ราคาอ้างอิงรอบส่งไม่ผ่านการตรวจสอบ" not in card
-    assert "Entry:" not in card and "SL:" not in card and "TP1:" not in card
-
-
-def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous_orders():
+    assert decision.action == "NO TRADE"
+    assert render_trade_plan_card(decision) == ""
+def test_trade_plan_card_omits_unvalidated_backup_and_never_shows_two_sides():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"]["trade_permission"] = "WAIT_CONFIRMATION"
     parsed["raw_series"]["canonical_execution_plan"]["primary_setup"].update({
@@ -650,7 +594,7 @@ def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous
         "side": "LONG",
         "trigger": 3791.33,
         "stop": 3786.33,
-        "targets": [3801.33, 3806.33],
+        "targets": [3801.33, 3806.33, 3811.33, 3816.33, 3821.33],
         "conditions": ["M15 ปิดเหนือ 3,791.33"],
     })
     parsed["raw_series"]["canonical_execution_plan"]["alternative_setup"] = {
@@ -665,20 +609,14 @@ def test_trade_plan_card_keeps_opposite_side_as_contingency_without_simultaneous
     }
 
     decision = build_decision_object(parsed, {})
-    card = render_trade_plan_card(decision)
+    ticket = render_trade_plan_card(decision)
 
     assert decision.primary_scenario["direction"] == "BUY"
     assert decision.alternative_scenario["direction"] == "SELL"
-    assert decision.alternative_scenario["trade_permission"] == "CONTINGENCY_ONLY"
-    assert "แผนหลัก — BUY STOP" in card
-    assert "แผนทางเลือก" not in card
-    assert "ระดับเข้าและจุดออกยังไม่ครบ" not in card
-    assert "Entry: 3,776.33" not in card
-    assert "SL: 3,782.33" not in card
-    assert "TP1: 3,766.33" not in card
-    assert "ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน" not in card
-
-
+    assert "TRADE TICKET" in ticket
+    assert "Side: BUY" in ticket
+    assert "Side: SELL" not in ticket
+    assert "BACKUP" not in ticket
 def test_gamma_regime_prefers_spot_side_of_flip_when_net_gex_conflicts():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["gamma"]["gamma_flip"] = 3790.0
@@ -769,7 +707,7 @@ def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
     assert "not a command" not in analysis.lower()
 
 
-def test_trade_plan_uses_order_type_five_targets_stop_distance_and_rr():
+def test_trade_ticket_contains_order_type_and_complete_five_target_ladder():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"] = {
         "state": "ARMED",
@@ -786,22 +724,23 @@ def test_trade_plan_uses_order_type_five_targets_stop_distance_and_rr():
     }
 
     decision = build_decision_object(parsed, {})
-    card = render_trade_plan_card(decision)
+    ticket = render_trade_plan_card(decision)
 
-    assert "แผนหลัก — SELL LIMIT" in card
-    assert "<b>Entry:</b> 3,790.00" in card
-    assert "<b>SL:</b> 3,798.00 (8.00 $)" in card
-    assert "<b>TP1:</b> 3,780.00 (1.25 RR)" in card
-    assert "<b>TP5:</b> 3,760.00 (3.75 RR)" in card
-
-
+    assert "Side: SELL" in ticket
+    assert "Order type: SELL_LIMIT" in ticket
+    assert "Entry: 3,790.00" in ticket
+    assert "SL: 3,798.00" in ticket
+    assert "TP1: 3,780.00" in ticket
+    assert "TP5: 3,760.00" in ticket
+    assert "RR" not in ticket
+    assert "conditions" not in ticket.lower()
 def test_contingency_plan_requires_five_source_derived_targets_and_renders_full_ladder():
     parsed = _parsed()
     execution = parsed["raw_series"]["canonical_execution_plan"]
     execution["primary_setup"].update({
         "route": "BUY_BREAKOUT",
         "side": "LONG",
-        "order_type": "BUY STOP",
+        "order_type": "BUY_STOP",
         "trigger": 3791.33,
         "entry": 3791.33,
         "stop": 3786.33,
@@ -817,20 +756,16 @@ def test_contingency_plan_requires_five_source_derived_targets_and_renders_full_
         "targets": [3786.00, 3781.00, 3776.00, 3771.00, 3766.00],
         "conditions": ["ราคาขึ้นทดสอบแนวต้าน", "M15 ปิดกลับต่ำกว่าโซน"],
     }
-    execution["contingency_plan"] = {
-        "is_ready": True,
-        "reason": "READY",
-    }
+    execution["contingency_plan"] = {"is_ready": True, "reason": "READY"}
 
     decision = build_decision_object(parsed, {})
-    card = render_trade_plan_card(decision)
+    ticket = render_trade_plan_card(decision)
 
     assert decision.contingency_plan["is_ready"] is True
-    assert "ระดับแผนทางเลือก" in card
-    assert "<b>Entry:</b> 3,796.00" in card
-    assert "<b>TP5:</b> 3,766.00" in card
-
-
+    assert "BACKUP — CONTINGENCY ONLY" in ticket
+    assert "Side: SELL" in ticket
+    assert "Entry: 3,796.00" in ticket
+    assert "TP5: 3,766.00" in ticket
 def test_contingency_explicit_false_suppresses_all_alternative_numeric_levels():
     parsed = _parsed()
     execution = parsed["raw_series"]["canonical_execution_plan"]
@@ -903,7 +838,7 @@ def test_contingency_placeholder_is_omitted_when_no_alternative_route_exists():
     assert "SL: -" not in card
 
 
-def test_confirmed_execution_is_rendered_as_buy_now_not_pending_order():
+def test_confirmed_execution_ticket_preserves_order_type_instead_of_command_language():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"] = {
         "state": "CONFIRMED",
@@ -919,14 +854,13 @@ def test_confirmed_execution_is_rendered_as_buy_now_not_pending_order():
     }
 
     decision = build_decision_object(parsed, {})
-    card = render_trade_plan_card(decision)
+    ticket = render_trade_plan_card(decision)
 
     assert decision.action == "BUY"
-    assert "แผนหลัก — BUY NOW" in card
-    assert "แผนหลัก — BUY STOP" not in card
-    assert "<b>TP5:</b> 3,821.33" in card
-
-
+    assert "Side: BUY" in ticket
+    assert "Order type: BUY_STOP" in ticket
+    assert "BUY NOW" not in ticket
+    assert "TP5: 3,821.33" in ticket
 def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
     parsed = _parsed()
     parsed["delivery_price_snapshot"] = {
@@ -950,7 +884,7 @@ def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
 
 
 
-def test_stale_spot_quote_hides_complete_pending_plan_but_not_active_trade():
+def test_stale_spot_quote_hides_new_ticket_but_active_position_ticket_remains():
     parsed = _parsed()
     parsed["delivery_price_snapshot"] = {
         "snapshot_id": "stale-pending-plan",
@@ -963,37 +897,26 @@ def test_stale_spot_quote_hides_complete_pending_plan_but_not_active_trade():
     }
     parsed["raw_series"]["canonical_execution_plan"]["primary_setup"].update({
         "side": "SHORT",
-        "conditions": [
-            "Buy-side Liquidity Sweep",
-            "Bearish Reaction",
-            "M15 ปิดต่ำกว่า 3,700.00",
-        ],
+        "conditions": ["Buy-side Liquidity Sweep", "Bearish Reaction"],
     })
     decision = build_decision_object(parsed, {})
-    card = render_trade_plan_card(decision)
-
     assert decision.action == "NO TRADE"
-    assert "WAIT — รอสัญญาณ SELL" in card
-    assert "Buy-side Liquidity Sweep จากนั้น Bearish Reaction" in card
-    assert "3,700.00" not in card
-    assert "STALE" not in card and "Snapshot:" not in card
-    for token in ("BUY STOP", "SELL STOP", "BUY LIMIT", "SELL LIMIT", "Entry:", "SL:", "TP1:"):
-        assert token not in card
+    assert render_trade_plan_card(decision) == ""
 
     parsed["raw_series"]["active_trade_state"] = {
         "status": "RUNNING",
         "side": "LONG",
         "entry": 3788.0,
         "active_stop": 3789.0,
-        "targets": [3800.0],
+        "order_type": "BUY_STOP",
+        "targets": [3800.0, 3810.0, 3820.0, 3830.0, 3840.0],
         "hit_tps": [],
     }
     active = build_decision_object(parsed, {})
-    active_card = render_trade_plan_card(active)
-    assert "ถือ BUY อยู่" in active_card
-    assert "<b>Entry:</b> 3,788.00" in active_card
-
-
+    active_ticket = render_trade_plan_card(active)
+    assert "ACTIVE POSITION" in active_ticket
+    assert "Side: BUY" in active_ticket
+    assert "Entry: 3,788.00" in active_ticket
 def test_renderer_rejects_contingency_placeholder_even_when_flagged_ready():
     from dataclasses import replace
 
@@ -1022,7 +945,7 @@ def test_renderer_rejects_contingency_placeholder_even_when_flagged_ready():
     assert "placeholder" not in card
 
 
-def test_primary_plan_with_invalid_stop_or_target_geometry_is_incomplete():
+def test_primary_plan_with_invalid_stop_or_target_geometry_emits_no_ticket():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"]["primary_setup"] = {
         "side": "SHORT",
@@ -1032,16 +955,9 @@ def test_primary_plan_with_invalid_stop_or_target_geometry_is_incomplete():
         "targets": [3785.0, 3784.0],
     }
     decision = build_decision_object(parsed, {})
-    card = render_trade_plan_card(decision)
-
     assert decision.primary_scenario["plan_complete"] is False
-    assert "ระดับ Entry / SL / TP ยังไม่ครบ" in card
-    assert "Entry: 3,790.00" not in card
-    assert "SL: 3,780.00" not in card
-
-
-
-def test_trade_plan_card_keeps_only_actionable_plan_details_without_repeated_risk_advice():
+    assert render_trade_plan_card(decision) == ""
+def test_trade_ticket_contains_only_execution_fields_and_short_lived_metadata():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"]["primary_setup"].update({
         "side": "SHORT",
@@ -1053,12 +969,12 @@ def test_trade_plan_card_keeps_only_actionable_plan_details_without_repeated_ris
         "conditions": ["ราคาทดสอบแนวต้าน", "M15 ปิดกลับลง"],
     })
 
-    card = render_trade_plan_card(build_decision_object(parsed, {}))
+    ticket = render_trade_plan_card(build_decision_object(parsed, {}))
 
-    assert "แผนหลัก — SELL LIMIT" in card
-    assert "Entry:" in card and "SL:" in card and "TP1:" in card
-    assert "เงื่อนไขเข้า:" in card
-    assert "ยกเลิกแผนเมื่อ:" in card
-    assert "หมดอายุ:" in card
-    assert "ตั้ง Stop Loss ทันที" not in card
-    assert "Stop Loss ตามกฎของระบบ" not in card
+    assert "TRADE TICKET" in ticket
+    assert "Side: SELL" in ticket and "Order type: SELL_LIMIT" in ticket
+    assert "Entry:" in ticket and "SL:" in ticket and "TP1:" in ticket and "TP5:" in ticket
+    assert "Issued:" in ticket and "Expires:" in ticket
+    assert "เงื่อนไขเข้า" not in ticket
+    assert "ยกเลิกแผน" not in ticket
+    assert "RR" not in ticket
