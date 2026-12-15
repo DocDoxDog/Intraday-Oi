@@ -23,8 +23,27 @@ LINE_PUSH_API = "https://api.line.me/v2/bot/message/push"
 MAX_MESSAGES_PER_REQUEST = 5
 
 
+LINE_MAX_TEXT_LENGTH = 5000
+
+
 def _text_message(text: str) -> dict:
-    return {"type": "text", "text": text[:5000]}
+    value = str(text or "")
+    if len(value) > LINE_MAX_TEXT_LENGTH:
+        raise ValueError("LINE_TEXT_MESSAGE_TOO_LONG")
+    return {"type": "text", "text": value}
+
+
+def _text_messages(text: str) -> list[dict]:
+    value = str(text or "")
+    chunks: list[str] = []
+    while len(value) > LINE_MAX_TEXT_LENGTH:
+        boundary = value.rfind("\n", 0, LINE_MAX_TEXT_LENGTH)
+        boundary = boundary + 1 if boundary > 0 else LINE_MAX_TEXT_LENGTH
+        chunks.append(value[:boundary])
+        value = value[boundary:]
+    if value or not chunks:
+        chunks.append(value)
+    return [_text_message(chunk) for chunk in chunks]
 
 
 def _image_message(url: str) -> dict:
@@ -139,21 +158,34 @@ def send_news(
     if not token:
         raise RuntimeError("LINE_CHANNEL_ACCESS_TOKEN ไม่ได้ตั้งค่า")
     plain = re.sub(r"<[^>]+>", "", news_text)
-    message = [_text_message(plain)]
+    messages = _text_messages(plain)
 
     if recipient_ids:
         errors: list[str] = []
         for recipient_id in sorted({str(x).strip() for x in recipient_ids if str(x).strip()}):
-            try:
-                _post_push(token, recipient_id, message)
-                if audit_callback:
-                    audit_callback("SENT", recipient_id, 1, None)
-                print(f"✅ ส่ง LINE NEWS PUSH สำเร็จให้ {recipient_id}")
-            except Exception as exc:
-                if audit_callback:
-                    audit_callback("FAILED", recipient_id, 0, str(exc))
-                errors.append(f"{recipient_id}: {exc}")
-                print(f"⚠️ LINE NEWS PUSH ล้มเหลวให้ {recipient_id}: {exc}")
+            sent_messages = 0
+            delivery_error = None
+            for start in range(0, len(messages), MAX_MESSAGES_PER_REQUEST):
+                chunk = messages[start:start + MAX_MESSAGES_PER_REQUEST]
+                try:
+                    _post_push(token, recipient_id, chunk)
+                    sent_messages += len(chunk)
+                except Exception as exc:
+                    delivery_error = str(exc)
+                    errors.append(f"{recipient_id}: {exc}")
+                    print(f"⚠️ LINE NEWS PUSH ล้มเหลวให้ {recipient_id}: {exc}")
+                    break
+            complete = sent_messages == len(messages)
+            if audit_callback:
+                status = "SENT" if complete else "PARTIAL" if sent_messages else "FAILED"
+                audit_callback(
+                    status,
+                    recipient_id,
+                    sent_messages,
+                    None if complete else delivery_error or f"DELIVERY_INCOMPLETE:{sent_messages}/{len(messages)}",
+                )
+            if complete:
+                print(f"✅ ส่ง LINE NEWS PUSH สำเร็จให้ {recipient_id} ({sent_messages} ข้อความ)")
         if errors:
             raise RuntimeError("LINE news delivery failed: " + " | ".join(errors))
         return
@@ -162,8 +194,9 @@ def send_news(
         print("⏭️ ข้าม LINE NEWS: ไม่มี authorized recipient และ public broadcast ไม่ได้เปิด")
         return
 
-    _post_broadcast(token, message)
-    print("✅ ส่ง LINE NEWS public broadcast สำเร็จ")
+    for start in range(0, len(messages), MAX_MESSAGES_PER_REQUEST):
+        _post_broadcast(token, messages[start:start + MAX_MESSAGES_PER_REQUEST])
+    print(f"✅ ส่ง LINE NEWS public broadcast สำเร็จ ({len(messages)} ข้อความ)")
 
 
 def _is_monthly_limit_error(exc: Exception) -> bool:
@@ -194,11 +227,12 @@ def send(
     if screenshot_url:
         messages.append(_image_message(screenshot_url))
     decision = build_decision_object(parsed, ai_result)
-    messages.extend([
-        _text_message(format_message(parsed, ai_result, decision=decision)),
-        _text_message(_levels_message(parsed, ai_result, decision=decision)),
-        _text_message(_trade_plan_message(parsed, ai_result, decision=decision)),
-    ])
+    for section in (
+        format_message(parsed, ai_result, decision=decision),
+        _levels_message(parsed, ai_result, decision=decision),
+        _trade_plan_message(parsed, ai_result, decision=decision),
+    ):
+        messages.extend(_text_messages(section))
 
     errors: list[str] = []
     quota_exhausted = False

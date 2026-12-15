@@ -50,3 +50,45 @@ def test_line_analysis_is_analysis_first_and_plain_language():
     assert "1️⃣" not in message
     assert "OI Change" not in message
     assert "Derivatives and Volatility Microstructure Analysis" in message
+
+
+def test_line_text_messages_split_without_losing_characters():
+    text = "ก" * 5000 + "tail\n" + "ข" * 7200
+    messages = line._text_messages(text)
+    joined = "".join(message["text"] for message in messages)
+    assert joined == text
+    assert all(0 < len(message["text"]) <= 5000 for message in messages)
+
+
+def test_line_text_message_rejects_oversize_payload():
+    import pytest
+
+    with pytest.raises(ValueError, match="LINE_TEXT_MESSAGE_TOO_LONG"):
+        line._text_message("x" * 5001)
+
+
+def test_line_news_batches_long_report_and_audits_all_submitted_messages(monkeypatch):
+    monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "token")
+    posted = []
+    events = []
+
+    def fake_push(token, recipient, messages):
+        posted.append((recipient, list(messages)))
+
+    monkeypatch.setattr(line, "_post_push", fake_push)
+    source = "N" * 26001
+    line.send_news(
+        source,
+        recipient_ids=["user-1"],
+        audit_callback=lambda *event: events.append(event),
+    )
+
+    delivered_text = "".join(
+        message["text"]
+        for _, batch in posted
+        for message in batch
+    )
+    assert delivered_text == source
+    assert all(len(batch) <= line.MAX_MESSAGES_PER_REQUEST for _, batch in posted)
+    assert len(posted) == 2
+    assert events == [("SENT", "user-1", 6, None)]
