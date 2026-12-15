@@ -156,6 +156,248 @@ def _make_delivery_audit(
         record_delivery_event(**event)
     return audit
 
+def _claim_delivery_targets(
+    *,
+    channel: str,
+    recipient_ids: list[str],
+    event_id: str,
+    phase: str,
+    payload: dict,
+) -> tuple[dict[str, object], dict[str, str]]:
+    """Claim an event separately for every authorized channel recipient.
+
+    Failure to consult the durable outbox is fail-closed for lifecycle news
+    notifications; it does not affect the independent analyst heartbeat.
+    """
+    from src.delivery_outbox import claim_delivery_outbox
+
+    claims: dict[str, object] = {}
+    skipped: dict[str, str] = {}
+    for raw_id in recipient_ids:
+        recipient_id = str(raw_id or "").strip()
+        if not recipient_id:
+            continue
+        try:
+            claim = claim_delivery_outbox(
+                channel=channel,
+                recipient_id=recipient_id,
+                event_id=event_id,
+                phase=phase,
+                payload=payload,
+            )
+        except Exception as exc:
+            skipped[recipient_id] = "OUTBOX_UNAVAILABLE"
+            print(
+                f"🟠 {channel} event delivery held for {recipient_id}: "
+                f"{type(exc).__name__}",
+                file=sys.stderr,
+            )
+            continue
+        if claim.claimed:
+            claims[recipient_id] = claim
+        else:
+            skipped[recipient_id] = claim.status
+    return claims, skipped
+
+
+def _make_outbox_delivery_audit(
+    *,
+    channel: str,
+    event_id: str,
+    phase: str,
+    claims: dict[str, object],
+    source: str,
+    sink: list[dict] | None,
+):
+    """Finalize one recipient claim when its provider callback reports a result."""
+    from src.delivery_outbox import complete_delivery_outbox, fail_delivery_outbox
+
+    base_audit = _make_delivery_audit(
+        f"{event_id}:{phase}",
+        source,
+        sink=sink,
+    )
+    finalized: set[str] = set()
+    sent: set[str] = set()
+
+    def audit(
+        status: str,
+        recipient_id: str,
+        message_count: int,
+        error: str | None,
+    ) -> None:
+        cid = str(recipient_id or "").strip()
+        base_audit(status, cid, message_count, error)
+        claim = claims.get(cid)
+        if claim is None or cid in finalized:
+            return
+        normalized = str(status or "").upper()
+        try:
+            if normalized == "SENT":
+                completed = complete_delivery_outbox(
+                    claim,
+                    channel=channel,
+                    recipient_id=cid,
+                    event_id=event_id,
+                    phase=phase,
+                    message_count=message_count,
+                )
+                if completed:
+                    sent.add(cid)
+                else:
+                    print(
+                        f"🟠 {channel} outbox lease lost after delivery for {cid}",
+                        file=sys.stderr,
+                    )
+            else:
+                fail_delivery_outbox(
+                    claim,
+                    channel=channel,
+                    recipient_id=cid,
+                    event_id=event_id,
+                    phase=phase,
+                    message_count=message_count,
+                    error=error or normalized,
+                )
+        except Exception as exc:
+            print(
+                f"🟠 {channel} outbox finalize failed for {cid}: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+        finalized.add(cid)
+
+    audit.sent_recipients = sent
+    audit.finalized_recipients = finalized
+    return audit
+
+
+def _release_unfinalized_delivery_claims(
+    *,
+    channel: str,
+    event_id: str,
+    phase: str,
+    claims: dict[str, object],
+    finalized: set[str],
+    error: str,
+) -> None:
+    from src.delivery_outbox import fail_delivery_outbox
+
+    for cid, claim in claims.items():
+        if cid in finalized:
+            continue
+        try:
+            fail_delivery_outbox(
+                claim,
+                channel=channel,
+                recipient_id=cid,
+                event_id=event_id,
+                phase=phase,
+                message_count=0,
+                error=error,
+            )
+        except Exception as exc:
+            print(
+                f"🟠 {channel} outbox claim release failed for {cid}: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+
+
+def _send_telegram_event_with_outbox(
+    message: str,
+    *,
+    chat_ids: list[str],
+    event_id: str,
+    phase: str,
+    source: str,
+    audit_sink: list[dict],
+) -> set[str]:
+    claims, _skipped = _claim_delivery_targets(
+        channel="telegram",
+        recipient_ids=chat_ids,
+        event_id=event_id,
+        phase=phase,
+        payload={"message": message},
+    )
+    if not claims:
+        return set()
+    audit = _make_outbox_delivery_audit(
+        channel="telegram",
+        event_id=event_id,
+        phase=phase,
+        claims=claims,
+        source=source,
+        sink=audit_sink,
+    )
+    try:
+        telegram.send_news(
+            message,
+            chat_ids=list(claims),
+            audit_callback=audit,
+        )
+    except Exception as exc:
+        _release_unfinalized_delivery_claims(
+            channel="telegram",
+            event_id=event_id,
+            phase=phase,
+            claims=claims,
+            finalized=audit.finalized_recipients,
+            error=type(exc).__name__,
+        )
+        print(
+            f"⚠️  Telegram {phase} event delivery failed: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+    return set(audit.sent_recipients)
+
+
+def _send_line_event_with_outbox(
+    message: str,
+    *,
+    recipient_ids: list[str],
+    event_id: str,
+    phase: str,
+    source: str,
+    audit_sink: list[dict],
+) -> set[str]:
+    claims, _skipped = _claim_delivery_targets(
+        channel="line",
+        recipient_ids=recipient_ids,
+        event_id=event_id,
+        phase=phase,
+        payload={"message": message},
+    )
+    if not claims:
+        return set()
+    audit = _make_outbox_delivery_audit(
+        channel="line",
+        event_id=event_id,
+        phase=phase,
+        claims=claims,
+        source=source,
+        sink=audit_sink,
+    )
+    try:
+        line.send_news(
+            message,
+            recipient_ids=list(claims),
+            audit_callback=audit,
+        )
+    except Exception as exc:
+        _release_unfinalized_delivery_claims(
+            channel="line",
+            event_id=event_id,
+            phase=phase,
+            claims=claims,
+            finalized=audit.finalized_recipients,
+            error=type(exc).__name__,
+        )
+        print(
+            f"⚠️  LINE {phase} event delivery failed: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+    return set(audit.sent_recipients)
+
+
 def _filter_telegram_recipients(
     chat_ids: list[str],
     cooldown_minutes: int,
