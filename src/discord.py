@@ -6,6 +6,7 @@ The analysis text is the same deterministic customer narrative used by Telegram.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -529,6 +530,53 @@ def _post_webhook(
         response.raise_for_status()
         return
     raise last_error or RuntimeError("discord delivery failed")
+
+
+def send_weekly_report(
+    mode: str,
+    report: str,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Send an idempotent weekly digest, retrying only unsent chunks."""
+    if not enabled():
+        return False
+    if mode not in {"weekly_recap", "weekly_plan"}:
+        raise ValueError(f"UNKNOWN_WEEKLY_MODE:{mode}")
+
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        raise ValueError("WEEKLY_REPORT_TIME_MUST_BE_TIMEZONE_AWARE")
+    current = current.astimezone(UTC)
+    content = _to_discord_markdown(report)
+    chunks = _split_message(content)
+    if not chunks:
+        return False
+
+    iso_year, iso_week, _ = current.isocalendar()
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+    report_key = f"weekly:{mode}:{iso_year}-W{iso_week:02d}:{digest}"
+    state = _load_state()
+    _prune_sent(state, current)
+    state.setdefault("sent", {})
+    delivered_any = False
+
+    for index, chunk in enumerate(chunks, start=1):
+        chunk_key = f"{report_key}:part:{index}"
+        if chunk_key in state["sent"]:
+            continue
+        _post_webhook(chunk)
+        state["sent"][chunk_key] = current.isoformat()
+        _save_state(state)
+        delivered_any = True
+
+    if delivered_any:
+        print(
+            f"✅ Discord weekly digest delivered: {mode} "
+            f"{iso_year}-W{iso_week:02d} ({len(chunks)} parts)",
+            flush=True,
+        )
+    return delivered_any
 
 
 def _fmt_price(value: Any) -> str:
