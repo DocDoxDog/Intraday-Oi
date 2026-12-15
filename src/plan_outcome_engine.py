@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 DEFAULT_HORIZON_HOURS = 4
 SIGNAL_FIELDS = (
     "signal_id,run_id,as_of_ts_utc,expires_at_ts_utc,instrument,route,direction,"
-    "order_type,entry_price,stop_loss,tp1,tp2,tp3,tp4,regime_label,session_label,"
+    "order_type,entry_price,stop_loss,tp1,tp2,tp3,tp4,tp5,regime_label,session_label,"
     "spread_at_signal,was_notified,signal_snapshot"
 )
 PAPER_EXECUTION_MODEL = "OHLC_TRIGGER_PROXY_V2"
@@ -150,7 +150,7 @@ def evaluate_plan(
     targets_value = plan.get("targets")
     if targets_value is None:
         targets_value = [
-            plan.get("tp1"), plan.get("tp2"), plan.get("tp3"), plan.get("tp4")
+            plan.get("tp1"), plan.get("tp2"), plan.get("tp3"), plan.get("tp4"), plan.get("tp5")
         ]
     targets = _targets(targets_value, side) if side in {"LONG", "SHORT"} else []
 
@@ -233,7 +233,7 @@ def evaluate_plan(
             "bars_in_lifetime": len(missed_bars),
             "entry": entry,
             "stop": stop,
-            "targets": targets[:4],
+            "targets": targets[:5],
             "pnl_basis": "NO_FILL_NO_PNL",
             "cost_adjusted": False,
         }
@@ -247,6 +247,8 @@ def evaluate_plan(
                 "tp1_hit_at": None,
                 "tp2_hit_at": None,
                 "tp3_hit_at": None,
+                "tp4_hit_at": None,
+                "tp5_hit_at": None,
                 "exit_price": None,
                 "gross_r": None,
                 "r_multiple": None,
@@ -289,16 +291,16 @@ def evaluate_plan(
         else entry_high is not None and entry_high >= stop
     )
     entry_bar_target_hit = (
-        entry_high is not None and any(entry_high >= target for target in targets[:4])
+        entry_high is not None and any(entry_high >= target for target in targets[:5])
         if side == "LONG"
-        else entry_low is not None and any(entry_low <= target for target in targets[:4])
+        else entry_low is not None and any(entry_low <= target for target in targets[:5])
     )
     base_snapshot = {
         "plan_time": plan_time.isoformat(),
         "plan_expiry": expiry_time.isoformat(),
         "entry": entry,
         "stop": stop,
-        "targets": targets[:4],
+        "targets": targets[:5],
         "pnl_basis": "GROSS_PRICE_ONLY",
         "cost_adjusted": False,
         "quote_fill_available": False,
@@ -346,7 +348,7 @@ def evaluate_plan(
                 mae = max(mae, (entry - low) / risk)
                 stop_hit = low <= stop
                 target_hit = next(
-                    (idx for idx, target in enumerate(targets[:4], start=1) if high >= target),
+                    (idx for idx, target in enumerate(targets[:5], start=1) if high >= target),
                     None,
                 )
             else:
@@ -354,7 +356,7 @@ def evaluate_plan(
                 mae = max(mae, (high - entry) / risk)
                 stop_hit = high >= stop
                 target_hit = next(
-                    (idx for idx, target in enumerate(targets[:4], start=1) if low <= target),
+                    (idx for idx, target in enumerate(targets[:5], start=1) if low <= target),
                     None,
                 )
         else:
@@ -495,7 +497,7 @@ def summarize_paper_outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         if not row.get("entry_hit_at"):
             continue
-        if status in {"TP1", "TP2", "TP3", "TP4", "WIN"}:
+        if status in {"TP1", "TP2", "TP3", "TP4", "TP5", "WIN"}:
             wins += 1
         elif status in {"SL", "LOSS"}:
             losses += 1
@@ -661,7 +663,7 @@ def evaluate_open_trade_plans(
         existing.extend(row for row in rows if isinstance(row, dict))
 
     terminal_statuses = {
-        "EXPIRED_UNFILLED", "SL", "TP1", "TP2", "TP3", "TP4",
+        "EXPIRED_UNFILLED", "SL", "TP1", "TP2", "TP3", "TP4", "TP5",
         "CLOSED", "INVALIDATED",
     }
     terminal_ids = {
@@ -748,6 +750,8 @@ def evaluate_open_trade_plans(
                 "tp1_hit_at": result.get("tp1_hit_at"),
                 "tp2_hit_at": result.get("tp2_hit_at"),
                 "tp3_hit_at": result.get("tp3_hit_at"),
+                "tp4_hit_at": result.get("tp4_hit_at"),
+                "tp5_hit_at": result.get("tp5_hit_at"),
                 "exit_price": result.get("exit_price"),
                 "gross_r": result.get("gross_r"),
                 "missed_mfe_r": result.get("missed_mfe_r"),
@@ -765,7 +769,7 @@ def evaluate_open_trade_plans(
             ).execute()
             evaluated += 1
             has_fill = bool(result.get("entry_hit_at"))
-            if has_fill and status in {"SL", "TP1", "TP2", "TP3", "TP4", "CLOSED"}:
+            if has_fill and status in {"SL", "TP1", "TP2", "TP3", "TP4", "TP5", "CLOSED"}:
                 filled += 1
                 closed += 1
             elif status == "EXPIRED_UNFILLED":
