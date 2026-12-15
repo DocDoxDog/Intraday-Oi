@@ -48,3 +48,32 @@ def test_report_never_allows_synthetic_promotion():
     )
     assert report["promotion_policy"]["synthetic_smoke_can_promote"] is False
     assert report["decision"]["safe_to_promote"] is False
+
+
+def test_continuous_improvement_reads_paper_outcome_summary(monkeypatch):
+    from scripts import run_continuous_improvement as runner
+
+    monkeypatch.setattr(runner, "get_client", lambda: object())
+    monkeypatch.setattr(
+        runner,
+        "fetch_paper_outcome_summary",
+        lambda client, **kwargs: {
+            "status": "VALID",
+            "closed_filled_count": 31,
+            "basis": "OHLC_GROSS_PROXY_NOT_REALIZED_PNL",
+        },
+    )
+
+    summary = runner._paper_outcomes()
+    assert summary["closed_filled_count"] == 31
+    assert summary["source_table"] == "trade_plan_paper_execution_runs"
+    assert summary["basis"] == "OHLC_GROSS_PROXY_NOT_REALIZED_PNL"
+
+
+def test_continuous_improvement_fails_closed_when_paper_outcome_store_unavailable(monkeypatch):
+    from scripts import run_continuous_improvement as runner
+
+    monkeypatch.setattr(runner, "get_client", lambda: (_ for _ in ()).throw(RuntimeError("offline")))
+    summary = runner._paper_outcomes()
+    assert summary["status"] == "UNAVAILABLE"
+    assert summary["closed_filled_count"] == 0
