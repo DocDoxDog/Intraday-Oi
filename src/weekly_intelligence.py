@@ -18,6 +18,7 @@ does not invent prices or event values when the source is unavailable.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -722,19 +723,126 @@ def build_weekly_report(mode: str, *, now: datetime | None = None) -> str:
             "Telegram delivery ยังทำงานผ่าน recipient registry / cache ตามที่มีอยู่"
         )
 
-def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
-    from src.supabase_client import get_active_chat_ids, get_active_line_user_ids, record_delivery_event
+WEEKLY_DELIVERY_STATE_PATH = Path(
+    os.environ.get("OI_WEEKLY_DELIVERY_STATE_PATH") or ".runtime/weekly_delivery_state.json"
+)
+WEEKLY_STATE_MAX_AGE_DAYS = 180
+
+
+def _load_weekly_delivery_state() -> dict[str, Any]:
+    path = WEEKLY_DELIVERY_STATE_PATH
+    if not path.exists():
+        return {"sent": {}}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {"sent": {}}
+    sent = payload.get("sent") if isinstance(payload, dict) else {}
+    return {"sent": sent if isinstance(sent, dict) else {}}
+
+
+def _save_weekly_delivery_state(state: dict[str, Any]) -> None:
+    path = WEEKLY_DELIVERY_STATE_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(state, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
+def _weekly_delivery_identity(mode: str, report: str, now: datetime) -> tuple[str, str]:
+    local = now.astimezone(BANGKOK)
+    iso_year, iso_week, _ = local.isocalendar()
+    digest = hashlib.sha256(report.encode("utf-8")).hexdigest()[:20]
+    week_key = f"{iso_year}-W{iso_week:02d}"
+    return week_key, f"{mode}:{week_key}:{digest}"
+
+
+def _weekly_state_key(platform: str, recipient_id: str, report_key: str) -> str:
+    return f"{platform}:{recipient_id}:{report_key}"
+
+
+def _weekly_state_mark_sent(
+    state: dict[str, Any],
+    *,
+    platform: str,
+    recipient_id: str,
+    report_key: str,
+    now: datetime,
+) -> None:
+    state.setdefault("sent", {})[
+        _weekly_state_key(platform, recipient_id, report_key)
+    ] = now.astimezone(UTC).isoformat()
+    cutoff = now.astimezone(UTC) - timedelta(days=WEEKLY_STATE_MAX_AGE_DAYS)
+    kept: dict[str, str] = {}
+    for key, value in state["sent"].items():
+        try:
+            stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if stamp.tzinfo is not None and stamp >= cutoff:
+            kept[str(key)] = stamp.astimezone(UTC).isoformat()
+    state["sent"] = kept
+    _save_weekly_delivery_state(state)
+
+
+def send_weekly_report(
+    mode: str,
+    *,
+    now: datetime | None = None,
+    dry_run: bool | None = None,
+) -> dict[str, Any]:
+    """Build a weekly report and deliver idempotently with explicit diagnostics."""
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        raise ValueError("WEEKLY_REPORT_TIME_MUST_BE_TIMEZONE_AWARE")
+    if mode not in {"weekly_recap", "weekly_plan"}:
+        raise ValueError(f"UNKNOWN_WEEKLY_MODE:{mode}")
+
+    report = build_weekly_report(mode, now=current)
+    if dry_run is None:
+        dry_run = os.environ.get("OI_DRY_RUN", "").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+    week_key, report_key = _weekly_delivery_identity(mode, report, current)
+    diagnostics: dict[str, Any] = {
+        "mode": mode,
+        "week": week_key,
+        "report_chars": len(report),
+        "dry_run": bool(dry_run),
+        "channels": {},
+        "errors": [],
+    }
+    if dry_run:
+        diagnostics["status"] = "DRY_RUN"
+        diagnostics["preview"] = report[:500]
+        print(
+            f"[weekly] DRY_RUN mode={mode} week={week_key} "
+            f"report_chars={len(report)}; no customer channel was contacted",
+            flush=True,
+        )
+        return diagnostics
+
+    from src.supabase_client import (
+        get_active_chat_ids,
+        get_active_line_user_ids,
+        record_delivery_event,
+    )
     from src.recipient_memory import clean_chat_ids, load_cached_chat_ids
     from src import telegram, line
 
-    report = build_weekly_report(mode, now=now)
-
+    state = _load_weekly_delivery_state()
     registry_available = False
     try:
         registry_ids = clean_chat_ids(get_active_chat_ids())
         registry_available = True
-    except Exception:
+    except Exception as exc:
         registry_ids = []
+        diagnostics["errors"].append(
+            f"telegram_registry:{type(exc).__name__}"
+        )
     cached_ids = load_cached_chat_ids()
     configured = clean_chat_ids(
         str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
@@ -744,54 +852,128 @@ def send_weekly_report(mode: str, *, now: datetime | None = None) -> None:
     else:
         chat_ids = clean_chat_ids(list(cached_ids or []) + list(configured or []))
 
-    if chat_ids:
-        # Keep the last known authorized set available for the next degraded run.
+    pending_chat_ids = [
+        cid for cid in chat_ids
+        if _weekly_state_key("telegram", cid, report_key) not in state["sent"]
+    ]
+    telegram_audit = 0
+
+    def _audit(platform: str):
+        def callback(status: str, recipient_id: str, count: int, error: str | None) -> None:
+            nonlocal telegram_audit
+            if platform == "telegram":
+                telegram_audit += 1
+            try:
+                record_delivery_event(
+                    platform=platform,
+                    recipient_id=recipient_id,
+                    ref_id=report_key,
+                    status=status,
+                    message_count=count,
+                    error=error,
+                    source="weekly_intelligence",
+                )
+            except Exception as audit_error:
+                diagnostics["errors"].append(
+                    f"{platform}_audit:{type(audit_error).__name__}"
+                )
+            if str(status).upper() == "SENT":
+                _weekly_state_mark_sent(
+                    state,
+                    platform=platform,
+                    recipient_id=recipient_id,
+                    report_key=report_key,
+                    now=current,
+                )
+        return callback
+
+    if pending_chat_ids:
         try:
             from src.recipient_memory import save_authorized_chat_ids
             save_authorized_chat_ids(chat_ids)
-        except Exception:
-            pass
-        telegram.send_news(
-            report,
-            chat_ids=chat_ids,
-            audit_callback=lambda status, cid, count, error: record_delivery_event(
-                platform="telegram",
-                recipient_id=cid,
-                ref_id=f"{mode}:{now or datetime.now(UTC):%Y-%m-%d}",
-                status=status,
-                message_count=count,
-                error=error,
-                source="weekly_intelligence",
-            ),
-        )
+        except Exception as exc:
+            diagnostics["errors"].append(
+                f"telegram_recipient_cache:{type(exc).__name__}"
+            )
+        try:
+            telegram.send_news(
+                report,
+                chat_ids=pending_chat_ids,
+                audit_callback=_audit("telegram"),
+            )
+            diagnostics["channels"]["telegram"] = {
+                "status": "SENT",
+                "recipients_attempted": len(pending_chat_ids),
+            }
+        except Exception as exc:
+            diagnostics["channels"]["telegram"] = {
+                "status": "PARTIAL_OR_FAILED",
+                "recipients_attempted": len(pending_chat_ids),
+            }
+            diagnostics["errors"].append(
+                f"telegram_delivery:{type(exc).__name__}"
+            )
+    else:
+        diagnostics["channels"]["telegram"] = {
+            "status": "ALREADY_SENT" if chat_ids else "NO_RECIPIENTS",
+            "recipients_attempted": 0,
+        }
 
-    # Discord mirrors the weekly report as one digest post, separate from
-    # the higher-frequency event feed used during the trading week.
     try:
         from src import discord
-        discord.send_weekly_report(mode, report, now=now)
-    except Exception as discord_error:
-        print(f"🟠 Weekly Discord digest skipped: {type(discord_error).__name__}: {discord_error}", flush=True)
+        discord_result = discord.send_weekly_report(mode, report, now=current)
+        diagnostics["channels"]["discord"] = {
+            "status": "SENT" if discord_result else "ALREADY_SENT_OR_DISABLED",
+        }
+    except Exception as exc:
+        diagnostics["channels"]["discord"] = {"status": "FAILED"}
+        diagnostics["errors"].append(f"discord_delivery:{type(exc).__name__}")
 
     try:
         line_ids = get_active_line_user_ids()
-    except Exception:
+    except Exception as exc:
         line_ids = []
-    if line_ids:
-        line.send_news(
-            report,
-            recipient_ids=line_ids,
-            audit_callback=lambda status, cid, count, error: record_delivery_event(
-                platform="line",
-                recipient_id=cid,
-                ref_id=f"{mode}:{now or datetime.now(UTC):%Y-%m-%d}",
-                status=status,
-                message_count=count,
-                error=error,
-                source="weekly_intelligence",
-            ),
-        )
+        diagnostics["errors"].append(f"line_registry:{type(exc).__name__}")
+    pending_line_ids = [
+        str(cid).strip()
+        for cid in line_ids or []
+        if str(cid).strip()
+        and _weekly_state_key("line", str(cid).strip(), report_key) not in state["sent"]
+    ]
+    if pending_line_ids:
+        try:
+            line.send_news(
+                report,
+                recipient_ids=pending_line_ids,
+                audit_callback=_audit("line"),
+            )
+            diagnostics["channels"]["line"] = {
+                "status": "SENT",
+                "recipients_attempted": len(pending_line_ids),
+            }
+        except Exception as exc:
+            diagnostics["channels"]["line"] = {
+                "status": "PARTIAL_OR_FAILED",
+                "recipients_attempted": len(pending_line_ids),
+            }
+            diagnostics["errors"].append(f"line_delivery:{type(exc).__name__}")
+    else:
+        diagnostics["channels"]["line"] = {
+            "status": "ALREADY_SENT" if line_ids else "NO_RECIPIENTS",
+            "recipients_attempted": 0,
+        }
 
+    states = [str(value.get("status")) for value in diagnostics["channels"].values()]
+    failed = any(state in {"FAILED", "PARTIAL_OR_FAILED"} for state in states)
+    delivered = any(state == "SENT" for state in states)
+    diagnostics["status"] = "PARTIAL" if failed and delivered else "FAILED" if failed else "SENT" if delivered else "NO_NEW_DELIVERIES"
+    diagnostics["telegram_audit_events"] = telegram_audit
+    print(
+        f"[weekly] status={diagnostics['status']} mode={mode} week={week_key} "
+        + " ".join(f"{key}={value.get('status')}" for key, value in diagnostics["channels"].items()),
+        flush=True,
+    )
+    return diagnostics
 
 
 __all__ = ["build_weekly_report", "send_weekly_report"]
