@@ -6,6 +6,7 @@ Orchestrate: scrape -> parse -> analyze -> insert
 """
 
 import sys
+import hashlib
 import os
 import time
 from datetime import datetime, timezone
@@ -2422,105 +2423,120 @@ def run():
         except Exception as e:
             print(f"⚠️  Telegram MACRO & NEWS card failed: {e}", file=sys.stderr)
 
-    # Regular headline announcement and scheduled lifecycle events are separate
-    # channels. Event alerts are never gated by the analyst cooldown.
+    # Regular headline announcements and scheduled lifecycle phases use a
+    # durable per-channel/per-recipient claim. A recipient is contacted only
+    # after its exact event/phase claim has been acquired.
     if delivery_enabled and chat_ids and new_news_rows:
         news_text = format_news_announcement(new_news_rows, limit=3)
-        try:
-            telegram.send_news(
-                news_text,
-                chat_ids=chat_ids,
-                audit_callback=_make_delivery_audit(
-                    f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news",
-                    "telegram_news",
-                    sink=pending_delivery_events,
-                ),
-            )
-            print("✅ Sent NEWS ANNOUNCEMENT to Telegram")
-        except Exception as e:
-            print(f"⚠️  Telegram news announcement failed: {e}", file=sys.stderr)
+        announcement_ids = sorted({
+            str(row.get("external_id") or row.get("news_id") or row.get("headline") or "")
+            for row in new_news_rows
+            if isinstance(row, dict)
+        })
+        batch_digest = hashlib.sha256(
+            "|".join(announcement_ids).encode("utf-8")
+        ).hexdigest()[:32]
+        announcement_event_id = f"news-batch:{batch_digest}"
+        telegram_sent = _send_telegram_event_with_outbox(
+            news_text,
+            chat_ids=chat_ids,
+            event_id=announcement_event_id,
+            phase="NEW_ANNOUNCEMENT",
+            source="telegram_news",
+            audit_sink=pending_delivery_events,
+        )
+        print(
+            f"✅ NEWS ANNOUNCEMENT Telegram delivered to {len(telegram_sent)} "
+            f"recipient(s) after outbox claim"
+            if telegram_sent
+            else "⏭️ NEWS ANNOUNCEMENT Telegram held: no durable recipient claims",
+            flush=True,
+        )
 
         if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
             try:
                 line_user_ids = get_active_line_user_ids()
             except Exception as e:
-                print(f"❌ LINE authorization registry unavailable for news: {e}", file=sys.stderr)
+                print(f"❌ LINE authorization registry unavailable for news: {type(e).__name__}", file=sys.stderr)
                 line_user_ids = []
             public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
-            try:
-                line.send_news(
-                    news_text,
-                    recipient_ids=line_user_ids,
-                    public_broadcast=public_broadcast,
-                    audit_callback=_make_delivery_audit(
-                        f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news",
-                        "line_news",
-                        sink=pending_delivery_events,
-                    ),
+            line_sent = _send_line_event_with_outbox(
+                news_text,
+                recipient_ids=line_user_ids,
+                event_id=announcement_event_id,
+                phase="NEW_ANNOUNCEMENT",
+                source="line_news",
+                audit_sink=pending_delivery_events,
+            )
+            print(
+                f"✅ NEWS ANNOUNCEMENT LINE delivered to {len(line_sent)} "
+                f"recipient(s) after outbox claim"
+                if line_sent
+                else "⏭️ NEWS ANNOUNCEMENT LINE held: no durable recipient claims",
+                flush=True,
+            )
+            # Public broadcast has no per-recipient callback/audit contract.
+            # Do not bypass the outbox by broadcasting to an anonymous audience.
+            if public_broadcast and not line_user_ids:
+                print(
+                    "⏭️ LINE public broadcast held: recipient-scoped outbox identity is required",
+                    file=sys.stderr,
                 )
-                print("✅ Sent NEWS ANNOUNCEMENT to LINE")
-            except Exception as e:
-                print(f"⚠️  LINE news announcement failed: {e}", file=sys.stderr)
 
     event_actions = ((parsed.get("raw_series") or {}).get("news_event") or {}).get("alert_actions") or []
     if delivery_enabled and chat_ids and event_actions:
         print(f"[8.5/9] Sending {len(event_actions)} NEWS EVENT lifecycle alert(s)...")
         for action in event_actions:
             event_phase = str(action.get("event_phase") or "NEWS").upper()
-            event_key = str(action.get("event_key") or action.get("external_id") or "event")
+            canonical_id = str(
+                action.get("canonical_event_id")
+                or action.get("event_key")
+                or action.get("external_id")
+                or "event"
+            ).strip()
             event_text = format_news_event_alert(action, parsed)
-            delivered_any = False
-            try:
-                telegram.send_news(
-                    event_text,
-                    chat_ids=chat_ids,
-                    audit_callback=_make_delivery_audit(
-                        f"{event_key}:event",
-                        "telegram_news_event",
-                        sink=pending_delivery_events,
-                    ),
-                )
-                print(f"✅ Sent NEWS EVENT {event_phase} to Telegram: {action.get('headline')}")
-                delivered_any = True
-            except Exception as e:
-                print(f"⚠️  Telegram NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
+            telegram_sent = _send_telegram_event_with_outbox(
+                event_text,
+                chat_ids=chat_ids,
+                event_id=canonical_id,
+                phase=event_phase,
+                source="telegram_news_event",
+                audit_sink=pending_delivery_events,
+            )
+            delivered_any = bool(telegram_sent)
 
             if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
                 try:
                     line_user_ids = get_active_line_user_ids()
                 except Exception as e:
-                    print(f"❌ LINE authorization registry unavailable for event news: {e}", file=sys.stderr)
-                    line_user_ids = []
-                public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
-                try:
-                    line.send_news(
-                        event_text,
-                        recipient_ids=line_user_ids,
-                        public_broadcast=public_broadcast,
-                        audit_callback=_make_delivery_audit(
-                            f"{event_key}:event",
-                            "line_news_event",
-                            sink=pending_delivery_events,
-                        ),
+                    print(
+                        f"❌ LINE authorization registry unavailable for event news: {type(e).__name__}",
+                        file=sys.stderr,
                     )
-                    print(f"✅ Sent NEWS EVENT {event_phase} to LINE")
-                    delivered_any = True
-                except Exception as e:
-                    print(f"⚠️  LINE NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
+                    line_user_ids = []
+                line_sent = _send_line_event_with_outbox(
+                    event_text,
+                    recipient_ids=line_user_ids,
+                    event_id=canonical_id,
+                    phase=event_phase,
+                    source="line_news_event",
+                    audit_sink=pending_delivery_events,
+                )
+                delivered_any = delivered_any or bool(line_sent)
 
             if delivered_any:
                 remember_sent_event(action, sent_news_event_keys)
                 try:
                     if not mark_market_news_stage(action):
                         print(
-                            f"⚠️  market_news stage claim returned false for "
+                            f"⚠️  market_news stage mark returned false for "
                             f"{action.get('headline') or action.get('external_id')}",
                             file=sys.stderr,
                         )
                 except Exception as stage_error:
                     print(
-                        f"⚠️  market_news stage mark failed after NEWS EVENT delivery: "
-                        f"{stage_error}",
+                        f"⚠️  market_news stage mark failed after customer-news delivery: "
+                        f"{type(stage_error).__name__}",
                         file=sys.stderr,
                     )
 
