@@ -1982,6 +1982,7 @@ class ImmutableDecisionObject:
 
 __all__ = [
     "DecisionObject",
+    "ImmutableDecisionObject",
     "build_decision_object",
     "render_market_analysis_card",
     "render_trade_plan_card",
