@@ -1643,6 +1643,7 @@ def _validated_ticket(
     *,
     require_explicit_ready: bool = False,
     require_five_targets: bool = False,
+    allow_active_stop: bool = False,
 ) -> dict[str, Any] | None:
     """Validate ticket geometry independently of presentation flags."""
     item = scenario if isinstance(scenario, dict) else {}
@@ -1663,7 +1664,7 @@ def _validated_ticket(
     stop = _n(item.get("sl", item.get("stop")))
     if entry is None or stop is None:
         return None
-    if (side == "BUY" and stop >= entry) or (side == "SELL" and stop <= entry):
+    if not allow_active_stop and ((side == "BUY" and stop >= entry) or (side == "SELL" and stop <= entry)):
         return None
 
     raw_targets = [
@@ -1756,7 +1757,11 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             "targets": list(active.get("targets") or [])[:5],
             "plan_complete": True,
         }
-        ticket = _validated_ticket(active_ticket)
+        ticket = _validated_ticket(
+            active_ticket,
+            require_five_targets=True,
+            allow_active_stop=True,
+        )
         if ticket is None:
             return ""
         blocks = [
@@ -1773,7 +1778,10 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
     if decision.action == "NO TRADE" or decision.data_truth != "FRESH":
         return ""
 
-    primary = _validated_ticket(decision.primary_scenario)
+    primary = _validated_ticket(
+        decision.primary_scenario,
+        require_five_targets=True,
+    )
     if primary is None:
         return ""
 
