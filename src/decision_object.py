@@ -5,10 +5,11 @@ Market Analysis and Trade Plan cards. Renderers never re-interpret market data.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterable
 import re
+from decimal import Decimal, InvalidOperation
 
 from src.market_state import desk_note_schedule, _validated_option_walls
 
@@ -1812,6 +1813,171 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             ),
         ])
     return sanitize_customer_card("\n".join(blocks), card="trade")
+
+
+def _authority_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = Decimal(str(value).replace(",", "").strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+def _authority_prices(values: Iterable[Any]) -> tuple[Decimal, ...]:
+    unique = {_authority_decimal(value) for value in values}
+    return tuple(sorted(value for value in unique if value is not None))
+
+
+def _authority_side(value: Any) -> str:
+    label = str(value or "").strip().upper()
+    if label in {"LONG", "BUY", "BULLISH"} or label.startswith("LONG"):
+        return "LONG"
+    if label in {"SHORT", "SELL", "BEARISH"} or label.startswith("SHORT"):
+        return "SHORT"
+    return "WAIT"
+
+
+@dataclass(frozen=True, slots=True)
+class ImmutableDecisionObject:
+    """Frozen execution geometry; the LLM may describe it but cannot mutate it."""
+
+    direction: str
+    order_type: str | None
+    entry_price: Decimal | None
+    stop_loss: Decimal | None
+    targets: tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None, Decimal | None]
+    rr_ratio: tuple[Decimal | None, ...]
+    risk_gate_status: str
+    execution_state: str
+    trade_permission: str
+    allowed_price_levels: tuple[Decimal, ...]
+    route: str | None = None
+    version: str = "decision-authority.v2"
+
+    @classmethod
+    def from_execution_plan(
+        cls,
+        execution_plan: dict[str, Any] | None,
+        *,
+        allowed_price_levels: Iterable[Any] = (),
+    ) -> "ImmutableDecisionObject":
+        plan = execution_plan if isinstance(execution_plan, dict) else {}
+        pending = plan.get("pending_orders")
+        primary = plan.get("primary_setup")
+        primary = primary if isinstance(primary, dict) else {}
+        order: dict[str, Any] = {}
+        if isinstance(pending, list):
+            order = next((item for item in pending if isinstance(item, dict)), {})
+        if not order:
+            order = primary
+
+        def first_number(*values: Any) -> Decimal | None:
+            for value in values:
+                number = _authority_decimal(value)
+                if number is not None:
+                    return number
+            return None
+
+        direction = _authority_side(order.get("side") or primary.get("side"))
+        route = str(order.get("route") or primary.get("route") or "").strip() or None
+        order_type = str(order.get("order_type") or primary.get("order_type") or "").strip().upper() or None
+        entry = first_number(
+            order.get("entry"), order.get("trigger"), order.get("entry_reference"),
+            primary.get("entry"), primary.get("trigger"), primary.get("entry_reference"),
+        )
+        stop = first_number(
+            order.get("stop"), order.get("stop_loss"), order.get("original_stop"),
+            primary.get("stop"), primary.get("stop_loss"), primary.get("original_stop"),
+        )
+        raw_targets = order.get("targets")
+        if not isinstance(raw_targets, list) or not raw_targets:
+            raw_targets = primary.get("targets")
+        if not isinstance(raw_targets, list):
+            raw_targets = [order.get(f"tp{i}") or primary.get(f"tp{i}") for i in range(1, 6)]
+        targets = tuple(_authority_decimal(value) for value in raw_targets[:5])
+        targets = targets + (None,) * (5 - len(targets))
+
+        raw_rr = order.get("rr")
+        if not isinstance(raw_rr, list):
+            raw_rr = order.get("rr_ratio")
+        rr_values = (
+            tuple(_authority_decimal(value) for value in raw_rr[:5])
+            if isinstance(raw_rr, list)
+            else ()
+        )
+
+        risk = order.get("risk") if isinstance(order.get("risk"), dict) else {}
+        primary_risk = primary.get("risk") if isinstance(primary.get("risk"), dict) else {}
+        risk_label = str(
+            order.get("risk_status")
+            or order.get("risk_plan_status")
+            or risk.get("status")
+            or primary.get("risk_status")
+            or primary.get("risk_plan_status")
+            or primary_risk.get("status")
+            or plan.get("risk_status")
+            or plan.get("risk_gate")
+            or ""
+        ).strip().upper()
+        permission = str(
+            order.get("trade_permission")
+            or primary.get("trade_permission")
+            or plan.get("trade_permission")
+            or ""
+        ).strip().upper()
+        blocked = (
+            bool(order.get("risk_blocked") or primary.get("risk_blocked") or plan.get("risk_blocked"))
+            or permission in {"WAIT_RISK", "BLOCKED", "NO_TRADE", "WAIT_DATA", "WAIT_QUALITY"}
+            or risk_label in {"BLOCKED", "FAIL", "FAILED", "WARNING", "REJECTED", "WAIT_RISK"}
+        )
+        risk_gate_status = "BLOCKED" if blocked else "PASS" if risk_label in {"PASS", "PASSED"} else "PENDING"
+        execution_state = str(order.get("state") or primary.get("state") or plan.get("state") or "UNKNOWN").strip().upper()
+        allowed = list(allowed_price_levels)
+        allowed.extend([entry, stop, *targets])
+        return cls(
+            direction=direction,
+            order_type=order_type,
+            entry_price=entry,
+            stop_loss=stop,
+            targets=targets,
+            rr_ratio=rr_values,
+            risk_gate_status=risk_gate_status,
+            execution_state=execution_state,
+            trade_permission=permission,
+            allowed_price_levels=_authority_prices(allowed),
+            route=route,
+        )
+
+    @property
+    def execution_ready(self) -> bool:
+        return (
+            self.direction in {"LONG", "SHORT"}
+            and self.risk_gate_status == "PASS"
+            and self.trade_permission in {"EXECUTE_ALLOWED", "READY", "CONFIRMED"}
+            and self.execution_state in {"READY", "CONFIRMED", "EXECUTE_ALLOWED"}
+            and self.entry_price is not None
+            and self.stop_loss is not None
+            and all(value is not None for value in self.targets)
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        for key in ("entry_price", "stop_loss"):
+            value = payload[key]
+            payload[key] = str(value) if value is not None else None
+        payload["targets"] = [
+            str(value) if value is not None else None for value in self.targets
+        ]
+        payload["rr_ratio"] = [
+            str(value) if value is not None else None for value in self.rr_ratio
+        ]
+        payload["allowed_price_levels"] = [str(value) for value in self.allowed_price_levels]
+        payload["execution_ready"] = self.execution_ready
+        return payload
+
+
 
 
 __all__ = [
