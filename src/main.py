@@ -45,7 +45,7 @@ from src.url_manager import UrlManager, UrlManagerError
 from src import history, telegram, line, discord
 from src.multi_expiry import build_gamma_matrix, summarize_gamma_zones, merge_expected_expirations, build_gold_weekly_series_window
 from src.gamma_chart import render_gamma_table, render_gamma_table_full
-from src.news_announcement import collect_news, format_news_announcement
+from src.news_announcement import collect_news_with_health, format_news_announcement
 from src.market_state import enrich_market_state, normalize_analyst_output
 from src.macro_state import build_macro_state
 from src.cftc_cot import build_cot_state
@@ -843,6 +843,14 @@ def run():
     print("[5.8/9] Fetching governed macro/news announcements...")
     new_news_rows = []
     news_event_actions = []
+    news_source_health: dict = {
+        "status": "NOT_RUN",
+        "sources_attempted": 0,
+        "sources_succeeded": 0,
+        "sources_failed": 0,
+        "source_errors": [],
+        "items_returned": 0,
+    }
     # Keep delivery payloads initialized before the collection block so a
     # degraded news source cannot turn a recoverable ingestion error into an
     # UnboundLocalError while the rest of the live analysis continues.
@@ -852,7 +860,18 @@ def run():
     ff_breaking_rows: list[dict] = []
     try:
         detected_at = datetime.fromisoformat(parsed["observed_at"].replace("Z", "+00:00"))
-        governed_items = collect_news(detected_at=detected_at)
+        governed_result = collect_news_with_health(detected_at=detected_at)
+        governed_items = governed_result.items
+        news_source_health = {
+            "status": governed_result.status,
+            "sources_attempted": governed_result.sources_attempted,
+            "sources_succeeded": governed_result.sources_succeeded,
+            "sources_failed": governed_result.sources_failed,
+            "source_errors": list(governed_result.source_errors),
+            "items_returned": governed_result.items_returned,
+            "checked_at_utc": detected_at.astimezone(timezone.utc).isoformat(),
+        }
+        parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
         free_items, _free_clusters = collect_free_news(detected_at=detected_at)
         ff_breaking_rows = collect_new_ff_breaking(now=detected_at)
 
@@ -1132,6 +1151,19 @@ def run():
             f"| phases={','.join(news_event_state.get('phases') or []) or 'NONE'}"
         )
     except Exception as e:
+        # Keep source transport health distinct from a legitimate NO_NEWS result.
+        # A downstream failure after the governed feed completed must not rewrite
+        # the successful source status as an outage.
+        if news_source_health.get("status") == "NOT_RUN":
+            news_source_health = {
+                "status": "FAILED",
+                "sources_attempted": 0,
+                "sources_succeeded": 0,
+                "sources_failed": 0,
+                "source_errors": [type(e).__name__],
+                "items_returned": 0,
+            }
+        parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
         # Preserve partial collection whenever possible. An ingestion failure
         # should not wipe an already-built news context into an empty list.
         parsed.setdefault("raw_series", {})["news_event"] = {
