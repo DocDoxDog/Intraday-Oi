@@ -153,3 +153,134 @@ def test_weekly_plan_has_separate_conditional_scenarios_and_no_premature_orders(
     assert "กรณีเปิด Gap" in report
     assert "ยังไม่กำหนด Entry, SL หรือ TP" in report
     assert "ไม่ใช้ระดับเดิมตั้งคำสั่งล่วงหน้าทันที" in report
+
+
+def test_weekly_delivery_dry_run_builds_preview_without_contacting_channels(monkeypatch, tmp_path):
+    import src.weekly_intelligence as weekly
+
+    monkeypatch.setattr(weekly, "build_weekly_report", lambda *_args, **_kwargs: "WEEKLY PREVIEW")
+    monkeypatch.setenv("OI_DRY_RUN", "true")
+    monkeypatch.setattr(
+        weekly,
+        "WEEKLY_DELIVERY_STATE_PATH",
+        tmp_path / "weekly_delivery_state.json",
+    )
+
+    result = weekly.send_weekly_report(
+        "weekly_recap",
+        now=datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "DRY_RUN"
+    assert result["dry_run"] is True
+    assert result["report_chars"] == len("WEEKLY PREVIEW")
+    assert result["preview"] == "WEEKLY PREVIEW"
+    assert result["channels"] == {}
+    assert not (tmp_path / "weekly_delivery_state.json").exists()
+
+
+def test_weekly_delivery_skips_recipients_after_successful_send(monkeypatch, tmp_path):
+    import src.weekly_intelligence as weekly
+    from src import discord, line, telegram
+    import src.supabase_client as supabase_client
+    import src.recipient_memory as recipient_memory
+
+    monkeypatch.setattr(weekly, "build_weekly_report", lambda *_args, **_kwargs: "WEEKLY REPORT")
+    monkeypatch.delenv("OI_DRY_RUN", raising=False)
+    monkeypatch.setattr(weekly, "WEEKLY_DELIVERY_STATE_PATH", tmp_path / "weekly_delivery_state.json")
+    monkeypatch.setenv("OI_ACTIVE_TELEGRAM_CHAT_IDS", "")
+    monkeypatch.setattr(supabase_client, "get_active_chat_ids", lambda: ["telegram-1"])
+    monkeypatch.setattr(supabase_client, "get_active_line_user_ids", lambda: ["line-1"])
+    monkeypatch.setattr(supabase_client, "record_delivery_event", lambda **_kwargs: None)
+    monkeypatch.setenv("V4_DISCORD", "1")
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
+    monkeypatch.setattr(discord, "enabled", lambda: True)
+    from src.delivery_outbox import DeliveryClaim
+    claimed_keys = set()
+    completed_keys = set()
+
+    def fake_claim(*, channel, recipient_id, event_id, phase, payload, **_kwargs):
+        key = (channel, recipient_id, event_id, phase)
+        if key in completed_keys or key in claimed_keys:
+            return DeliveryClaim(
+                claimed=False, status="SENT" if key in completed_keys else "IN_PROGRESS",
+                delivery_id="delivery-1", lease_owner="existing", attempt_count=1,
+                payload_hash="payload",
+            )
+        claimed_keys.add(key)
+        return DeliveryClaim(
+            claimed=True, status="SENDING", delivery_id="delivery-1",
+            lease_owner="lease-1", attempt_count=1, payload_hash="payload",
+        )
+
+    def fake_complete(claim, *, channel, recipient_id, event_id, phase, message_count, **_kwargs):
+        key = (channel, recipient_id, event_id, phase)
+        claimed_keys.discard(key)
+        completed_keys.add(key)
+        return True
+
+    def fake_fail(claim, *, channel, recipient_id, event_id, phase, **_kwargs):
+        claimed_keys.discard((channel, recipient_id, event_id, phase))
+        return True
+
+    monkeypatch.setattr(weekly, "claim_delivery_outbox", fake_claim)
+    monkeypatch.setattr(weekly, "complete_delivery_outbox", fake_complete)
+    monkeypatch.setattr(weekly, "fail_delivery_outbox", fake_fail)
+    monkeypatch.setattr(recipient_memory, "clean_chat_ids", lambda values: sorted({str(value).strip() for value in values if str(value).strip()}))
+    monkeypatch.setattr(recipient_memory, "load_cached_chat_ids", lambda: [])
+    monkeypatch.setattr(recipient_memory, "save_authorized_chat_ids", lambda _values: None)
+
+    telegram_sends = []
+    line_sends = []
+    discord_seen = set()
+
+    def fake_telegram(report, *, chat_ids, audit_callback=None):
+        telegram_sends.extend(chat_ids)
+        for cid in chat_ids:
+            if audit_callback:
+                audit_callback("SENT", cid, 1, None)
+
+    def fake_line(report, *, recipient_ids, audit_callback=None):
+        line_sends.extend(recipient_ids)
+        for cid in recipient_ids:
+            if audit_callback:
+                audit_callback("SENT", cid, 1, None)
+
+    def fake_discord(mode, report, *, now=None):
+        key = (mode, report)
+        if key in discord_seen:
+            return False
+        discord_seen.add(key)
+        return True
+
+    monkeypatch.setattr(telegram, "send_news", fake_telegram)
+    monkeypatch.setattr(line, "send_news", fake_line)
+    monkeypatch.setattr(discord, "send_weekly_report", fake_discord, raising=False)
+    now = datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)
+
+    first = weekly.send_weekly_report("weekly_recap", now=now)
+    second = weekly.send_weekly_report("weekly_recap", now=now)
+
+    assert first["status"] == "SENT"
+    assert second["status"] == "NO_NEW_DELIVERIES"
+    assert telegram_sends == ["telegram-1"]
+    assert line_sends == ["line-1"]
+
+
+def test_weekly_delivery_fails_closed_when_idempotency_state_is_corrupt(monkeypatch, tmp_path):
+    import src.weekly_intelligence as weekly
+
+    monkeypatch.setattr(weekly, "build_weekly_report", lambda *_args, **_kwargs: "WEEKLY REPORT")
+    monkeypatch.delenv("OI_DRY_RUN", raising=False)
+    state_path = tmp_path / "weekly_delivery_state.json"
+    state_path.write_text("{broken", encoding="utf-8")
+    monkeypatch.setattr(weekly, "WEEKLY_DELIVERY_STATE_PATH", state_path)
+
+    result = weekly.send_weekly_report(
+        "weekly_recap",
+        now=datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "STATE_UNAVAILABLE"
+    assert result["channels"] == {}
+    assert "delivery_state:RuntimeError" in result["errors"]
