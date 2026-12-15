@@ -576,8 +576,9 @@ def _send_runtime_degraded_alert(
 
 
 def run():
-    # Live path never writes to Supabase. Delivery audit/notified actions are
-    # buffered in memory and flushed by the final best-effort persistence stage.
+    # Snapshot, market and outcome persistence remains best-effort. Duplicate-
+    # sensitive lifecycle news is the exception: it must claim a durable
+    # channel/recipient/event/phase outbox lease before contacting a customer.
     pending_delivery_events: list[dict] = []
     pending_notified: dict[str, set[str]] = {"telegram": set(), "line": set()}
     sent_news_event_keys = load_sent_event_keys()
@@ -2605,8 +2606,9 @@ def run():
     # ------------------------------------------------------------------
     # FINAL NON-BLOCKING PERSISTENCE
     # ------------------------------------------------------------------
-    # Nothing above this section is allowed to require a successful Supabase
-    # write. The live customer path is already complete.
+    # Market snapshot and research persistence below is best-effort. The
+    # recipient-scoped news outbox is intentionally committed before the
+    # corresponding customer send so repeated heartbeats cannot double-alert.
     print("[10/10] Persisting run to Supabase (best effort)...")
     import json
 
@@ -2868,4 +2870,4 @@ def run():
     else:
         print("    ✅ Final persistence completed")
 
-    print("[done] Telegram live path completed before Supabase persistence; LINE image delivery follows archive URLs.")
+    print("[done] Analyst heartbeat and outbox-governed news delivery completed; remaining persistence was best-effort.")
