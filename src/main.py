@@ -2384,22 +2384,61 @@ def run():
     else:
         print("⏭️ Standard analyst bundle skipped for daily_plan mode")
 
-    # Card 3 is an independent, trigger-gated customer delivery. It must not
-    # be blocked by the analyst recipient cooldown.
+    # Card 3 is an independent, trigger-gated customer delivery. Its durable
+    # identity is the canonical set of underlying news events, not the runtime
+    # heartbeat; one recipient can receive this phase only once.
     if delivery_enabled and chat_ids and customer_news_alert_actions:
         customer_news_card_recipients: set[str] = set()
-        try:
-            telegram.send_customer_news_card(
-                parsed,
-                ai_result,
-                chat_ids=chat_ids,
-                audit_callback=_make_delivery_audit(
-                    "customer-news-card",
-                    "telegram_news_card",
-                    sink=pending_delivery_events,
-                ),
-                recipient_success_callback=lambda cid: customer_news_card_recipients.add(cid),
+        customer_event_ids = sorted({
+            str(
+                action.get("canonical_event_id")
+                or action.get("event_key")
+                or action.get("external_id")
+                or action.get("headline")
+                or ""
             )
+            for action in customer_news_alert_actions
+        })
+        customer_event_id = "customer-news:" + hashlib.sha256(
+            "|".join(customer_event_ids).encode("utf-8")
+        ).hexdigest()[:32]
+        card_claims, _card_skipped = _claim_delivery_targets(
+            channel="telegram",
+            recipient_ids=chat_ids,
+            event_id=customer_event_id,
+            phase="CUSTOMER_NEWS_CARD",
+            payload={"event_ids": customer_event_ids},
+        )
+        if card_claims:
+            card_audit = _make_outbox_delivery_audit(
+                channel="telegram",
+                event_id=customer_event_id,
+                phase="CUSTOMER_NEWS_CARD",
+                claims=card_claims,
+                source="telegram_news_card",
+                sink=pending_delivery_events,
+            )
+            try:
+                telegram.send_customer_news_card(
+                    parsed,
+                    ai_result,
+                    chat_ids=list(card_claims),
+                    audit_callback=card_audit,
+                    recipient_success_callback=lambda cid: customer_news_card_recipients.add(cid),
+                )
+            except Exception as exc:
+                _release_unfinalized_delivery_claims(
+                    channel="telegram",
+                    event_id=customer_event_id,
+                    phase="CUSTOMER_NEWS_CARD",
+                    claims=card_claims,
+                    finalized=card_audit.finalized_recipients,
+                    error=type(exc).__name__,
+                )
+                print(
+                    f"⚠️  Telegram MACRO & NEWS card failed: {type(exc).__name__}",
+                    file=sys.stderr,
+                )
             if customer_news_card_recipients:
                 for action in customer_news_alert_actions:
                     remember_sent_event(action, sent_news_event_keys, when=detected_at)
@@ -2413,15 +2452,15 @@ def run():
                     except Exception as stage_error:
                         print(
                             f"⚠️  market_news stage mark failed after customer-news delivery: "
-                            f"{stage_error}",
+                            f"{type(stage_error).__name__}",
                             file=sys.stderr,
                         )
             print(
-                f"✅ Sent MACRO & NEWS ANALYSIS card ({len(customer_news_alert_actions)} trigger(s)); "
-                f"recipients={len(customer_news_card_recipients)}"
+                f"✅ MACRO & NEWS ANALYSIS card: "
+                f"recipients={len(customer_news_card_recipients)} / claimed={len(card_claims)}"
             )
-        except Exception as e:
-            print(f"⚠️  Telegram MACRO & NEWS card failed: {e}", file=sys.stderr)
+        else:
+            print("⏭️ MACRO & NEWS ANALYSIS card held: no durable outbox claims", flush=True)
 
     # Regular headline announcements and scheduled lifecycle phases use a
     # durable per-channel/per-recipient claim. A recipient is contacted only
