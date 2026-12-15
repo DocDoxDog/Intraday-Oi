@@ -37,7 +37,7 @@ def _text_messages(text: str) -> list[dict]:
     value = str(text or "")
     chunks: list[str] = []
     while len(value) > LINE_MAX_TEXT_LENGTH:
-        boundary = value.rfind("\\n", 0, LINE_MAX_TEXT_LENGTH)
+        boundary = value.rfind("\n", 0, LINE_MAX_TEXT_LENGTH)
         boundary = boundary + 1 if boundary > 0 else LINE_MAX_TEXT_LENGTH
         chunks.append(value[:boundary])
         value = value[boundary:]
