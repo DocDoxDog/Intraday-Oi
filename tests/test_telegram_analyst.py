@@ -627,3 +627,52 @@ def test_telegram_fail_closed_trade_plan_never_reuses_legacy_orders_when_rendere
     assert "3805" not in trade_plan
     assert "3795" not in trade_plan
     assert "3815" not in trade_plan
+
+
+def test_empty_trade_plan_does_not_block_telegram_chart_delivery(monkeypatch):
+    from src import telegram
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(
+        telegram,
+        "_render_unified_customer_messages",
+        lambda *args, **kwargs: ("analysis report", "", ""),
+    )
+    sent_text = []
+    sent_photos = []
+    audits = []
+    monkeypatch.setattr(
+        telegram,
+        "_post_with_retry",
+        lambda url, payload: sent_text.append(payload["text"]),
+    )
+    monkeypatch.setattr(
+        telegram,
+        "_send_photo_with_fallback",
+        lambda token, cid, photo_url, caption, image_bytes=None: sent_photos.append(
+            (cid, caption, image_bytes)
+        ),
+    )
+
+    telegram.send(
+        {},
+        {},
+        chat_ids=["123"],
+        screenshot_bytes=b"oi-source",
+        market_story_bytes=b"market-story-m15",
+        market_story_h1_bytes=b"market-story-h1",
+        smc_chart_bytes=b"smc-structure",
+        audit_callback=lambda status, cid, count, error: audits.append(
+            (status, cid, count, error)
+        ),
+    )
+
+    assert sent_text == ["analysis report"]
+    assert [item[1] for item in sent_photos] == [
+        "QUIKSTRIKE OI — Source Screenshot",
+        "GOLD MARKET STORY — Price Journey & Positioning",
+        "GOLD MARKET STORY H1 — Context & Positioning",
+        "GOLD PRICE ACTION — MARKET STRUCTURE",
+    ]
+    assert len(sent_photos) == 4
+    assert audits == [("SENT", "123", 1, None)]

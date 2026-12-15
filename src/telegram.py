@@ -59,6 +59,9 @@ def _text(value: object) -> str:
 
 
 def _chunk(text: str, limit: int = MAX_MESSAGE_LEN) -> list[str]:
+    text = str(text or "")
+    if not text.strip():
+        return []
     if len(text) <= limit:
         return [text]
     chunks: list[str] = []

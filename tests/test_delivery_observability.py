@@ -6,6 +6,7 @@ def test_telegram_success_calls_audit(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
     monkeypatch.setattr(telegram, "_format_analysis_message", lambda *_: "analysis")
     monkeypatch.setattr(telegram, "_format_trade_plan_message", lambda *_: "plan")
+    monkeypatch.setattr(telegram, "_render_unified_customer_messages", lambda *args, **kwargs: ("analysis", "plan", ""))
     monkeypatch.setattr(telegram, "_post_with_retry", lambda *_: None)
     monkeypatch.setattr(telegram, "_send_photo_with_fallback", lambda *_args, **_kwargs: None)
 
@@ -31,6 +32,7 @@ def test_telegram_partial_calls_audit(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
     monkeypatch.setattr(telegram, "_format_analysis_message", lambda *_: "analysis")
     monkeypatch.setattr(telegram, "_format_trade_plan_message", lambda *_: "plan")
+    monkeypatch.setattr(telegram, "_render_unified_customer_messages", lambda *args, **kwargs: ("analysis", "plan", ""))
 
     def flaky(*_):
         calls["n"] += 1
