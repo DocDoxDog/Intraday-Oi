@@ -66,11 +66,11 @@ def test_telegram_integrates_macro_alert_into_analysis_without_third_message(mon
     )
 
     assert len(sent) == 2
-    assert "🏛️ <b>XAUUSD ANALYSIS —" in sent[0]
+    assert "📊 <b>XAUUSD MARKET ANALYSIS —" in sent[0]
     assert "CFD: 3,754.40 | FUT: 3,779.50 | BASIS: +25.10" in sent[0]
     assert "Executive Thesis" not in sent[0]
     assert "Derivatives and Volatility Microstructure Analysis" not in sent[0]
-    assert "🎯 <b>XAUUSD TRADE PLAN —" in sent[1]
+    assert sent[1] == ""
     assert "CPI Actual 3.1%" in sent[0]
     assert "Forecast 2.9%" in sent[0]
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)

@@ -1296,6 +1296,20 @@ def _sanitize(text: str) -> str:
 def sanitize_customer_card(text: str, *, card: str) -> str:
     out = _sanitize(text)
     if card == "analysis":
+        # Analysis is explanatory prose, never an execution surface. Drop any
+        # paragraph that contains an order field, trigger or directional order
+        # instruction instead of leaving a misleading fragment behind.
+        forbidden = re.compile(
+            r"(?i)(?:\bENTRY\b|\bSL\s*:|\bSTOP\s*LOSS\b|"
+            r"\bTP[1-5]\s*:|\bTAKE\s*PROFIT\b|\bTRIGGER\b|"
+            r"\b(?:BUY|SELL)\s+(?:STOP|LIMIT|NOW)\b|"
+            r"\bORDER\s*TYPE\b|(?:เปิด|ส่ง)\s*คำสั่ง(?:ซื้อ|ขาย)|จุดเข้า\s*[:：])"
+        )
+        out = "\n\n".join(
+            paragraph
+            for paragraph in re.split(r"\n\s*\n", out)
+            if paragraph.strip() and not forbidden.search(paragraph)
+        )
         for token in EXECUTION_TOKENS_CARD1:
             out = re.sub(re.escape(token), "", out, flags=re.IGNORECASE)
     out = re.sub(r"\n\s*\n\s*\n+", "\n\n", out)
@@ -1347,9 +1361,9 @@ def _price_reference_lines(
     ]
     if quality in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}:
         if active_trade:
-            lines.append("Spot reference ไม่สด/ยืนยันไม่ได้ — การจัดการสถานะเดิมยังยึด Entry/SL/TP ของออเดอร์เดิม")
+            lines.append("Spot reference ไม่สดหรือยืนยันไม่ได้ — ค่าราคาอ้างอิงอาจเปลี่ยนแปลง แต่สถานะที่เปิดอยู่ยังคงอิงข้อมูลสถานะเดิม")
         else:
-            lines.append("ราคาอ้างอิงไม่สด/ยืนยันไม่ได้ — ไม่ใช้ระดับ Entry/SL/TP เดิมสำหรับการเปิดสถานะใหม่ ต้องยืนยันราคาและคำนวณแผนใหม่ก่อน")
+            lines.append("ราคาอ้างอิงไม่สดหรือยืนยันไม่ได้ — ภาพราคาปัจจุบันอาจเปลี่ยนแปลง จึงต้องประเมินข้อมูลใหม่เมื่อได้รับราคาอ้างอิงที่ตรวจสอบได้")
     return lines
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
@@ -1465,21 +1479,20 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
     if p.get("liquidity_gate") != "SWEEP_DETECTED":
         liquidity_note = ""
 
-    if decision.action == "WAIT":
+    if decision.data_truth in {"STALE", "INVALID", "PARTIAL"}:
         strategy_text = (
-            "<b>กลยุทธ์หลัก:</b> รอให้ราคาทดสอบขอบกรอบและยืนยันด้วย Price Action "
-            "ไม่ไล่ราคาในช่วงกลางกรอบ และไม่ใช้ OI เพียงอย่างเดียวเลือกทิศทาง"
+            "<b>ข้อจำกัดของหลักฐาน:</b> ข้อมูลบางส่วนไม่สดหรือไม่ครบ "
+            "จึงยังสรุปทิศทางได้ไม่เต็มที่ และไม่ควรใช้ข้อมูลชุดนี้ประกอบการเปิดสถานะใหม่"
         )
-    elif decision.action in {"BUY", "SELL"}:
+    elif decision.action == "WAIT":
         strategy_text = (
-            f"<b>กลยุทธ์หลัก:</b> ระบบอนุญาตให้ดำเนินการฝั่ง "
-            f"<b>{decision.action}</b> ตาม Entry, Stop Loss และ Risk Gate "
-            "ของแผนที่ผ่านการตรวจสอบเท่านั้น"
+            "<b>การตีความ:</b> หลักฐานหลายด้านยังไม่สอดคล้องกันพอ "
+            "ภาพราคาจึงควรอ่านร่วมกับปฏิกิริยาที่ขอบกรอบ ไม่ใช่ใช้ OI เพียงค่าเดียว"
         )
     else:
         strategy_text = (
-            f"<b>กลยุทธ์หลัก:</b> <b>งดเปิดสถานะใหม่</b> — "
-            f"{decision.no_trade_reason or 'ข้อมูลสำคัญหรือเกณฑ์ความเสี่ยงยังไม่ผ่าน'}"
+            "<b>การตีความ:</b> โครงสร้างราคาและอนุพันธ์สอดคล้องกันมากขึ้น "
+            "แต่ยังต้องพิจารณาความสดของข้อมูลและความเสี่ยงประกอบเสมอ"
         )
 
     catalyst_summary = str(
@@ -1591,11 +1604,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
     header = [
         "<b>OI BOT:</b>",
         f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>",
-        (
-            f"<b>สถานะตลาด:</b> {decision.market_state} · "
-            f"<b>คำสั่งตอนนี้:</b> {_customer_action_label(decision.action)} · "
-            f"<b>ความมั่นใจ:</b> {_customer_confidence_label(decision.confidence)}"
-        ),
+        f"<b>สถานะตลาด:</b> {decision.market_state} · <b>คุณภาพข้อมูล:</b> {decision.data_truth}",
         f"<b>CFD:</b> {_fmt(cfd)} | <b>Futures:</b> {_fmt(fut)} | <b>Basis:</b> {_signed(basis)}",
         f"<b>IV:</b> {_fmt(iv)}% | <b>DTE:</b> {_fmt(dte)} วัน | <b>Max Pain:</b> {_fmt(max_pain)}",
     ]
@@ -1629,300 +1638,181 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
     return sanitize_customer_card(text, card="analysis")
 
 
-def render_trade_plan_card(decision: DecisionObject) -> str:
-    """Render the deterministic primary plan and a strictly gated contingency."""
-    s = decision.primary_scenario
-    failure = decision.failure_scenario
+def _validated_ticket(
+    scenario: dict[str, Any] | None,
+    *,
+    require_explicit_ready: bool = False,
+    require_five_targets: bool = False,
+    allow_active_stop: bool = False,
+) -> dict[str, Any] | None:
+    """Validate ticket geometry independently of presentation flags."""
+    item = scenario if isinstance(scenario, dict) else {}
+    if require_explicit_ready and item.get("is_ready") is not True:
+        return None
+    if item.get("plan_complete") is not True and not require_explicit_ready:
+        return None
 
-    active_trade = decision.active_trade
-    has_active = active_trade.get("status") in {"RUNNING", "TP1_SECURED", "TRAILING"}
-    reference_lines = _price_reference_lines(
-        decision.price_reference,
-        active_trade=has_active,
-    )
-    reference_block = "\n".join(reference_lines)
+    side = str(item.get("direction") or "").strip().upper()
+    order_type = str(item.get("order_type") or "").strip().upper().replace(" ", "_")
+    if side not in {"BUY", "SELL"}:
+        return None
+    allowed_types = {"BUY_LIMIT", "BUY_STOP"} if side == "BUY" else {"SELL_LIMIT", "SELL_STOP"}
+    if order_type not in allowed_types:
+        return None
 
-    def rr_text(side: str, entry: Any, stop: Any, target: Any) -> str | None:
-        if side not in {"BUY", "SELL"}:
-            return None
-        e, sl, tp = _n(entry), _n(stop), _n(target)
-        if e is None or sl is None or tp is None:
-            return None
-        risk = abs(e - sl)
-        reward = (tp - e) if side == "BUY" else (e - tp)
-        if risk <= 0 or reward <= 0:
-            return None
-        return f"{reward / risk:.2f} RR"
+    entry = _n(item.get("entry_price", item.get("entry")))
+    stop = _n(item.get("sl", item.get("stop")))
+    if entry is None or stop is None:
+        return None
+    if not allow_active_stop and ((side == "BUY" and stop >= entry) or (side == "SELL" and stop <= entry)):
+        return None
 
-    def risk_distance(entry: Any, stop: Any) -> float | None:
-        e, sl = _n(entry), _n(stop)
-        return abs(e - sl) if e is not None and sl is not None else None
-
-    def level_lines(
-        heading: str,
-        side: str,
-        entry: Any,
-        stop: Any,
-        targets: list[Any],
-    ) -> list[str]:
-        distance = risk_distance(entry, stop)
-        sl_text = f"• <b>SL:</b> {_fmt(stop)}"
-        if distance is not None:
-            sl_text += f" ({distance:.2f} $)"
-        lines = [
-            f"<b>{heading}</b>",
-            f"• <b>Entry:</b> {_fmt(entry)}",
-            sl_text,
-        ]
-        available_targets = [
-            target for target in list(targets or [])[:5]
-            if _n(target) is not None
-        ]
-        for idx, target in enumerate(available_targets, 1):
-            rr = rr_text(side, entry, stop, target)
-            target_text = f"• <b>TP{idx}:</b> {_fmt(target)}"
-            if rr:
-                target_text += f" ({rr})"
-            lines.append(target_text)
-        return lines
-
-    if has_active:
-        raw_side = str(active_trade.get("side") or "").upper()
-        side = "BUY" if raw_side.startswith("LONG") else "SELL" if raw_side.startswith("SHORT") else "WAIT"
-        entry = active_trade.get("entry")
-        stop = active_trade.get("active_stop")
-        targets = list(active_trade.get("targets") or [])[:5]
-        hit_tps = {int(x) for x in active_trade.get("hit_tps") or [] if str(x).isdigit()}
-        distance = risk_distance(entry, stop)
-        lines = [
-            f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
-            f"<b>สถานะ:</b> ถือ {side} อยู่",
-            f"• <b>Entry:</b> {_fmt(entry)}",
-            f"• <b>SL:</b> {_fmt(stop)}" + (f" ({distance:.2f} $)" if distance is not None else ""),
-        ]
-        for idx, target in enumerate(targets, 1):
-            if _n(target) is None:
-                continue
-            value = f"• <b>TP{idx}:</b> {_fmt(target)}"
-            rr = rr_text(side, entry, stop, target)
-            if rr:
-                value += f" ({rr})"
-            if idx in hit_tps:
-                value += " (ถึงเป้าแล้ว)"
-            lines.append(value)
-        lines.extend([
-            "ตั้ง Stop Loss ตามสถานะเดิม และปรับตามกฎเมื่อราคาไปถึงเป้าหมายแรก",
-            f"แผนนี้มีผลถึง {decision.expires_at_ict}",
-        ])
-        if reference_block:
-            lines.insert(1, reference_block)
-        return sanitize_customer_card("\n".join(lines), card="trade")
-
-    if decision.action == "NO TRADE":
-        # A stale spot reference blocks execution, not the display of a
-        # non-numeric conditional setup. Other risk/data blocks stay NO TRADE.
-        stale_reference = (
-            decision.no_trade_reason == "ราคาอ้างอิง Spot ไม่ผ่าน freshness gate"
-            or str(decision.price_reference.get("quality_status") or "").upper()
-            in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}
-        )
-        lines = [f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>"]
-        if stale_reference:
-            direction = str(s.get("direction") or "NONE").upper()
-            side = direction if direction in {"BUY", "SELL"} else ""
-            raw_conditions = [
-                str(item).strip()
-                for item in list(s.get("conditions") or [])[:4]
-                if str(item).strip() and not re.search(r"\d", str(item))
-            ]
-            condition_labels = {
-                "WAITING_FOR_BUY_SIDE_SWEEP": "รอให้ราคากวาดสภาพคล่องฝั่งซื้อ แล้วเกิดแรงปฏิเสธกลับลง",
-                "WAITING_FOR_SELL_SIDE_SWEEP": "รอให้ราคากวาดสภาพคล่องฝั่งขาย แล้วเกิดแรงตอบสนองกลับขึ้น",
-                "LIQUIDITY_BUY_SIDE_SWEEP_DETECTED": "เกิดการกวาดสภาพคล่องฝั่งซื้อแล้ว รอการยืนยันแรงขายกลับลง",
-                "LIQUIDITY_SELL_SIDE_SWEEP_DETECTED": "เกิดการกวาดสภาพคล่องฝั่งขายแล้ว รอการยืนยันแรงซื้อกลับขึ้น",
-            }
-            conditions = [
-                condition_labels.get(item.upper().replace(" ", "_").replace("-", "_"), item)
-                for item in raw_conditions
-            ]
-            route = str(s.get("route") or "").upper()
-            preferred_event = str(s.get("preferred_liquidity_event") or "").upper()
-            if not conditions:
-                if preferred_event == "BUY_SIDE_SWEEP" and side == "SELL":
-                    conditions = ["รอให้ราคากวาดสภาพคล่องฝั่งซื้อ แล้วเกิดแรงปฏิเสธกลับลง"]
-                elif preferred_event == "SELL_SIDE_SWEEP" and side == "BUY":
-                    conditions = ["รอให้ราคากวาดสภาพคล่องฝั่งขาย แล้วเกิดแรงตอบสนองกลับขึ้น"]
-                else:
-                    route_conditions = {
-                        "SHORT_BREAKDOWN": "ราคาหลุดแนวรับ แล้ว retest กลับขึ้นไม่ผ่าน",
-                        "SELL_BREAKDOWN": "ราคาหลุดแนวรับ แล้ว retest กลับขึ้นไม่ผ่าน",
-                        "SHORT_REJECTION": "ราคาทดสอบแนวต้านแล้วถูกปฏิเสธ",
-                        "SELL_REJECTION": "ราคาทดสอบแนวต้านแล้วถูกปฏิเสธ",
-                        "LONG_RECLAIM": "ราคากลับขึ้นเหนือระดับสำคัญ แล้ว retest ยืนได้",
-                        "BUY_BREAKOUT": "ราคาเบรกขึ้นเหนือแนวต้าน แล้ว retest ยืนได้",
-                        "LONG_SUPPORT": "ราคาทดสอบแนวรับแล้วมีแรงตอบสนองกลับขึ้น",
-                        "BUY_SUPPORT": "ราคาทดสอบแนวรับแล้วมีแรงตอบสนองกลับขึ้น",
-                    }
-                    conditions = [route_conditions.get(route, "รอสัญญาณยืนยันตามทิศทางของแผน")]
-            condition_text = " จากนั้น ".join(conditions[:3])
-            cancel_text = str(s.get("failure_action") or "").strip()
-            lines.extend([
-                f"<b>สถานะ:</b> WAIT" + (f" — รอสัญญาณ {side}" if side else ""),
-                f"<b>เงื่อนไขเข้า:</b> {condition_text}",
-            ])
-            if cancel_text:
-                lines.append(f"<b>ยกเลิกแผน:</b> {cancel_text}")
-        else:
-            lines.append("<b>สถานะ:</b> งดเปิดสถานะใหม่")
-            if decision.no_trade_reason:
-                lines.append(f"เหตุผล: {decision.no_trade_reason}")
-        lines.append(f"แผนนี้มีผลถึง {decision.expires_at_ict}")
-        return sanitize_customer_card("\n".join(lines), card="trade")
-
-    execution_state = str(s.get("execution_state") or "WAIT").upper()
-    state_labels = {
-        "ARMED": "เข้าใกล้จุดเข้า — ยังไม่ครบเงื่อนไข",
-        "TRIGGERED": "ราคาแตะระดับแล้ว แต่ยังต้องรอการยืนยัน",
-        "TRIGGERED_WAIT_CONFIRMATION": "ราคาแตะระดับแล้ว แต่ยังต้องรอการยืนยัน",
-        "PENDING_LIQUIDITY_SWEEP": "กำลังรอการกวาดสภาพคล่อง",
-        "WAIT_LIQUIDITY_SWEEP": "กำลังรอการกวาดสภาพคล่อง",
-        "NO_TRADE": "แผนยังไม่ผ่านเกณฑ์ความเสี่ยง",
-        "DATA_INSUFFICIENT": "ข้อมูลไม่เพียงพอสำหรับเปิดสถานะ",
-        "WAIT": "รอ — ยังไม่ถึงจังหวะเข้า",
-    }
-    status_label = state_labels.get(execution_state, _customer_action_label(decision.action))
-    conditions = [str(x).strip() for x in list(s.get("conditions") or [])[:4] if str(x).strip()]
-    condition_text = " จากนั้น ".join(conditions) if conditions else "รอให้ราคาแสดงสัญญาณยืนยันตามแผน"
-
-    direction = str(s.get("direction") or "NONE").upper()
-    order_type = str(s.get("order_type") or "").upper().replace("_", " ").strip()
-    if decision.action == "BUY":
-        order_label = "BUY NOW"
-    elif decision.action == "SELL":
-        order_label = "SELL NOW"
-    elif order_type in {"BUY LIMIT", "BUY STOP", "SELL LIMIT", "SELL STOP"}:
-        order_label = order_type
-    else:
-        order_label = "WAIT"
-
-    entry = s.get("entry_price")
-    stop = s.get("sl")
-    targets = [s.get(f"tp{idx}") for idx in range(1, 6)]
-    plan_complete = bool(s.get("plan_complete"))
-    if plan_complete:
-        plan_lines = level_lines("ระดับแผนหลัก", direction if direction in {"BUY", "SELL"} else "WAIT", entry, stop, targets)
-        if s.get("max_chase") is not None:
-            plan_lines.append(f"• ไม่ไล่ราคาเมื่อเกิน <b>{_fmt(s.get('max_chase'))}</b>")
-    else:
-        plan_lines = [
-            "ระดับ Entry / SL / TP ยังไม่ครบจากข้อมูลที่ยืนยันได้",
-            "จึงยังไม่ควรนำไปตั้งคำสั่งล่วงหน้า",
-        ]
-
-    alternative = decision.contingency_plan or decision.alternative_scenario or {}
-    alternative_lines: list[str] = []
-    alternative_direction = str(alternative.get("direction") or "NONE").upper()
-    alt_order_type = str(alternative.get("order_type") or "").upper().replace("_", " ").strip()
-    alt_entry = _n(alternative.get("entry_price"))
-    alt_stop = _n(alternative.get("sl"))
-    alt_targets = [
-        _n(alternative.get(f"tp{idx}"))
-        for idx in range(1, 6)
+    raw_targets = [
+        item.get(f"tp{index}")
+        for index in range(1, 6)
     ]
-    alt_reward_side = bool(
-        alt_entry is not None
-        and all(
-            target is not None
-            and (target > alt_entry if alternative_direction == "BUY" else target < alt_entry)
-            for target in alt_targets
-        )
-    )
-    alt_stop_valid = bool(
-        alt_entry is not None
-        and alt_stop is not None
-        and (
-            alt_stop < alt_entry if alternative_direction == "BUY"
-            else alt_stop > alt_entry if alternative_direction == "SELL"
-            else False
-        )
-    )
-    alt_targets_ordered = bool(
-        all(target is not None for target in alt_targets)
-        and len(set(alt_targets)) == 5
-        and all(
-            alt_targets[index] < alt_targets[index + 1]
-            if alternative_direction == "BUY"
-            else alt_targets[index] > alt_targets[index + 1]
-            for index in range(4)
-        )
-    )
-    alt_type_matches_side = (
-        alt_order_type in {"BUY LIMIT", "BUY STOP"}
-        if alternative_direction == "BUY"
-        else alt_order_type in {"SELL LIMIT", "SELL STOP"}
-        if alternative_direction == "SELL"
-        else False
-    )
-    has_contingency_contract = bool(
-        alternative
-        and alternative.get("is_ready") is True
-        and alternative_direction in {"BUY", "SELL"}
-        and alt_type_matches_side
-        and alt_stop_valid
-        and alt_reward_side
-        and alt_targets_ordered
-    )
-    if has_contingency_contract:
-        alt_route = str(alternative.get("route") or "").strip()
-        route_suffix = f" · {alt_route}" if alt_route else ""
-        alternative_lines = [
-            f"<b>แผนทางเลือก — {alt_order_type}{route_suffix} (Contingency Only)</b>",
-            "ใช้ได้ต่อเมื่อแผนหลักถูกยกเลิกเท่านั้น ไม่ใช่คำสั่งเปิดสองฝั่งพร้อมกัน",
-        ]
-        alternative_lines.extend(level_lines(
-            "ระดับแผนทางเลือก",
-            alternative_direction,
-            alt_entry,
-            alt_stop,
-            alt_targets,
-        ))
-        alt_conditions = [
-            str(x).strip()
-            for x in list(alternative.get("conditions") or [])[:3]
-            if str(x).strip()
-        ]
-        if alt_conditions:
-            alternative_lines.append("<b>เงื่อนไขเปิดใช้:</b> " + " จากนั้น ".join(alt_conditions))
+    if not any(value is not None for value in raw_targets):
+        raw_targets = list(item.get("targets") or [])[:5]
+    targets: list[float] = []
+    seen_gap = False
+    for value in raw_targets[:5]:
+        number = _n(value)
+        if number is None:
+            if targets:
+                seen_gap = True
+            continue
+        if seen_gap:
+            return None
+        targets.append(number)
 
-    watch = list(failure.get("watch_levels") or [])[:2]
-    watch_text = " และ ".join(_fmt(x) for x in watch) if watch else "ระดับที่ระบุในแผนหลัก"
-    failure_text = (
-        f"{failure.get('trigger_text') or 'หากเงื่อนไขหลักไม่เกิดขึ้น'} "
-        f"{failure.get('outcome_action') or 'ให้ยกเลิกแผนและประเมินใหม่'}"
-    )
-    price_basis_note = (
-        "ระดับ Entry, SL และ TP ใช้ CFD-equivalent basis; เส้นบนกราฟเป็น Spot reference สำหรับแสดงผล ไม่ใช่ราคา execution ของโบรกเกอร์"
-        if decision.price_reference else ""
-    )
+    if require_five_targets and len(targets) != 5:
+        return None
+    if not targets or len(set(targets)) != len(targets):
+        return None
+    if any(
+        (target <= entry if side == "BUY" else target >= entry)
+        for target in targets
+    ):
+        return None
+    if any(
+        (targets[index] >= targets[index + 1] if side == "BUY"
+         else targets[index] <= targets[index + 1])
+        for index in range(len(targets) - 1)
+    ):
+        return None
 
-    header_group = "\n".join([
-        f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
-        *reference_lines,
-        f"<b>สถานะ:</b> {status_label} · <b>แผนหลัก — {order_label}</b>",
-        f"<b>เงื่อนไขเข้า:</b> {condition_text} ครบแล้วเท่านั้น",
-    ])
-    groups = [header_group, "\n".join(plan_lines)]
-    if alternative_lines:
-        groups.append("\n".join(alternative_lines))
-    groups.extend([
-        f"<b>ยกเลิกแผนเมื่อ:</b> {failure_text}. ระดับเฝ้าระวัง: {watch_text}.",
-        price_basis_note,
-        f"หมดอายุ: {decision.expires_at_ict}",
-    ])
-    return sanitize_customer_card(
-        "\n\n".join(group for group in groups if group.strip()),
-        card="trade",
+    return {
+        "side": side,
+        "order_type": order_type,
+        "entry": entry,
+        "sl": stop,
+        "targets": targets,
+    }
+
+
+def _ticket_lines(
+    ticket: dict[str, Any],
+    *,
+    role: str,
+    issued_at: str,
+    expires_at: str,
+) -> list[str]:
+    lines = [
+        f"<b>{role}</b>",
+        f"Side: {ticket['side']}",
+        f"Order type: {ticket['order_type']}",
+        f"Entry: {_fmt(ticket['entry'])}",
+        f"SL: {_fmt(ticket['sl'])}",
+    ]
+    lines.extend(
+        f"TP{index}: {_fmt(target)}"
+        for index, target in enumerate(ticket["targets"], 1)
     )
+    lines.extend([
+        f"Issued: {issued_at} ICT",
+        f"Expires: {expires_at} ICT",
+    ])
+    return lines
+
+
+def render_trade_plan_card(decision: DecisionObject) -> str:
+    """Render only independently validated tickets; never add analysis prose."""
+    active_status = str(decision.active_trade.get("status") or "").upper()
+    has_active = active_status in {"RUNNING", "TP1_SECURED", "TRAILING"}
+    if has_active:
+        active = decision.active_trade
+        outcome = active.get("outcome_snapshot") or {}
+        active_order = outcome.get("active_order") or {}
+        active_direction = str(active.get("side") or "").upper()
+        active_side = (
+            "BUY" if active_direction.startswith("LONG")
+            else "SELL" if active_direction.startswith("SHORT")
+            else ""
+        )
+        active_ticket = {
+            "direction": active_side,
+            "order_type": active.get("order_type") or active_order.get("order_type") or outcome.get("order_type"),
+            "entry_price": active.get("entry"),
+            "sl": active.get("active_stop") or active_order.get("active_stop") or active_order.get("original_stop"),
+            "targets": list(active.get("targets") or [])[:5],
+            "plan_complete": True,
+        }
+        ticket = _validated_ticket(
+            active_ticket,
+            require_five_targets=True,
+            allow_active_stop=True,
+        )
+        if ticket is None:
+            return ""
+        blocks = [
+            f"🎯 <b>XAUUSD TRADE TICKET — {decision.as_of_ict} น.</b>",
+            *_ticket_lines(
+                ticket,
+                role="ACTIVE POSITION",
+                issued_at=decision.as_of_ict,
+                expires_at=decision.expires_at_ict,
+            ),
+        ]
+        return sanitize_customer_card("\n".join(blocks), card="trade")
+
+    if decision.action == "NO TRADE" or decision.data_truth != "FRESH":
+        return ""
+
+    primary = _validated_ticket(
+        decision.primary_scenario,
+        require_five_targets=True,
+    )
+    if primary is None:
+        return ""
+
+    blocks = [
+        f"🎯 <b>XAUUSD TRADE TICKET — {decision.as_of_ict} น.</b>",
+        *_ticket_lines(
+            primary,
+            role="PRIMARY",
+            issued_at=decision.as_of_ict,
+            expires_at=decision.expires_at_ict,
+        ),
+    ]
+
+    backup_source = decision.contingency_plan or decision.alternative_scenario or {}
+    backup = _validated_ticket(
+        backup_source,
+        require_explicit_ready=True,
+        require_five_targets=True,
+    )
+    if backup is not None:
+        blocks.extend([
+            "",
+            *_ticket_lines(
+                backup,
+                role="BACKUP — CONTINGENCY ONLY",
+                issued_at=decision.as_of_ict,
+                expires_at=decision.expires_at_ict,
+            ),
+        ])
+    return sanitize_customer_card("\n".join(blocks), card="trade")
+
 
 __all__ = [
     "DecisionObject",
