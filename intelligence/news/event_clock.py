@@ -15,6 +15,8 @@ Phases:
 """
 from __future__ import annotations
 
+import hashlib
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -131,11 +133,50 @@ def phase_for_event(item: dict[str, Any], *, now: datetime) -> str | None:
     return None
 
 
-def event_key(item: dict[str, Any], phase: str) -> str:
-    source = str(item.get("source") or "UNKNOWN").strip()
+def canonical_event_id(item: dict[str, Any]) -> str:
+    """Build a cross-source ID for scheduled events with verifiable time/title.
+
+    Provider IDs remain the fallback for unscheduled or incomplete records;
+    source names are deliberately excluded only when a scheduled event has
+    enough normalized evidence to establish a shared identity.
+    """
+    for field in ("canonical_event_id", "event_uid"):
+        explicit = str(item.get(field) or "").strip()
+        if explicit:
+            return f"uid:{explicit}"
+
+    event_time = _dt(item.get("event_time"))
+    headline = str(item.get("headline") or item.get("title") or "").strip()
+    if event_time and headline:
+        currency = str(
+            item.get("currency") or item.get("currency_code") or item.get("country") or ""
+        ).strip().upper()
+        title_source = headline
+        leading_currency = re.match(r"^([A-Z]{3})\s*[-–—:]\s*(.+)$", title_source, flags=re.I)
+        if leading_currency:
+            currency = currency or leading_currency.group(1).upper()
+            title_source = leading_currency.group(2)
+        normalized_title = " ".join(re.findall(r"\w+", title_source.casefold(), flags=re.UNICODE))
+        if normalized_title:
+            material = "|".join((
+                event_time.isoformat(timespec="seconds"),
+                currency,
+                normalized_title,
+            ))
+            digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+            return f"calendar:{digest}"
+
+    source = str(item.get("source") or "UNKNOWN").strip().upper()
     external_id = str(item.get("external_id") or item.get("news_id") or "").strip()
-    event_time = str(item.get("event_time") or "").strip()
-    return f"{source}|{external_id}|{event_time}|{phase}"
+    event_time_raw = event_time.isoformat(timespec="seconds") if event_time else str(item.get("event_time") or "").strip()
+    fallback = external_id or hashlib.sha256(
+        str(headline or item.get("published_at") or "unknown").encode("utf-8")
+    ).hexdigest()[:24]
+    return f"source:{source}:{fallback}:{event_time_raw}"
+
+
+def event_key(item: dict[str, Any], phase: str) -> str:
+    return f"{canonical_event_id(item)}|{str(phase).strip().upper()}"
 
 
 def select_event_actions(
@@ -155,6 +196,7 @@ def select_event_actions(
             continue
         row = dict(item)
         row["event_phase"] = phase
+        row["canonical_event_id"] = canonical_event_id(row)
         row["event_key"] = event_key(row, phase)
         event_dt = _dt(row.get("event_time"))
         if event_dt:

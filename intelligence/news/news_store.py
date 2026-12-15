@@ -11,6 +11,7 @@ from hashlib import sha256
 from typing import Any, Iterable
 
 from src.supabase_client import get_client
+from intelligence.news.normalization import validate_surprise
 
 _STAGE_ORDER = {
     None: 0,
@@ -127,6 +128,15 @@ def build_market_news_row(
 
     summary = _text(item.get("summary") or item.get("summary_snippet"))
     calendar = item.get("calendar") if isinstance(item.get("calendar"), dict) else {}
+    forecast = _text(item.get("forecast") or calendar.get("forecast"))
+    actual_source = _text(item.get("actual_source") or calendar.get("actual_source"))
+    forecast_source = _text(item.get("forecast_source") or calendar.get("forecast_source"))
+    surprise = validate_surprise(
+        actual,
+        forecast,
+        actual_source=actual_source,
+        forecast_source=forecast_source,
+    )
     return {
         "news_uid": news_uid,
         "source": source,
@@ -136,9 +146,15 @@ def build_market_news_row(
         "summary": summary,
         "scheduled_at_utc": scheduled.isoformat() if scheduled else None,
         "published_at_utc": published.isoformat() if published else None,
-        "forecast": _text(item.get("forecast") or calendar.get("forecast")),
+        "forecast": forecast,
         "previous": _text(item.get("previous") or calendar.get("previous")),
         "actual": actual,
+        "actual_source": actual_source,
+        "forecast_source": forecast_source,
+        "surprise_status": str(item.get("surprise_status") or surprise["status"]),
+        "surprise_value": item.get("surprise_value") or surprise["value"],
+        "surprise_unit": item.get("surprise_unit") or surprise["unit"],
+        "surprise_direction": item.get("surprise_direction") or surprise["direction"],
     }
 
 
@@ -171,7 +187,7 @@ def upsert_market_news(
     try:
         response = (
             db.table("market_news")
-            .select("news_uid,forecast,previous,actual,published_at_utc,alert_stage")
+            .select("news_uid,forecast,previous,actual,published_at_utc,alert_stage,surprise_status,surprise_value,surprise_unit,surprise_direction")
             .in_("news_uid", uids)
             .execute()
         )
@@ -190,7 +206,10 @@ def upsert_market_news(
     for row in rows:
         old = existing.get(row["news_uid"]) or {}
         merged = dict(row)
-        for field in ("forecast", "previous", "actual", "published_at_utc"):
+        for field in (
+            "forecast", "previous", "actual", "published_at_utc",
+            "surprise_status", "surprise_value", "surprise_unit", "surprise_direction",
+        ):
             if not merged.get(field) and old.get(field):
                 merged[field] = old[field]
         merged["updated_at"] = now

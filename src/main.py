@@ -6,6 +6,7 @@ Orchestrate: scrape -> parse -> analyze -> insert
 """
 
 import sys
+import hashlib
 import os
 import time
 from datetime import datetime, timezone
@@ -45,7 +46,7 @@ from src.url_manager import UrlManager, UrlManagerError
 from src import history, telegram, line, discord
 from src.multi_expiry import build_gamma_matrix, summarize_gamma_zones, merge_expected_expirations, build_gold_weekly_series_window
 from src.gamma_chart import render_gamma_table, render_gamma_table_full
-from src.news_announcement import collect_news, format_news_announcement
+from src.news_announcement import collect_news_with_health, format_news_announcement
 from src.market_state import enrich_market_state, normalize_analyst_output
 from src.macro_state import build_macro_state
 from src.cftc_cot import build_cot_state
@@ -155,6 +156,248 @@ def _make_delivery_audit(
         # Backward-compatible direct persistence for external callers.
         record_delivery_event(**event)
     return audit
+
+def _claim_delivery_targets(
+    *,
+    channel: str,
+    recipient_ids: list[str],
+    event_id: str,
+    phase: str,
+    payload: dict,
+) -> tuple[dict[str, object], dict[str, str]]:
+    """Claim an event separately for every authorized channel recipient.
+
+    Failure to consult the durable outbox is fail-closed for lifecycle news
+    notifications; it does not affect the independent analyst heartbeat.
+    """
+    from src.delivery_outbox import claim_delivery_outbox
+
+    claims: dict[str, object] = {}
+    skipped: dict[str, str] = {}
+    for raw_id in recipient_ids:
+        recipient_id = str(raw_id or "").strip()
+        if not recipient_id:
+            continue
+        try:
+            claim = claim_delivery_outbox(
+                channel=channel,
+                recipient_id=recipient_id,
+                event_id=event_id,
+                phase=phase,
+                payload=payload,
+            )
+        except Exception as exc:
+            skipped[recipient_id] = "OUTBOX_UNAVAILABLE"
+            print(
+                f"🟠 {channel} event delivery held for {recipient_id}: "
+                f"{type(exc).__name__}",
+                file=sys.stderr,
+            )
+            continue
+        if claim.claimed:
+            claims[recipient_id] = claim
+        else:
+            skipped[recipient_id] = claim.status
+    return claims, skipped
+
+
+def _make_outbox_delivery_audit(
+    *,
+    channel: str,
+    event_id: str,
+    phase: str,
+    claims: dict[str, object],
+    source: str,
+    sink: list[dict] | None,
+):
+    """Finalize one recipient claim when its provider callback reports a result."""
+    from src.delivery_outbox import complete_delivery_outbox, fail_delivery_outbox
+
+    base_audit = _make_delivery_audit(
+        f"{event_id}:{phase}",
+        source,
+        sink=sink,
+    )
+    finalized: set[str] = set()
+    sent: set[str] = set()
+
+    def audit(
+        status: str,
+        recipient_id: str,
+        message_count: int,
+        error: str | None,
+    ) -> None:
+        cid = str(recipient_id or "").strip()
+        base_audit(status, cid, message_count, error)
+        claim = claims.get(cid)
+        if claim is None or cid in finalized:
+            return
+        normalized = str(status or "").upper()
+        try:
+            if normalized == "SENT":
+                completed = complete_delivery_outbox(
+                    claim,
+                    channel=channel,
+                    recipient_id=cid,
+                    event_id=event_id,
+                    phase=phase,
+                    message_count=message_count,
+                )
+                if completed:
+                    sent.add(cid)
+                else:
+                    print(
+                        f"🟠 {channel} outbox lease lost after delivery for {cid}",
+                        file=sys.stderr,
+                    )
+            else:
+                fail_delivery_outbox(
+                    claim,
+                    channel=channel,
+                    recipient_id=cid,
+                    event_id=event_id,
+                    phase=phase,
+                    message_count=message_count,
+                    error=error or normalized,
+                )
+        except Exception as exc:
+            print(
+                f"🟠 {channel} outbox finalize failed for {cid}: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+        finalized.add(cid)
+
+    audit.sent_recipients = sent
+    audit.finalized_recipients = finalized
+    return audit
+
+
+def _release_unfinalized_delivery_claims(
+    *,
+    channel: str,
+    event_id: str,
+    phase: str,
+    claims: dict[str, object],
+    finalized: set[str],
+    error: str,
+) -> None:
+    from src.delivery_outbox import fail_delivery_outbox
+
+    for cid, claim in claims.items():
+        if cid in finalized:
+            continue
+        try:
+            fail_delivery_outbox(
+                claim,
+                channel=channel,
+                recipient_id=cid,
+                event_id=event_id,
+                phase=phase,
+                message_count=0,
+                error=error,
+            )
+        except Exception as exc:
+            print(
+                f"🟠 {channel} outbox claim release failed for {cid}: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+
+
+def _send_telegram_event_with_outbox(
+    message: str,
+    *,
+    chat_ids: list[str],
+    event_id: str,
+    phase: str,
+    source: str,
+    audit_sink: list[dict],
+) -> set[str]:
+    claims, _skipped = _claim_delivery_targets(
+        channel="telegram",
+        recipient_ids=chat_ids,
+        event_id=event_id,
+        phase=phase,
+        payload={"message": message},
+    )
+    if not claims:
+        return set()
+    audit = _make_outbox_delivery_audit(
+        channel="telegram",
+        event_id=event_id,
+        phase=phase,
+        claims=claims,
+        source=source,
+        sink=audit_sink,
+    )
+    try:
+        telegram.send_news(
+            message,
+            chat_ids=list(claims),
+            audit_callback=audit,
+        )
+    except Exception as exc:
+        _release_unfinalized_delivery_claims(
+            channel="telegram",
+            event_id=event_id,
+            phase=phase,
+            claims=claims,
+            finalized=audit.finalized_recipients,
+            error=type(exc).__name__,
+        )
+        print(
+            f"⚠️  Telegram {phase} event delivery failed: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+    return set(audit.sent_recipients)
+
+
+def _send_line_event_with_outbox(
+    message: str,
+    *,
+    recipient_ids: list[str],
+    event_id: str,
+    phase: str,
+    source: str,
+    audit_sink: list[dict],
+) -> set[str]:
+    claims, _skipped = _claim_delivery_targets(
+        channel="line",
+        recipient_ids=recipient_ids,
+        event_id=event_id,
+        phase=phase,
+        payload={"message": message},
+    )
+    if not claims:
+        return set()
+    audit = _make_outbox_delivery_audit(
+        channel="line",
+        event_id=event_id,
+        phase=phase,
+        claims=claims,
+        source=source,
+        sink=audit_sink,
+    )
+    try:
+        line.send_news(
+            message,
+            recipient_ids=list(claims),
+            audit_callback=audit,
+        )
+    except Exception as exc:
+        _release_unfinalized_delivery_claims(
+            channel="line",
+            event_id=event_id,
+            phase=phase,
+            claims=claims,
+            finalized=audit.finalized_recipients,
+            error=type(exc).__name__,
+        )
+        print(
+            f"⚠️  LINE {phase} event delivery failed: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+    return set(audit.sent_recipients)
+
 
 def _filter_telegram_recipients(
     chat_ids: list[str],
@@ -333,8 +576,9 @@ def _send_runtime_degraded_alert(
 
 
 def run():
-    # Live path never writes to Supabase. Delivery audit/notified actions are
-    # buffered in memory and flushed by the final best-effort persistence stage.
+    # Snapshot, market and outcome persistence remains best-effort. Duplicate-
+    # sensitive lifecycle news is the exception: it must claim a durable
+    # channel/recipient/event/phase outbox lease before contacting a customer.
     pending_delivery_events: list[dict] = []
     pending_notified: dict[str, set[str]] = {"telegram": set(), "line": set()}
     sent_news_event_keys = load_sent_event_keys()
@@ -843,6 +1087,14 @@ def run():
     print("[5.8/9] Fetching governed macro/news announcements...")
     new_news_rows = []
     news_event_actions = []
+    news_source_health: dict = {
+        "status": "NOT_RUN",
+        "sources_attempted": 0,
+        "sources_succeeded": 0,
+        "sources_failed": 0,
+        "source_errors": [],
+        "items_returned": 0,
+    }
     # Keep delivery payloads initialized before the collection block so a
     # degraded news source cannot turn a recoverable ingestion error into an
     # UnboundLocalError while the rest of the live analysis continues.
@@ -852,7 +1104,18 @@ def run():
     ff_breaking_rows: list[dict] = []
     try:
         detected_at = datetime.fromisoformat(parsed["observed_at"].replace("Z", "+00:00"))
-        governed_items = collect_news(detected_at=detected_at)
+        governed_result = collect_news_with_health(detected_at=detected_at)
+        governed_items = governed_result.items
+        news_source_health = {
+            "status": governed_result.status,
+            "sources_attempted": governed_result.sources_attempted,
+            "sources_succeeded": governed_result.sources_succeeded,
+            "sources_failed": governed_result.sources_failed,
+            "source_errors": list(governed_result.source_errors),
+            "items_returned": governed_result.items_returned,
+            "checked_at_utc": detected_at.astimezone(timezone.utc).isoformat(),
+        }
+        parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
         free_items, _free_clusters = collect_free_news(detected_at=detected_at)
         ff_breaking_rows = collect_new_ff_breaking(now=detected_at)
 
@@ -1132,6 +1395,19 @@ def run():
             f"| phases={','.join(news_event_state.get('phases') or []) or 'NONE'}"
         )
     except Exception as e:
+        # Keep source transport health distinct from a legitimate NO_NEWS result.
+        # A downstream failure after the governed feed completed must not rewrite
+        # the successful source status as an outage.
+        if news_source_health.get("status") == "NOT_RUN":
+            news_source_health = {
+                "status": "FAILED",
+                "sources_attempted": 0,
+                "sources_succeeded": 0,
+                "sources_failed": 0,
+                "source_errors": [type(e).__name__],
+                "items_returned": 0,
+            }
+        parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
         # Preserve partial collection whenever possible. An ingestion failure
         # should not wipe an already-built news context into an empty list.
         parsed.setdefault("raw_series", {})["news_event"] = {
@@ -2109,22 +2385,61 @@ def run():
     else:
         print("⏭️ Standard analyst bundle skipped for daily_plan mode")
 
-    # Card 3 is an independent, trigger-gated customer delivery. It must not
-    # be blocked by the analyst recipient cooldown.
+    # Card 3 is an independent, trigger-gated customer delivery. Its durable
+    # identity is the canonical set of underlying news events, not the runtime
+    # heartbeat; one recipient can receive this phase only once.
     if delivery_enabled and chat_ids and customer_news_alert_actions:
         customer_news_card_recipients: set[str] = set()
-        try:
-            telegram.send_customer_news_card(
-                parsed,
-                ai_result,
-                chat_ids=chat_ids,
-                audit_callback=_make_delivery_audit(
-                    "customer-news-card",
-                    "telegram_news_card",
-                    sink=pending_delivery_events,
-                ),
-                recipient_success_callback=lambda cid: customer_news_card_recipients.add(cid),
+        customer_event_ids = sorted({
+            str(
+                action.get("canonical_event_id")
+                or action.get("event_key")
+                or action.get("external_id")
+                or action.get("headline")
+                or ""
             )
+            for action in customer_news_alert_actions
+        })
+        customer_event_id = "customer-news:" + hashlib.sha256(
+            "|".join(customer_event_ids).encode("utf-8")
+        ).hexdigest()[:32]
+        card_claims, _card_skipped = _claim_delivery_targets(
+            channel="telegram",
+            recipient_ids=chat_ids,
+            event_id=customer_event_id,
+            phase="CUSTOMER_NEWS_CARD",
+            payload={"event_ids": customer_event_ids},
+        )
+        if card_claims:
+            card_audit = _make_outbox_delivery_audit(
+                channel="telegram",
+                event_id=customer_event_id,
+                phase="CUSTOMER_NEWS_CARD",
+                claims=card_claims,
+                source="telegram_news_card",
+                sink=pending_delivery_events,
+            )
+            try:
+                telegram.send_customer_news_card(
+                    parsed,
+                    ai_result,
+                    chat_ids=list(card_claims),
+                    audit_callback=card_audit,
+                    recipient_success_callback=lambda cid: customer_news_card_recipients.add(cid),
+                )
+            except Exception as exc:
+                _release_unfinalized_delivery_claims(
+                    channel="telegram",
+                    event_id=customer_event_id,
+                    phase="CUSTOMER_NEWS_CARD",
+                    claims=card_claims,
+                    finalized=card_audit.finalized_recipients,
+                    error=type(exc).__name__,
+                )
+                print(
+                    f"⚠️  Telegram MACRO & NEWS card failed: {type(exc).__name__}",
+                    file=sys.stderr,
+                )
             if customer_news_card_recipients:
                 for action in customer_news_alert_actions:
                     remember_sent_event(action, sent_news_event_keys, when=detected_at)
@@ -2138,115 +2453,130 @@ def run():
                     except Exception as stage_error:
                         print(
                             f"⚠️  market_news stage mark failed after customer-news delivery: "
-                            f"{stage_error}",
+                            f"{type(stage_error).__name__}",
                             file=sys.stderr,
                         )
             print(
-                f"✅ Sent MACRO & NEWS ANALYSIS card ({len(customer_news_alert_actions)} trigger(s)); "
-                f"recipients={len(customer_news_card_recipients)}"
+                f"✅ MACRO & NEWS ANALYSIS card: "
+                f"recipients={len(customer_news_card_recipients)} / claimed={len(card_claims)}"
             )
-        except Exception as e:
-            print(f"⚠️  Telegram MACRO & NEWS card failed: {e}", file=sys.stderr)
+        else:
+            print("⏭️ MACRO & NEWS ANALYSIS card held: no durable outbox claims", flush=True)
 
-    # Regular headline announcement and scheduled lifecycle events are separate
-    # channels. Event alerts are never gated by the analyst cooldown.
+    # Regular headline announcements and scheduled lifecycle phases use a
+    # durable per-channel/per-recipient claim. A recipient is contacted only
+    # after its exact event/phase claim has been acquired.
     if delivery_enabled and chat_ids and new_news_rows:
         news_text = format_news_announcement(new_news_rows, limit=3)
-        try:
-            telegram.send_news(
-                news_text,
-                chat_ids=chat_ids,
-                audit_callback=_make_delivery_audit(
-                    f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news",
-                    "telegram_news",
-                    sink=pending_delivery_events,
-                ),
-            )
-            print("✅ Sent NEWS ANNOUNCEMENT to Telegram")
-        except Exception as e:
-            print(f"⚠️  Telegram news announcement failed: {e}", file=sys.stderr)
+        announcement_ids = sorted({
+            str(row.get("external_id") or row.get("news_id") or row.get("headline") or "")
+            for row in new_news_rows
+            if isinstance(row, dict)
+        })
+        batch_digest = hashlib.sha256(
+            "|".join(announcement_ids).encode("utf-8")
+        ).hexdigest()[:32]
+        announcement_event_id = f"news-batch:{batch_digest}"
+        telegram_sent = _send_telegram_event_with_outbox(
+            news_text,
+            chat_ids=chat_ids,
+            event_id=announcement_event_id,
+            phase="NEW_ANNOUNCEMENT",
+            source="telegram_news",
+            audit_sink=pending_delivery_events,
+        )
+        print(
+            f"✅ NEWS ANNOUNCEMENT Telegram delivered to {len(telegram_sent)} "
+            f"recipient(s) after outbox claim"
+            if telegram_sent
+            else "⏭️ NEWS ANNOUNCEMENT Telegram held: no durable recipient claims",
+            flush=True,
+        )
 
         if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
             try:
                 line_user_ids = get_active_line_user_ids()
             except Exception as e:
-                print(f"❌ LINE authorization registry unavailable for news: {e}", file=sys.stderr)
+                print(f"❌ LINE authorization registry unavailable for news: {type(e).__name__}", file=sys.stderr)
                 line_user_ids = []
             public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
-            try:
-                line.send_news(
-                    news_text,
-                    recipient_ids=line_user_ids,
-                    public_broadcast=public_broadcast,
-                    audit_callback=_make_delivery_audit(
-                        f"{parsed.get('observed_at') or parsed.get('retrieved_at') or 'unknown'}:news",
-                        "line_news",
-                        sink=pending_delivery_events,
-                    ),
+            line_sent = _send_line_event_with_outbox(
+                news_text,
+                recipient_ids=line_user_ids,
+                event_id=announcement_event_id,
+                phase="NEW_ANNOUNCEMENT",
+                source="line_news",
+                audit_sink=pending_delivery_events,
+            )
+            print(
+                f"✅ NEWS ANNOUNCEMENT LINE delivered to {len(line_sent)} "
+                f"recipient(s) after outbox claim"
+                if line_sent
+                else "⏭️ NEWS ANNOUNCEMENT LINE held: no durable recipient claims",
+                flush=True,
+            )
+            # Public broadcast has no per-recipient callback/audit contract.
+            # Do not bypass the outbox by broadcasting to an anonymous audience.
+            if public_broadcast and not line_user_ids:
+                print(
+                    "⏭️ LINE public broadcast held: recipient-scoped outbox identity is required",
+                    file=sys.stderr,
                 )
-                print("✅ Sent NEWS ANNOUNCEMENT to LINE")
-            except Exception as e:
-                print(f"⚠️  LINE news announcement failed: {e}", file=sys.stderr)
 
     event_actions = ((parsed.get("raw_series") or {}).get("news_event") or {}).get("alert_actions") or []
     if delivery_enabled and chat_ids and event_actions:
         print(f"[8.5/9] Sending {len(event_actions)} NEWS EVENT lifecycle alert(s)...")
         for action in event_actions:
             event_phase = str(action.get("event_phase") or "NEWS").upper()
-            event_key = str(action.get("event_key") or action.get("external_id") or "event")
+            canonical_id = str(
+                action.get("canonical_event_id")
+                or action.get("event_key")
+                or action.get("external_id")
+                or "event"
+            ).strip()
             event_text = format_news_event_alert(action, parsed)
-            delivered_any = False
-            try:
-                telegram.send_news(
-                    event_text,
-                    chat_ids=chat_ids,
-                    audit_callback=_make_delivery_audit(
-                        f"{event_key}:event",
-                        "telegram_news_event",
-                        sink=pending_delivery_events,
-                    ),
-                )
-                print(f"✅ Sent NEWS EVENT {event_phase} to Telegram: {action.get('headline')}")
-                delivered_any = True
-            except Exception as e:
-                print(f"⚠️  Telegram NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
+            telegram_sent = _send_telegram_event_with_outbox(
+                event_text,
+                chat_ids=chat_ids,
+                event_id=canonical_id,
+                phase=event_phase,
+                source="telegram_news_event",
+                audit_sink=pending_delivery_events,
+            )
+            delivered_any = bool(telegram_sent)
 
             if os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"):
                 try:
                     line_user_ids = get_active_line_user_ids()
                 except Exception as e:
-                    print(f"❌ LINE authorization registry unavailable for event news: {e}", file=sys.stderr)
-                    line_user_ids = []
-                public_broadcast = os.environ.get("OI_LINE_PUBLIC_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
-                try:
-                    line.send_news(
-                        event_text,
-                        recipient_ids=line_user_ids,
-                        public_broadcast=public_broadcast,
-                        audit_callback=_make_delivery_audit(
-                            f"{event_key}:event",
-                            "line_news_event",
-                            sink=pending_delivery_events,
-                        ),
+                    print(
+                        f"❌ LINE authorization registry unavailable for event news: {type(e).__name__}",
+                        file=sys.stderr,
                     )
-                    print(f"✅ Sent NEWS EVENT {event_phase} to LINE")
-                    delivered_any = True
-                except Exception as e:
-                    print(f"⚠️  LINE NEWS EVENT {event_phase} failed: {e}", file=sys.stderr)
+                    line_user_ids = []
+                line_sent = _send_line_event_with_outbox(
+                    event_text,
+                    recipient_ids=line_user_ids,
+                    event_id=canonical_id,
+                    phase=event_phase,
+                    source="line_news_event",
+                    audit_sink=pending_delivery_events,
+                )
+                delivered_any = delivered_any or bool(line_sent)
 
             if delivered_any:
                 remember_sent_event(action, sent_news_event_keys)
                 try:
                     if not mark_market_news_stage(action):
                         print(
-                            f"⚠️  market_news stage claim returned false for "
+                            f"⚠️  market_news stage mark returned false for "
                             f"{action.get('headline') or action.get('external_id')}",
                             file=sys.stderr,
                         )
                 except Exception as stage_error:
                     print(
-                        f"⚠️  market_news stage mark failed after NEWS EVENT delivery: "
-                        f"{stage_error}",
+                        f"⚠️  market_news stage mark failed after customer-news delivery: "
+                        f"{type(stage_error).__name__}",
                         file=sys.stderr,
                     )
 
@@ -2276,8 +2606,9 @@ def run():
     # ------------------------------------------------------------------
     # FINAL NON-BLOCKING PERSISTENCE
     # ------------------------------------------------------------------
-    # Nothing above this section is allowed to require a successful Supabase
-    # write. The live customer path is already complete.
+    # Market snapshot and research persistence below is best-effort. The
+    # recipient-scoped news outbox is intentionally committed before the
+    # corresponding customer send so repeated heartbeats cannot double-alert.
     print("[10/10] Persisting run to Supabase (best effort)...")
     import json
 
@@ -2539,4 +2870,4 @@ def run():
     else:
         print("    ✅ Final persistence completed")
 
-    print("[done] Telegram live path completed before Supabase persistence; LINE image delivery follows archive URLs.")
+    print("[done] Analyst heartbeat and outbox-governed news delivery completed; remaining persistence was best-effort.")

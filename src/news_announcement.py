@@ -35,6 +35,19 @@ class NewsSource:
 
 
 @dataclass(frozen=True)
+class NewsCollectionResult:
+    """Collection health distinguishes an empty healthy feed set from outages."""
+
+    items: list[NewsItem]
+    status: str
+    sources_attempted: int
+    sources_succeeded: int
+    sources_failed: int
+    source_errors: tuple[str, ...]
+    items_returned: int
+
+
+@dataclass(frozen=True)
 class NewsItem:
     source: str
     external_id: str
@@ -236,12 +249,12 @@ def _to_item(source: NewsSource, row: dict, detected_at: datetime) -> NewsItem |
     )
 
 
-def collect_news(
+def collect_news_with_health(
     *,
     detected_at: datetime | None = None,
     timeout_seconds: int = 15,
     max_items_per_source: int = 8,
-) -> list[NewsItem]:
+) -> NewsCollectionResult:
     now = detected_at or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError("DETECTED_AT_MUST_BE_TIMEZONE_AWARE")
@@ -249,6 +262,7 @@ def collect_news(
     output: list[NewsItem] = []
     seen: set[tuple[str, str]] = set()
     source_errors: list[str] = []
+    sources_succeeded = 0
 
     for source in NEWS_SOURCES:
         try:
@@ -264,6 +278,14 @@ def collect_news(
             headers = getattr(response, "headers", {}) or {}
             content_type = (headers.get("content-type") or "").lower()
             body = response.text
+            body_prefix = str(body or "").lstrip().lower()
+            is_html = (
+                "html" in content_type
+                or body_prefix.startswith("<html")
+                or body_prefix.startswith("<!doctype html")
+            )
+            if is_html and source.key != "BEA_RELEASES":
+                raise ValueError("UNEXPECTED_HTML_RESPONSE")
             if "html" in content_type and source.key == "BEA_RELEASES":
                 # BEA may serve its releases page instead of the RSS document.
                 # Keep the source-backed page usable without inventing dates.
@@ -282,6 +304,7 @@ def collect_news(
                 ]
             else:
                 rows = list(_xml_rows(body))
+            sources_succeeded += 1
             for row in rows[: max(1, int(max_items_per_source))]:
                 item = _to_item(source, row, now)
                 if item is None or item.relevance == "LOW":
@@ -294,7 +317,7 @@ def collect_news(
                 seen.add(key)
                 output.append(item)
         except Exception as exc:
-            source_errors.append(f"{source.key}:{type(exc).__name__}:{exc}")
+            source_errors.append(f"{source.key}:{type(exc).__name__}")
 
     output.sort(
         key=lambda item: (
@@ -307,7 +330,39 @@ def collect_news(
         # Preserve partial success; diagnostics are returned to logs, never to
         # customer-facing text as if they were market facts.
         print("⚠️  News source errors: " + " | ".join(source_errors)[:1800])
-    return output
+
+    sources_attempted = len(NEWS_SOURCES)
+    sources_failed = len(source_errors)
+    if sources_failed == 0:
+        status = "HEALTHY" if output else "NO_NEWS"
+    elif sources_succeeded:
+        status = "PARTIAL"
+    else:
+        status = "FAILED"
+    return NewsCollectionResult(
+        items=output,
+        status=status,
+        sources_attempted=sources_attempted,
+        sources_succeeded=sources_succeeded,
+        sources_failed=sources_failed,
+        source_errors=tuple(source_errors),
+        items_returned=len(output),
+    )
+
+
+def collect_news(
+    *,
+    detected_at: datetime | None = None,
+    timeout_seconds: int = 15,
+    max_items_per_source: int = 8,
+) -> list[NewsItem]:
+    """Backward-compatible list API; use collect_news_with_health for diagnostics."""
+    result = collect_news_with_health(
+        detected_at=detected_at,
+        timeout_seconds=timeout_seconds,
+        max_items_per_source=max_items_per_source,
+    )
+    return result.items
 
 
 def _event_status(actual: object, event_time: object, detected_at: object) -> str:
