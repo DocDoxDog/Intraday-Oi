@@ -939,7 +939,7 @@ def send_weekly_report(
     def _claim_recipients(
         platform: str,
         recipient_ids: list[str],
-    ) -> dict[str, DeliveryClaim]:
+    ) -> tuple[dict[str, DeliveryClaim], dict[str, str]]:
         claims: dict[str, DeliveryClaim] = {}
         denied: dict[str, str] = {}
         for recipient_id in recipient_ids:
@@ -1015,8 +1015,11 @@ def send_weekly_report(
                     )
         diagnostics["channels"]["telegram"] = {
             "status": (
-                "SENT" if telegram_statuses and all(v == "SENT" for v in telegram_statuses.values())
-                else "PARTIAL_OR_FAILED"
+                "PARTIAL_OR_FAILED"
+                if any(reason == "OUTBOX_UNAVAILABLE" for reason in telegram_denied.values())
+                or not telegram_statuses
+                or not all(value == "SENT" for value in telegram_statuses.values())
+                else "SENT"
             ),
             "recipients_attempted": len(telegram_claims),
             "recipients_skipped": telegram_denied,
@@ -1059,7 +1062,12 @@ def send_weekly_report(
                 diagnostics["errors"].append(f"discord_delivery:{type(exc).__name__}")
         else:
             diagnostics["channels"]["discord"] = {
-                "status": "ALREADY_SENT_OR_IN_PROGRESS" if discord_denied else "NO_RECIPIENTS",
+                "status": (
+                    "OUTBOX_BLOCKED"
+                    if any(reason == "OUTBOX_UNAVAILABLE" for reason in discord_denied.values())
+                    else "ALREADY_SENT_OR_IN_PROGRESS" if discord_denied
+                    else "NO_RECIPIENTS"
+                ),
                 "recipients_skipped": discord_denied,
             }
     else:
@@ -1103,8 +1111,11 @@ def send_weekly_report(
                     )
         diagnostics["channels"]["line"] = {
             "status": (
-                "SENT" if line_statuses and all(v == "SENT" for v in line_statuses.values())
-                else "PARTIAL_OR_FAILED"
+                "PARTIAL_OR_FAILED"
+                if any(reason == "OUTBOX_UNAVAILABLE" for reason in line_denied.values())
+                or not line_statuses
+                or not all(value == "SENT" for value in line_statuses.values())
+                else "SENT"
             ),
             "recipients_attempted": len(line_claims),
             "recipients_skipped": line_denied,
