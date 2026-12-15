@@ -115,11 +115,135 @@ def _number_is_supported(claim_number: str, evidence_numbers: set[str]) -> bool:
     return False
 
 
+def _verify_decision_authority(
+    output: dict[str, Any] | list[Any],
+    lock: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not isinstance(lock, dict):
+        return {"present": False, "verdict": "NOT_PROVIDED"}
+
+    direction = str(lock.get("direction") or "WAIT").upper()
+    risk_gate = str(lock.get("risk_gate_status") or "PENDING").upper()
+    ready = lock.get("execution_ready") is True
+    trade_plan = output.get("trade_plan") if isinstance(output, dict) else None
+    if not isinstance(trade_plan, dict):
+        trade_plan = {}
+
+    plan_state = str(trade_plan.get("state") or "WAIT").upper()
+    if plan_state == "READY" and not ready:
+        raise LLMVerificationError(
+            f"DECISION_AUTHORITY_READY_WITHOUT_PERMISSION:{risk_gate}"
+        )
+
+    scenario_rows = output.get("scenarios") if isinstance(output, dict) else None
+    if isinstance(scenario_rows, list):
+        base = next(
+            (
+                item for item in scenario_rows
+                if isinstance(item, dict)
+                and str(item.get("priority") or "").upper() == "BASE"
+            ),
+            None,
+        )
+        base_bias = str((base or {}).get("bias") or "").upper()
+        if direction == "LONG" and base_bias == "BEARISH":
+            raise LLMVerificationError("DECISION_AUTHORITY_DIRECTION_CONFLICT:LONG")
+        if direction == "SHORT" and base_bias == "BULLISH":
+            raise LLMVerificationError("DECISION_AUTHORITY_DIRECTION_CONFLICT:SHORT")
+
+    expected_order_type = str(lock.get("order_type") or "").upper()
+    expected_entry = _normalize_number(str(lock.get("entry_price") or ""))
+    expected_stop = _normalize_number(str(lock.get("stop_loss") or ""))
+    raw_targets = lock.get("targets") if isinstance(lock.get("targets"), list) else []
+    expected_targets = [
+        _normalize_number(str(value))
+        for value in raw_targets[:5]
+        if value is not None
+    ]
+    raw_rr = lock.get("rr_ratio") if isinstance(lock.get("rr_ratio"), list) else []
+    expected_rr = [
+        _normalize_number(str(value))
+        for value in raw_rr[:5]
+        if value is not None
+    ]
+
+    numeric_fields = {
+        "entry", "entry_price", "trigger", "entry_reference",
+        "stop", "stop_loss", "sl",
+        "tp1", "tp2", "tp3", "tp4", "tp5",
+        "take_profit_1", "take_profit_2", "take_profit_3",
+        "take_profit_4", "take_profit_5",
+    }
+
+    def visit_plan(node: Any, *, side: str = "") -> None:
+        if isinstance(node, dict):
+            order_type = node.get("order_type")
+            if order_type not in (None, "") and expected_order_type:
+                if str(order_type).strip().upper() != expected_order_type:
+                    raise LLMVerificationError("DECISION_AUTHORITY_ORDER_TYPE_MISMATCH")
+            for key, value in node.items():
+                normalized_key = str(key).strip().lower()
+                if normalized_key in numeric_fields and value not in (None, ""):
+                    values = _numeric_strings(value)
+                    if not values:
+                        continue
+                    observed = _normalize_number(values[0])
+                    if normalized_key in {"entry", "entry_price", "trigger", "entry_reference"}:
+                        expected = expected_entry
+                    elif normalized_key in {"stop", "stop_loss", "sl"}:
+                        expected = expected_stop
+                    elif normalized_key in {"tp1", "take_profit_1"}:
+                        expected = expected_targets[0] if len(expected_targets) > 0 else None
+                    elif normalized_key in {"tp2", "take_profit_2"}:
+                        expected = expected_targets[1] if len(expected_targets) > 1 else None
+                    elif normalized_key in {"tp3", "take_profit_3"}:
+                        expected = expected_targets[2] if len(expected_targets) > 2 else None
+                    elif normalized_key in {"tp4", "take_profit_4"}:
+                        expected = expected_targets[3] if len(expected_targets) > 3 else None
+                    else:
+                        expected = expected_targets[4] if len(expected_targets) > 4 else None
+                    if expected is None or not _number_is_supported(observed, {expected}):
+                        raise LLMVerificationError(
+                            f"DECISION_AUTHORITY_PRICE_MISMATCH:{normalized_key}"
+                        )
+                elif normalized_key in {"rr", "rr_ratio", "risk_reward"} and value not in (None, ""):
+                    if expected_rr:
+                        observed_rr = _numeric_strings(value)
+                        if observed_rr and any(
+                            not _number_is_supported(item, set(expected_rr))
+                            for item in observed_rr
+                        ):
+                            raise LLMVerificationError("DECISION_AUTHORITY_RR_MISMATCH")
+                if isinstance(value, (dict, list)):
+                    visit_plan(value, side=side)
+        elif isinstance(node, list):
+            for value in node:
+                visit_plan(value, side=side)
+
+    # V3 trade_plan.long/short are evidence-conditioned scenario subobjects.
+    # Any execution geometry they express must still equal the frozen plan.
+    visit_plan(trade_plan.get("long") or {}, side="LONG")
+    visit_plan(trade_plan.get("short") or {}, side="SHORT")
+
+    return {
+        "present": True,
+        "verdict": "PASS",
+        "direction": direction,
+        "order_type": expected_order_type or None,
+        "risk_gate_status": risk_gate,
+        "execution_state": str(lock.get("execution_state") or "UNKNOWN"),
+        "execution_ready": ready,
+        "allowed_price_level_count": len(lock.get("allowed_price_levels") or []),
+        "target_count": len(expected_targets),
+    }
+
+
 def verify_output(
     *,
     envelope: dict[str, Any],
     output: dict[str, Any] | list[Any],
     schema: dict[str, Any] | None,
+    decision_object: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if isinstance(output, dict):
         evidence_refs = output.get("evidence_refs")
@@ -207,6 +331,13 @@ def verify_output(
         }
     )
 
+    authority_lock = decision_object
+    if authority_lock is None:
+        authority_lock = (envelope.get("input_payload") or {}).get(
+            "decision_authority_lock"
+        )
+    authority_result = _verify_decision_authority(output, authority_lock)
+
     claim_text = json.dumps(claim_payload, ensure_ascii=False, default=str).lower()
     forbidden_patterns = (
         "place order",
@@ -248,7 +379,8 @@ def verify_output(
         "numeric_claims_valid": not unsupported_numbers,
         "forbidden_claims_found": bool(forbidden_claims),
         "unsupported_claim_count": len(unsupported_numbers),
-        "verifier_version": "llm-verifier-v3",
+        "decision_authority_valid": authority_result.get("verdict") in {"PASS", "NOT_PROVIDED"},
+        "verifier_version": "llm-verifier-v4",
         "verdict": "PASS",
         "checked_at": envelope.get("as_of"),
         "details": {
@@ -257,5 +389,6 @@ def verify_output(
             "cited_evidence_numeric_count": len(cited_evidence_numbers),
             "unsupported_numeric_claims": unsupported_numbers[:20],
             "forbidden_claims": forbidden_claims,
+            "decision_authority_lock": authority_result,
         },
     }
