@@ -320,3 +320,15 @@ def test_evaluate_open_counts_only_filled_closures(monkeypatch):
     assert result["unfilled_expired"] == 1
     assert result["status"] == "VALID"
     assert len(written) == 2
+
+
+def test_paper_summary_reports_not_triggered_separately_from_expired():
+    from src.plan_outcome_engine import summarize_paper_outcomes
+
+    summary = summarize_paper_outcomes([
+        {"status": "NOT_TRIGGERED", "entry_hit_at": None},
+        {"status": "EXPIRED_UNFILLED", "entry_hit_at": None},
+    ])
+    assert summary["not_triggered"] == 1
+    assert summary["unfilled_expired"] == 1
+    assert summary["closed_filled_count"] == 0
