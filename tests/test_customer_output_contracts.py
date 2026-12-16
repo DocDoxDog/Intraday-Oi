@@ -76,14 +76,18 @@ def test_invalid_primary_geometry_emits_no_ticket():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"]["primary_setup"]["stop"] = 4330.0
     decision = build_decision_object(parsed, {})
-    assert render_trade_plan_card(decision) == ""
+    ticket = render_trade_plan_card(decision)
+    assert "WAIT — NO VALIDATED TICKET" in ticket
+    assert "Entry:" not in ticket and "SL:" not in ticket and "TP1:" not in ticket
 
 
 def test_no_trade_or_degraded_data_emits_no_ticket():
     parsed = _parsed()
     parsed["raw_series"]["data_truth"] = "STALE"
     decision = build_decision_object(parsed, {})
-    assert render_trade_plan_card(decision) == ""
+    ticket = render_trade_plan_card(decision)
+    assert "NO TRADE — DATA STALE" in ticket
+    assert "Entry:" not in ticket and "SL:" not in ticket and "TP1:" not in ticket
 
 
 def test_backup_is_omitted_unless_explicitly_ready_with_five_valid_targets():

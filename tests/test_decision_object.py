@@ -110,11 +110,13 @@ def test_stale_data_fails_closed_and_suppresses_execution():
 
     assert decision.action == "NO TRADE"
     assert "<b>สถานะตลาด:</b> ข้อมูลยังไม่พร้อม" in analysis
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "NO TRADE — DATA STALE" in card and "Entry:" not in card and "TP1:" not in card
 def test_invalid_data_fails_closed():
     decision = build_decision_object(_parsed(truth="INVALID"), {})
     assert decision.action == "NO TRADE"
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "NO TRADE — DATA INVALID" in card and "Entry:" not in card and "TP1:" not in card
 def test_combined_wall_is_preserved_as_one_structural_zone():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["gamma"]["call_wall"] = 3776.33
@@ -327,7 +329,8 @@ def test_partial_data_fails_closed_and_has_low_confidence():
     assert decision.confidence == "LOW"
     assert "ข้อมูลบางส่วนไม่สดหรือไม่ครบ" in analysis
     assert "ไม่ควรใช้ข้อมูลชุดนี้ประกอบการเปิดสถานะใหม่" in analysis
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "NO TRADE — DATA PARTIAL" in card and "SL:" not in card
 def test_buy_stop_without_side_infers_long_direction():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"] = {
@@ -418,7 +421,8 @@ def test_armed_incomplete_route_is_described_but_does_not_publish_partial_levels
     assert decision.action == "WAIT"
     assert decision.primary_scenario["execution_state"] == "ARMED"
     assert decision.primary_scenario["plan_complete"] is False
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "WAIT — NO VALIDATED TICKET" in card and "Entry:" not in card
 def test_confirmed_primary_setup_requires_permission_before_action():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"] = {
@@ -459,7 +463,8 @@ def test_no_trade_setup_suppresses_partial_entry_stop_and_target_values():
 
     decision = build_decision_object(parsed, {})
     assert decision.action == "NO TRADE"
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "NO TRADE" in card and "Entry:" not in card and "TP1:" not in card
 def test_route_only_execution_selects_route_matching_structural_bias():
     parsed = _parsed()
     parsed["raw_series"].pop("canonical_execution_plan", None)
@@ -500,7 +505,8 @@ def test_route_only_execution_selects_route_matching_structural_bias():
     assert decision.primary_scenario["entry_price"] == 105.0
     assert decision.primary_scenario["sl"] == 108.0
     assert decision.primary_scenario["tp1"] == 99.0
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "WAIT — NO VALIDATED TICKET" in card and "3,791.33" not in card
 def test_only_structured_liquidity_sweep_is_rendered_as_observed_evidence():
     parsed = _parsed()
     parsed["raw_series"]["market_state"]["liquidity"] = {
@@ -559,7 +565,8 @@ def test_failed_delivery_quote_is_labelled_stale_and_hides_new_entry_levels():
     assert decision.confidence == "LOW"
     assert "unavailable" in analysis
     assert "STALE" in analysis
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "NO TRADE — PRICE REFERENCE STALE" in card and "Entry:" not in card
 def test_stale_price_plan_emits_no_new_ticket():
     parsed = _parsed()
     parsed["delivery_price_snapshot"] = {
@@ -585,7 +592,8 @@ def test_stale_price_plan_emits_no_new_ticket():
 
     decision = build_decision_object(parsed, {})
     assert decision.action == "NO TRADE"
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "NO TRADE — PRICE REVALIDATION REQUIRED" in card and "Entry:" not in card
 def test_trade_plan_card_omits_unvalidated_backup_and_never_shows_two_sides():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"]["trade_permission"] = "WAIT_CONFIRMATION"
@@ -901,7 +909,8 @@ def test_stale_spot_quote_hides_new_ticket_but_active_position_ticket_remains():
     })
     decision = build_decision_object(parsed, {})
     assert decision.action == "NO TRADE"
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "NO TRADE — PRICE REFERENCE STALE" in card and "Entry:" not in card
 
     parsed["raw_series"]["active_trade_state"] = {
         "status": "RUNNING",
@@ -956,7 +965,8 @@ def test_primary_plan_with_invalid_stop_or_target_geometry_emits_no_ticket():
     }
     decision = build_decision_object(parsed, {})
     assert decision.primary_scenario["plan_complete"] is False
-    assert render_trade_plan_card(decision) == ""
+    card = render_trade_plan_card(decision)
+    assert "WAIT — NO VALIDATED TICKET" in card and "Entry:" not in card
 def test_trade_ticket_contains_only_execution_fields_and_short_lived_metadata():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"]["primary_setup"].update({
@@ -978,3 +988,41 @@ def test_trade_ticket_contains_only_execution_fields_and_short_lived_metadata():
     assert "เงื่อนไขเข้า" not in ticket
     assert "ยกเลิกแผน" not in ticket
     assert "RR" not in ticket
+
+
+def test_telegram_always_sends_no_trade_card_when_data_is_invalid(monkeypatch):
+    from src import telegram
+
+    parsed = _parsed(truth="INVALID")
+    sent_text = []
+    sent_photos = []
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(
+        telegram,
+        "_post_with_retry",
+        lambda url, payload, **kwargs: sent_text.append(payload["text"]),
+    )
+    monkeypatch.setattr(
+        telegram,
+        "_send_photo_with_fallback",
+        lambda token, cid, url, caption, image_bytes=None: sent_photos.append(caption),
+    )
+
+    telegram.send(
+        parsed,
+        {},
+        chat_ids=["123"],
+        screenshot_bytes=b"oi",
+        market_story_bytes=b"m15",
+        market_story_h1_bytes=b"h1",
+        smc_chart_bytes=b"smc",
+    )
+
+    assert len(sent_text) == 2
+    assert "XAUUSD MARKET ANALYSIS" in sent_text[0]
+    assert "XAUUSD TRADE PLAN" in sent_text[1]
+    assert "NO TRADE — DATA INVALID" in sent_text[1]
+    assert "คำสั่งใหม่:</b> ไม่มี" in sent_text[1]
+    assert all(level not in sent_text[1] for level in ("Entry:", "SL:", "TP1:", "TP5:"))
+    assert len(sent_photos) == 4
