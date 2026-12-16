@@ -477,7 +477,7 @@ def test_gamma_blocks_use_muted_low_opacity_fills():
             80.0,
             120.0,
         )
-        spans = [collection for collection in ax.collections if collection.get_alpha() is not None]
+        spans = [patch for patch in ax.patches if patch.get_alpha() is not None]
         assert len(spans) == 2
         assert all(collection.get_alpha() <= 0.12 for collection in spans)
         assert GAMMA_POS_SOFT != "#22c55e"
