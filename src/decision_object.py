@@ -377,19 +377,75 @@ def _confidence(
     execution: dict[str, Any],
     price_reference_quality: str = "FRESH",
 ) -> str:
+    """Confidence is evidence quality, not an LLM sentiment or execution permission."""
     if (
         action == "NO TRADE"
         or truth != "FRESH"
         or str(price_reference_quality or "").upper() in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS"}
     ):
         return "LOW"
-    audit = ((state.get("analysis_audit") or {}).get("status") or "").upper()
-    if action in {"BUY", "SELL"} and truth == "FRESH" and audit in {"", "PASS", "OK"}:
+
+    audit = str((state.get("analysis_audit") or {}).get("status") or "").upper()
+    if audit not in {"", "PASS", "OK"}:
+        return "LOW"
+
+    primary = execution.get("primary_setup") or {}
+    if not primary and not execution.get("pending_orders"):
+        return "LOW"
+
+    # Directional confluence is calculated from the same deterministic market
+    # state used by the plan engine. It can support MODERATE, never override gates.
+    side = str(primary.get("side") or "").upper()
+    if not side and execution.get("pending_orders"):
+        side = str((execution.get("pending_orders") or [{}])[0].get("side") or "").upper()
+    expected = "BULLISH" if side.startswith("LONG") else "BEARISH" if side.startswith("SHORT") else ""
+    technical = state.get("technical") or {}
+    aligned = 0
+    observed = 0
+    for timeframe in ("h4", "h1", "m15", "m5"):
+        trend = str((technical.get(timeframe) or {}).get("trend") or "").upper()
+        if trend in {"BULLISH", "BEARISH"}:
+            observed += 1
+            if expected and trend == expected:
+                aligned += 1
+
+    decision = state.get("decision") or {}
+    structural = str(decision.get("structural_bias") or state.get("structural_bias") or "").upper()
+    structural_alignment = bool(expected and structural == expected)
+    liquidity = state.get("liquidity") or {}
+    liquidity_confirmed = str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED"
+    psychology = state.get("psychology") or state.get("market_psychology") or {}
+    psychology_direction = str(
+        psychology.get("direction") or psychology.get("preferred_direction") or ""
+    ).upper()
+    psychology_alignment = bool(
+        expected and psychology_direction in {expected, "LONG" if expected == "BULLISH" else "SHORT"}
+    )
+
+    confluence = (
+        (1 if structural_alignment else 0)
+        + (1 if liquidity_confirmed else 0)
+        + (1 if psychology_alignment else 0)
+        + (1 if observed >= 2 and aligned >= 2 else 0)
+    )
+
+    # HIGH requires out-of-sample outcome calibration, not merely fresh data
+    # and a BUY/SELL label. No calibration record means no HIGH confidence.
+    calibration = state.get("confidence_calibration") or {}
+    sample_count = _n(calibration.get("sample_count"))
+    win_rate = _n(calibration.get("win_rate"))
+    brier_score = _n(calibration.get("brier_score"))
+    calibrated = (
+        str(calibration.get("status") or "").upper() == "CALIBRATED"
+        and sample_count is not None and sample_count >= 50
+        and win_rate is not None and win_rate >= 0.58
+        and brier_score is not None and brier_score <= 0.22
+    )
+    if action in {"BUY", "SELL"} and calibrated and confluence >= 3:
         return "HIGH"
-    if truth == "FRESH" and execution.get("primary_setup"):
+    if truth == "FRESH" and (confluence >= 1 or primary or execution.get("pending_orders")):
         return "MODERATE"
     return "LOW"
-
 
 def _scenario(
     execution: dict[str, Any],
