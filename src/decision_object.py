@@ -1752,7 +1752,7 @@ def _render_status_only_trade_card(
     ]
     if reason:
         lines.append(f"<b>เหตุผล:</b> {html.escape(reason, quote=False)}")
-    return sanitize_customer_card("\\n".join(lines), card="trade")
+    return sanitize_customer_card("\n".join(lines), card="trade")
 
 
 def render_trade_plan_card(decision: DecisionObject) -> str:

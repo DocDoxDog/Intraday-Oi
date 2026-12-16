@@ -510,7 +510,7 @@ def _render_unified_customer_messages(
         )
         trade_plan_message = render_trade_plan_card(decision)
     if not str(trade_plan_message or "").strip():
-        trade_plan_message = "\\n".join([
+        trade_plan_message = "\n".join([
             f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
             "<b>สถานะ:</b> NO TRADE — REPORT FALLBACK",
             "<b>คำสั่งใหม่:</b> ไม่มี",
