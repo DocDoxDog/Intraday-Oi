@@ -91,7 +91,7 @@ def test_macro_news_only_emits_fresh_high_medium_items():
     text = render_macro_news(parsed, {})
     assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in text
     assert "ตัวเลขที่สูงกว่าคาด" in text
-    assert "ผลตอบแทนพันธบัตรสหรัฐฯ" in text
+    assert "ผลตอบแทนพันธบัตรหลังข่าว" in text
     assert "ผลกระทบ:" not in text
     assert "แนวทาง:" not in text
     assert "Old story" not in text
@@ -337,7 +337,7 @@ def test_macro_news_dedupes_same_currency_and_headline():
         },
     ]
     text = render_macro_news(parsed, {})
-    assert text.count("ADP Weekly Employment Change") == 1
+    assert text.count("ตัวเลขการจ้างงานภาคเอกชน ADP") == 1
     assert text.count("ครั้งก่อน") == 1
 
 
