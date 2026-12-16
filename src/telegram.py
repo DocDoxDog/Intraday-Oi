@@ -500,6 +500,23 @@ def _render_unified_customer_messages(
             "ไม่แสดง Entry, SL หรือ TP จากรอบที่สร้างรายงานไม่สมบูรณ์",
         ])
 
+    # A missing Trade Plan is never a valid customer-facing outcome. If the
+    # report renderer accidentally returns an empty section, rebuild the
+    # fail-closed status/ticket from the same canonical DecisionObject.
+    if not str(trade_plan_message or "").strip():
+        print(
+            "🟠 Customer Trade Plan renderer returned empty; rebuilding status card from DecisionObject",
+            flush=True,
+        )
+        trade_plan_message = render_trade_plan_card(decision)
+    if not str(trade_plan_message or "").strip():
+        trade_plan_message = "\\n".join([
+            f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
+            "<b>สถานะ:</b> NO TRADE — REPORT FALLBACK",
+            "<b>คำสั่งใหม่:</b> ไม่มี",
+            "ระบบไม่สามารถยืนยันแผนที่ผ่าน validation ได้ จึงไม่แสดง Entry / SL / TP",
+        ])
+
     # Customer delivery is intentionally limited to two text messages.
     # News and economic releases are incorporated into narrative.market_analysis;
     # render_macro_news remains available for explicit event-alert workflows.

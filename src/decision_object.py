@@ -6,6 +6,7 @@ Market Analysis and Trade Plan cards. Renderers never re-interpret market data.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import html
 from datetime import datetime, timezone
 from typing import Any
 import re
@@ -1735,8 +1736,27 @@ def _ticket_lines(
     return lines
 
 
+def _render_status_only_trade_card(
+    decision: DecisionObject,
+    *,
+    status: str,
+    reason: str,
+    note: str,
+) -> str:
+    """Always render a visible, fail-closed status when no validated ticket exists."""
+    lines = [
+        f"🎯 <b>XAUUSD TRADE PLAN — {decision.as_of_ict} น.</b>",
+        f"<b>สถานะ:</b> {html.escape(status, quote=False)}",
+        f"<b>คำสั่งใหม่:</b> ไม่มี",
+        html.escape(note, quote=False),
+    ]
+    if reason:
+        lines.append(f"<b>เหตุผล:</b> {html.escape(reason, quote=False)}")
+    return sanitize_customer_card("\\n".join(lines), card="trade")
+
+
 def render_trade_plan_card(decision: DecisionObject) -> str:
-    """Render only independently validated tickets; never add analysis prose."""
+    """Render a validated ticket or an explicit fail-closed status card."""
     active_status = str(decision.active_trade.get("status") or "").upper()
     has_active = active_status in {"RUNNING", "TP1_SECURED", "TRAILING"}
     if has_active:
@@ -1763,7 +1783,12 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             allow_active_stop=True,
         )
         if ticket is None:
-            return ""
+            return _render_status_only_trade_card(
+                decision,
+                status="ACTIVE POSITION — MANAGEMENT DATA INCOMPLETE",
+                reason=decision.no_trade_reason or "ข้อมูลสถานะออเดอร์เดิมไม่ครบหรือไม่ผ่าน validation",
+                note="พบสถานะออเดอร์เดิม แต่ระบบยืนยันข้อมูลสำหรับจัดการสถานะไม่ได้ จึงไม่สร้างหรือแก้ไขคำสั่งจากข้อมูลที่ไม่ครบ",
+            )
         blocks = [
             f"🎯 <b>XAUUSD TRADE TICKET — {decision.as_of_ict} น.</b>",
             *_ticket_lines(
@@ -1775,15 +1800,44 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
         ]
         return sanitize_customer_card("\n".join(blocks), card="trade")
 
-    if decision.action == "NO TRADE" or decision.data_truth != "FRESH":
-        return ""
+    if decision.data_truth != "FRESH":
+        truth_reason = {
+            "INVALID": "ข้อมูลสำคัญไม่ผ่าน validation",
+            "STALE": "ข้อมูลอ้างอิงไม่สดพอสำหรับการเปิดสถานะใหม่",
+            "PARTIAL": "ข้อมูลบางส่วนไม่ครบหรือไม่สด",
+        }.get(decision.data_truth, "ข้อมูลไม่ผ่านเกณฑ์คุณภาพ")
+        return _render_status_only_trade_card(
+            decision,
+            status=f"NO TRADE — DATA {decision.data_truth}",
+            reason=decision.no_trade_reason or truth_reason,
+            note="ระบบปิดกั้นคำสั่งใหม่ และไม่แสดง Entry / SL / TP จากข้อมูลที่ไม่ผ่านเกณฑ์",
+        )
+
+    if decision.action == "NO TRADE":
+        return _render_status_only_trade_card(
+            decision,
+            status="NO TRADE",
+            reason=decision.no_trade_reason or "แผนหลักไม่ผ่านเงื่อนไขของระบบ",
+            note="ไม่มีคำสั่งใหม่ในรอบนี้ และไม่มีการเผยแพร่ระดับ Entry / SL / TP",
+        )
 
     primary = _validated_ticket(
         decision.primary_scenario,
         require_five_targets=True,
     )
     if primary is None:
-        return ""
+        if decision.action == "WAIT":
+            status = "WAIT — NO VALIDATED TICKET"
+            reason = decision.no_trade_reason or "ยังไม่มีแผนที่ผ่าน validation ครบถ้วนสำหรับเผยแพร่"
+        else:
+            status = "NO TRADE — TICKET VALIDATION FAILED"
+            reason = decision.no_trade_reason or "แผนไม่ผ่านการตรวจสอบ Entry, Stop และเป้าหมายครบ 5 ระดับ"
+        return _render_status_only_trade_card(
+            decision,
+            status=status,
+            reason=reason,
+            note="ไม่มีคำสั่งใหม่ในรอบนี้ ระบบไม่สร้าง Entry / SL / TP ทดแทนระดับที่ไม่ผ่าน validation",
+        )
 
     blocks = [
         f"🎯 <b>XAUUSD TRADE TICKET — {decision.as_of_ict} น.</b>",
