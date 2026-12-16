@@ -1813,6 +1813,21 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             note="ระบบปิดกั้นคำสั่งใหม่ และไม่แสดง Entry / SL / TP จากข้อมูลที่ไม่ผ่านเกณฑ์",
         )
 
+    price_quality = str(decision.price_reference.get("quality_status") or "").upper()
+    if price_quality in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}:
+        price_status = {
+            "STALE": "NO TRADE — PRICE REFERENCE STALE",
+            "INVALID": "NO TRADE — PRICE REFERENCE INVALID",
+            "MOVED_AFTER_ANALYSIS": "NO TRADE — PRICE REVALIDATION REQUIRED",
+            "UNKNOWN": "NO TRADE — PRICE REFERENCE UNKNOWN",
+        }[price_quality]
+        return _render_status_only_trade_card(
+            decision,
+            status=price_status,
+            reason=decision.no_trade_reason or "ราคาอ้างอิง Spot ไม่ผ่าน freshness gate",
+            note="ระบบไม่อนุญาตคำสั่งใหม่จนกว่าราคาอ้างอิงจะผ่านการตรวจสอบ และไม่แสดง Entry / SL / TP",
+        )
+
     if decision.action == "NO TRADE":
         return _render_status_only_trade_card(
             decision,
