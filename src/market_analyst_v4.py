@@ -689,7 +689,7 @@ def render_customer_report(
         if safe_news:
             safe_paragraphs.append(safe_news)
 
-    analysis = "\\n".join(header) + "\\n\\n" + "\\n\\n".join(safe_paragraphs)
+    analysis = "\n".join(header) + "\n\n" + "\n\n".join(safe_paragraphs)
     analysis = sanitize_customer_card(analysis, card="analysis")
 
 
