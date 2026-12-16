@@ -759,16 +759,16 @@ def _thai_news_headline(item: dict[str, Any], headline: str) -> str:
             return translated
     value = headline.strip()
     patterns = (
-        (r"\\b(?:us\\s*)?cpi(?:\\s*(?:yoy|mom|m/m|y/y))?\\b|consumer price index", "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)"),
-        (r"\\b(?:us\\s*)?ppi(?:\\s*(?:yoy|mom|m/m|y/y))?\\b|producer price index", "ดัชนีราคาผู้ผลิตสหรัฐฯ (PPI)"),
-        (r"non.?farm payrolls?|\\bnfp\\b", "ตัวเลขการจ้างงานนอกภาคเกษตรสหรัฐฯ (NFP)"),
-        (r"\\badp\\b.*employment|adp employment", "ตัวเลขการจ้างงานภาคเอกชน ADP"),
+        (r"\b(?:us\s*)?cpi(?:\s*(?:yoy|mom|m/m|y/y))?\b|consumer price index", "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)"),
+        (r"\b(?:us\s*)?ppi(?:\s*(?:yoy|mom|m/m|y/y))?\b|producer price index", "ดัชนีราคาผู้ผลิตสหรัฐฯ (PPI)"),
+        (r"non.?farm payrolls?|\bnfp\b", "ตัวเลขการจ้างงานนอกภาคเกษตรสหรัฐฯ (NFP)"),
+        (r"\badp\b.*employment|adp employment", "ตัวเลขการจ้างงานภาคเอกชน ADP"),
         (r"unemployment rate|jobless rate", "อัตราการว่างงานสหรัฐฯ"),
         (r"initial jobless claims|jobless claims", "จำนวนผู้ยื่นขอสวัสดิการว่างงานครั้งแรก"),
         (r"continuing jobless claims", "จำนวนผู้รับสวัสดิการว่างงานต่อเนื่อง"),
         (r"core pce|personal consumption expenditures", "ดัชนีราคาการใช้จ่ายเพื่อการบริโภคส่วนบุคคล (PCE)"),
         (r"retail sales", "ยอดค้าปลีกสหรัฐฯ"),
-        (r"gross domestic product|\\bgdp\\b", "ผลิตภัณฑ์มวลรวมในประเทศสหรัฐฯ (GDP)"),
+        (r"gross domestic product|\bgdp\b", "ผลิตภัณฑ์มวลรวมในประเทศสหรัฐฯ (GDP)"),
         (r"ism manufacturing|manufacturing pmi", "ดัชนีภาคการผลิตสหรัฐฯ (ISM Manufacturing PMI)"),
         (r"services pmi|ism services", "ดัชนีภาคบริการสหรัฐฯ (Services PMI)"),
         (r"jolts", "จำนวนตำแหน่งงานว่างและการลาออก (JOLTS)"),
@@ -777,7 +777,7 @@ def _thai_news_headline(item: dict[str, Any], headline: str) -> str:
         (r"housing starts", "การเริ่มก่อสร้างบ้านสหรัฐฯ"),
         (r"building permits", "การอนุญาตก่อสร้างบ้านสหรัฐฯ"),
         (r"fomc.*(rate|decision)|interest rate decision", "ผลการประชุมเฟดและการตัดสินใจเรื่องดอกเบี้ย"),
-        (r"federal reserve|\\bfed\\b.*speaks|powell.*speaks", "ถ้อยแถลงจากธนาคารกลางสหรัฐฯ (Fed)"),
+        (r"federal reserve|\bfed\b.*speaks|powell.*speaks", "ถ้อยแถลงจากธนาคารกลางสหรัฐฯ (Fed)"),
         (r"treasury.*auction|bond auction", "การประมูลพันธบัตรรัฐบาลสหรัฐฯ"),
         (r"crude oil inventories|eia.*inventories", "รายงานปริมาณน้ำมันดิบคงคลังสหรัฐฯ"),
     )
@@ -852,7 +852,7 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
             item.get("time_ict") or item.get("event_time_ict") or item.get("time")
             or item.get("datetime_ict") or item.get("scheduled_at") or ""
         ).strip()
-        time_match = re.search(r"(\\d{1,2}:\\d{2})", time_value)
+        time_match = re.search(r"(\d{1,2}:\d{2})", time_value)
         time_label = time_match.group(1) + " น. | " if time_match else ""
         stage = stage_labels.get(phase, "ติดตาม")
         paragraphs.append(
@@ -906,7 +906,7 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         "การใช้ข่าวประกอบแผนเทรด: ลดความเสี่ยงก่อนช่วงประกาศสำคัญ และรอให้ราคายืนยันการยืนเหนือหรือใต้ระดับเข้าแผน "
         "พร้อมตรวจสอบทิศทางดอลลาร์และผลตอบแทนพันธบัตรหลังข่าว"
     )
-    return "\\n\\n".join(paragraphs)
+    return "\n\n".join(paragraphs)
 
 
 __all__ = ["render_market_commentary", "render_trade_plan", "render_macro_news"]
