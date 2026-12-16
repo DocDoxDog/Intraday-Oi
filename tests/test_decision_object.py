@@ -1026,3 +1026,52 @@ def test_telegram_always_sends_no_trade_card_when_data_is_invalid(monkeypatch):
     assert "คำสั่งใหม่:</b> ไม่มี" in sent_text[1]
     assert all(level not in sent_text[1] for level in ("Entry:", "SL:", "TP1:", "TP5:"))
     assert len(sent_photos) == 4
+
+
+def test_high_confidence_requires_out_of_sample_calibration_and_market_confluence():
+    from src.decision_object import _confidence
+
+    state = {
+        "analysis_audit": {"status": "PASS"},
+        "decision": {"structural_bias": "BULLISH"},
+        "technical": {
+            "h4": {"trend": "bullish"},
+            "h1": {"trend": "bullish"},
+            "m15": {"trend": "bullish"},
+            "m5": {"trend": "mixed"},
+        },
+        "liquidity": {"gate": "SWEEP_DETECTED"},
+        "psychology": {"direction": "LONG"},
+        "confidence_calibration": {
+            "status": "CALIBRATED",
+            "sample_count": 60,
+            "win_rate": 0.62,
+            "brier_score": 0.18,
+        },
+    }
+    execution = {"primary_setup": {"side": "LONG"}}
+    assert _confidence("BUY", "FRESH", state, execution) == "HIGH"
+
+
+def test_confidence_without_calibration_is_capped_at_moderate():
+    from src.decision_object import _confidence
+
+    state = {
+        "analysis_audit": {"status": "PASS"},
+        "decision": {"structural_bias": "BULLISH"},
+        "technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}},
+        "liquidity": {"gate": "SWEEP_DETECTED"},
+        "psychology": {"direction": "LONG"},
+    }
+    execution = {"primary_setup": {"side": "LONG"}}
+    assert _confidence("BUY", "FRESH", state, execution) == "MODERATE"
+
+
+def test_confidence_stays_low_when_price_reference_is_not_fresh():
+    from src.decision_object import _confidence
+
+    state = {"decision": {"structural_bias": "BULLISH"}}
+    execution = {"primary_setup": {"side": "LONG"}}
+    assert _confidence(
+        "BUY", "FRESH", state, execution, price_reference_quality="STALE"
+    ) == "LOW"
