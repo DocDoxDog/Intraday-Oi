@@ -676,7 +676,20 @@ def render_customer_report(
         fallback = render_market_analysis_card(decision)
         return fallback, render_trade_plan_card(decision)
 
-    analysis = "\n".join(header) + "\n\n" + "\n\n".join(safe_paragraphs)
+    # News is part of the same customer analysis, not a detached English-only card.
+    # The deterministic formatter preserves source values and emits Thai labels.
+    try:
+        from src.customer_briefing import render_macro_news
+
+        news_text = render_macro_news(parsed, ai_result)
+    except Exception:
+        news_text = ""
+    if news_text.strip():
+        safe_news = sanitize_customer_card(escape(news_text, quote=False), card="analysis")
+        if safe_news:
+            safe_paragraphs.append(safe_news)
+
+    analysis = "\\n".join(header) + "\\n\\n" + "\\n\\n".join(safe_paragraphs)
     analysis = sanitize_customer_card(analysis, card="analysis")
 
 
