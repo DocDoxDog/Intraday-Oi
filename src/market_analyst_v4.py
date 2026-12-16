@@ -586,6 +586,42 @@ def _append_section_paragraphs(report: str, heading: str, paragraphs: list[str])
     return report[:next_section] + addition + report[next_section:]
 
 
+def _deterministic_customer_sections(
+    parsed: dict[str, Any], narrative: dict[str, Any], ai_result: dict[str, Any]
+) -> dict[str, str]:
+    """Return evidence-backed prose grouped into the customer's three analysis sections."""
+    try:
+        from src.customer_narrative_writer import build_human_article
+        article = build_human_article(parsed, narrative, ai_result)
+    except Exception:
+        return {}
+    aliases = {
+        "โครงสร้างราคาและโมเมนตัม": "market",
+        "มุมมองออปชันและสถานะคงค้าง (OI)": "options",
+        "Gamma / IV / Liquidity": "market_context",
+        "กลยุทธ์": "expectation",
+    }
+    result: dict[str, list[str]] = {key: [] for key in ("market", "options", "market_context", "expectation")}
+    for block in str(article or "").split("\\n\\n"):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        section = aliases.get(lines[0])
+        if section:
+            body = " ".join(lines[1:]).strip()
+            if body:
+                result[section].append(body)
+    cleaned: dict[str, str] = {}
+    for key, values in result.items():
+        value = " ".join(values).strip()
+        value = re.sub(r"[^.!?]*inventory ของ dealer จริง[^.!?]*[.!?]?", "", value, flags=re.IGNORECASE)
+        value = re.sub(r"[^.!?]*ในมุม dealer[^.!?]*[.!?]?", "", value, flags=re.IGNORECASE)
+        value = re.sub(r"\\s+", " ", value).strip()
+        if value:
+            cleaned[key] = value
+    return cleaned
+
+
 def render_customer_report(
     parsed: dict[str, Any],
     ai_result: dict[str, Any],
@@ -632,66 +668,67 @@ def render_customer_report(
 
     header = [
         "<b>OI BOT:</b>",
-        f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>",
-        f"<b>สถานะตลาด:</b> {escape(decision.market_state)} · <b>คุณภาพข้อมูล:</b> {escape(decision.data_truth)}",
-        f"CFD: {display(cfd)} | FUT: {display(fut)} | BASIS: {signed(basis)}",
-        f"IV: {display(iv)}% | DTE: {display(dte)} วัน | MAX PAIN: {display(max_pain)}",
-        f"NET GEX: {money_millions(net_gex)} | GAMMA: {escape(gamma_regime)}",
-        f"PUT WALL: {display(put_wall)} | CALL WALL: {display(call_wall)}",
+        f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict}</b>",
+        f"CFD: {display(cfd)} | Fut: {display(fut)} | Diff: {signed(basis)}",
+        f"IV: {display(iv)}% | DTE: {display(dte)} วัน",
+        f"ระดับ Max Pain: {display(max_pain)}",
+        f"ค่า GEX: {money_millions(net_gex)} | Gamma: {escape(gamma_regime)}",
+        f"Put Wall: {display(put_wall)} | Call Wall: {display(call_wall)}",
     ]
 
+    evidence_sections = _deterministic_customer_sections(parsed, narrative, ai_result)
     unified = narrative.get("market_analysis") or narrative.get("now")
-    if isinstance(unified, str) and unified.strip():
-        story = unified.strip()
-        if not _customer_story_has_required_coverage(story, parsed):
-            deterministic_story = _deterministic_customer_story(parsed, narrative, ai_result)
-            if deterministic_story:
-                story = deterministic_story
-        paragraphs = [escape(story, quote=False)]
+    if isinstance(unified, str) and unified.strip() and _customer_story_has_required_coverage(unified, parsed):
+        market_view = unified.strip()
     else:
-        # Do not fall back to legacy fragmented sections. The deterministic
-        # writer needs the enriched psychology layer as evidence, not only
-        # headline telemetry, before it may author a complete market note.
-        psychology = (parsed.get("raw_series") or {}).get("market_psychology") or {}
-        deterministic_story = (
-            _deterministic_customer_story(parsed, narrative, ai_result)
-            if psychology else ""
+        market_parts = [evidence_sections.get("market", ""), evidence_sections.get("market_context", "")]
+        market_view = " ".join(part for part in market_parts if part).strip()
+
+    if not market_view:
+        market_view = (
+            "ข้อมูลโครงสร้างตลาดยังไม่เพียงพอสำหรับสรุปพฤติกรรมราคาและแรงขับเคลื่อนของตลาด "
+            "จึงยังไม่ควรตีความทิศทางจากตัวเลขอนุพันธ์เพียงรายการเดียว"
         )
-        paragraphs = [escape(deterministic_story, quote=False)] if deterministic_story else []
 
-    if not paragraphs:
-        paragraphs = [
-            "รอบนี้ AI ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียวที่ผ่านการตรวจสอบ "
-            "ระบบจึงงดใช้ข้อความวิเคราะห์รูปแบบเก่าและไม่อนุญาตให้เปิดสถานะใหม่"
-        ]
+    options_view = evidence_sections.get("options", "")
+    if not options_view:
+        options_view = (
+            "ข้อมูล OI และรายละเอียด Options รอบนี้ยังไม่เพียงพอสำหรับอธิบายการเปลี่ยนแปลงตาม Strike "
+            "ให้ใช้ค่า GEX, IV, Put Wall และ Call Wall ด้านบนเป็นระดับอ้างอิง ไม่ใช่สัญญาณทิศทางเดี่ยว"
+        )
 
-    safe_paragraphs = [
-        sanitize_customer_card(paragraph, card="analysis")
-        for paragraph in paragraphs
+    expectation = evidence_sections.get("expectation", "")
+    if not expectation:
+        if decision.action == "BUY":
+            expectation = "คาดหวังการปรับขึ้นแบบมีเงื่อนไข แต่จะพิจารณาได้เมื่อราคาและ Scenario ผ่านการยืนยันและ Risk Gate อนุญาต"
+        elif decision.action == "SELL":
+            expectation = "คาดหวังการปรับลงแบบมีเงื่อนไข แต่จะพิจารณาได้เมื่อราคาและ Scenario ผ่านการยืนยันและ Risk Gate อนุญาต"
+        else:
+            expectation = "ยังไม่มีฝั่งใดได้เปรียบชัดเจน รอให้ราคายืนยันการผ่านหรือหลุดระดับสำคัญก่อนเปลี่ยนมุมมอง"
+
+    sections = [
+        "<b>มุมมองตลาด:</b>\\n" + market_view,
+        "<b>OI และ Options:</b>\\n" + options_view,
+        "<b>ความคาดหวังหลัก:</b>\\n" + expectation,
     ]
-    safe_paragraphs = [item for item in safe_paragraphs if item]
-    if not safe_paragraphs:
-        # Deterministic evidence-backed prose replaces a narrative that
-        # contains ticket fields or execution instructions.
-        fallback = render_market_analysis_card(decision)
-        return fallback, render_trade_plan_card(decision)
 
-    # News is part of the same customer analysis, not a detached English-only card.
-    # The deterministic formatter preserves source values and emits Thai labels.
+    # Macro releases remain in the same analysis message, with localized labels and source values.
     try:
         from src.customer_briefing import render_macro_news
-
         news_text = render_macro_news(parsed, ai_result)
     except Exception:
         news_text = ""
     if news_text.strip():
-        safe_news = sanitize_customer_card(escape(news_text, quote=False), card="analysis")
-        if safe_news:
-            safe_paragraphs.append(safe_news)
+        sections.append("<b>ข่าวและปัจจัยเศรษฐกิจ:</b>\\n" + news_text.strip())
 
-    analysis = "\n".join(header) + "\n\n" + "\n\n".join(safe_paragraphs)
+    safe_sections = [sanitize_customer_card(escape(section, quote=False), card="analysis") for section in sections]
+    safe_sections = [item for item in safe_sections if item]
+    if not safe_sections:
+        fallback = render_market_analysis_card(decision)
+        return fallback, render_trade_plan_card(decision)
+
+    analysis = "\\n\\n".join(header) + "\\n\\n" + "\\n\\n".join(safe_sections)
     analysis = sanitize_customer_card(analysis, card="analysis")
-
 
     trade_decision = decision
     if decision.action in {"BUY", "SELL"}:
