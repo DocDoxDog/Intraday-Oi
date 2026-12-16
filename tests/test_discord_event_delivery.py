@@ -368,3 +368,33 @@ def test_weekly_discord_report_retries_only_unsent_chunks(monkeypatch, tmp_path)
     assert discord.send_weekly_report("weekly_recap", report, now=now) is True
     assert sent == expected_chunks
     assert attempted["count"] == len(expected_chunks) + 1
+
+
+def test_active_plan_status_is_rendered_from_persisted_lifecycle_state():
+    parsed = _parsed()
+    parsed["raw_series"]["active_trade_state"] = {
+        "plan_id": "plan-12345678",
+        "status": "RUNNING",
+        "side": "SHORT",
+        "order_type": "SELL_LIMIT",
+        "entry": 3703.0,
+        "original_stop": 3718.0,
+        "active_stop": 3703.0,
+        "targets": [3688.0, 3673.0, 3658.0],
+        "hit_tps": [1],
+        "entry_hit_at": "2026-12-16T12:00:00+00:00",
+    }
+
+    block = discord._active_plan_status_block(parsed)
+
+    assert "แผนเดิมที่กำลังติดตาม" in block
+    assert "เข้าเงื่อนไขแล้ว" in block
+    assert "SELL LIMIT" in block
+    assert "Entry: 3,703.00" in block
+    assert "SL ปัจจุบัน: 3,703.00" in block
+    assert "TP1 3,688.00 ✓" in block
+    assert "ไม่ถูกแทนที่ด้วยบทวิเคราะห์รอบใหม่" in block
+
+
+def test_active_plan_status_is_omitted_when_no_persisted_plan():
+    assert discord._active_plan_status_block(_parsed()) == ""
