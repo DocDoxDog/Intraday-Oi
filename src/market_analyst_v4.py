@@ -616,7 +616,7 @@ def _deterministic_customer_sections(
         value = " ".join(values).strip()
         value = re.sub(r"[^.!?]*inventory ของ dealer จริง[^.!?]*[.!?]?", "", value, flags=re.IGNORECASE)
         value = re.sub(r"[^.!?]*ในมุม dealer[^.!?]*[.!?]?", "", value, flags=re.IGNORECASE)
-        value = re.sub(r"\\s+", " ", value).strip()
+        value = re.sub(r"\s+", " ", value).strip()
         if value:
             cleaned[key] = value
     return cleaned
