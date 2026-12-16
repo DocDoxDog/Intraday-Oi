@@ -756,7 +756,7 @@ def _news_numeric(value: Any) -> float | None:
     if value in (None, "") or isinstance(value, bool):
         return None
     text = str(value).strip().replace(",", "")
-    match = re.match(r"^([+\\-]?\\d+(?:\\.\\d+)?)\\s*%?$", text)
+    match = re.match(r"^([+\-]?\d+(?:\.\d+)?)\s*%?$", text)
     if not match:
         return None
     try:
