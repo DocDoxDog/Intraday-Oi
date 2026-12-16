@@ -89,9 +89,9 @@ def test_macro_news_only_emits_fresh_high_medium_items():
         },
     ]
     text = render_macro_news(parsed, {})
-    assert "US CPI" in text
+    assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in text
     assert "ตัวเลขที่สูงกว่าคาด" in text
-    assert "Treasury yields" in text
+    assert "ผลตอบแทนพันธบัตรสหรัฐฯ" in text
     assert "ผลกระทบ:" not in text
     assert "แนวทาง:" not in text
     assert "Old story" not in text
