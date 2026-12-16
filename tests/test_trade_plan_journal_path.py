@@ -166,3 +166,84 @@ def test_running_plan_without_entry_timestamp_must_reconstruct_fill():
     assert summary["entry_touched"] is True
     assert summary["entry_hit_at"] == "2026-12-09T15:15:00+00:00"
     assert summary["closed_status"] is None
+
+
+def test_new_opposite_thesis_does_not_invalidate_or_replace_pending_plan():
+    from src.trade_plan_journal import sync_active_trade_plan
+
+    active = {
+        "plan_id": "original-sell-limit",
+        "instrument": "XAU/USD",
+        "as_of": "2026-12-16T10:00:00+00:00",
+        "route": "SHORT_REJECTION",
+        "side": "SHORT",
+        "entry": 3703.0,
+        "stop": 3718.0,
+        "targets": [3688.0, 3673.0],
+        "status": "PENDING",
+        "outcome_snapshot": {
+            "order_type": "SELL_LIMIT",
+            "original_stop": 3718.0,
+            "active_stop": 3718.0,
+            "hit_tps": [],
+        },
+    }
+
+    class _Query:
+        def __init__(self, table):
+            self.table_name = table
+            self.operation = "select"
+            self.filters = []
+            self.payload = None
+
+        def select(self, *args, **kwargs): return self
+        def eq(self, key, value): self.filters.append((key, value)); return self
+        def in_(self, key, values): self.filters.append((key, values)); return self
+        def order(self, *args, **kwargs): return self
+        def limit(self, *args, **kwargs): return self
+        def update(self, payload):
+            self.operation, self.payload = "update", payload
+            return self
+        def execute(self):
+            if self.operation == "update":
+                updates.append(self.payload)
+                return type("Result", (), {"data": []})()
+            if self.table_name == "trade_plan_journal" and any(
+                key == "status" and isinstance(value, list) and "PENDING" in value
+                for key, value in self.filters
+            ):
+                return type("Result", (), {"data": [active]})()
+            return type("Result", (), {"data": []})()
+
+    class _DB:
+        def table(self, name): return _Query(name)
+
+    updates = []
+    parsed = {
+        "observed_at": "2026-12-16T10:15:00+00:00",
+        "cfd_price": 3650.0,
+        "technical_context": {"symbol": "XAU/USD", "ohlcv": {"m5": []}},
+        "raw_series": {},
+    }
+    new_thesis = {
+        "pending_orders": [{
+            "role": "PRIMARY",
+            "side": "LONG",
+            "order_type": "BUY_STOP",
+            "entry": 3660.0,
+            "stop": 3645.0,
+            "targets": [3675.0, 3690.0],
+        }]
+    }
+
+    state = sync_active_trade_plan(_DB(), parsed, new_thesis)
+
+    assert state["plan_id"] == "original-sell-limit"
+    assert state["status"] == "PENDING"
+    assert state["entry"] == 3703.0
+    assert state["original_stop"] == 3718.0
+    assert state["targets"] == [3688.0, 3673.0]
+    assert not any("status" in update and update["status"] == "INVALIDATED" for update in updates)
+    assert any(update.get("outcome_snapshot", {}).get("latest_thesis", {}).get(
+        "does_not_replace_active_plan"
+    ) for update in updates)
