@@ -566,7 +566,7 @@ def test_failed_delivery_quote_is_labelled_stale_and_hides_new_entry_levels():
     assert "unavailable" in analysis
     assert "STALE" in analysis
     card = render_trade_plan_card(decision)
-    assert "NO TRADE — PRICE REVALIDATION REQUIRED" in card and "Entry:" not in card
+    assert "NO TRADE — PRICE REFERENCE STALE" in card and "Entry:" not in card
 def test_stale_price_plan_emits_no_new_ticket():
     parsed = _parsed()
     parsed["delivery_price_snapshot"] = {
@@ -593,7 +593,7 @@ def test_stale_price_plan_emits_no_new_ticket():
     decision = build_decision_object(parsed, {})
     assert decision.action == "NO TRADE"
     card = render_trade_plan_card(decision)
-    assert "NO TRADE — PRICE REFERENCE STALE" in card and "Entry:" not in card
+    assert "NO TRADE — PRICE REVALIDATION REQUIRED" in card and "Entry:" not in card
 def test_trade_plan_card_omits_unvalidated_backup_and_never_shows_two_sides():
     parsed = _parsed()
     parsed["raw_series"]["canonical_execution_plan"]["trade_permission"] = "WAIT_CONFIRMATION"
