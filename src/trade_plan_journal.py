@@ -869,58 +869,51 @@ def sync_active_trade_plan(
             path = _build_path_summary(client, parsed, active)
             entry_touched = bool(path.get("entry_touched"))
 
+            # A fresh thesis is not an order-management instruction. Preserve the
+            # original pending geometry until price touches Entry or an explicit
+            # invalidation/expiry rule closes this exact plan.
+            # Do not replace Entry/SL/TP with values from the latest heartbeat.
             if status == "PENDING" and not entry_touched and current_order:
-                if active_side == current_side and active_type == current_type:
-                    updated = dict(active)
-                    updated["entry"] = _num(current_order.get("entry"))
-                    updated["stop"] = _num(current_order.get("stop"))
-                    updated["targets"] = [
-                        x for x in (_num(v) for v in (current_order.get("targets") or []))
-                        if x is not None
-                    ][:4]
-                    updated["route"] = current_order.get("route")
+                current_identity = (
+                    active_side,
+                    active_type,
+                    _num(active.get("entry")),
+                    _num(active.get("stop")),
+                    tuple(_num(v) for v in (active.get("targets") or [])),
+                )
+                thesis_identity = (
+                    current_side,
+                    current_type,
+                    _num(current_order.get("entry")),
+                    _num(current_order.get("stop")),
+                    tuple(_num(v) for v in (current_order.get("targets") or [])),
+                )
+                # Record the latest thesis for audit without mutating the active order.
+                if current_identity != thesis_identity:
                     snap = dict(active.get("outcome_snapshot") or {})
-                    snap.update({
-                        "active_order_state": "PENDING",
+                    snap["latest_thesis"] = {
+                        "observed_at": now.isoformat(),
+                        "side": current_side,
                         "order_type": current_type,
-                        "original_stop": updated["stop"],
-                        "active_stop": updated["stop"],
-                        "targets": updated["targets"],
-                        "hit_tps": [],
-                        "updated_at": now.isoformat(),
-                    })
-                    updated["outcome_snapshot"] = snap
-                    active = updated
+                        "entry": _num(current_order.get("entry")),
+                        "stop": _num(current_order.get("stop")),
+                        "targets": [
+                            value for value in (
+                                _num(v) for v in (current_order.get("targets") or [])
+                            ) if value is not None
+                        ][:5],
+                        "does_not_replace_active_plan": True,
+                    }
                     client.table("trade_plan_journal").update({
-                        "route": updated["route"],
-                        "side": updated["side"],
-                        "entry": updated["entry"],
-                        "stop": updated["stop"],
-                        "targets": updated["targets"],
                         "outcome_snapshot": snap,
                     }).eq("plan_id", active["plan_id"]).execute()
-                    path = _build_path_summary(client, parsed, active)
-                else:
-                    invalid = {
-                        "status": "INVALIDATED",
-                        "lifecycle_state": "INVALIDATED",
-                        "updated_at": now.isoformat(),
-                        "early_exit_reason": "new execution thesis replaced the pending plan",
-                        "exit_price": current,
-                    }
-                    _update_plan(client, str(active["plan_id"]), invalid)
-                    closed_trade_state = invalid | {
-                        "plan_id": active.get("plan_id"),
-                        "entry": active.get("entry"),
-                        "stop": active.get("stop"),
-                        "targets": active.get("targets") or [],
-                        "side": active.get("side"),
-                        "order_type": active.get("order_type") or active.get("outcome_snapshot", {}).get("order_type"),
-                        "origin_as_of": active.get("as_of"),
-                        "r_multiple": 0.0,
-                    }
-                    active = None
+                    active["outcome_snapshot"] = snap
 
+            if active is not None:
+                active_state = _finalize_state(active, path)
+                if active_state.get("status") in ACTIVE_STATUSES:
+                    return active_state
+                closed_trade_state = active_state
             if active is not None:
                 active_state = _finalize_state(active, path)
                 if active_state.get("status") in ACTIVE_STATUSES:
