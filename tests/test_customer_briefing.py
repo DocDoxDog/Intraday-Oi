@@ -455,3 +455,38 @@ def test_customer_card_labels_nearby_strike_values_as_delta_oi_not_distance():
     assert "ΔOI ตาม Strike" in report
     assert "ไม่ใช่ระยะห่างจากราคาปัจจุบัน" in report
     assert "ระดับใกล้ราคา:" not in report
+
+
+def test_macro_news_uses_thai_headline_and_clean_field_layout():
+    parsed = _parsed()
+    parsed["news_context"] = [{
+        "headline": "US CPI YoY",
+        "impact_tier": "HIGH",
+        "freshness": "FRESH",
+        "event_phase": "RELEASED",
+        "time_ict": "19:30",
+        "actual": "3.2%",
+        "forecast": "3.0%",
+        "previous": "2.9%",
+    }]
+    rendered = render_macro_news(parsed, {})
+    assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in rendered
+    assert "19:30 น." in rendered
+    assert "ผลจริง: 3.2%" in rendered
+    assert "คาดการณ์: 3.0%" in rendered
+    assert "ครั้งก่อน: 2.9%" in rendered
+    assert "US CPI YoY" not in rendered
+    assert "ผลต่อทองคำ:" in rendered
+
+
+def test_macro_news_prefers_explicit_thai_translation_for_unmapped_headline():
+    parsed = _parsed()
+    parsed["news_context"] = [{
+        "headline": "A newly named US macro release",
+        "headline_th": "รายงานเศรษฐกิจสหรัฐฯ ฉบับใหม่",
+        "impact_tier": "MEDIUM",
+        "freshness": "FRESH",
+    }]
+    rendered = render_macro_news(parsed, {})
+    assert "รายงานเศรษฐกิจสหรัฐฯ ฉบับใหม่" in rendered
+    assert "A newly named US macro release" not in rendered
