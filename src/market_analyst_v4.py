@@ -602,7 +602,7 @@ def _deterministic_customer_sections(
         "กลยุทธ์": "expectation",
     }
     result: dict[str, list[str]] = {key: [] for key in ("market", "options", "market_context", "expectation")}
-    for block in str(article or "").split("\\n\\n"):
+    for block in str(article or "").split("\n\n"):
         lines = [line.strip() for line in block.splitlines() if line.strip()]
         if not lines:
             continue
@@ -707,9 +707,9 @@ def render_customer_report(
             expectation = "ยังไม่มีฝั่งใดได้เปรียบชัดเจน รอให้ราคายืนยันการผ่านหรือหลุดระดับสำคัญก่อนเปลี่ยนมุมมอง"
 
     sections = [
-        "<b>มุมมองตลาด:</b>\\n" + market_view,
-        "<b>OI และ Options:</b>\\n" + options_view,
-        "<b>ความคาดหวังหลัก:</b>\\n" + expectation,
+        "<b>มุมมองตลาด:</b>\\n" + escape(market_view, quote=False),
+        "<b>OI และ Options:</b>\\n" + escape(options_view, quote=False),
+        "<b>ความคาดหวังหลัก:</b>\\n" + escape(expectation, quote=False),
     ]
 
     # Macro releases remain in the same analysis message, with localized labels and source values.
@@ -719,9 +719,9 @@ def render_customer_report(
     except Exception:
         news_text = ""
     if news_text.strip():
-        sections.append("<b>ข่าวและปัจจัยเศรษฐกิจ:</b>\\n" + news_text.strip())
+        sections.append("<b>ข่าวและปัจจัยเศรษฐกิจ:</b>\\n" + escape(news_text.strip(), quote=False))
 
-    safe_sections = [sanitize_customer_card(escape(section, quote=False), card="analysis") for section in sections]
+    safe_sections = [sanitize_customer_card(section, card="analysis") for section in sections]
     safe_sections = [item for item in safe_sections if item]
     if not safe_sections:
         fallback = render_market_analysis_card(decision)
