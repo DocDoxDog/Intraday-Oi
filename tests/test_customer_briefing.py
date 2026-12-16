@@ -205,9 +205,10 @@ def test_macro_news_renders_forecast_previous_and_speech_without_fake_numbers():
         },
     ]
     text = render_macro_news(parsed, {})
-    assert "ตลาดคาดการณ์ 2.7%" in text
-    assert "ครั้งก่อน 2.9%" in text
-    assert "เป็นถ้อยแถลงหรือรายงานที่ไม่มีตัวเลขคาดการณ์ล่วงหน้า" in text
+    assert "คาดการณ์: 2.7%" in text
+    assert "ครั้งก่อน: 2.9%" in text
+    assert "ถ้อยแถลงจากธนาคารกลางสหรัฐฯ (Fed)" in text
+    assert "ประกาศจริง:" not in text
 
 
 def test_commentary_contains_institutional_microstructure_causality_without_legacy_monologue():
