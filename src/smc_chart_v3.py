@@ -393,10 +393,9 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
     plan = load_plan_view(parsed)
     lo, hi = min(lows), max(highs_)
     if plan:
-        reach = max((hi - lo) * 1.2, 30.0)
+        # This is the active/pending plan chart: include the complete target ladder.
         for lv in [plan["entry"], plan["stop"], *[t["price"] for t in plan["targets"]]]:
-            if abs(lv - float(current)) <= reach:
-                lo, hi = min(lo, lv), max(hi, lv)
+            lo, hi = min(lo, lv), max(hi, lv)
     pad = max((hi - lo) * 0.10, 4.0)
     low, high = lo - pad, hi + pad
 

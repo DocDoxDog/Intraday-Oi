@@ -554,11 +554,19 @@ def _price_window(
         low -= deficit * down_share
         high += deficit * up_share
     if current is not None:
-        for setup in setups:
-            # Keep the complete validated execution plan visible, including TP5.
-            for level in (setup["entry"], setup["stop"], *setup["targets"]):
-                low = min(low, level)
-                high = max(high, level)
+        reach = span + span * 0.20 if timeframe == "m15" else span * 0.45
+        for index, setup in enumerate(setups):
+            # Keep the primary execution plan through TP5 visible. Nearby
+            # alternative setups remain contextual and do not distort the scale.
+            levels = (
+                (setup["entry"], setup["stop"], *setup["targets"])
+                if index == 0
+                else (setup["entry"], setup["stop"], *setup["targets"][:2])
+            )
+            for level in levels:
+                if index == 0 or abs(level - current) <= reach:
+                    low = min(low, level)
+                    high = max(high, level)
     return low, high
 def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
     span = max(high - low, 1.0)
