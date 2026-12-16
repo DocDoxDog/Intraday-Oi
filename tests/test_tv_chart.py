@@ -399,3 +399,88 @@ def test_tv_chart_live_overlay_is_blocked_during_weekend_even_with_fresh_snapsho
     parsed["delivery_price_snapshot"]["market_timestamp"] = "2026-12-10T05:29:00Z"
     candles[0]["datetime"] = "2026-12-10T05:15:00Z"
     assert tv_chart._has_live_chart_quote(parsed, "m15", candles) is True
+
+
+
+def test_tv_chart_preserves_and_draws_all_five_targets():
+    import matplotlib.pyplot as plt
+    from src.tv_chart import _draw_setup, _normalise_setup
+
+    setup = _normalise_setup(
+        {
+            "side": "LONG",
+            "entry": 100.0,
+            "stop": 90.0,
+            "targets": [110.0, 120.0, 130.0, 140.0, 150.0],
+            "rr": [1.0, 2.0, 3.0, 4.0, 5.0],
+        },
+        "PRIMARY",
+        min_rr=None,
+    )
+    assert setup is not None
+    assert setup["targets"] == [110.0, 120.0, 130.0, 140.0, 150.0]
+
+    fig, ax = plt.subplots()
+    try:
+        _draw_setup(ax, setup, 0, 10, 85, 155)
+        labels = [item.get_text() for item in ax.texts]
+        assert any(label.startswith("TP5 150.00") for label in labels)
+    finally:
+        plt.close(fig)
+
+
+def test_tv_chart_fallback_target_fields_include_tp5():
+    from src.tv_chart import _normalise_setup
+
+    setup = _normalise_setup(
+        {
+            "side": "LONG",
+            "entry": 100.0,
+            "stop": 90.0,
+            "tp1": 110.0,
+            "tp2": 120.0,
+            "tp3": 130.0,
+            "tp4": 140.0,
+            "tp5": 150.0,
+        },
+        "PRIMARY",
+        min_rr=None,
+    )
+    assert setup is not None
+    assert setup["targets"] == [110.0, 120.0, 130.0, 140.0, 150.0]
+
+
+def test_tv_chart_price_window_keeps_tp5_visible():
+    from src.tv_chart import _price_window
+
+    candles = [{"low": 98.0, "high": 102.0, "close": 100.0} for _ in range(40)]
+    setup = {"entry": 101.0, "stop": 95.0, "targets": [110.0, 120.0, 130.0, 140.0, 180.0]}
+    low, high = _price_window(candles, 100.0, None, [setup], timeframe="m15")
+    assert low <= 95.0
+    assert high >= 180.0
+
+
+def test_gamma_blocks_use_muted_low_opacity_fills():
+    import matplotlib.pyplot as plt
+    from src.tv_chart import _draw_gamma_blocks, GAMMA_POS_SOFT, GAMMA_NEG_SOFT
+
+    fig, ax = plt.subplots()
+    try:
+        _draw_gamma_blocks(
+            ax,
+            {
+                "gamma": {
+                    "positive_concentrations": [{"strike_cfd": 105.0, "aggregate_gex": 10.0}],
+                    "negative_concentrations": [{"strike_cfd": 95.0, "aggregate_gex": -10.0}],
+                }
+            },
+            80.0,
+            120.0,
+        )
+        spans = [patch for patch in ax.patches if patch.get_alpha() is not None]
+        assert len(spans) == 2
+        assert all(collection.get_alpha() <= 0.12 for collection in spans)
+        assert GAMMA_POS_SOFT != "#22c55e"
+        assert GAMMA_NEG_SOFT != "#ef4444"
+    finally:
+        plt.close(fig)
