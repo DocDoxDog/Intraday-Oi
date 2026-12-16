@@ -751,6 +751,20 @@ def _normalize_news_number(value: Any, headline: str) -> str:
     return text
 
 
+def _news_numeric(value: Any) -> float | None:
+    """Parse plain macro values such as 3.2%, 215K or 1,234 without guessing units."""
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    text = str(value).strip().replace(",", "")
+    match = re.match(r"^([+\\-]?\\d+(?:\\.\\d+)?)\\s*%?$", text)
+    if not match:
+        return None
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return None
+
+
 def _thai_news_headline(item: dict[str, Any], headline: str) -> str:
     """Prefer provider/LLM Thai title; otherwise translate common macro releases safely."""
     for key in ("headline_th", "title_th", "translated_headline", "thai_title"):
@@ -868,8 +882,8 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
 
         if actual not in (None, "") and forecast not in (None, ""):
             paragraphs.append(
-                "ผลจริงสูงกว่าคาด" if _n(actual) is not None and _n(forecast) is not None and _n(actual) > _n(forecast)
-                else "ผลจริงต่ำกว่าคาด" if _n(actual) is not None and _n(forecast) is not None and _n(actual) < _n(forecast)
+                "ผลจริงสูงกว่าคาด" if _news_numeric(actual) is not None and _news_numeric(forecast) is not None and _news_numeric(actual) > _news_numeric(forecast)
+                else "ผลจริงต่ำกว่าคาด" if _news_numeric(actual) is not None and _news_numeric(forecast) is not None and _news_numeric(actual) < _news_numeric(forecast)
                 else "ผลจริงใกล้เคียงกับคาดการณ์"
             )
         elif actual in (None, "") and forecast not in (None, ""):
