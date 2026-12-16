@@ -664,7 +664,7 @@ def _active_plan_status_block(parsed: dict[str, Any]) -> str:
     if state.get("entry_hit_at"):
         lines.append(f"เข้าเงื่อนไขเมื่อ: {state.get('entry_hit_at')}")
     lines.append("แผนนี้คงระดับราคาเดิม ไม่ถูกแทนที่ด้วยบทวิเคราะห์รอบใหม่")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def send_event_updates(
