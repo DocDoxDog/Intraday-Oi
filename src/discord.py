@@ -626,6 +626,47 @@ def _scenario_block(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         return ""
 
 
+def _active_plan_status_block(parsed: dict[str, Any]) -> str:
+    """Render the persisted active plan, not the latest candidate thesis."""
+    state = ((parsed.get("raw_series") or {}).get("active_trade_state") or {})
+    if not isinstance(state, dict) or not state.get("plan_id"):
+        return ""
+    status = str(state.get("status") or state.get("lifecycle_state") or "").upper()
+    labels = {
+        "PENDING": "รอราคาเข้า",
+        "OPEN": "รอราคาเข้า",
+        "RUNNING": "เข้าเงื่อนไขแล้ว · กำลังติดตาม",
+        "TP1_SECURED": "ถึงเป้าหมายแรกแล้ว · ป้องกันทุน",
+        "TRAILING": "กำลังติดตามเป้าหมายถัดไป",
+    }
+    if status not in labels:
+        return ""
+    side = str(state.get("side") or "").upper()
+    order_type = str(state.get("order_type") or "").replace("_", " ")
+    entry = _fmt_price(state.get("entry"))
+    original_stop = _fmt_price(state.get("original_stop"))
+    active_stop = _fmt_price(state.get("active_stop"))
+    targets = state.get("targets") or []
+    hit = {int(x) for x in state.get("hit_tps") or [] if str(x).isdigit()}
+    target_text = " · ".join(
+        f"TP{i} {_fmt_price(value)}" + (" ✓" if i in hit else "")
+        for i, value in enumerate(targets[:5], 1)
+    )
+    lines = [
+        f"**แผนเดิมที่กำลังติดตาม · {labels[status]}**",
+        f"แผน: {str(state.get('plan_id'))[:8]} · {side} {order_type}".strip(),
+        f"Entry: {entry} · SL เดิม: {original_stop}",
+    ]
+    if active_stop and active_stop != original_stop:
+        lines.append(f"SL ปัจจุบัน: {active_stop}")
+    if target_text:
+        lines.append(target_text)
+    if state.get("entry_hit_at"):
+        lines.append(f"เข้าเงื่อนไขเมื่อ: {state.get('entry_hit_at')}")
+    lines.append("แผนนี้คงระดับราคาเดิม ไม่ถูกแทนที่ด้วยบทวิเคราะห์รอบใหม่")
+    return "\\n".join(lines)
+
+
 def send_event_updates(
     parsed: dict[str, Any],
     ai_result: dict[str, Any],
@@ -658,6 +699,7 @@ def send_event_updates(
         cards = [
             ("analysis", render_market_analysis_card(decision)),
             ("trade_plan", render_trade_plan_card(decision)),
+            ("active_plan", _active_plan_status_block(parsed)),
             ("macro_news", render_macro_news(parsed, ai_result)),
         ]
     except Exception as exc:
@@ -715,6 +757,7 @@ def send_event_updates(
             card_header = {
                 "analysis": "🟦 ภาพตลาดทองคำ",
                 "trade_plan": "🟩 แผนการซื้อขาย",
+                "active_plan": "🟢 แผนเดิมที่ยังทำงาน",
                 "macro_news": "🟨 ข่าวเศรษฐกิจที่ควรติดตาม",
             }.get(card_name, card_name)
             parts.append(f"**{card_header}**")
