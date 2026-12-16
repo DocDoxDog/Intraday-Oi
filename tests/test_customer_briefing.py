@@ -490,3 +490,24 @@ def test_macro_news_prefers_explicit_thai_translation_for_unmapped_headline():
     rendered = render_macro_news(parsed, {})
     assert "รายงานเศรษฐกิจสหรัฐฯ ฉบับใหม่" in rendered
     assert "A newly named US macro release" not in rendered
+
+
+def test_unified_customer_report_includes_localized_fresh_macro_news():
+    from src.market_analyst_v4 import render_customer_report
+
+    parsed = _parsed()
+    parsed["news_context"] = [{
+        "headline": "US CPI",
+        "impact_tier": "HIGH",
+        "freshness": "FRESH",
+        "event_phase": "RELEASED",
+        "actual": "3.2%",
+        "forecast": "3.0%",
+        "previous": "2.9%",
+    }]
+    ai = {"_market_analyst_v3": {"narrative": {"market_analysis": "ภาพรวมตลาดยังรอการยืนยันจากระดับราคาสำคัญ"}}}
+    decision = build_decision_object(parsed, ai)
+    analysis, _trade_plan = render_customer_report(parsed, ai, decision)
+    assert "ข่าวเศรษฐกิจที่มีผลต่อทองคำ" in analysis
+    assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in analysis
+    assert "ผลจริง: 3.2%" in analysis
