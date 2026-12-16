@@ -33,3 +33,22 @@ def test_git_ledger_is_fallback_when_lifecycle_missing(tmp_path, monkeypatch):
 def test_pending_state_is_marked_pending():
     v = load_plan_view(_parsed({"status": "PENDING", "entry": 100, "original_stop": 95, "targets": [106]}))
     assert v["mode"] == "PENDING"
+
+
+
+def test_filled_plan_overlay_preserves_fifth_target():
+    targets = [110, 120, 130, 140, 150]
+    view = load_plan_view(
+        _parsed({"status": "RUNNING", "entry": 100, "original_stop": 90, "targets": targets})
+    )
+    assert view is not None
+    assert [item["price"] for item in view["targets"]] == targets
+
+
+def test_pending_plan_overlay_preserves_fifth_target():
+    targets = [110, 120, 130, 140, 150]
+    view = load_plan_view(
+        _parsed({"status": "PENDING", "entry": 100, "original_stop": 90, "targets": targets})
+    )
+    assert view is not None
+    assert [item["price"] for item in view["targets"]] == targets

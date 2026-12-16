@@ -38,7 +38,7 @@ def _targets(raw: Any, hit: set[int]) -> list[dict[str, Any]]:
             price, is_hit = _num(t), i in hit
         if price is not None:
             out.append({"label": f"TP{i}", "price": price, "hit": is_hit})
-    return out[:4]
+    return out[:5]
 
 
 def _from_state(state: dict[str, Any], source: str) -> dict[str, Any] | None:
@@ -97,7 +97,7 @@ def load_plan_view(parsed: dict[str, Any]) -> dict[str, Any] | None:
         return {
             "mode": "PENDING", "status": "PENDING" if not s.get("confirmed") else "CONFIRMED", "side": s["side"],
             "entry": s["entry"], "stop": s["stop"], "active_stop": None,
-            "targets": [{"label": f"TP{i}", "price": t, "hit": False} for i, t in enumerate(s["targets"][:4], 1)],
+            "targets": [{"label": f"TP{i}", "price": t, "hit": False} for i, t in enumerate(s["targets"][:5], 1)],
             "r": None, "entry_time": None, "plan_id": None, "source": "canonical-plan",
         }
     return None

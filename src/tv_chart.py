@@ -34,6 +34,10 @@ ORANGE = "#fb923c"
 GOLD = "#fde047"
 GREEN_Z = "#22c55e"
 RED_Z = "#ef4444"
+GAMMA_POS_SOFT = "#789783"
+GAMMA_NEG_SOFT = "#a78080"
+GAMMA_POS_FILL = "#496653"
+GAMMA_NEG_FILL = "#704f4f"
 SD_COLORS = {1: "#67e8f9", 2: "#c4b5fd", 3: "#f9a8d4"}
 ICT = timezone(timedelta(hours=7))
 
@@ -352,10 +356,10 @@ def _normalise_setup(
     if not raw_targets:
         raw_targets = [
             setup.get(key)
-            for key in ("tp1", "tp2", "tp3", "tp4")
+            for key in ("tp1", "tp2", "tp3", "tp4", "tp5")
             if setup.get(key) is not None
         ]
-    targets = [_n(item) for item in raw_targets[:4]]
+    targets = [_n(item) for item in raw_targets[:5]]
     targets = [item for item in targets if item is not None]
 
     if entry is None or stop is None or not targets:
@@ -550,13 +554,11 @@ def _price_window(
         low -= deficit * down_share
         high += deficit * up_share
     if current is not None:
-        proximity = span * 0.20
-        reach = span + proximity if timeframe == "m15" else span * 0.45
         for setup in setups:
-            for level in (setup["entry"], setup["stop"], *setup["targets"][:2]):
-                if abs(level - current) <= reach:
-                    low = min(low, level)
-                    high = max(high, level)
+            # Keep the complete validated execution plan visible, including TP5.
+            for level in (setup["entry"], setup["stop"], *setup["targets"]):
+                low = min(low, level)
+                high = max(high, level)
     return low, high
 def _label_y(level: float, low: float, high: float, margin_ratio: float = 0.014) -> float:
     span = max(high - low, 1.0)
@@ -690,7 +692,7 @@ def _draw_setup(
     zone(entry, targets[0], UP, box_alpha)
     zone(entry, stop, DOWN, box_alpha)
 
-    for previous, target in zip(targets[:-1], targets[1:3]):
+    for previous, target in zip(targets[:-1], targets[1:]):
         if low <= target <= high:
             zone(previous, target, UP, 0.08 if confirmed else 0.12)
 
@@ -743,7 +745,7 @@ def _draw_setup(
         alpha=0.95,
     )
 
-    for index, (target, reward_risk) in enumerate(zip(targets[1:4], rr[1:4]), start=2):
+    for index, (target, reward_risk) in enumerate(zip(targets[1:], rr[1:]), start=2):
         if not low <= target <= high:
             continue
         ax.plot(
@@ -1113,8 +1115,8 @@ def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) 
             target.append({"strike_cfd": strike, "aggregate_gex": gex})
 
     for label, rows, fill, text_color in (
-        ("+GAMMA", positive, GREEN_Z, GREEN_Z),
-        ("-GAMMA", negative, RED_Z, RED_Z),
+        ("+GAMMA", positive, GAMMA_POS_FILL, GAMMA_POS_SOFT),
+        ("-GAMMA", negative, GAMMA_NEG_FILL, GAMMA_NEG_SOFT),
     ):
         rows = sorted(
             (
@@ -1132,7 +1134,7 @@ def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) 
                 max(low, strike - 3.0),
                 min(high, strike + 3.0),
                 color=fill,
-                alpha=0.24,
+                alpha=0.11,
                 zorder=1,
             )
             band_low = max(low, strike - 3.0)
@@ -1140,32 +1142,32 @@ def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) 
             ax.axhline(
                 band_low,
                 color=text_color,
-                linewidth=1.05,
-                alpha=0.80,
+                linewidth=0.72,
+                alpha=0.48,
                 zorder=2,
             )
             ax.axhline(
                 band_high,
                 color=text_color,
-                linewidth=0.9,
-                alpha=0.70,
+                linewidth=0.65,
+                alpha=0.42,
                 zorder=2,
             )
             ax.text(
                 -LEFT_MARGIN + 0.35 if label == "+GAMMA" else 1.5,
                 _label_y(strike, low, high),
                 f"{label} {_fmt(strike)}",
-                color=TEXT,
-                fontsize=9.6,
+                color=text_color,
+                fontsize=8.8,
                 fontweight="bold",
                 ha="left",
                 va="center",
                 bbox=dict(
                     boxstyle="round,pad=0.13",
-                    facecolor=text_color,
+                    facecolor=BG,
                     edgecolor=text_color,
-                    linewidth=0.55,
-                    alpha=0.95,
+                    linewidth=0.45,
+                    alpha=0.90,
                 ),
                 zorder=13,
             )
@@ -1406,9 +1408,9 @@ def _regime(state: dict[str, Any], current: float | None) -> tuple[str, str, flo
     flip = _n(gamma.get("gamma_flip"))
     net = _n(gamma.get("net_gex"))
     if flip is not None and current is not None:
-        return ("+GAX ZONE", GREEN_Z, flip) if current >= flip else ("-GAX ZONE", RED_Z, flip)
+        return ("+GAX ZONE", GAMMA_POS_SOFT, flip) if current >= flip else ("-GAX ZONE", GAMMA_NEG_SOFT, flip)
     if net is not None:
-        return ("+GAX ZONE", GREEN_Z, None) if net >= 0 else ("-GAX ZONE", RED_Z, None)
+        return ("+GAX ZONE", GAMMA_POS_SOFT, None) if net >= 0 else ("-GAX ZONE", GAMMA_NEG_SOFT, None)
     return ("GAX n/a", MUTED, None)
 
 
@@ -1416,17 +1418,17 @@ def _draw_regime_zones(ax: Any, state: dict[str, Any], low: float, high: float, 
     """Faint green above / red below the gamma flip, with ZONE pills at the left edge (like the reference)."""
     label, colour, flip = _regime(state, current)
     if flip is not None and low < flip < high:
-        ax.axhspan(flip, high, color=GREEN_Z, alpha=0.045, zorder=0)
-        ax.axhspan(low, flip, color=RED_Z, alpha=0.055, zorder=0)
-        for text, y, col, va in (("+GAX ZONE", high, GREEN_Z, "top"), ("-GAX ZONE", low, RED_Z, "bottom")):
+        ax.axhspan(flip, high, color=GAMMA_POS_FILL, alpha=0.025, zorder=0)
+        ax.axhspan(low, flip, color=GAMMA_NEG_FILL, alpha=0.030, zorder=0)
+        for text, y, col, va in (("+GAX ZONE", high, GAMMA_POS_SOFT, "top"), ("-GAX ZONE", low, GAMMA_NEG_SOFT, "bottom")):
             ax.annotate(text, (0.015, y), xytext=(0, -6 if va == "top" else 6), textcoords="offset points",
                         xycoords=ax.get_yaxis_transform(), color=col, fontsize=9.4, fontweight="bold", ha="left", va=va,
                         bbox=dict(boxstyle="round,pad=0.28", facecolor=BG, edgecolor=col, linewidth=1.0, alpha=0.95), zorder=16)
     elif colour != MUTED:
-        tint = GREEN_Z if colour == GREEN_Z else RED_Z
-        ax.axhspan(low, high, color=tint, alpha=0.035, zorder=0)
+        tint = GAMMA_POS_FILL if colour == GAMMA_POS_SOFT else GAMMA_NEG_FILL
+        ax.axhspan(low, high, color=tint, alpha=0.022, zorder=0)
         ax.annotate(label, (0.015, high), xytext=(0, -6), textcoords="offset points", xycoords=ax.get_yaxis_transform(),
-                    color=tint, fontsize=9.4, fontweight="bold", ha="left", va="top",
+                    color=colour, fontsize=9.0, fontweight="bold", ha="left", va="top",
                     bbox=dict(boxstyle="round,pad=0.28", facecolor=BG, edgecolor=tint, linewidth=1.0, alpha=0.95), zorder=16)
 
 
