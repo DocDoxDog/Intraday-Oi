@@ -77,7 +77,7 @@ def test_invalid_primary_geometry_emits_no_ticket():
     parsed["raw_series"]["canonical_execution_plan"]["primary_setup"]["stop"] = 4330.0
     decision = build_decision_object(parsed, {})
     ticket = render_trade_plan_card(decision)
-    assert "NO TRADE — TICKET VALIDATION FAILED" in ticket
+    assert "WAIT — NO VALIDATED TICKET" in ticket
     assert "Entry:" not in ticket and "SL:" not in ticket and "TP1:" not in ticket
 
 

@@ -111,7 +111,7 @@ def test_stale_data_fails_closed_and_suppresses_execution():
     assert decision.action == "NO TRADE"
     assert "<b>สถานะตลาด:</b> ข้อมูลยังไม่พร้อม" in analysis
     card = render_trade_plan_card(decision)
-    assert "NO TRADE — PRICE REFERENCE STALE" in card and "Entry:" not in card and "TP1:" not in card
+    assert "NO TRADE — DATA STALE" in card and "Entry:" not in card and "TP1:" not in card
 def test_invalid_data_fails_closed():
     decision = build_decision_object(_parsed(truth="INVALID"), {})
     assert decision.action == "NO TRADE"
@@ -566,7 +566,7 @@ def test_failed_delivery_quote_is_labelled_stale_and_hides_new_entry_levels():
     assert "unavailable" in analysis
     assert "STALE" in analysis
     card = render_trade_plan_card(decision)
-    assert "NO TRADE — PRICE REFERENCE STALE" in card and "Entry:" not in card
+    assert "NO TRADE — PRICE REVALIDATION REQUIRED" in card and "Entry:" not in card
 def test_stale_price_plan_emits_no_new_ticket():
     parsed = _parsed()
     parsed["delivery_price_snapshot"] = {
