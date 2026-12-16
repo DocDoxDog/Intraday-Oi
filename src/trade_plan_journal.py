@@ -914,11 +914,6 @@ def sync_active_trade_plan(
                 if active_state.get("status") in ACTIVE_STATUSES:
                     return active_state
                 closed_trade_state = active_state
-            if active is not None:
-                active_state = _finalize_state(active, path)
-                if active_state.get("status") in ACTIVE_STATUSES:
-                    return active_state
-                closed_trade_state = active_state
 
         else:
             path = _build_path_summary(client, parsed, active)
