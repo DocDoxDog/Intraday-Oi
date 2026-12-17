@@ -1685,7 +1685,15 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
             elif role == "SUPPORT" and support is None:
                 support = price
 
-    market_parts = [location_text.rstrip(". "), gamma_thesis.rstrip(". ")]
+    market_status_line = (
+        f"<b>สถานะตลาด:</b> {html.escape(str(decision.market_state))} · "
+        f"<b>คุณภาพข้อมูล:</b> {html.escape(str(decision.data_truth))}"
+    )
+    market_parts = [market_status_line, location_text.rstrip(". "), gamma_thesis.rstrip(". ")]
+    reference_lines = _price_reference_lines(decision.price_reference)
+    market_parts.extend(reference_lines)
+    if decision.data_truth in {"STALE", "INVALID", "PARTIAL"}:
+        market_parts.append(strategy_text.rstrip(". "))
     if liquidity_note:
         market_parts.append(liquidity_note.rstrip(". "))
     for line in positioning_details:
@@ -1700,7 +1708,11 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         f"Gamma Flip: {_fmt(gamma_flip)}" if gamma_flip is not None else "",
         f"IV: {_fmt(iv)}% · DTE: {_fmt(dte)} วัน",
         wall_line,
-        str(oi.get("nearby_strikes_context") or "").strip(),
+        (
+            "ΔOI ตาม Strike: " + str(oi.get("nearby_strikes_context") or "ยังไม่มีข้อมูล ΔOI ราย Strike")
+            + " (ตัวเลขเป็นจำนวนสัญญาที่เปลี่ยน ไม่ใช่ระยะห่างจากราคาปัจจุบัน)"
+        ),
+        "OI เป็นยอดสะสมที่เผยแพร่ ใช้ดูโครงสร้างและระดับสำคัญ ไม่ใช้เป็นคำสั่งซื้อหรือขายโดยตรง",
     ]
     options_parts.extend(gamma_details)
     options_parts.extend(greek_details)
