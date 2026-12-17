@@ -811,10 +811,49 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         item for item in (event_state.get("customer_card_alert_actions") or [])
         if isinstance(item, dict)
     ]
-    source_rows = action_rows or [
+    context_rows = [
         item for item in (parsed.get("news_context") or [])
         if isinstance(item, dict)
     ]
+
+    def _news_key(item: dict[str, Any]) -> tuple[str, str]:
+        currency = str(
+            item.get("currency") or item.get("ccy") or item.get("country") or ""
+        ).strip().upper()
+        headline = str(item.get("headline") or item.get("title") or "").strip()
+        normalized = re.sub(r"[^a-z0-9ก-๙]+", " ", headline.lower()).strip()
+        return currency, normalized
+
+    context_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    context_by_event: dict[str, dict[str, Any]] = {}
+    for context in context_rows:
+        key = _news_key(context)
+        if key[1]:
+            context_by_key[key] = context
+            context_by_key.setdefault(("", key[1]), context)
+        event_key = str(context.get("event_key") or "").strip()
+        if event_key:
+            context_by_event[event_key] = context
+
+    source_rows: list[dict[str, Any]] = []
+    for action in action_rows:
+        event_key = str(action.get("event_key") or "").strip()
+        key = _news_key(action)
+        context = (
+            context_by_event.get(event_key)
+            if event_key else None
+        ) or context_by_key.get(key) or context_by_key.get(("", key[1]))
+        # Alert actions control eligibility and timing; news_context may carry
+        # the numeric release fields. Merge without allowing empty action fields
+        # to erase an available Actual / Forecast / Previous value.
+        merged = dict(context or {})
+        for field, value in action.items():
+            if value not in (None, ""):
+                merged[field] = value
+        source_rows.append(merged)
+
+    if not action_rows:
+        source_rows = context_rows
 
     rows = []
     seen_news: set[tuple[str, str]] = set()
