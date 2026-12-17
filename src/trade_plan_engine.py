@@ -24,7 +24,7 @@ def _n(v: Any) -> float | None:
 
 
 ACTIVE_TRADE_STATES = {"PENDING", "RUNNING", "TP1_SECURED", "TRAILING"}
-FINAL_TRADE_STATES = {"CLOSED", "SL", "TP1", "TP2", "TP3", "TP4", "INVALIDATED", "BREAKEVEN"}
+FINAL_TRADE_STATES = {"CLOSED", "SL", "TP1", "TP2", "TP3", "TP4", "TP5", "INVALIDATED", "BREAKEVEN", "EXPIRED"}
 
 
 def _targets(value: Any) -> list[float]:
