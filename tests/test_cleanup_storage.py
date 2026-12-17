@@ -169,6 +169,7 @@ def test_recent_objects_survive():
     cs.main(
         ["--bucket", "x", "--older-than-days", "14", "--execute"],
         client=Client(b),
+        now=NOW,
     )
     assert len(b.objects) == 50
 
