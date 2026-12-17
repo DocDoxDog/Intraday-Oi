@@ -273,25 +273,3 @@ def test_pending_plan_path_ignores_entry_touch_after_expiry():
     assert summary["closed_status"] is None
 
 
-def test_pending_plan_path_ignores_entry_touch_after_expiry():
-    parsed = {
-        "observed_at": "2026-12-17T07:30:00+00:00",
-        "technical_context": {"ohlcv": {"m5": [{
-            "datetime": "2026-12-17T07:20:00+00:00",
-            "open": 3688.0, "high": 3693.0, "low": 3687.0, "close": 3692.0,
-        }]}},
-    }
-    plan = {
-        "plan_id": "expired-pending",
-        "as_of": "2026-12-17T06:32:00+00:00",
-        "status": "PENDING", "side": "SHORT",
-        "entry": 3690.77, "stop": 3695.77,
-        "targets": [3685.77, 3680.77, 3677.02, 3675.77, 3665.77],
-        "outcome_snapshot": {
-            "order_type": "SELL_LIMIT",
-            "expires_at_utc": "2026-12-17T07:15:00+00:00",
-        },
-    }
-    summary = _build_path_summary(_Client(), parsed, plan)
-    assert summary["entry_touched"] is False
-    assert summary["closed_status"] is None
