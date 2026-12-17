@@ -314,7 +314,7 @@ def sync_trade_ledger(
     candidate_closed = []
     if closed_trade:
         candidate_closed.append(closed_trade)
-    if status in {"WIN", "LOSS", "BE", "BREAKEVEN", "TP1", "TP2", "TP3", "TP4", "SL", "EXPIRED", "CLOSED", "INVALIDATED"} and state.get("plan_id"):
+    if status in {"WIN", "LOSS", "BE", "BREAKEVEN", "TP1", "TP2", "TP3", "TP4", "TP5", "SL", "EXPIRED", "CLOSED", "INVALIDATED"} and state.get("plan_id"):
         candidate_closed.append(state)
 
     for closed_state in candidate_closed:
