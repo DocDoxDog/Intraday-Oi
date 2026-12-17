@@ -153,6 +153,100 @@ def _write_report(history: list[dict[str, Any]]) -> None:
     REPORT_PATH.write_text("\n".join(lines), encoding="utf-8")
 
 
+def load_active_trade_state(path: Path | None = None) -> dict[str, Any] | None:
+    """Load the last committed lifecycle mirror without replacing its plan geometry."""
+    source = path or ACTIVE_PATH
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    status = str(payload.get("status") or "").upper()
+    if status not in {"PENDING", "OPEN", "RUNNING", "TP1_SECURED", "TRAILING"}:
+        return None
+
+    targets: list[float] = []
+    rr: list[float | None] = []
+    hit_tps: list[int] = []
+    tp_hit_times: dict[str, str] = {}
+    for index, raw in enumerate(payload.get("targets") or [], 1):
+        if isinstance(raw, dict):
+            value = _num(raw.get("price"))
+            if raw.get("hit"):
+                hit_tps.append(index)
+            if raw.get("hit_at"):
+                tp_hit_times[str(index)] = str(raw.get("hit_at"))
+            rr.append(_num(raw.get("r")))
+        else:
+            value = _num(raw)
+            rr.append(None)
+        if value is not None:
+            targets.append(value)
+    targets = targets[:5]
+    rr = rr[:5]
+
+    origin = payload.get("created_at_ict")
+    expires_utc = payload.get("expires_at_utc")
+    expires_label = payload.get("expires_at_ict")
+    if not expires_utc and origin:
+        try:
+            from src.market_state import desk_note_schedule
+            expiry = desk_note_schedule(origin)
+            expires_utc = expiry.get("valid_until")
+            expires_label = expires_label or expiry.get("valid_until_label")
+        except Exception:
+            pass
+
+    try:
+        expiry_dt = datetime.fromisoformat(str(expires_utc).replace("Z", "+00:00")) if expires_utc else None
+        if expiry_dt is not None and expiry_dt.tzinfo is None:
+            expiry_dt = expiry_dt.replace(tzinfo=timezone.utc)
+        if status in {"PENDING", "OPEN"} and expiry_dt is not None and datetime.now(timezone.utc) >= expiry_dt.astimezone(timezone.utc):
+            status = "EXPIRED"
+    except (TypeError, ValueError):
+        pass
+
+    original_stop = _num(payload.get("original_sl"))
+    active_stop = _num(payload.get("active_sl"))
+    order_type = payload.get("order_type")
+    state = {
+        "plan_id": payload.get("plan_id"),
+        "status": status,
+        "order_type": order_type,
+        "side": payload.get("side"),
+        "route": payload.get("route"),
+        "origin_as_of": origin,
+        "expires_at_utc": expires_utc,
+        "expires_at_ict": expires_label,
+        "entry_hit_at": payload.get("triggered_at_ict"),
+        "entry": _num(payload.get("entry")),
+        "original_stop": original_stop,
+        "active_stop": active_stop if active_stop is not None else original_stop,
+        "targets": targets,
+        "rr": rr,
+        "hit_tps": hit_tps,
+        "tp_hit_times": tp_hit_times,
+        "current_price": _num(payload.get("current_price")),
+        "unrealized_r": _num(payload.get("unrealized_r")),
+        "max_favorable_r": _num(payload.get("mfe_r")),
+        "max_adverse_r": _num(payload.get("mae_r")),
+        "mfe_points": _num(payload.get("mfe_points")),
+        "mae_points": _num(payload.get("mae_points")),
+        "updated_at": payload.get("updated_at_utc"),
+        "outcome_snapshot": {
+            "order_type": order_type,
+            "original_stop": original_stop,
+            "active_stop": active_stop if active_stop is not None else original_stop,
+            "hit_tps": hit_tps,
+            "tp_hit_times": tp_hit_times,
+            "expires_at_utc": expires_utc,
+            "expires_at_ict": expires_label,
+        },
+    }
+    return state
+
+
 def sync_trade_ledger(
     active_state: dict[str, Any] | None,
     parsed: dict[str, Any],
@@ -173,7 +267,11 @@ def sync_trade_ledger(
             "plan_id": state.get("plan_id"),
             "status": status,
             "order_type": state.get("order_type"),
+            "side": state.get("side"),
+            "route": state.get("route"),
             "created_at_ict": state.get("origin_as_of"),
+            "expires_at_utc": state.get("expires_at_utc"),
+            "expires_at_ict": state.get("expires_at_ict"),
             "triggered_at_ict": state.get("entry_hit_at"),
             "entry": state.get("entry"),
             "original_sl": state.get("original_stop"),
@@ -186,7 +284,7 @@ def sync_trade_ledger(
                     "hit": i in (state.get("hit_tps") or []),
                     "hit_at": (state.get("tp_hit_times") or {}).get(str(i)),
                 }
-                for i, price in enumerate((state.get("targets") or [])[:4], 1)
+                for i, price in enumerate((state.get("targets") or [])[:5], 1)
             ],
             "current_price": state.get("current_price"),
             "unrealized_r": state.get("unrealized_r"),
