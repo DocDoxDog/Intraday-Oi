@@ -896,12 +896,50 @@ def sync_active_trade_plan(
     execution_plan: dict[str, Any],
     *,
     snapshot_id: int | None = None,
+    fallback_active_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Advance one canonical plan; replay historical M5/M15 path before new setup."""
+    """Advance the journal plan; recover a missing row from the durable Git mirror."""
     instrument = _instrument(parsed)
     current = _num(parsed.get("cfd_price"))
     now = _now(parsed)
     active = load_active_trade_plan(client, instrument)
+    recovered_from_git_ledger = False
+    if active is None and isinstance(fallback_active_plan, dict):
+        fallback_status = str(fallback_active_plan.get("status") or "").upper()
+        fallback_expiry = fallback_active_plan.get("expires_at_utc")
+        fallback_expiry_dt = (
+            _bar_time({"ts_utc": fallback_expiry}) if fallback_expiry else None
+        )
+        fallback_expired = (
+            fallback_status in {"PENDING", "OPEN"}
+            and fallback_expiry_dt is not None
+            and now >= fallback_expiry_dt
+            and not fallback_active_plan.get("entry_hit_at")
+        )
+        if fallback_status in ACTIVE_STATUSES and not fallback_expired:
+            outcome = dict(fallback_active_plan.get("outcome_snapshot") or {})
+            outcome.setdefault("order_type", fallback_active_plan.get("order_type"))
+            outcome.setdefault("original_stop", fallback_active_plan.get("original_stop"))
+            outcome.setdefault("active_stop", fallback_active_plan.get("active_stop"))
+            outcome.setdefault("hit_tps", fallback_active_plan.get("hit_tps") or [])
+            outcome.setdefault("tp_hit_times", fallback_active_plan.get("tp_hit_times") or {})
+            outcome.setdefault("expires_at_utc", fallback_expiry)
+            outcome.setdefault("expires_at_ict", fallback_active_plan.get("expires_at_ict"))
+            active = {
+                "plan_id": fallback_active_plan.get("plan_id"),
+                "instrument": instrument,
+                "as_of": fallback_active_plan.get("origin_as_of"),
+                "route": fallback_active_plan.get("route"),
+                "side": fallback_active_plan.get("side"),
+                "entry": fallback_active_plan.get("entry"),
+                "stop": fallback_active_plan.get("original_stop"),
+                "targets": list(fallback_active_plan.get("targets") or [])[:5],
+                "status": fallback_status,
+                "entry_hit_at": fallback_active_plan.get("entry_hit_at"),
+                "outcome_snapshot": outcome,
+            }
+            recovered_from_git_ledger = True
+
     closed_trade_state: dict[str, Any] | None = None
 
     def _finalize_state(plan: dict[str, Any], path: dict[str, Any]) -> dict[str, Any]:
@@ -1000,6 +1038,8 @@ def sync_active_trade_plan(
             if active is not None:
                 active_state = _finalize_state(active, path)
                 if active_state.get("status") in ACTIVE_STATUSES:
+                    if recovered_from_git_ledger:
+                        active_state["recovered_from_git_ledger"] = True
                     return active_state
                 closed_trade_state = active_state
 
@@ -1007,6 +1047,8 @@ def sync_active_trade_plan(
             path = _build_path_summary(client, parsed, active)
             active_state = _finalize_state(active, path)
             if active_state.get("status") in ACTIVE_STATUSES:
+                if recovered_from_git_ledger:
+                    active_state["recovered_from_git_ledger"] = True
                 return active_state
             closed_trade_state = active_state
 
