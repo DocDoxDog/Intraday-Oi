@@ -1930,6 +1930,19 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
                 expires_at=expires_at,
             ),
         ]
+        reference_quality = str(
+            (decision.price_reference or {}).get("quality_status") or ""
+        ).upper()
+        if is_pending and (
+            decision.data_truth != "FRESH"
+            or reference_quality in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}
+        ):
+            reason = decision.no_trade_reason or "ราคาอ้างอิงรอบนี้ไม่ผ่าน freshness gate"
+            blocks.extend([
+                "",
+                "<b>หมายเหตุรอบนี้:</b> " + reason,
+                "คง Entry / SL / TP ของแผนเดิมไว้ ไม่สร้างหรือแทนแผนใหม่จนกว่าข้อมูลและราคาอ้างอิงจะผ่านการตรวจสอบ",
+            ])
         return sanitize_customer_card("\n".join(blocks), card="trade")
 
     if decision.data_truth != "FRESH":
