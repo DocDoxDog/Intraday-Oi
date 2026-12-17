@@ -67,12 +67,13 @@ def test_one_decision_object_drives_both_cards_without_contradiction():
 
     assert decision.action == "WAIT"
     assert "<b>OI BOT:</b>" in analysis
-    assert f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>" in analysis
+    assert f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict}</b>" in analysis
     assert "<b>สถานะตลาด:</b>" in analysis
     assert "คำสั่งตอนนี้" not in analysis
     assert "ความมั่นใจ" not in analysis
-    assert "\n\n<b>1. Executive Thesis" in analysis
-    assert "\n\n<b>2. Derivatives and Volatility Microstructure Analysis</b>" in analysis
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
     assert "TRADE TICKET" in ticket
     assert "Side: BUY" in ticket and "Order type: BUY_STOP" in ticket
     assert all(label in ticket for label in ("Entry:", "SL:", "TP1:", "TP2:", "TP3:", "TP4:", "TP5:"))
@@ -698,17 +699,16 @@ def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
     analysis = render_market_analysis_card(decision)
 
     for token in (
-        "1. Executive Thesis (ภาพรวมและกลยุทธ์)",
-        "2. Derivatives and Volatility Microstructure Analysis",
+        "มุมมองตลาด:", "OI และ Options:", "ความคาดหวังหลัก:",
         "Delta/DEX", "Gamma/GEX", "Vega", "Theta", "Vanna", "Charm",
         "Gamma Flip", "Dealer Hedge", "Squeeze", "ATM", "ITM", "OTM",
-        "Max Pain", "Pinning Watch", "Volatility Surface and Greeks",
+        "Max Pain", "Pinning Watch",
     ):
         assert token in analysis
     assert "<b>สถานะตลาด:</b>" in analysis
-    assert "<b>CFD:</b>" in analysis
+    assert "CFD:" in analysis
     assert "+$1.25M" in analysis
-    assert "\n\n<b>2. Derivatives" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
     assert "US Inflation Surprise Today" in analysis
     assert "Actual 2.8% เทียบ Forecast 2.6%" in analysis
     assert "Yesterday's stale inflation preview" not in analysis
@@ -888,7 +888,7 @@ def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
 
     assert "ราคาอ้างอิง XAU/USD" not in analysis
     assert "ราคาอ้างอิง XAU/USD" not in trade
-    assert "<b>CFD:</b> 3,785.53 | <b>Futures:</b> 3,809.20" in analysis
+    assert "CFD: 3,785.53 | Fut: 3,809.20 | Diff: +23.67" in analysis
 
 
 
