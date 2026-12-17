@@ -44,9 +44,11 @@ def test_customer_commentary_can_render_shared_decision_object():
     ai = {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}}
     decision = build_decision_object(parsed, ai)
     article = render_market_commentary(parsed, ai, decision=decision)
-    assert "📊 <b>XAUUSD MARKET ANALYSIS" in article
+    assert "🏛️ <b>XAUUSD ANALYSIS" in article
     assert "<b>สถานะตลาด:</b>" in article and "บีบตัวในกรอบ" in article
-    assert "Derivatives and Volatility Microstructure Analysis" in article
+    assert "<b>มุมมองตลาด:</b>" in article
+    assert "<b>OI และ Options:</b>" in article
+    assert "<b>ความคาดหวังหลัก:</b>" in article
     assert "OI เป็นยอดสะสมที่เผยแพร่" in article
     assert "Positive Gamma" in article or "Negative Gamma" in article
     assert "GOLD MARKET COMMENTARY" not in article
