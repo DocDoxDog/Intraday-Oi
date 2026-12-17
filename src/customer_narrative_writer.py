@@ -229,12 +229,7 @@ def _oi_effect_story(parsed: dict[str, Any], current: float | None) -> str:
 
     if not lines:
         return ""
-    return (
-        "จุดที่การเปลี่ยน OI มีผลต่อเกมตอนนี้คือ " +
-        " | ".join(lines) +
-        ". เรื่องนี้ใช้เป็นเกณฑ์ประกอบแผนได้ แต่ไม่ใช้ OI อย่างเดียวตัดสินทิศทาง "
-        "เพราะเราไม่เห็นว่าการเปลี่ยนนั้นเป็นการซื้อหรือเขียนออปชัน"
-    )
+    return "Strike ที่ควรติดตาม: " + " | ".join(lines)
 
 
 def _pending_condition(order: dict[str, Any]) -> str:
