@@ -130,7 +130,7 @@ def test_live_customer_report_uses_safe_analysis_and_separate_ticket():
     analysis, ticket = render_customer_report(parsed, ai, decision)
 
     assert "<b>OI BOT:</b>" in analysis
-    assert f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>" in analysis
+    assert f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict}</b>" in analysis
     assert "Entry:" not in analysis and "BUY STOP" not in analysis
     assert "TRADE TICKET" in ticket
     assert "Entry: 4,320.00" in ticket
