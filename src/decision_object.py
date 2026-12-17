@@ -1657,41 +1657,92 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         + (f" • <b>Gamma Flip:</b> {_fmt(gamma_flip)} ({o.get('gamma_flip_relation')})" if gamma_flip is not None else "")
     )
 
-    reference_lines = _price_reference_lines(decision.price_reference)
+    gamma_regime = str(o.get("gamma_regime") or "ไม่ชัด")
+    gamma_label = {
+        "เร่งการแกว่ง": "NEGATIVE",
+        "หน่วงการแกว่ง": "POSITIVE",
+    }.get(gamma_regime, "UNKNOWN")
     header = [
         "<b>OI BOT:</b>",
-        f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>",
-        f"<b>สถานะตลาด:</b> {decision.market_state} · <b>คุณภาพข้อมูล:</b> {decision.data_truth}",
-        f"<b>CFD:</b> {_fmt(cfd)} | <b>Futures:</b> {_fmt(fut)} | <b>Basis:</b> {_signed(basis)}",
-        f"<b>IV:</b> {_fmt(iv)}% | <b>DTE:</b> {_fmt(dte)} วัน | <b>Max Pain:</b> {_fmt(max_pain)}",
+        f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict}</b>",
+        f"CFD: {_fmt(cfd)} | Fut: {_fmt(fut)} | Diff: {_signed(basis)}",
+        f"IV: {_fmt(iv)}% | DTE: {_fmt(dte)} วัน",
+        f"ระดับ Max Pain: {_fmt(max_pain)}",
+        f"ค่า GEX: {_money_millions(gex)} | Gamma: {gamma_label}",
+        f"Put Wall: {_fmt(o.get('put_wall'))} | Call Wall: {_fmt(o.get('call_wall'))}",
     ]
-    if reference_lines:
-        header.extend(reference_lines)
 
-    thesis_parts = [
-        location_text + ".",
-        gamma_thesis + ".",
-    ]
+    resistance = _n(p.get("range_high"))
+    support = _n(p.get("range_low"))
+    if resistance is None or support is None:
+        for level in decision.key_levels:
+            role = str(level.get("role") or "").upper()
+            price = _n(level.get("price"))
+            if price is None:
+                continue
+            if role == "RESISTANCE" and resistance is None:
+                resistance = price
+            elif role == "SUPPORT" and support is None:
+                support = price
+
+    market_parts = [location_text.rstrip(". "), gamma_thesis.rstrip(". ")]
     if liquidity_note:
-        thesis_parts.append(liquidity_note + ".")
-    thesis_parts.extend([
-        f"<b>ข่าวและปัจจัยวันนี้:</b> {catalyst_block}",
-        strategy_text,
-    ])
-    executive_thesis = "\n\n".join(thesis_parts)
+        market_parts.append(liquidity_note.rstrip(". "))
+    for line in positioning_details:
+        if line.lower().startswith("dealer hedge:"):
+            market_parts.append(line.split(":", 1)[-1].strip())
+    if p.get("trend_summary"):
+        market_parts.append(str(p.get("trend_summary")).strip())
+    market_view = ". ".join(part for part in market_parts if part) + "."
 
-    text = (
-        "\n".join(header)
-        + "\n\n<b>1. Executive Thesis (ภาพรวมและกลยุทธ์)</b>\n"
-        + executive_thesis
-        + "\n\n<b>ระดับราคาที่ควรติดตาม</b>\n"
-        + level_block
-        + "\n\n<b>2. Derivatives and Volatility Microstructure Analysis</b>\n"
-        + gamma_regime + net_gex_line
-        + "\n" + gamma_context
-        + "\n\n"
-        + "\n\n".join(options_blocks)
+    options_parts = [
+        f"Net GEX รวม: {_money_millions(gex)}",
+        f"Gamma Flip: {_fmt(gamma_flip)}" if gamma_flip is not None else "",
+        f"IV: {_fmt(iv)}% · DTE: {_fmt(dte)} วัน",
+        wall_line,
+        str(oi.get("nearby_strikes_context") or "").strip(),
+    ]
+    options_parts.extend(gamma_details)
+    options_parts.extend(greek_details)
+    options_parts.extend(
+        line for line in positioning_details
+        if not line.lower().startswith("dealer hedge:")
     )
+    options_view = "\n".join(part for part in options_parts if part)
+    options_view += (
+        "\nΔOI เป็นการเปลี่ยนยอดคงค้าง แต่ไม่ได้ระบุว่าฝั่งที่เพิ่มเป็นผู้ซื้อหรือผู้เขียนสัญญา "
+        "จึงต้องอ่านร่วมกับตำแหน่ง Strike และการตอบสนองของราคา"
+    )
+
+    if decision.action == "BUY":
+        expectation = "ความคาดหวังหลักให้น้ำหนักฝั่งขึ้นแบบมีเงื่อนไข"
+        if resistance is not None:
+            expectation += f" เมื่อราคาปิดและยืนเหนือ {_fmt(resistance)} ได้"
+        if support is not None:
+            expectation += f" หากกลับลงมาต่ำกว่า {_fmt(support)} ให้ลดน้ำหนักมุมมองขึ้นและประเมินใหม่"
+    elif decision.action == "SELL":
+        expectation = "ความคาดหวังหลักให้น้ำหนักฝั่งลงแบบมีเงื่อนไข"
+        if support is not None:
+            expectation += f" เมื่อราคาปิดและยืนต่ำกว่า {_fmt(support)} ได้"
+        if resistance is not None:
+            expectation += f" หากกลับขึ้นไปยืนเหนือ {_fmt(resistance)} ให้ลดน้ำหนักมุมมองลงและประเมินใหม่"
+    else:
+        expectation = "ยังไม่มีฝั่งใดได้เปรียบชัดเจน จึงควรรอให้ราคายืนยันการผ่านหรือหลุดระดับสำคัญก่อน"
+        if resistance is not None and support is not None:
+            expectation += (
+                f" ยืนยันขึ้นเมื่อยืนเหนือ {_fmt(resistance)} และยืนยันลงเมื่อยืนต่ำกว่า {_fmt(support)}"
+            )
+    if decision.no_trade_reason:
+        expectation += f" เงื่อนไขปัจจุบัน: {decision.no_trade_reason}"
+
+    sections = [
+        "<b>มุมมองตลาด:</b>\n" + market_view,
+        "<b>OI และ Options:</b>\n" + options_view,
+        "<b>ความคาดหวังหลัก:</b>\n" + expectation,
+    ]
+    if catalyst_block and catalyst_block != "รอบนี้ยังไม่พบข่าวระดับ High/Critical ที่ผ่านการตรวจสอบเพียงพอจะเปลี่ยนภาพหลัก":
+        sections.append("<b>ข่าวและปัจจัยเศรษฐกิจ:</b>\n" + catalyst_block)
+    text = "\n".join(header) + "\n\n" + "\n\n".join(sections)
     return sanitize_customer_card(text, card="analysis")
 
 
