@@ -1698,7 +1698,7 @@ def render_market_analysis_card(decision: DecisionObject) -> str:
         market_parts.append(liquidity_note.rstrip(". "))
     for line in positioning_details:
         if line.lower().startswith("dealer hedge:"):
-            market_parts.append(line.split(":", 1)[-1].strip())
+            market_parts.append("กลไก Dealer Hedge: " + line.split(":", 1)[-1].strip())
     if p.get("trend_summary"):
         market_parts.append(str(p.get("trend_summary")).strip())
     market_view = ". ".join(part for part in market_parts if part) + "."
