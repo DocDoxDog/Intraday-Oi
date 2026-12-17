@@ -66,15 +66,15 @@ def test_telegram_integrates_macro_alert_into_analysis_without_third_message(mon
     )
 
     assert len(sent) == 2
-    assert "📊 <b>XAUUSD MARKET ANALYSIS —" in sent[0]
-    assert "CFD: 3,754.40 | FUT: 3,779.50 | BASIS: +25.10" in sent[0]
+    assert "🏛️ <b>XAUUSD ANALYSIS —" in sent[0]
+    assert "CFD: 3,754.40 | Fut: 3,779.50 | Diff: +25.10" in sent[0]
     assert "Executive Thesis" not in sent[0]
     assert "Derivatives and Volatility Microstructure Analysis" not in sent[0]
     assert all(text.strip() for text in sent)
     assert "XAUUSD TRADE PLAN" in sent[1]
     assert "WAIT — NO VALIDATED TICKET" in sent[1]
-    assert "CPI Actual 3.1%" in sent[0]
-    assert "Forecast 2.9%" in sent[0]
+    assert "ผลจริง: 3.1%" in sent[0]
+    assert "คาดการณ์: 2.9%" in sent[0]
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)
 
 
@@ -131,8 +131,8 @@ def test_telegram_sends_macro_news_only_when_customer_news_gate_has_alert(monkey
     telegram.send_customer_news_card(parsed, {}, chat_ids=["123"])
 
     assert len(sent) == 1
-    assert "ข่าวเศรษฐกิจสหรัฐฯ ที่อาจส่งผลต่อทองคำ" in sent[0]
-    assert "ตลาดคาดการณ์ 2.7%" in sent[0]
+    assert "ข่าวเศรษฐกิจที่มีผลต่อทองคำ" in sent[0]
+    assert "คาดการณ์: 2.7%" in sent[0]
 
 
 def test_telegram_news_announcement_does_not_use_customer_card_dedup_state(monkeypatch):

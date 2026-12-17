@@ -41,15 +41,16 @@ def test_line_analysis_is_analysis_first_and_plain_language():
         "macro": "มีข่าวสำคัญที่ตลาดกำลังรอ",
     }
     message = line.format_message(parsed, ai)
-    assert "📊 <b>XAUUSD MARKET ANALYSIS" in message
-    assert "<b>DTE:</b> 0.55 วัน" in message
+    assert "🏛️ <b>XAUUSD ANALYSIS" in message
+    assert "DTE: 0.55 วัน" in message
     assert "ราคา" in message
-    assert "1. Executive Thesis" in message
+    assert "<b>มุมมองตลาด:</b>" in message
     assert "Current OI" not in message
     assert "━━━━━━━━━━━━━━━━━━━━" not in message
     assert "1️⃣" not in message
     assert "OI Change" not in message
-    assert "Derivatives and Volatility Microstructure Analysis" in message
+    assert "<b>OI และ Options:</b>" in message
+    assert "<b>ความคาดหวังหลัก:</b>" in message
 
 
 def test_line_text_messages_split_without_losing_characters():

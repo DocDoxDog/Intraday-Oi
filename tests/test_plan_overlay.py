@@ -52,3 +52,15 @@ def test_pending_plan_overlay_preserves_fifth_target():
     )
     assert view is not None
     assert [item["price"] for item in view["targets"]] == targets
+
+
+def test_expired_pending_plan_is_not_drawn_even_if_git_mirror_still_says_pending():
+    state = {
+        "status": "PENDING",
+        "entry": 100,
+        "original_stop": 105,
+        "side": "SHORT",
+        "targets": [95, 90, 85, 80, 75],
+        "expires_at_utc": "2026-12-16T07:15:00+00:00",
+    }
+    assert load_plan_view(_parsed(state)) is None

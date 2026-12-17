@@ -14,4 +14,4 @@ def test_sparse_liquidity_state_is_still_named_in_customer_story():
 
 def test_waiting_liquidity_story_does_not_duplicate_sweep_language():
     article = build_human_article(_sample(), {}, {})
-    assert article.count("กำลังรอการกวาดสภาพคล่องฝั่งขาย") == 1
+    assert article.count("รอการกวาดสภาพคล่องฝั่งขายและดู rejection/acceptance") == 1

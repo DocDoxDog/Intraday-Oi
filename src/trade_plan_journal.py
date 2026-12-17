@@ -10,6 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.trade_plan_engine import evaluate_active_trade_state
+from src.market_state import desk_note_schedule
 
 
 def _num(v: Any) -> float | None:
@@ -128,6 +129,8 @@ def build_plan_journal_rows(
                 "side": r.get("side"),
                 "targets": r.get("targets"),
                 "hit_tps": [],
+                "expires_at_utc": desk_note_schedule(base.get("as_of")).get("valid_until"),
+                "expires_at_ict": desk_note_schedule(base.get("as_of")).get("valid_until_label"),
             },
         }
         for r in _route_rows(ai)
@@ -425,7 +428,7 @@ def load_trade_statistics(client: Any, instrument: str = "XAU/USD") -> dict[str,
             client.table("trade_plan_journal")
             .select("status,r_multiple,outcome_state")
             .eq("instrument", instrument)
-            .in_("status", ["TP1", "TP2", "TP3", "TP4", "SL", "BREAKEVEN", "CLOSED", "WIN", "LOSS", "BE"])
+            .in_("status", ["TP1", "TP2", "TP3", "TP4", "TP5", "SL", "BREAKEVEN", "CLOSED", "WIN", "LOSS", "BE"])
             .execute()
         )
         rows = result.data or []
@@ -439,7 +442,7 @@ def load_trade_statistics(client: Any, instrument: str = "XAU/USD") -> dict[str,
         r_value = _num(row.get("r_multiple"))
         if r_value is not None:
             realized.append(r_value)
-        if status in {"TP1", "TP2", "TP3", "TP4", "WIN"}:
+        if status in {"TP1", "TP2", "TP3", "TP4", "TP5", "WIN"}:
             wins += 1
         elif status in {"SL", "LOSS"}:
             losses += 1
@@ -546,7 +549,7 @@ def _build_path_summary(
     entry = _num(plan.get("entry"))
     stop = _num(plan.get("stop"))
     targets = [_num(x) for x in (plan.get("targets") or [])]
-    targets = [x for x in targets if x is not None][:4]
+    targets = [x for x in targets if x is not None][:5]
     side = str(plan.get("side") or "").upper()
     if entry is None or stop is None or side not in {"LONG", "SHORT"}:
         return {}
@@ -562,6 +565,10 @@ def _build_path_summary(
     snapshot = plan.get("outcome_snapshot") or {}
     if not isinstance(snapshot, dict):
         snapshot = {}
+    expiry_raw = snapshot.get("expires_at_utc")
+    if not expiry_raw and plan.get("as_of"):
+        expiry_raw = desk_note_schedule(plan.get("as_of")).get("valid_until")
+    expiry_dt = _bar_time({"ts_utc": expiry_raw}) if expiry_raw else None
     active_stop = _num(snapshot.get("active_stop")) or stop
     hit_tps: list[int] = [int(x) for x in snapshot.get("hit_tps") or [] if str(x).isdigit()]
     tp_hit_times: dict[str, str] = dict(snapshot.get("tp_hit_times") or {})
@@ -584,7 +591,7 @@ def _build_path_summary(
 
     for row in rows:
         ts = _bar_time(row)
-        if ts is None:
+        if ts is None or (expiry_dt is not None and ts >= expiry_dt):
             continue
         if recorded_entry_time is not None and ts < recorded_entry_time:
             continue
@@ -707,10 +714,10 @@ def _pending_payload(order: dict[str, Any]) -> dict[str, Any]:
         "targets": [
             _num(x) for x in (order.get("targets") or [])
             if _num(x) is not None
-        ][:4],
+        ][:5],
         "order_type": order.get("order_type"),
         "risk": {
-            "rr": list(order.get("rr") or [])[:4],
+            "rr": list(order.get("rr") or [])[:5],
             "status": order.get("risk_status"),
             "warning": order.get("risk_warning"),
         },
@@ -731,6 +738,61 @@ def _insert_pending_plan(
     if not pending_orders:
         return None
     order = pending_orders[0]
+
+    # Journal insertion is an order-publication boundary: do not create a new
+    # pending plan unless the canonical execution permission and the last-mile
+    # Spot Reference both still authorize it. Existing plans are managed above
+    # this function and are deliberately unaffected by this gate.
+    primary = execution_plan.get("primary_setup") or {}
+    permission = str(
+        execution_plan.get("trade_permission")
+        or primary.get("trade_permission")
+        or order.get("trade_permission")
+        or ""
+    ).upper()
+    if permission != "PLACE_PENDING_ORDERS":
+        parsed.setdefault("raw_series", {})["trade_plan_insert_gate"] = {
+            "status": "BLOCKED",
+            "reason": "EXECUTION_PERMISSION_NOT_PLACE_PENDING_ORDERS",
+            "permission": permission or "MISSING",
+        }
+        return None
+
+    raw = parsed.get("raw_series") or {}
+    snapshot = (
+        parsed.get("delivery_price_snapshot")
+        or raw.get("delivery_price_snapshot")
+        or {}
+    )
+    price_quality = str(snapshot.get("quality_status") or "").upper()
+    late_refresh = raw.get("late_price_refresh") or {}
+    if price_quality != "FRESH" or late_refresh.get("new_entries_allowed") is False:
+        parsed.setdefault("raw_series", {})["trade_plan_insert_gate"] = {
+            "status": "BLOCKED",
+            "reason": "SPOT_REFERENCE_NOT_FRESH",
+            "price_quality": price_quality or "MISSING",
+            "late_refresh_reason": late_refresh.get("reason"),
+        }
+        return None
+
+    data_truth = str(
+        raw.get("data_truth")
+        or parsed.get("data_truth")
+        or ((raw.get("market_state") or {}).get("data_truth") or "")
+    ).upper()
+    if data_truth and data_truth != "FRESH":
+        parsed.setdefault("raw_series", {})["trade_plan_insert_gate"] = {
+            "status": "BLOCKED",
+            "reason": "MARKET_DATA_NOT_FRESH",
+            "data_truth": data_truth,
+        }
+        return None
+
+    parsed.setdefault("raw_series", {})["trade_plan_insert_gate"] = {
+        "status": "ALLOWED",
+        "reason": "FRESH_SPOT_AND_PLACE_PENDING_PERMISSION",
+        "price_quality": price_quality,
+    }
     entry = _num(order.get("entry"))
     stop = _num(order.get("stop"))
     targets = [x for x in (_num(v) for v in (order.get("targets") or [])) if x is not None]
@@ -742,6 +804,7 @@ def _insert_pending_plan(
     instrument = _instrument(parsed)
     as_of = parsed.get("observed_at") or parsed.get("retrieved_at")
     plan_id = str(uuid.uuid4())
+    expiry = desk_note_schedule(as_of)
     outcome_snapshot = {
         "active_order_state": "PENDING",
         "origin_as_of": as_of,
@@ -749,8 +812,10 @@ def _insert_pending_plan(
         "original_stop": stop,
         "active_stop": stop,
         "side": order.get("side"),
-        "targets": targets[:4],
+        "targets": targets[:5],
         "hit_tps": [],
+        "expires_at_utc": expiry.get("valid_until"),
+        "expires_at_ict": expiry.get("valid_until_label"),
         "updated_at": _now(parsed).isoformat(),
     }
     row = {
@@ -769,7 +834,7 @@ def _insert_pending_plan(
         "state_at_creation": "PENDING",
         "entry": entry,
         "stop": stop,
-        "targets": targets[:4],
+        "targets": targets[:5],
         "confidence": order.get("confidence"),
         "risk_snapshot": order.get("risk") or {},
         "evidence_refs": order.get("evidence_refs") or [],
@@ -831,24 +896,85 @@ def sync_active_trade_plan(
     execution_plan: dict[str, Any],
     *,
     snapshot_id: int | None = None,
+    fallback_active_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Advance one canonical plan; replay historical M5/M15 path before new setup."""
+    """Advance the journal plan; recover a missing row from the durable Git mirror."""
     instrument = _instrument(parsed)
     current = _num(parsed.get("cfd_price"))
     now = _now(parsed)
     active = load_active_trade_plan(client, instrument)
+    recovered_from_git_ledger = False
+    if active is None and isinstance(fallback_active_plan, dict):
+        fallback_status = str(fallback_active_plan.get("status") or "").upper()
+        fallback_expiry = fallback_active_plan.get("expires_at_utc")
+        fallback_expiry_dt = (
+            _bar_time({"ts_utc": fallback_expiry}) if fallback_expiry else None
+        )
+        fallback_expired = (
+            fallback_status in {"PENDING", "OPEN"}
+            and fallback_expiry_dt is not None
+            and now >= fallback_expiry_dt
+            and not fallback_active_plan.get("entry_hit_at")
+        )
+        if fallback_status in ACTIVE_STATUSES and not fallback_expired:
+            outcome = dict(fallback_active_plan.get("outcome_snapshot") or {})
+            outcome.setdefault("order_type", fallback_active_plan.get("order_type"))
+            outcome.setdefault("original_stop", fallback_active_plan.get("original_stop"))
+            outcome.setdefault("active_stop", fallback_active_plan.get("active_stop"))
+            outcome.setdefault("hit_tps", fallback_active_plan.get("hit_tps") or [])
+            outcome.setdefault("tp_hit_times", fallback_active_plan.get("tp_hit_times") or {})
+            outcome.setdefault("expires_at_utc", fallback_expiry)
+            outcome.setdefault("expires_at_ict", fallback_active_plan.get("expires_at_ict"))
+            active = {
+                "plan_id": fallback_active_plan.get("plan_id"),
+                "instrument": instrument,
+                "as_of": fallback_active_plan.get("origin_as_of"),
+                "route": fallback_active_plan.get("route"),
+                "side": fallback_active_plan.get("side"),
+                "entry": fallback_active_plan.get("entry"),
+                "stop": fallback_active_plan.get("original_stop"),
+                "targets": list(fallback_active_plan.get("targets") or [])[:5],
+                "status": fallback_status,
+                "entry_hit_at": fallback_active_plan.get("entry_hit_at"),
+                "outcome_snapshot": outcome,
+            }
+            recovered_from_git_ledger = True
+
     closed_trade_state: dict[str, Any] | None = None
 
     def _finalize_state(plan: dict[str, Any], path: dict[str, Any]) -> dict[str, Any]:
+        snapshot = plan.get("outcome_snapshot") or {}
+        expiry_raw = snapshot.get("expires_at_utc") if isinstance(snapshot, dict) else None
+        expiry_schedule = desk_note_schedule(plan.get("as_of")) if plan.get("as_of") else {}
+        if not expiry_raw:
+            expiry_raw = expiry_schedule.get("valid_until")
+        expiry_label = (
+            (snapshot.get("expires_at_ict") if isinstance(snapshot, dict) else None)
+            or expiry_schedule.get("valid_until_label")
+        )
+        expiry_dt = _bar_time({"ts_utc": expiry_raw}) if expiry_raw else None
+        expired_unfilled = bool(
+            str(plan.get("status") or "").upper() == "PENDING"
+            and expiry_dt is not None
+            and now >= expiry_dt
+            and not path.get("entry_touched")
+            and not plan.get("entry_hit_at")
+        )
         state = evaluate_active_trade_state(
             plan,
-            current_price=current,
+            current_price=None if expired_unfilled else current,
             raw_series=parsed.get("raw_series") or {},
             now=now,
             path_summary=path,
             entry_touched=bool(path.get("entry_touched")),
         )
         state["origin_as_of"] = plan.get("as_of")
+        state["expires_at_utc"] = expiry_raw
+        state["expires_at_ict"] = expiry_label
+        if expired_unfilled and state.get("status") == "PENDING":
+            state["status"] = "EXPIRED"
+            state["lifecycle_state"] = "EXPIRED"
+            state["expiry_reason"] = "PLAN_EXPIRED_UNFILLED"
         state["stats"] = load_trade_statistics(client, instrument)
         _update_plan(client, str(plan["plan_id"]), state)
         return state
@@ -869,61 +995,51 @@ def sync_active_trade_plan(
             path = _build_path_summary(client, parsed, active)
             entry_touched = bool(path.get("entry_touched"))
 
+            # A fresh thesis is not an order-management instruction. Preserve the
+            # original pending geometry until price touches Entry or an explicit
+            # invalidation/expiry rule closes this exact plan.
+            # Do not replace Entry/SL/TP with values from the latest heartbeat.
             if status == "PENDING" and not entry_touched and current_order:
-                if active_side == current_side and active_type == current_type:
-                    updated = dict(active)
-                    updated["entry"] = _num(current_order.get("entry"))
-                    updated["stop"] = _num(current_order.get("stop"))
-                    updated["targets"] = [
-                        x for x in (_num(v) for v in (current_order.get("targets") or []))
-                        if x is not None
-                    ][:4]
-                    updated["route"] = current_order.get("route")
+                current_identity = (
+                    active_side,
+                    active_type,
+                    _num(active.get("entry")),
+                    _num(active.get("stop")),
+                    tuple(_num(v) for v in (active.get("targets") or [])),
+                )
+                thesis_identity = (
+                    current_side,
+                    current_type,
+                    _num(current_order.get("entry")),
+                    _num(current_order.get("stop")),
+                    tuple(_num(v) for v in (current_order.get("targets") or [])),
+                )
+                # Record the latest thesis for audit without mutating the active order.
+                if current_identity != thesis_identity:
                     snap = dict(active.get("outcome_snapshot") or {})
-                    snap.update({
-                        "active_order_state": "PENDING",
+                    snap["latest_thesis"] = {
+                        "observed_at": now.isoformat(),
+                        "side": current_side,
                         "order_type": current_type,
-                        "original_stop": updated["stop"],
-                        "active_stop": updated["stop"],
-                        "targets": updated["targets"],
-                        "hit_tps": [],
-                        "updated_at": now.isoformat(),
-                    })
-                    updated["outcome_snapshot"] = snap
-                    active = updated
+                        "entry": _num(current_order.get("entry")),
+                        "stop": _num(current_order.get("stop")),
+                        "targets": [
+                            value for value in (
+                                _num(v) for v in (current_order.get("targets") or [])
+                            ) if value is not None
+                        ][:5],
+                        "does_not_replace_active_plan": True,
+                    }
                     client.table("trade_plan_journal").update({
-                        "route": updated["route"],
-                        "side": updated["side"],
-                        "entry": updated["entry"],
-                        "stop": updated["stop"],
-                        "targets": updated["targets"],
                         "outcome_snapshot": snap,
                     }).eq("plan_id", active["plan_id"]).execute()
-                    path = _build_path_summary(client, parsed, active)
-                else:
-                    invalid = {
-                        "status": "INVALIDATED",
-                        "lifecycle_state": "INVALIDATED",
-                        "updated_at": now.isoformat(),
-                        "early_exit_reason": "new execution thesis replaced the pending plan",
-                        "exit_price": current,
-                    }
-                    _update_plan(client, str(active["plan_id"]), invalid)
-                    closed_trade_state = invalid | {
-                        "plan_id": active.get("plan_id"),
-                        "entry": active.get("entry"),
-                        "stop": active.get("stop"),
-                        "targets": active.get("targets") or [],
-                        "side": active.get("side"),
-                        "order_type": active.get("order_type") or active.get("outcome_snapshot", {}).get("order_type"),
-                        "origin_as_of": active.get("as_of"),
-                        "r_multiple": 0.0,
-                    }
-                    active = None
+                    active["outcome_snapshot"] = snap
 
             if active is not None:
                 active_state = _finalize_state(active, path)
                 if active_state.get("status") in ACTIVE_STATUSES:
+                    if recovered_from_git_ledger:
+                        active_state["recovered_from_git_ledger"] = True
                     return active_state
                 closed_trade_state = active_state
 
@@ -931,6 +1047,8 @@ def sync_active_trade_plan(
             path = _build_path_summary(client, parsed, active)
             active_state = _finalize_state(active, path)
             if active_state.get("status") in ACTIVE_STATUSES:
+                if recovered_from_git_ledger:
+                    active_state["recovered_from_git_ledger"] = True
                 return active_state
             closed_trade_state = active_state
 

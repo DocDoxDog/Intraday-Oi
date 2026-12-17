@@ -44,9 +44,11 @@ def test_customer_commentary_can_render_shared_decision_object():
     ai = {"trade_plan": {"execution_plan": {"state": "WAIT", "preferred_setup": "WAIT_RANGE"}}}
     decision = build_decision_object(parsed, ai)
     article = render_market_commentary(parsed, ai, decision=decision)
-    assert "📊 <b>XAUUSD MARKET ANALYSIS" in article
+    assert "🏛️ <b>XAUUSD ANALYSIS" in article
     assert "<b>สถานะตลาด:</b>" in article and "บีบตัวในกรอบ" in article
-    assert "Derivatives and Volatility Microstructure Analysis" in article
+    assert "<b>มุมมองตลาด:</b>" in article
+    assert "<b>OI และ Options:</b>" in article
+    assert "<b>ความคาดหวังหลัก:</b>" in article
     assert "OI เป็นยอดสะสมที่เผยแพร่" in article
     assert "Positive Gamma" in article or "Negative Gamma" in article
     assert "GOLD MARKET COMMENTARY" not in article
@@ -89,9 +91,9 @@ def test_macro_news_only_emits_fresh_high_medium_items():
         },
     ]
     text = render_macro_news(parsed, {})
-    assert "US CPI" in text
+    assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in text
     assert "ตัวเลขที่สูงกว่าคาด" in text
-    assert "Treasury yields" in text
+    assert "ผลตอบแทนพันธบัตรหลังข่าว" in text
     assert "ผลกระทบ:" not in text
     assert "แนวทาง:" not in text
     assert "Old story" not in text
@@ -153,8 +155,8 @@ def test_telegram_formatters_use_paragraph_market_report_language_layer():
     analysis, trade_plan, news = _render_unified_customer_messages(parsed, ai, decision)
 
     assert "<b>OI BOT:</b>" in analysis
-    assert "📊 <b>XAUUSD MARKET ANALYSIS —" in analysis
-    assert "CFD: 3,754.40 | FUT: 3,779.50 | BASIS: +25.10" in analysis
+    assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
+    assert "CFD: 3,754.40 | Fut: 3,779.50 | Diff: +25.10" in analysis
     assert "Executive Thesis" not in analysis
     assert "Derivatives and Volatility Microstructure Analysis" not in analysis
     assert "TRADE TICKET" in trade_plan
@@ -205,9 +207,10 @@ def test_macro_news_renders_forecast_previous_and_speech_without_fake_numbers():
         },
     ]
     text = render_macro_news(parsed, {})
-    assert "ตลาดคาดการณ์ 2.7%" in text
-    assert "ครั้งก่อน 2.9%" in text
-    assert "เป็นถ้อยแถลงหรือรายงานที่ไม่มีตัวเลขคาดการณ์ล่วงหน้า" in text
+    assert "คาดการณ์: 2.7%" in text
+    assert "ครั้งก่อน: 2.9%" in text
+    assert "ถ้อยแถลงจากธนาคารกลางสหรัฐฯ (Fed)" in text
+    assert "ประกาศจริง:" not in text
 
 
 def test_commentary_contains_institutional_microstructure_causality_without_legacy_monologue():
@@ -336,7 +339,7 @@ def test_macro_news_dedupes_same_currency_and_headline():
         },
     ]
     text = render_macro_news(parsed, {})
-    assert text.count("ADP Weekly Employment Change") == 1
+    assert text.count("ตัวเลขการจ้างงานภาคเอกชน ADP") == 1
     assert text.count("ครั้งก่อน") == 1
 
 
@@ -455,3 +458,59 @@ def test_customer_card_labels_nearby_strike_values_as_delta_oi_not_distance():
     assert "ΔOI ตาม Strike" in report
     assert "ไม่ใช่ระยะห่างจากราคาปัจจุบัน" in report
     assert "ระดับใกล้ราคา:" not in report
+
+
+def test_macro_news_uses_thai_headline_and_clean_field_layout():
+    parsed = _parsed()
+    parsed["news_context"] = [{
+        "headline": "US CPI YoY",
+        "impact_tier": "HIGH",
+        "freshness": "FRESH",
+        "event_phase": "RELEASED",
+        "time_ict": "19:30",
+        "actual": "3.2%",
+        "forecast": "3.0%",
+        "previous": "2.9%",
+    }]
+    rendered = render_macro_news(parsed, {})
+    assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in rendered
+    assert "19:30 น." in rendered
+    assert "ผลจริง: 3.2%" in rendered
+    assert "คาดการณ์: 3.0%" in rendered
+    assert "ครั้งก่อน: 2.9%" in rendered
+    assert "US CPI YoY" not in rendered
+    assert "ผลต่อทองคำ:" in rendered
+
+
+def test_macro_news_prefers_explicit_thai_translation_for_unmapped_headline():
+    parsed = _parsed()
+    parsed["news_context"] = [{
+        "headline": "A newly named US macro release",
+        "headline_th": "รายงานเศรษฐกิจสหรัฐฯ ฉบับใหม่",
+        "impact_tier": "MEDIUM",
+        "freshness": "FRESH",
+    }]
+    rendered = render_macro_news(parsed, {})
+    assert "รายงานเศรษฐกิจสหรัฐฯ ฉบับใหม่" in rendered
+    assert "A newly named US macro release" not in rendered
+
+
+def test_unified_customer_report_includes_localized_fresh_macro_news():
+    from src.market_analyst_v4 import render_customer_report
+
+    parsed = _parsed()
+    parsed["news_context"] = [{
+        "headline": "US CPI",
+        "impact_tier": "HIGH",
+        "freshness": "FRESH",
+        "event_phase": "RELEASED",
+        "actual": "3.2%",
+        "forecast": "3.0%",
+        "previous": "2.9%",
+    }]
+    ai = {"_market_analyst_v3": {"narrative": {"market_analysis": "ภาพรวมตลาดยังรอการยืนยันจากระดับราคาสำคัญ"}}}
+    decision = build_decision_object(parsed, ai)
+    analysis, _trade_plan = render_customer_report(parsed, ai, decision)
+    assert "ข่าวเศรษฐกิจที่มีผลต่อทองคำ" in analysis
+    assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in analysis
+    assert "ผลจริง: 3.2%" in analysis

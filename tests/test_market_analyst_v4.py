@@ -201,12 +201,15 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
     decision = build_decision_object(parsed, ai_result)
     analysis, trade_plan = render_customer_report(parsed, ai_result, decision)
 
-    assert "📊 <b>XAUUSD MARKET ANALYSIS —" in analysis
-    assert "CFD: 4,142.00 | FUT: 4,156.64 | BASIS: +14.64" in analysis
+    assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
+    assert "CFD: 4,142.00 | Fut: 4,156.64 | Diff: +14.64" in analysis
     assert "IV: 21.69% | DTE: 0.99 วัน" in analysis
-    assert "NET GEX:" in analysis and "GAMMA:" in analysis
-    assert "PUT WALL:" in analysis and "CALL WALL:" in analysis
-    assert "ราคากำลังทดสอบขอบบนของกรอบ" in analysis
+    assert "ค่า GEX:" in analysis and "Gamma:" in analysis
+    assert "Put Wall:" in analysis and "Call Wall:" in analysis
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
+    assert "ราคากำลังทดสอบขอบบนของกรอบ" not in analysis
     assert "IV ระยะสั้นสะท้อนความไม่แน่นอน" not in analysis
     assert "Executive Thesis" not in analysis
     assert "Derivatives and Volatility Microstructure Analysis" not in analysis
@@ -247,8 +250,9 @@ def test_customer_report_replaces_thin_llm_story_with_source_bound_integrated_fa
     assert "โครงสร้างราคายังเป็นขาลงและรอสัญญาณยืนยัน" not in analysis
     for token in ("H4", "H1", "M15", "M5", "OI", "Gamma", "IV", "สภาพคล่อง"):
         assert token in analysis
-    assert "มุมมองออปชันและสถานะคงค้าง" not in analysis
-    assert "Gamma / IV / Liquidity" not in analysis
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
 
 
 def test_customer_report_never_falls_back_to_legacy_fragmented_analysis():
@@ -274,11 +278,22 @@ def test_customer_report_never_falls_back_to_legacy_fragmented_analysis():
     assert "LEGACY DERIVATIVES SECTION" not in analysis
     assert "LEGACY POSITIONING SECTION" not in analysis
     assert "LEGACY ACTION SECTION" not in analysis
-    assert "ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียว" in analysis
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
 
 
 def test_customer_report_uses_one_integrated_macro_aware_story():
     parsed = _parsed()
+    parsed["news_context"] = [{
+        "headline": "US CPI",
+        "actual": "3.1%",
+        "forecast": "2.9%",
+        "previous": "2.8%",
+        "impact_tier": "HIGH",
+        "freshness": "FRESH",
+        "event_phase": "RELEASED",
+    }]
     story = (
         "ราคาทองยังแกว่งในกรอบและยังไม่มีแรงยืนยันให้เลือกทาง "
         "ตัวเลข CPI ออกมาสูงกว่าคาดเมื่อเทียบ Actual 3.1% กับ Forecast 2.9% "
@@ -299,12 +314,16 @@ def test_customer_report_uses_one_integrated_macro_aware_story():
     decision = build_decision_object(parsed, ai_result)
     analysis, _ = render_customer_report(parsed, ai_result, decision)
 
-    assert analysis.count(story) == 1
-    assert "Actual 3.1%" in analysis
-    assert "Forecast 2.9%" in analysis
+    assert story not in analysis
+    assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in analysis
+    assert "ผลจริง: 3.1%" in analysis
+    assert "คาดการณ์: 2.9%" in analysis
     assert "baseline ยังไม่ครบ" not in analysis
     assert "ข้อความ macro ซ้ำ" not in analysis
-    assert analysis.count("📊 <b>XAUUSD MARKET ANALYSIS") == 1
+    assert analysis.count("🏛️ <b>XAUUSD ANALYSIS") == 1
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
 
 
 
@@ -321,7 +340,52 @@ def test_customer_report_uses_deterministic_unified_narrative_when_gemini_fails(
     analysis, _ = render_customer_report(parsed, fallback, decision)
 
     expected = fallback["_market_analyst_v3"]["narrative"]["market_analysis"]
-    assert expected in analysis
+    assert expected not in analysis
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
     assert "ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียว" not in analysis
     assert "NOW" not in analysis
     assert "CHANGE" not in analysis
+
+
+def test_customer_report_restores_three_distinct_analysis_sections_and_header_labels():
+    parsed = _parsed()
+    state = parsed["raw_series"]["market_state"]
+    state["flow"] = {"oi_change_put": 173.0, "oi_change_call": 175.0}
+    state["volatility"] = {"iv": 36.28}
+    state["liquidity"] = {"gate": "WAITING", "preferred_event": "SELL_SIDE_SWEEP"}
+    parsed["raw_series"]["market_psychology"] = {
+        "squeeze": {"status": "DEVELOPING", "score": 2, "direction": "DOWN"}
+    }
+    ai_result = {"_market_analyst_v3": {"narrative": {
+        "market_analysis": "ราคาทองอยู่ในโครงสร้างขาลงและกำลังทดสอบแนวรับสำคัญ โดยแรงขายจะได้เปรียบต่อเมื่อราคายืนยันการหลุดระดับและไม่สามารถกลับขึ้นมายืนได้ ขณะที่ความผันผวนและสภาพคล่องอาจทำให้การเคลื่อนไหวขยายตัวเร็วขึ้น จึงต้องติดตามการตอบสนองของราคาและข่าวเศรษฐกิจประกอบกัน"
+    }}}
+    decision = build_decision_object(parsed, ai_result)
+    analysis, _ = render_customer_report(parsed, ai_result, decision)
+    assert "CFD:" in analysis and "Fut:" in analysis and "Diff:" in analysis
+    assert "ระดับ Max Pain:" in analysis and "ค่า GEX:" in analysis
+    assert "Put Wall:" in analysis and "Call Wall:" in analysis
+    assert analysis.count("<b>มุมมองตลาด:</b>") == 1
+    assert analysis.count("<b>OI และ Options:</b>") == 1
+    assert analysis.count("<b>ความคาดหวังหลัก:</b>") == 1
+
+
+def test_customer_report_explains_stale_spot_reference_inside_market_view():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "snapshot_id": "spot-stale-1320",
+        "symbol": "XAU/USD",
+        "source": "twelve_data",
+        "quality_status": "MOVED_AFTER_ANALYSIS",
+        "price": 3680.89,
+        "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+    }
+    ai_result = {"price_refresh": {"status": "PRICE_MOVED", "new_entries_allowed": False}}
+    decision = build_decision_object(parsed, ai_result)
+    analysis, _ = render_customer_report(parsed, ai_result, decision)
+
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "Spot Reference รอบส่งอยู่ในสถานะ MOVED_AFTER_ANALYSIS" in analysis
+    assert "ไม่ใช่ราคา execution ของ Exness XAUUSDm" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis

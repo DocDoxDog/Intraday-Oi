@@ -67,12 +67,13 @@ def test_one_decision_object_drives_both_cards_without_contradiction():
 
     assert decision.action == "WAIT"
     assert "<b>OI BOT:</b>" in analysis
-    assert f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>" in analysis
+    assert f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict}</b>" in analysis
     assert "<b>สถานะตลาด:</b>" in analysis
     assert "คำสั่งตอนนี้" not in analysis
     assert "ความมั่นใจ" not in analysis
-    assert "\n\n<b>1. Executive Thesis" in analysis
-    assert "\n\n<b>2. Derivatives and Volatility Microstructure Analysis</b>" in analysis
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
     assert "TRADE TICKET" in ticket
     assert "Side: BUY" in ticket and "Order type: BUY_STOP" in ticket
     assert all(label in ticket for label in ("Entry:", "SL:", "TP1:", "TP2:", "TP3:", "TP4:", "TP5:"))
@@ -698,17 +699,16 @@ def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
     analysis = render_market_analysis_card(decision)
 
     for token in (
-        "1. Executive Thesis (ภาพรวมและกลยุทธ์)",
-        "2. Derivatives and Volatility Microstructure Analysis",
+        "มุมมองตลาด:", "OI และ Options:", "ความคาดหวังหลัก:",
         "Delta/DEX", "Gamma/GEX", "Vega", "Theta", "Vanna", "Charm",
         "Gamma Flip", "Dealer Hedge", "Squeeze", "ATM", "ITM", "OTM",
-        "Max Pain", "Pinning Watch", "Volatility Surface and Greeks",
+        "Max Pain", "Pinning Watch",
     ):
         assert token in analysis
     assert "<b>สถานะตลาด:</b>" in analysis
-    assert "<b>CFD:</b>" in analysis
+    assert "CFD:" in analysis
     assert "+$1.25M" in analysis
-    assert "\n\n<b>2. Derivatives" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
     assert "US Inflation Surprise Today" in analysis
     assert "Actual 2.8% เทียบ Forecast 2.6%" in analysis
     assert "Yesterday's stale inflation preview" not in analysis
@@ -888,7 +888,7 @@ def test_fresh_spot_reference_is_not_repeated_in_standard_customer_cards():
 
     assert "ราคาอ้างอิง XAU/USD" not in analysis
     assert "ราคาอ้างอิง XAU/USD" not in trade
-    assert "<b>CFD:</b> 3,785.53 | <b>Futures:</b> 3,809.20" in analysis
+    assert "CFD: 3,785.53 | Fut: 3,809.20 | Diff: +23.67" in analysis
 
 
 
@@ -1020,9 +1020,86 @@ def test_telegram_always_sends_no_trade_card_when_data_is_invalid(monkeypatch):
     )
 
     assert len(sent_text) == 2
-    assert "XAUUSD MARKET ANALYSIS" in sent_text[0]
+    assert "XAUUSD ANALYSIS" in sent_text[0]
     assert "XAUUSD TRADE PLAN" in sent_text[1]
     assert "NO TRADE — DATA INVALID" in sent_text[1]
     assert "คำสั่งใหม่:</b> ไม่มี" in sent_text[1]
     assert all(level not in sent_text[1] for level in ("Entry:", "SL:", "TP1:", "TP5:"))
     assert len(sent_photos) == 4
+
+
+def test_high_confidence_requires_out_of_sample_calibration_and_market_confluence():
+    from src.decision_object import _confidence
+
+    state = {
+        "analysis_audit": {"status": "PASS"},
+        "decision": {"structural_bias": "BULLISH"},
+        "technical": {
+            "h4": {"trend": "bullish"},
+            "h1": {"trend": "bullish"},
+            "m15": {"trend": "bullish"},
+            "m5": {"trend": "mixed"},
+        },
+        "liquidity": {"gate": "SWEEP_DETECTED"},
+        "psychology": {"direction": "LONG"},
+        "confidence_calibration": {
+            "status": "CALIBRATED",
+            "sample_count": 60,
+            "win_rate": 0.62,
+            "brier_score": 0.18,
+        },
+    }
+    execution = {"primary_setup": {"side": "LONG"}}
+    assert _confidence("BUY", "FRESH", state, execution) == "HIGH"
+
+
+def test_confidence_without_calibration_is_capped_at_moderate():
+    from src.decision_object import _confidence
+
+    state = {
+        "analysis_audit": {"status": "PASS"},
+        "decision": {"structural_bias": "BULLISH"},
+        "technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}},
+        "liquidity": {"gate": "SWEEP_DETECTED"},
+        "psychology": {"direction": "LONG"},
+    }
+    execution = {"primary_setup": {"side": "LONG"}}
+    assert _confidence("BUY", "FRESH", state, execution) == "MODERATE"
+
+
+def test_confidence_stays_low_when_price_reference_is_not_fresh():
+    from src.decision_object import _confidence
+
+    state = {"decision": {"structural_bias": "BULLISH"}}
+    execution = {"primary_setup": {"side": "LONG"}}
+    assert _confidence(
+        "BUY", "FRESH", state, execution, price_reference_quality="STALE"
+    ) == "LOW"
+
+
+def test_pending_ticket_survives_price_revalidation_gate_without_becoming_new_order():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {"quality_status": "MOVED_AFTER_ANALYSIS"}
+    parsed["raw_series"]["active_trade_state"] = {
+        "plan_id": "pending-sell-1320",
+        "status": "PENDING",
+        "side": "SHORT",
+        "order_type": "SELL_LIMIT",
+        "entry": 3690.77,
+        "original_stop": 3695.77,
+        "active_stop": 3695.77,
+        "targets": [3685.77, 3680.77, 3677.02, 3675.77, 3665.77],
+        "origin_as_of": "2026-12-17T06:32:00+00:00",
+        "expires_at_ict": "17 Dec 2026 14:15",
+        "expires_at_utc": "2026-12-17T07:15:00+00:00",
+    }
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.action == "NO TRADE"
+    assert "PENDING ORDER — แผนเดิมยังไม่ถูกใช้" in card
+    assert "Side: SELL" in card and "Order type: SELL_LIMIT" in card
+    assert "Entry: 3,690.77" in card and "SL: 3,695.77" in card
+    assert "TP5: 3,665.77" in card
+    assert "17 Dec 2026 14:15" in card
+    assert "NO TRADE — PRICE REVALIDATION REQUIRED" not in card

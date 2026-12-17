@@ -118,6 +118,7 @@ def run_bucket(
     keep_latest,
     delete_all,
     execute: bool,
+    now: datetime | None = None,
 ) -> dict:
     bucket = client.storage.from_(name)
     files = collect(bucket)
@@ -126,6 +127,7 @@ def run_bucket(
         older_than_days=older_than_days,
         keep_latest=keep_latest,
         delete_all=delete_all,
+        now=now,
     )
     total = sum(f["size"] for f in files)
     picked = sum(f["size"] for f in chosen)
@@ -164,7 +166,7 @@ def run_bucket(
     return result
 
 
-def main(argv: list[str] | None = None, client=None) -> int:
+def main(argv: list[str] | None = None, client=None, *, now: datetime | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -197,6 +199,7 @@ def main(argv: list[str] | None = None, client=None) -> int:
             keep_latest=a.keep_latest,
             delete_all=a.delete_all,
             execute=a.execute,
+            now=now,
         )
     return 0
 

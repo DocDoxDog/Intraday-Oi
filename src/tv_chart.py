@@ -437,6 +437,15 @@ def extract_setups(
     out: list[dict[str, Any]] = []
     plan_permission = str(plan.get("trade_permission") or "").upper()
     plan_state = str(plan.get("state") or "").upper()
+    # A last-mile price move blocks publication of a *new* entry. Do not draw
+    # the stale candidate as PRIMARY PENDING; an already locked plan is carried
+    # explicitly by apply_active_trade_state() and remains drawable.
+    active_state = plan.get("active_trade_state")
+    if (
+        plan_permission == "WAIT_PRICE_REVALIDATION"
+        and not isinstance(active_state, dict)
+    ):
+        return []
     plan_confirmed = (
         plan_state in {"CONFIRMED", "TRIGGERED", "ENTERED"}
         and plan_permission == "ENTER_CONDITION_SATISFIED"

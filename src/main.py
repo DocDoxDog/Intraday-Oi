@@ -82,7 +82,7 @@ from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_fail
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
 from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics, build_conviction_score
-from src.github_trade_ledger import sync_trade_ledger
+from src.github_trade_ledger import load_active_trade_state, sync_trade_ledger
 from src.github_quant_archive import (
     archive_trade_plan, archive_news_rows, archive_analysis_snapshot,
 )
@@ -512,6 +512,81 @@ def _emergency_admin_chat_ids() -> list[str]:
         [str(os.environ.get("OI_EMERGENCY_FALLBACK_CHAT_ID") or "").strip()]
     )
     return fallback
+
+
+def _trade_lifecycle_alerts(state: dict | None) -> list[dict[str, str]]:
+    """Build idempotent alerts for OHLC trigger, target and expiry events."""
+    if not isinstance(state, dict):
+        return []
+    plans: list[dict] = []
+    closed = state.get("closed_trade")
+    if isinstance(closed, dict):
+        plans.append(closed)
+    plans.append(state)
+
+    alerts: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for plan in plans:
+        plan_id = str(plan.get("plan_id") or "").strip()
+        if not plan_id:
+            continue
+        side = str(plan.get("side") or "").upper()
+        direction = "BUY" if side.startswith(("LONG", "BUY")) else "SELL" if side.startswith(("SHORT", "SELL")) else "UNKNOWN"
+        order_type = str(plan.get("order_type") or "").replace("_", " ")
+        entry = plan.get("entry")
+        stop = plan.get("original_stop") or plan.get("stop")
+        active_stop = plan.get("active_stop") or stop
+        targets = list(plan.get("targets") or [])[:5]
+        expiry = str(plan.get("expires_at_ict") or "")
+
+        def add(phase: str, body: str) -> None:
+            event_id = f"trade-plan:{plan_id}:{phase}"
+            if event_id not in seen:
+                seen.add(event_id)
+                alerts.append({"event_id": event_id, "message": body})
+
+        if plan.get("entry_hit_at"):
+            add("ENTRY_TRIGGERED", "\n".join([
+                "🔔 <b>XAUUSD — แผนเดิมเข้าเงื่อนไข Entry</b>",
+                f"แผน: {direction} {order_type} · Entry {entry}",
+                f"SL เดิม: {stop} · เป้าหมาย: " + " / ".join(str(x) for x in targets),
+                f"เวลาที่ตรวจพบ: {plan.get('entry_hit_at')}",
+                "หมายเหตุ: ตรวจพบการแตะระดับจาก OHLC (trigger proxy) ไม่ใช่การยืนยันว่าโบรกเกอร์ Fill คำสั่งแล้ว",
+            ]))
+
+        hit_tps = sorted({int(x) for x in (plan.get("hit_tps") or []) if str(x).isdigit() and 1 <= int(x) <= 5})
+        hit_times = plan.get("tp_hit_times") or {}
+        for index in hit_tps:
+            target = targets[index - 1] if len(targets) >= index else "—"
+            add(f"TP{index}", "\n".join([
+                f"🎯 <b>XAUUSD — ตรวจพบ TP{index}</b>",
+                f"แผนเดิม: {direction} {order_type} · Entry {entry}",
+                f"TP{index}: {target} · SL ปัจจุบัน: {active_stop}",
+                f"เวลาที่ตรวจพบ: {hit_times.get(str(index), plan.get('updated_at') or 'ไม่ระบุ')}",
+                "หมายเหตุ: ตรวจจาก OHLC ไม่ใช่รายงานการปิดกำไรจากบัญชีโบรกเกอร์",
+            ]))
+
+        status = str(plan.get("status") or "").upper()
+        terminal_labels = {
+            "SL": "ชน Stop Loss",
+            "BREAKEVEN": "ปิดที่จุดคุ้มทุน",
+            "TP1": "จบแผนที่ TP1",
+            "TP2": "จบแผนที่ TP2",
+            "TP3": "จบแผนที่ TP3",
+            "TP4": "จบแผนที่ TP4",
+            "TP5": "จบแผนที่ TP5",
+            "CLOSED": "ปิดแผน",
+            "INVALIDATED": "แผนถูกยกเลิกตามเงื่อนไข",
+            "EXPIRED": "แผนหมดอายุโดยยังไม่ถูกใช้",
+        }
+        if status in terminal_labels:
+            add(f"CLOSED:{status}", "\n".join([
+                f"⚑ <b>XAUUSD — {terminal_labels[status]}</b>",
+                f"แผนเดิม: {direction} {order_type} · Entry {entry} · SL {stop}",
+                f"เวลาสิ้นสุด: {plan.get('updated_at') or plan.get('closed_at') or 'ไม่ระบุ'}",
+                f"กำหนดหมดอายุเดิม: {expiry or 'ไม่ระบุ'}",
+            ]))
+    return alerts
 
 
 def _runtime_degraded_alert(parsed: dict, runtime_quality: dict) -> str:
@@ -2037,26 +2112,46 @@ def run():
     # Stateful active-order gate: once a pending plan is filled, lock its
     # original Entry/SL/TP geometry and publish management updates instead of
     # replacing it with a fresh PENDING scenario every 15 minutes.
+    # Load the durable mirror before lifecycle reconciliation. Supabase may
+    # return an empty active-row query without throwing; that is not permission
+    # to erase a still-valid Pending order or replace it with this heartbeat's
+    # newly generated candidate.
+    git_ledger_active_state = load_active_trade_state()
+    active_trade_sync_ok = False
+    active_trade_state = None
     try:
         active_trade_state = sync_active_trade_plan(
             get_client(),
             parsed,
             canonical_execution,
+            fallback_active_plan=git_ledger_active_state,
         )
+        active_trade_sync_ok = True
     except Exception as e:
-        active_trade_state = None
-        print(f"⚠️  Active trade state sync unavailable; live path continues: {e}", file=sys.stderr)
+        # A failed Supabase read/write still falls back to the last durable plan.
+        active_trade_state = git_ledger_active_state or load_active_trade_state()
+        print(
+            "🟠 Active trade lifecycle sync unavailable; "
+            f"restored Git-ledger plan={bool(active_trade_state)} "
+            f"status={(active_trade_state or {}).get('status')}: {type(e).__name__}",
+            file=sys.stderr,
+        )
 
-    # Mirror the lifecycle state into a human/machine-readable Git ledger.
-    # The workflow commits these files with [skip ci] after the live run.
-    try:
-        sync_trade_ledger(
-            active_trade_state,
-            parsed,
-            statistics=(active_trade_state or {}).get("stats") if isinstance(active_trade_state, dict) else None,
-        )
-    except Exception as e:
-        print(f"⚠️  Git trade ledger sync unavailable: {e}", file=sys.stderr)
+    recovered_from_git = bool(
+        isinstance(active_trade_state, dict)
+        and active_trade_state.get("recovered_from_git_ledger")
+    )
+    # A restored state is still authoritative for customer delivery and charts,
+    # but it must not create a fresh journal row or clear the Git mirror.
+    if active_trade_sync_ok or recovered_from_git:
+        try:
+            sync_trade_ledger(
+                active_trade_state,
+                parsed,
+                statistics=(active_trade_state or {}).get("stats") if isinstance(active_trade_state, dict) else None,
+            )
+        except Exception as e:
+            print(f"⚠️  Git trade ledger sync unavailable: {e}", file=sys.stderr)
 
     if active_trade_state:
         parsed.setdefault("raw_series", {})["active_trade_state"] = active_trade_state
@@ -2275,6 +2370,19 @@ def run():
             "    ❌ Customer delivery blocked: no authorized Telegram recipients",
             file=sys.stderr,
         )
+
+    # Lifecycle alerts use stable plan/event IDs and the durable outbox.
+    # Replayed heartbeats retry failed deliveries without duplicating sent events.
+    if delivery_enabled and chat_ids and active_trade_state:
+        for lifecycle_event in _trade_lifecycle_alerts(active_trade_state):
+            _send_telegram_event_with_outbox(
+                lifecycle_event["message"],
+                chat_ids=chat_ids,
+                event_id=lifecycle_event["event_id"],
+                phase="lifecycle",
+                source="telegram_trade_lifecycle",
+                audit_sink=pending_delivery_events,
+            )
 
     if delivery_enabled and chat_ids and daily_news_brief:
         brief_kind, brief_text = daily_news_brief
@@ -2726,13 +2834,20 @@ def run():
         except Exception as e:
             print(f"⚠️  Flow persistence failed: {e}", file=sys.stderr)
 
-        try:
-            journal_count = persist_trade_plan_journal(
-                get_client(), parsed, ai_result, snapshot_id=snapshot_id
+        if active_trade_sync_ok and not recovered_from_git:
+            try:
+                journal_count = persist_trade_plan_journal(
+                    get_client(), parsed, ai_result, snapshot_id=snapshot_id
+                )
+                print(f"    ✅ Trade plan journal persisted: {journal_count}")
+            except Exception as e:
+                print(f"⚠️  Trade plan journal persistence failed: {e}", file=sys.stderr)
+        else:
+            print(
+                "🟠 Trade-plan journal insert skipped because lifecycle sync failed; "
+                "preserving last-known plan",
+                file=sys.stderr,
             )
-            print(f"    ✅ Trade plan journal persisted: {journal_count}")
-        except Exception as e:
-            print(f"⚠️  Trade plan journal persistence failed: {e}", file=sys.stderr)
 
         try:
             insert_oi_intelligence(parsed, snapshot_id=snapshot_id)
