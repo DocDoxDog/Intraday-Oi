@@ -210,11 +210,14 @@ def load_active_trade_state(path: Path | None = None) -> dict[str, Any] | None:
     original_stop = _num(payload.get("original_sl"))
     active_stop = _num(payload.get("active_sl"))
     order_type = payload.get("order_type")
+    side = str(payload.get("side") or "").upper()
+    if not side and order_type:
+        side = "SHORT" if str(order_type).upper().startswith("SELL") else "LONG"
     state = {
         "plan_id": payload.get("plan_id"),
         "status": status,
         "order_type": order_type,
-        "side": payload.get("side"),
+        "side": side,
         "route": payload.get("route"),
         "origin_as_of": origin,
         "expires_at_utc": expires_utc,
