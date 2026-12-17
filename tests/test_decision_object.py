@@ -1075,3 +1075,31 @@ def test_confidence_stays_low_when_price_reference_is_not_fresh():
     assert _confidence(
         "BUY", "FRESH", state, execution, price_reference_quality="STALE"
     ) == "LOW"
+
+
+def test_pending_ticket_survives_price_revalidation_gate_without_becoming_new_order():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"]["quality_status"] = "MOVED_AFTER_ANALYSIS"
+    parsed["raw_series"]["active_trade_state"] = {
+        "plan_id": "pending-sell-1320",
+        "status": "PENDING",
+        "side": "SHORT",
+        "order_type": "SELL_LIMIT",
+        "entry": 3690.77,
+        "original_stop": 3695.77,
+        "active_stop": 3695.77,
+        "targets": [3685.77, 3680.77, 3677.02, 3675.77, 3665.77],
+        "origin_as_of": "2026-12-17T06:32:00+00:00",
+        "expires_at_ict": "17 Dec 2026 14:15",
+        "expires_at_utc": "2026-12-17T07:15:00+00:00",
+    }
+    decision = build_decision_object(parsed, {})
+    card = render_trade_plan_card(decision)
+
+    assert decision.action == "NO TRADE"
+    assert "PENDING ORDER — แผนเดิมยังไม่ถูกใช้" in card
+    assert "Side: SELL" in card and "Order type: SELL_LIMIT" in card
+    assert "Entry: 3,690.77" in card and "SL: 3,695.77" in card
+    assert "TP5: 3,665.77" in card
+    assert "17 Dec 2026 14:15" in card
+    assert "NO TRADE — PRICE REVALIDATION REQUIRED" not in card
