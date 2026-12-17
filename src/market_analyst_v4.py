@@ -597,6 +597,7 @@ def _deterministic_customer_sections(
         return {}
     aliases = {
         "โครงสร้างราคาและโมเมนตัม": "market",
+        "กลไกตลาดและผู้เล่นสถาบัน": "market",
         "มุมมองออปชันและสถานะคงค้าง (OI)": "options",
         "Gamma / IV / Liquidity": "market_context",
         "กลยุทธ์": "expectation",
@@ -613,10 +614,7 @@ def _deterministic_customer_sections(
                 result[section].append(body)
     cleaned: dict[str, str] = {}
     for key, values in result.items():
-        value = " ".join(values).strip()
-        value = re.sub(r"[^.!?]*inventory ของ dealer จริง[^.!?]*[.!?]?", "", value, flags=re.IGNORECASE)
-        value = re.sub(r"[^.!?]*ในมุม dealer[^.!?]*[.!?]?", "", value, flags=re.IGNORECASE)
-        value = re.sub(r"\s+", " ", value).strip()
+        value = "\n\n".join(values).strip()
         if value:
             cleaned[key] = value
     return cleaned
@@ -676,13 +674,10 @@ def render_customer_report(
         f"Put Wall: {display(put_wall)} | Call Wall: {display(call_wall)}",
     ]
 
+    # The customer format is deterministic and sectioned. Do not publish the
+    # old monolithic LLM paragraph even when it passes a keyword-coverage check.
     evidence_sections = _deterministic_customer_sections(parsed, narrative, ai_result)
-    unified = narrative.get("market_analysis") or narrative.get("now")
-    if isinstance(unified, str) and unified.strip() and _customer_story_has_required_coverage(unified, parsed):
-        market_view = unified.strip()
-    else:
-        market_parts = [evidence_sections.get("market", ""), evidence_sections.get("market_context", "")]
-        market_view = " ".join(part for part in market_parts if part).strip()
+    market_view = evidence_sections.get("market", "").strip()
 
     if not market_view:
         market_view = (
@@ -690,7 +685,11 @@ def render_customer_report(
             "จึงยังไม่ควรตีความทิศทางจากตัวเลขอนุพันธ์เพียงรายการเดียว"
         )
 
-    options_view = evidence_sections.get("options", "")
+    options_parts = [
+        evidence_sections.get("options", "").strip(),
+        evidence_sections.get("market_context", "").strip(),
+    ]
+    options_view = "\n\n".join(part for part in options_parts if part)
     if not options_view:
         options_view = (
             "ข้อมูล OI และรายละเอียด Options รอบนี้ยังไม่เพียงพอสำหรับอธิบายการเปลี่ยนแปลงตาม Strike "
