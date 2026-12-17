@@ -738,6 +738,61 @@ def _insert_pending_plan(
     if not pending_orders:
         return None
     order = pending_orders[0]
+
+    # Journal insertion is an order-publication boundary: do not create a new
+    # pending plan unless the canonical execution permission and the last-mile
+    # Spot Reference both still authorize it. Existing plans are managed above
+    # this function and are deliberately unaffected by this gate.
+    primary = execution_plan.get("primary_setup") or {}
+    permission = str(
+        execution_plan.get("trade_permission")
+        or primary.get("trade_permission")
+        or order.get("trade_permission")
+        or ""
+    ).upper()
+    if permission != "PLACE_PENDING_ORDERS":
+        parsed.setdefault("raw_series", {})["trade_plan_insert_gate"] = {
+            "status": "BLOCKED",
+            "reason": "EXECUTION_PERMISSION_NOT_PLACE_PENDING_ORDERS",
+            "permission": permission or "MISSING",
+        }
+        return None
+
+    raw = parsed.get("raw_series") or {}
+    snapshot = (
+        parsed.get("delivery_price_snapshot")
+        or raw.get("delivery_price_snapshot")
+        or {}
+    )
+    price_quality = str(snapshot.get("quality_status") or "").upper()
+    late_refresh = raw.get("late_price_refresh") or {}
+    if price_quality != "FRESH" or late_refresh.get("new_entries_allowed") is False:
+        parsed.setdefault("raw_series", {})["trade_plan_insert_gate"] = {
+            "status": "BLOCKED",
+            "reason": "SPOT_REFERENCE_NOT_FRESH",
+            "price_quality": price_quality or "MISSING",
+            "late_refresh_reason": late_refresh.get("reason"),
+        }
+        return None
+
+    data_truth = str(
+        raw.get("data_truth")
+        or parsed.get("data_truth")
+        or ((raw.get("market_state") or {}).get("data_truth") or "")
+    ).upper()
+    if data_truth and data_truth != "FRESH":
+        parsed.setdefault("raw_series", {})["trade_plan_insert_gate"] = {
+            "status": "BLOCKED",
+            "reason": "MARKET_DATA_NOT_FRESH",
+            "data_truth": data_truth,
+        }
+        return None
+
+    parsed.setdefault("raw_series", {})["trade_plan_insert_gate"] = {
+        "status": "ALLOWED",
+        "reason": "FRESH_SPOT_AND_PLACE_PENDING_PERMISSION",
+        "price_quality": price_quality,
+    }
     entry = _num(order.get("entry"))
     stop = _num(order.get("stop"))
     targets = [x for x in (_num(v) for v in (order.get("targets") or [])) if x is not None]
