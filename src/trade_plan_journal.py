@@ -566,6 +566,8 @@ def _build_path_summary(
     if not isinstance(snapshot, dict):
         snapshot = {}
     expiry_raw = snapshot.get("expires_at_utc")
+    if not expiry_raw and plan.get("as_of"):
+        expiry_raw = desk_note_schedule(plan.get("as_of")).get("valid_until")
     expiry_dt = _bar_time({"ts_utc": expiry_raw}) if expiry_raw else None
     active_stop = _num(snapshot.get("active_stop")) or stop
     hit_tps: list[int] = [int(x) for x in snapshot.get("hit_tps") or [] if str(x).isdigit()]
@@ -850,8 +852,13 @@ def sync_active_trade_plan(
     def _finalize_state(plan: dict[str, Any], path: dict[str, Any]) -> dict[str, Any]:
         snapshot = plan.get("outcome_snapshot") or {}
         expiry_raw = snapshot.get("expires_at_utc") if isinstance(snapshot, dict) else None
-        if not expiry_raw and plan.get("as_of"):
-            expiry_raw = desk_note_schedule(plan.get("as_of")).get("valid_until")
+        expiry_schedule = desk_note_schedule(plan.get("as_of")) if plan.get("as_of") else {}
+        if not expiry_raw:
+            expiry_raw = expiry_schedule.get("valid_until")
+        expiry_label = (
+            (snapshot.get("expires_at_ict") if isinstance(snapshot, dict) else None)
+            or expiry_schedule.get("valid_until_label")
+        )
         expiry_dt = _bar_time({"ts_utc": expiry_raw}) if expiry_raw else None
         expired_unfilled = bool(
             str(plan.get("status") or "").upper() == "PENDING"
@@ -870,9 +877,7 @@ def sync_active_trade_plan(
         )
         state["origin_as_of"] = plan.get("as_of")
         state["expires_at_utc"] = expiry_raw
-        state["expires_at_ict"] = (
-            snapshot.get("expires_at_ict") if isinstance(snapshot, dict) else None
-        )
+        state["expires_at_ict"] = expiry_label
         if expired_unfilled and state.get("status") == "PENDING":
             state["status"] = "EXPIRED"
             state["lifecycle_state"] = "EXPIRED"
