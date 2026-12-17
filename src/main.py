@@ -2112,18 +2112,24 @@ def run():
     # Stateful active-order gate: once a pending plan is filled, lock its
     # original Entry/SL/TP geometry and publish management updates instead of
     # replacing it with a fresh PENDING scenario every 15 minutes.
+    # Load the durable mirror before lifecycle reconciliation. Supabase may
+    # return an empty active-row query without throwing; that is not permission
+    # to erase a still-valid Pending order or replace it with this heartbeat's
+    # newly generated candidate.
+    git_ledger_active_state = load_active_trade_state()
     active_trade_sync_ok = False
+    active_trade_state = None
     try:
         active_trade_state = sync_active_trade_plan(
             get_client(),
             parsed,
             canonical_execution,
+            fallback_active_plan=git_ledger_active_state,
         )
         active_trade_sync_ok = True
     except Exception as e:
-        # Do not overwrite active_order.json with NONE when Supabase is down.
-        # Recover the exact persisted ticket so the charts and Telegram keep it.
-        active_trade_state = load_active_trade_state()
+        # A failed Supabase read/write still falls back to the last durable plan.
+        active_trade_state = git_ledger_active_state or load_active_trade_state()
         print(
             "🟠 Active trade lifecycle sync unavailable; "
             f"restored Git-ledger plan={bool(active_trade_state)} "
@@ -2131,9 +2137,13 @@ def run():
             file=sys.stderr,
         )
 
-    # Mirror only a successfully reconciled state. A failed lifecycle read
-    # must never erase the last-known pending or active plan.
-    if active_trade_sync_ok:
+    recovered_from_git = bool(
+        isinstance(active_trade_state, dict)
+        and active_trade_state.get("recovered_from_git_ledger")
+    )
+    # A restored state is still authoritative for customer delivery and charts,
+    # but it must not create a fresh journal row or clear the Git mirror.
+    if active_trade_sync_ok or recovered_from_git:
         try:
             sync_trade_ledger(
                 active_trade_state,
@@ -2824,7 +2834,7 @@ def run():
         except Exception as e:
             print(f"⚠️  Flow persistence failed: {e}", file=sys.stderr)
 
-        if active_trade_sync_ok:
+        if active_trade_sync_ok and not recovered_from_git:
             try:
                 journal_count = persist_trade_plan_journal(
                     get_client(), parsed, ai_result, snapshot_id=snapshot_id
