@@ -1020,7 +1020,7 @@ def test_telegram_always_sends_no_trade_card_when_data_is_invalid(monkeypatch):
     )
 
     assert len(sent_text) == 2
-    assert "XAUUSD MARKET ANALYSIS" in sent_text[0]
+    assert "XAUUSD ANALYSIS" in sent_text[0]
     assert "XAUUSD TRADE PLAN" in sent_text[1]
     assert "NO TRADE — DATA INVALID" in sent_text[1]
     assert "คำสั่งใหม่:</b> ไม่มี" in sent_text[1]
@@ -1079,7 +1079,7 @@ def test_confidence_stays_low_when_price_reference_is_not_fresh():
 
 def test_pending_ticket_survives_price_revalidation_gate_without_becoming_new_order():
     parsed = _parsed()
-    parsed["delivery_price_snapshot"]["quality_status"] = "MOVED_AFTER_ANALYSIS"
+    parsed["delivery_price_snapshot"] = {"quality_status": "MOVED_AFTER_ANALYSIS"}
     parsed["raw_series"]["active_trade_state"] = {
         "plan_id": "pending-sell-1320",
         "status": "PENDING",
