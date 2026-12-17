@@ -10,7 +10,7 @@ def _plan():
         "state_at_creation": "PENDING",
         "entry": 3786.12,
         "stop": 3773.62,
-        "targets": [3791.12, 3796.12, 3801.12, 3806.12],
+        "targets": [3791.12, 3796.12, 3801.12, 3806.12, 3811.12],
         "status": "PENDING",
         "outcome_snapshot": {
             "order_type": "BUY_STOP",
@@ -33,7 +33,7 @@ def test_pending_trade_triggers_and_locks_original_geometry():
     assert state["status"] == "RUNNING"
     assert state["entry"] == 3786.12
     assert state["original_stop"] == 3773.62
-    assert state["targets"] == [3791.12, 3796.12, 3801.12, 3806.12]
+    assert state["targets"] == [3791.12, 3796.12, 3801.12, 3806.12, 3811.12]
     assert state["unrealized_r"] > 0
 
 
@@ -125,3 +125,24 @@ def test_gamma_full_rows_are_sorted_after_distant_gex_merge():
     out = _trim_full_rows(rows, [{"code": "G1"}], context)
     prices = [float(row["strike"]) for row in out]
     assert prices == sorted(prices, reverse=True)
+
+
+def test_pending_overlay_keeps_plan_identity_expiry_and_five_targets():
+    from src.trade_plan_engine import apply_active_trade_state
+
+    execution = {"state": "WAIT", "pending_orders": [{"side": "LONG", "order_type": "BUY_STOP", "entry": 100, "stop": 95, "targets": [106, 112, 118, 124, 130]}]}
+    active = {
+        "plan_id": "plan-five", "status": "PENDING", "side": "LONG",
+        "order_type": "BUY_STOP", "entry": 100, "original_stop": 95,
+        "active_stop": 95, "targets": [106, 112, 118, 124, 130],
+        "rr": [1.2, 2.4, 3.6, 4.8, 6.0],
+        "origin_as_of": "2026-12-17T06:32:00+00:00",
+        "expires_at_utc": "2026-12-17T07:15:00+00:00",
+        "expires_at_ict": "17 Dec 2026 14:15",
+    }
+    result = apply_active_trade_state(execution, active)
+    order = result["pending_orders"][0]
+    assert result["state"] == "PENDING"
+    assert order["plan_id"] == "plan-five"
+    assert order["expires_at_ict"] == "17 Dec 2026 14:15"
+    assert len(order["targets"]) == 5
