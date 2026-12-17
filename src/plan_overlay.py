@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,25 @@ def _from_state(state: dict[str, Any], source: str) -> dict[str, Any] | None:
     status = str(state.get("status") or "NONE").upper()
     if status not in FILLED | PENDING:
         return None
+    if status in PENDING:
+        expires_raw = state.get("expires_at_utc")
+        if not expires_raw:
+            origin = state.get("origin_as_of") or state.get("created_at_ict")
+            if origin:
+                try:
+                    from src.market_state import desk_note_schedule
+                    expires_raw = desk_note_schedule(origin).get("valid_until")
+                except Exception:
+                    expires_raw = None
+        if expires_raw:
+            try:
+                expiry = datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00"))
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) >= expiry.astimezone(timezone.utc):
+                    return None
+            except (TypeError, ValueError):
+                pass
     entry = _num(state.get("entry"))
     stop = _num(state.get("original_stop") if state.get("original_stop") is not None else state.get("original_sl"))
     if stop is None:
