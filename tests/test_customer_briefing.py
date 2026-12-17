@@ -153,8 +153,8 @@ def test_telegram_formatters_use_paragraph_market_report_language_layer():
     analysis, trade_plan, news = _render_unified_customer_messages(parsed, ai, decision)
 
     assert "<b>OI BOT:</b>" in analysis
-    assert "📊 <b>XAUUSD MARKET ANALYSIS —" in analysis
-    assert "CFD: 3,754.40 | FUT: 3,779.50 | BASIS: +25.10" in analysis
+    assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
+    assert "CFD: 3,754.40 | Fut: 3,779.50 | Diff: +25.10" in analysis
     assert "Executive Thesis" not in analysis
     assert "Derivatives and Volatility Microstructure Analysis" not in analysis
     assert "TRADE TICKET" in trade_plan
