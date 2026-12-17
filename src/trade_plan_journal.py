@@ -428,7 +428,7 @@ def load_trade_statistics(client: Any, instrument: str = "XAU/USD") -> dict[str,
             client.table("trade_plan_journal")
             .select("status,r_multiple,outcome_state")
             .eq("instrument", instrument)
-            .in_("status", ["TP1", "TP2", "TP3", "TP4", "SL", "BREAKEVEN", "CLOSED", "WIN", "LOSS", "BE"])
+            .in_("status", ["TP1", "TP2", "TP3", "TP4", "TP5", "SL", "BREAKEVEN", "CLOSED", "WIN", "LOSS", "BE"])
             .execute()
         )
         rows = result.data or []
@@ -442,7 +442,7 @@ def load_trade_statistics(client: Any, instrument: str = "XAU/USD") -> dict[str,
         r_value = _num(row.get("r_multiple"))
         if r_value is not None:
             realized.append(r_value)
-        if status in {"TP1", "TP2", "TP3", "TP4", "WIN"}:
+        if status in {"TP1", "TP2", "TP3", "TP4", "TP5", "WIN"}:
             wins += 1
         elif status in {"SL", "LOSS"}:
             losses += 1
