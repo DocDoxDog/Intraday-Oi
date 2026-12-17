@@ -484,3 +484,40 @@ def test_gamma_blocks_use_muted_low_opacity_fills():
         assert GAMMA_NEG_SOFT != "#ef4444"
     finally:
         plt.close(fig)
+
+
+def test_price_revalidation_hides_new_candidate_but_keeps_locked_pending_plan():
+    from src.trade_plan_engine import apply_active_trade_state
+
+    parsed = _parsed()
+    ai = _ai()
+    execution = ai["trade_plan"]["execution_plan"]
+    execution["state"] = "WAIT"
+    execution["trade_permission"] = "WAIT_PRICE_REVALIDATION"
+
+    assert extract_setups(parsed, ai_result=ai, min_rr=None) == []
+
+    active = {
+        "plan_id": "original-sell-limit",
+        "status": "PENDING",
+        "side": "SHORT",
+        "route": "SHORT_REJECTION",
+        "order_type": "SELL_LIMIT",
+        "entry": 3690.77,
+        "original_stop": 3695.77,
+        "active_stop": 3695.77,
+        "targets": [3685.77, 3680.77, 3677.02, 3675.77, 3665.77],
+        "rr": [1.0, 2.0, 2.75, 3.0, 5.0],
+        "origin_as_of": "2026-12-17T06:32:00+00:00",
+        "expires_at_ict": "17 Dec 2026 14:15",
+    }
+    locked = apply_active_trade_state(execution, active)
+    ai["trade_plan"]["execution_plan"] = locked
+
+    setups = extract_setups(parsed, ai_result=ai, min_rr=None)
+    assert len(setups) == 1
+    assert setups[0]["side"] == "SHORT"
+    assert setups[0]["order_type"] == "SELL LIMIT"
+    assert setups[0]["entry"] == 3690.77
+    assert setups[0]["stop"] == 3695.77
+    assert setups[0]["targets"] == [3685.77, 3680.77, 3677.02, 3675.77, 3665.77]
