@@ -49,7 +49,7 @@ def test_analysis_head_is_preserved_and_contains_no_execution_language():
     analysis = render_market_analysis_card(decision)
 
     assert "<b>OI BOT:</b>" in analysis
-    assert f"📊 <b>XAUUSD MARKET ANALYSIS — {decision.as_of_ict} น.</b>" in analysis
+    assert f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict}</b>" in analysis
     assert "คำสั่งตอนนี้" not in analysis
     assert "ความมั่นใจ" not in analysis
     for token in ("Entry:", "SL:", "TP1:", "TP2:", "TP3:", "TP4:", "TP5:", "TRIGGER", "BUY STOP", "SELL STOP"):
