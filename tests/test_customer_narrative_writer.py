@@ -83,7 +83,7 @@ def test_article_reads_like_a_connected_market_note():
     assert "3,807.58" in article
     assert "3,777.58" in article
     assert "3,832.58" in article
-    assert "ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย" in article
+    assert "ΔOI แสดงการเปลี่ยนยอดคงค้าง" in article
     assert "PRICE JOURNEY" not in article
     assert "POSITIONING —" not in article
     assert "DEALER MECHANISM" not in article
@@ -115,13 +115,15 @@ def test_article_explains_effect_of_per_strike_oi_change():
     assert "OI บอกการเปลี่ยนสถานะได้" in article
 
 
-def test_article_does_not_claim_hidden_participant_identity():
+def test_article_uses_one_oi_limit_and_adds_institutional_mechanism_context():
     article = build_human_article(_sample(), {}, {})
-    assert "inventory ของ dealer จริง" in article
-    assert "ใครเป็นคนซื้อหรือขาย" in article
-    assert "ความหมายของการเพิ่ม/ลด OI" in article
-    assert "TWO SIDED VOLATILITY DEMAND" not in article
-    assert "ในมุม dealer" in article
+    assert "ΔOI แสดงการเปลี่ยนยอดคงค้าง" in article
+    assert "inventory ของ dealer จริง" not in article
+    assert "ในมุม dealer" not in article
+    assert "กลไกตลาดและผู้เล่นสถาบัน" in article
+    assert "Call และ Put เพิ่มพร้อมกัน" in article
+    assert "Dealer hedge" in article
+    assert "leverage, VaR และ margin" in article
 
 
 def test_article_leads_with_human_thesis_when_available():
@@ -144,7 +146,7 @@ def test_article_leads_with_human_thesis_when_available():
     assert "รอ rejection" in article
     assert "WAIT_TRIGGER" not in article
     assert "RANGE" not in article
-    assert "สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือ" in article
+    assert "ความคาดหวังหลักยังมีเงื่อนไข" in article
 
 def test_oi_effect_story_respects_strike_location():
     from src.customer_narrative_writer import _oi_effect_story
@@ -266,3 +268,12 @@ def test_article_does_not_duplicate_trade_plan_details():
     assert "BUY_STOP" not in article
     assert "SL 3,798.00" not in article
     assert "TP1 3,818.00" not in article
+
+
+def test_positive_net_gex_does_not_imply_local_damping_below_gamma_flip():
+    parsed = _sample()
+    parsed["cfd_price"] = 3780.0
+    article = build_human_article(parsed, {}, {})
+    assert "Net GEX +42.00M" in article
+    assert "ราคาอยู่ใต้ Gamma Flip 3,785.00" in article
+    assert "แม้ Net GEX รวมจะเป็นบวก" in article
