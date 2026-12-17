@@ -685,6 +685,20 @@ def render_customer_report(
             "จึงยังไม่ควรตีความทิศทางจากตัวเลขอนุพันธ์เพียงรายการเดียว"
         )
 
+    reference = decision.price_reference or {}
+    reference_quality = str(reference.get("quality_status") or "").upper()
+    if reference_quality and reference_quality != "FRESH":
+        reference_source = str(reference.get("source") or "ไม่ทราบแหล่งข้อมูล")
+        market_view += (
+            f" Spot Reference รอบส่งอยู่ในสถานะ {reference_quality} จาก {reference_source}; "
+            "เป็นราคาอ้างอิงสำหรับตรวจสอบความสด ไม่ใช่ราคา execution ของ Exness XAUUSDm"
+        )
+    if decision.data_truth != "FRESH":
+        market_view += (
+            f" คุณภาพข้อมูลรอบนี้ {decision.data_truth}; "
+            "จึงไม่ใช้ข้อมูลชุดนี้อนุญาตคำสั่งใหม่"
+        )
+
     options_parts = [
         evidence_sections.get("options", "").strip(),
         evidence_sections.get("market_context", "").strip(),
