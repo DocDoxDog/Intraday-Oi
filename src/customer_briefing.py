@@ -791,6 +791,7 @@ def _thai_news_headline(item: dict[str, Any], headline: str) -> str:
         (r"housing starts", "การเริ่มก่อสร้างบ้านสหรัฐฯ"),
         (r"building permits", "การอนุญาตก่อสร้างบ้านสหรัฐฯ"),
         (r"fomc.*(rate|decision)|interest rate decision", "ผลการประชุมเฟดและการตัดสินใจเรื่องดอกเบี้ย"),
+        (r"\b(?:bessent|bowman|powell|waller|williams|fomc member)\b.*\b(?:speaks|speech|remarks)\b", "ถ้อยแถลงจากธนาคารกลางสหรัฐฯ (Fed)"),
         (r"federal reserve|\bfed\b.*speaks|powell.*speaks", "ถ้อยแถลงจากธนาคารกลางสหรัฐฯ (Fed)"),
         (r"treasury.*auction|bond auction", "การประมูลพันธบัตรรัฐบาลสหรัฐฯ"),
         (r"crude oil inventories|eia.*inventories", "รายงานปริมาณน้ำมันดิบคงคลังสหรัฐฯ"),
