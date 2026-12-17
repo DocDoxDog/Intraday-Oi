@@ -369,3 +369,23 @@ def test_customer_report_restores_three_distinct_analysis_sections_and_header_la
     assert analysis.count("<b>มุมมองตลาด:</b>") == 1
     assert analysis.count("<b>OI และ Options:</b>") == 1
     assert analysis.count("<b>ความคาดหวังหลัก:</b>") == 1
+
+
+def test_customer_report_explains_stale_spot_reference_inside_market_view():
+    parsed = _parsed()
+    parsed["delivery_price_snapshot"] = {
+        "snapshot_id": "spot-stale-1320",
+        "symbol": "XAU/USD",
+        "source": "twelve_data",
+        "quality_status": "MOVED_AFTER_ANALYSIS",
+        "price": 3680.89,
+        "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+    }
+    ai_result = {"price_refresh": {"status": "PRICE_MOVED", "new_entries_allowed": False}}
+    decision = build_decision_object(parsed, ai_result)
+    analysis, _ = render_customer_report(parsed, ai_result, decision)
+
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "Spot Reference รอบส่งอยู่ในสถานะ MOVED_AFTER_ANALYSIS" in analysis
+    assert "ไม่ใช่ราคา execution ของ Exness XAUUSDm" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
