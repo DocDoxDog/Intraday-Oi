@@ -199,7 +199,7 @@ def test_article_surfaces_verified_expiry_roll_hypothesis():
 
     assert "Expiry G1 → G2" in article
     assert "มีลักษณะเป็นการย้าย OI ที่อาจเกิดขึ้น" in article
-    assert "ไม่ใช้เป็น direction เดี่ยว" in article
+    assert "ใช้เป็นบริบทของการเปลี่ยนสัญญา ไม่ใช่สัญญาณทิศทาง" in article
 
 
 def test_pending_order_condition_is_rendered_without_name_error():
