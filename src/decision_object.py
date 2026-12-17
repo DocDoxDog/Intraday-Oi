@@ -1814,7 +1814,7 @@ def _render_status_only_trade_card(
 def render_trade_plan_card(decision: DecisionObject) -> str:
     """Render a validated ticket or an explicit fail-closed status card."""
     active_status = str(decision.active_trade.get("status") or "").upper()
-    has_active = active_status in {"RUNNING", "TP1_SECURED", "TRAILING"}
+    has_active = active_status in {"PENDING", "OPEN", "RUNNING", "TP1_SECURED", "TRAILING"}
     if has_active:
         active = decision.active_trade
         outcome = active.get("outcome_snapshot") or {}
@@ -1825,12 +1825,18 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
             else "SELL" if active_direction.startswith("SHORT")
             else ""
         )
+        is_pending = active_status in {"PENDING", "OPEN"}
         active_ticket = {
             "direction": active_side,
             "order_type": active.get("order_type") or active_order.get("order_type") or outcome.get("order_type"),
             "entry_price": active.get("entry"),
-            "sl": active.get("active_stop") or active_order.get("active_stop") or active_order.get("original_stop"),
-            "targets": list(active.get("targets") or [])[:5],
+            "sl": (
+                active.get("original_stop") or active_order.get("original_stop")
+                if is_pending
+                else active.get("active_stop") or active.get("original_stop")
+                or active_order.get("active_stop") or active_order.get("original_stop")
+            ),
+            "targets": list(active.get("targets") or outcome.get("targets") or [])[:5],
             "plan_complete": True,
         }
         ticket = _validated_ticket(
@@ -1845,13 +1851,20 @@ def render_trade_plan_card(decision: DecisionObject) -> str:
                 reason=decision.no_trade_reason or "ข้อมูลสถานะออเดอร์เดิมไม่ครบหรือไม่ผ่าน validation",
                 note="พบสถานะออเดอร์เดิม แต่ระบบยืนยันข้อมูลสำหรับจัดการสถานะไม่ได้ จึงไม่สร้างหรือแก้ไขคำสั่งจากข้อมูลที่ไม่ครบ",
             )
+        issued_at = _observed_ict(active.get("origin_as_of") or decision.as_of_ict)
+        expires_at = str(active.get("expires_at_ict") or decision.expires_at_ict)
+        role = (
+            "PENDING ORDER — แผนเดิมยังไม่ถูกใช้"
+            if is_pending
+            else "ACTIVE POSITION — แผนเดิม"
+        )
         blocks = [
             f"🎯 <b>XAUUSD TRADE TICKET — {decision.as_of_ict} น.</b>",
             *_ticket_lines(
                 ticket,
-                role="ACTIVE POSITION",
-                issued_at=decision.as_of_ict,
-                expires_at=decision.expires_at_ict,
+                role=role,
+                issued_at=issued_at,
+                expires_at=expires_at,
             ),
         ]
         return sanitize_customer_card("\n".join(blocks), card="trade")
