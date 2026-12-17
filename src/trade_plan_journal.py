@@ -850,6 +850,8 @@ def sync_active_trade_plan(
     def _finalize_state(plan: dict[str, Any], path: dict[str, Any]) -> dict[str, Any]:
         snapshot = plan.get("outcome_snapshot") or {}
         expiry_raw = snapshot.get("expires_at_utc") if isinstance(snapshot, dict) else None
+        if not expiry_raw and plan.get("as_of"):
+            expiry_raw = desk_note_schedule(plan.get("as_of")).get("valid_until")
         expiry_dt = _bar_time({"ts_utc": expiry_raw}) if expiry_raw else None
         expired_unfilled = bool(
             str(plan.get("status") or "").upper() == "PENDING"
