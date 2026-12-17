@@ -117,7 +117,7 @@ def test_article_explains_effect_of_per_strike_oi_change():
 
 def test_article_uses_one_oi_limit_and_adds_institutional_mechanism_context():
     article = build_human_article(_sample(), {}, {})
-    assert "ΔOI แสดงการเปลี่ยนยอดคงค้าง" in article
+    assert "ΔOI บอกการเปลี่ยนยอดคงค้าง" in article
     assert "inventory ของ dealer จริง" not in article
     assert "ในมุม dealer" not in article
     assert "กลไกตลาดและผู้เล่นสถาบัน" in article
