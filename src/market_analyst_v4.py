@@ -706,9 +706,9 @@ def render_customer_report(
             expectation = "ยังไม่มีฝั่งใดได้เปรียบชัดเจน รอให้ราคายืนยันการผ่านหรือหลุดระดับสำคัญก่อนเปลี่ยนมุมมอง"
 
     sections = [
-        "<b>มุมมองตลาด:</b>\\n" + escape(market_view, quote=False),
-        "<b>OI และ Options:</b>\\n" + escape(options_view, quote=False),
-        "<b>ความคาดหวังหลัก:</b>\\n" + escape(expectation, quote=False),
+        "<b>มุมมองตลาด:</b>\n" + escape(market_view, quote=False),
+        "<b>OI และ Options:</b>\n" + escape(options_view, quote=False),
+        "<b>ความคาดหวังหลัก:</b>\n" + escape(expectation, quote=False),
     ]
 
     # Macro releases remain in the same analysis message, with localized labels and source values.
@@ -718,7 +718,7 @@ def render_customer_report(
     except Exception:
         news_text = ""
     if news_text.strip():
-        sections.append("<b>ข่าวและปัจจัยเศรษฐกิจ:</b>\\n" + escape(news_text.strip(), quote=False))
+        sections.append("<b>ข่าวและปัจจัยเศรษฐกิจ:</b>\n" + escape(news_text.strip(), quote=False))
 
     safe_sections = [sanitize_customer_card(section, card="analysis") for section in sections]
     safe_sections = [item for item in safe_sections if item]
@@ -726,7 +726,7 @@ def render_customer_report(
         fallback = render_market_analysis_card(decision)
         return fallback, render_trade_plan_card(decision)
 
-    analysis = "\\n\\n".join(header) + "\\n\\n" + "\\n\\n".join(safe_sections)
+    analysis = "\n\n".join(header) + "\n\n" + "\n\n".join(safe_sections)
     analysis = sanitize_customer_card(analysis, card="analysis")
 
     trade_decision = decision
