@@ -202,11 +202,14 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
     analysis, trade_plan = render_customer_report(parsed, ai_result, decision)
 
     assert "🏛️ <b>XAUUSD ANALYSIS —" in analysis
-    assert "CFD: 4,142.00 | FUT: 4,156.64 | BASIS: +14.64" in analysis
+    assert "CFD: 4,142.00 | Fut: 4,156.64 | Diff: +14.64" in analysis
     assert "IV: 21.69% | DTE: 0.99 วัน" in analysis
-    assert "NET GEX:" in analysis and "GAMMA:" in analysis
-    assert "PUT WALL:" in analysis and "CALL WALL:" in analysis
-    assert "ราคากำลังทดสอบขอบบนของกรอบ" in analysis
+    assert "ค่า GEX:" in analysis and "Gamma:" in analysis
+    assert "Put Wall:" in analysis and "Call Wall:" in analysis
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
+    assert "ราคากำลังทดสอบขอบบนของกรอบ" not in analysis
     assert "IV ระยะสั้นสะท้อนความไม่แน่นอน" not in analysis
     assert "Executive Thesis" not in analysis
     assert "Derivatives and Volatility Microstructure Analysis" not in analysis
@@ -282,6 +285,15 @@ def test_customer_report_never_falls_back_to_legacy_fragmented_analysis():
 
 def test_customer_report_uses_one_integrated_macro_aware_story():
     parsed = _parsed()
+    parsed["news_context"] = [{
+        "headline": "US CPI",
+        "actual": "3.1%",
+        "forecast": "2.9%",
+        "previous": "2.8%",
+        "impact_tier": "HIGH",
+        "freshness": "FRESH",
+        "event_phase": "RELEASED",
+    }]
     story = (
         "ราคาทองยังแกว่งในกรอบและยังไม่มีแรงยืนยันให้เลือกทาง "
         "ตัวเลข CPI ออกมาสูงกว่าคาดเมื่อเทียบ Actual 3.1% กับ Forecast 2.9% "
@@ -302,9 +314,10 @@ def test_customer_report_uses_one_integrated_macro_aware_story():
     decision = build_decision_object(parsed, ai_result)
     analysis, _ = render_customer_report(parsed, ai_result, decision)
 
-    assert analysis.count(story) == 1
-    assert "Actual 3.1%" in analysis
-    assert "Forecast 2.9%" in analysis
+    assert story not in analysis
+    assert "ดัชนีราคาผู้บริโภคสหรัฐฯ (CPI)" in analysis
+    assert "ผลจริง: 3.1%" in analysis
+    assert "คาดการณ์: 2.9%" in analysis
     assert "baseline ยังไม่ครบ" not in analysis
     assert "ข้อความ macro ซ้ำ" not in analysis
     assert analysis.count("🏛️ <b>XAUUSD ANALYSIS") == 1
@@ -327,7 +340,10 @@ def test_customer_report_uses_deterministic_unified_narrative_when_gemini_fails(
     analysis, _ = render_customer_report(parsed, fallback, decision)
 
     expected = fallback["_market_analyst_v3"]["narrative"]["market_analysis"]
-    assert expected in analysis
+    assert expected not in analysis
+    assert "<b>มุมมองตลาด:</b>" in analysis
+    assert "<b>OI และ Options:</b>" in analysis
+    assert "<b>ความคาดหวังหลัก:</b>" in analysis
     assert "ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียว" not in analysis
     assert "NOW" not in analysis
     assert "CHANGE" not in analysis
