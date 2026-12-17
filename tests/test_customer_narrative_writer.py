@@ -83,7 +83,7 @@ def test_article_reads_like_a_connected_market_note():
     assert "3,807.58" in article
     assert "3,777.58" in article
     assert "3,832.58" in article
-    assert "ΔOI แสดงการเปลี่ยนยอดคงค้าง" in article
+    assert "ΔOI บอกการเปลี่ยนยอดคงค้าง" in article
     assert "PRICE JOURNEY" not in article
     assert "POSITIONING —" not in article
     assert "DEALER MECHANISM" not in article
@@ -112,7 +112,7 @@ def test_article_explains_effect_of_per_strike_oi_change():
     assert "อยู่เหนือราคาและกำลังเป็นจุดที่ต้องพิสูจน์" in article
     assert "PUT เพิ่ม 90 ที่ 3,782.58" in article
     assert "อยู่ใต้ราคาและมีลักษณะเป็นฐานมากกว่า" in article
-    assert "OI บอกการเปลี่ยนสถานะได้" in article
+    assert "ΔOI บอกการเปลี่ยนยอดคงค้าง" in article
 
 
 def test_article_uses_one_oi_limit_and_adds_institutional_mechanism_context():
@@ -198,7 +198,7 @@ def test_article_surfaces_verified_expiry_roll_hypothesis():
     article = build_human_article(parsed, {}, {})
 
     assert "Expiry G1 → G2" in article
-    assert "possible roll" in article
+    assert "มีลักษณะเป็นการย้าย OI ที่อาจเกิดขึ้น" in article
     assert "ไม่ใช้เป็น direction เดี่ยว" in article
 
 
