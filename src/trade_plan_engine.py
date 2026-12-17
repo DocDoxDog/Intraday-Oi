@@ -141,8 +141,8 @@ def evaluate_active_trade_state(
         "entry": entry,
         "original_stop": original_stop,
         "active_stop": active_stop,
-        "targets": targets[:4],
-        "rr": rr[:4],
+        "targets": targets[:5],
+        "rr": rr[:5],
         "origin_as_of": plan.get("as_of") or snapshot.get("origin_as_of"),
         "entry_hit_at": entry_hit_at,
         "hit_tps": hit_tps,
@@ -233,7 +233,7 @@ def evaluate_active_trade_state(
         result["active_stop_reason"] = "STOP_HIT"
         return result
 
-    for index, target in enumerate(targets[:4], start=1):
+    for index, target in enumerate(targets[:5], start=1):
         hit = current_price >= target if long_side else current_price <= target
         if hit and index not in hit_tps:
             hit_tps.append(index)
@@ -242,7 +242,7 @@ def evaluate_active_trade_state(
     result["hit_tps"] = hit_tps
     result["tp_hit_times"] = hit_times
 
-    final_target_index = len(targets[:4])
+    final_target_index = len(targets[:5])
     if final_target_index and final_target_index in hit_tps:
         final_target = targets[final_target_index - 1]
         result["status"] = f"TP{final_target_index}"
@@ -296,8 +296,8 @@ def apply_active_trade_state(
         "stop": active_trade_state.get("active_stop"),
         "original_stop": active_trade_state.get("original_stop"),
         "active_stop": active_trade_state.get("active_stop"),
-        "targets": list(active_trade_state.get("targets") or [])[:4],
-        "rr": list(active_trade_state.get("rr") or [])[:4],
+        "targets": list(active_trade_state.get("targets") or [])[:5],
+        "rr": list(active_trade_state.get("rr") or [])[:5],
         "hit_tps": list(active_trade_state.get("hit_tps") or []),
         "current_price": active_trade_state.get("current_price"),
         "unrealized_points": active_trade_state.get("unrealized_points"),
