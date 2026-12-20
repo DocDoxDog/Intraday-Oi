@@ -32,7 +32,7 @@ from src.tv_chart import (
     _spot_reference_price, _tick_step,
 )
 
-BARS = 115
+BARS = 150
 HISTORY = 250
 MIN_BARS = 30
 GOLD = "#facc15"
@@ -378,7 +378,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
 
     spot = _spot_reference_price(parsed)
     current = spot or _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or history[-1]["close"]
-    candles = history[-(72 if tf == "h1" else BARS):]
+    candles = history[-BARS:]
     off = len(history) - len(candles)
     count = len(candles)
 

@@ -140,8 +140,8 @@ def test_tv_chart_keeps_sub_one_r_pending_setup_for_visualisation():
 
 def test_tv_chart_uses_reference_history_and_future_lane_constants():
     import src.tv_chart as tv_chart
-    assert tv_chart.BARS["m15"] == 115
-    assert tv_chart.BARS["h1"] == 115
+    assert tv_chart.BARS["m15"] == 150
+    assert tv_chart.BARS["h1"] == 150
     assert tv_chart.FUTURE_SLOTS == 18
 
 
@@ -170,8 +170,8 @@ def test_tv_chart_filters_flat_dead_candles_before_latest_slice():
         "open": 3600.0, "high": 3600.0, "low": 3600.0, "close": 3600.0,
     })
     parsed = {"technical_context": {"ohlcv": {"m15": rows}}}
-    candles = tv_chart._extract_candles(parsed, "m15", 115)
-    assert len(candles) == 115
+    candles = tv_chart._extract_candles(parsed, "m15", 150)
+    assert len(candles) == 150
     assert all(not (c["high"] == c["low"] and c["open"] == c["close"]) for c in candles)
 
 def test_tv_chart_oi_profile_is_right_anchored_and_both_bars_extend_left():

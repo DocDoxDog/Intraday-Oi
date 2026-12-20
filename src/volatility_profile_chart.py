@@ -42,7 +42,7 @@ def _n(value: Any) -> float | None:
         return None
 
 
-def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 115, *, market_profile: str = "GOLD_COMPOSITE") -> list[dict[str, Any]]:
+def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 150, *, market_profile: str = "GOLD_COMPOSITE") -> list[dict[str, Any]]:
     """Return only bars whose entire interval belongs to an OPEN gold session.
 
     Closed and close-only bars are excluded even when they contain a large
@@ -390,7 +390,7 @@ def render_volatility_profile(
     _font_setup()
 
     anchor = build_cfd_price_anchor(parsed)
-    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=96)
+    candles = _cfd_ohlcv(parsed, timeframe=timeframe, limit=150)
     if not candles:
         raise ValueError("VOL_PROFILE_NO_CFD_OHLC")
 

@@ -41,7 +41,9 @@ GAMMA_NEG_FILL = "#704f4f"
 SD_COLORS = {1: "#67e8f9", 2: "#c4b5fd", 3: "#f9a8d4"}
 ICT = timezone(timedelta(hours=7))
 
-BARS = {"m15": 115, "h1": 115}
+# Keep one full intraday day for M15 and roughly one trading week for H1.
+# The upstream Twelve Data request already fetches more than this window.
+BARS = {"m15": 150, "h1": 150}
 TF_LABEL = {"m15": "M15", "h1": "H1"}
 MIN_BARS = 30
 FUTURE_SLOTS = 18
