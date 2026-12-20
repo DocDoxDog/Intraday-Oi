@@ -148,3 +148,31 @@ TEST → DATA/STORAGE → POINT-IN-TIME VALIDATION → MODEL LEAGUE → ABLATION
 The loop runs every 12 hours and on research-code changes through `.github/workflows/continuous-improvement.yml`. It writes `research/output/continuous_improvement_report.json`. A synthetic smoke-test winner can never be treated as the live winner.
 
 Supabase Storage cleanup is manual-only and dry-run by default. The collector enumerates the full object set before deleting, then verifies the remaining count, preventing the previous offset-pagination deletion bug from silently leaving objects behind.
+
+## Trade-plan continuity and outcome lifecycle
+
+Trade-plan delivery remains available in its existing Telegram format, but a
+plan is designed to keep one continuous identity from creation through outcome.
+The additive migration
+`supabase/migrations/20261221010000_trade_plan_lifecycle_events.sql` adds an
+append-only `trade_plan_events` stream and channel-scoped
+`trade_plan_delivery_receipts`. The current `trade_plan_journal` row remains
+the projection used by existing outcome consumers.
+
+The lifecycle core is in `src/plan_lifecycle.py`. It provides deterministic
+transitions, stable event keys for heartbeat retries, material-plan-change
+detection, and conservative outcome buckets. It does not place orders and does
+not treat a Telegram message as execution evidence.
+
+Rollout order:
+
+1. Apply the lifecycle migration to the target Supabase project.
+2. Deploy the application code containing the lifecycle writer.
+3. Verify that each new pending plan has one `PLAN_CREATED` event and that a
+   repeated heartbeat does not create a duplicate event.
+4. Add the transition reconciliation worker to the production heartbeat before
+   enabling channel-level lifecycle notifications.
+
+The detailed Analyst Companion and lifecycle contract is documented in
+`docs/ANALYST_COMPANION_AND_PLAN_LIFECYCLE_V1.md`. Telegram and Discord are
+delivery surfaces; plan state and outcome truth remain in Supabase.

@@ -10,6 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.trade_plan_engine import evaluate_active_trade_state
+from src.plan_lifecycle import PlanTransition, make_transition
 
 
 def _num(v: Any) -> float | None:
@@ -389,7 +390,83 @@ def persist_trade_plan_journal(
     return len(result.data or rows)
 
 
-ACTIVE_STATUSES = ("OPEN", "PENDING", "RUNNING", "TP1_SECURED", "TRAILING")
+def persist_plan_transition(
+    client: Any,
+    transition: PlanTransition,
+    *,
+    update_projection: bool = True,
+) -> bool:
+    """Append one lifecycle event exactly once and advance its projection.
+
+    Delivery code must call this before sending Telegram or Discord. The
+    unique ``(plan_id, event_key)`` constraint makes heartbeat retries safe;
+    a repeated event returns ``False`` and must not produce another message.
+    """
+    row = transition.as_dict()
+    result = client.table("trade_plan_events").upsert(
+        {
+            "plan_id": row["plan_id"],
+            "event_key": row["event_key"],
+            "event_type": row["event_type"],
+            "previous_status": row["previous_status"],
+            "new_status": row["new_status"],
+            "event_time": row["event_time"],
+            "price": row["price"],
+            "evidence": row["evidence"],
+            "outcome_snapshot": row["outcome_snapshot"],
+        },
+        on_conflict="plan_id,event_key",
+        ignore_duplicates=True,
+    ).execute()
+    inserted = bool(result.data)
+    if inserted and update_projection:
+        client.table("trade_plan_journal").update({
+            "status": transition.new_status,
+            "updated_at": transition.event_time,
+            "last_event_id": (result.data[0] or {}).get("event_id"),
+        }).eq("plan_id", transition.plan_id).eq(
+            "status", transition.previous_status
+        ).execute()
+    return inserted
+
+
+def load_plan_events(client: Any, plan_id: str) -> list[dict[str, Any]]:
+    """Return append-only lifecycle history in event-time order."""
+    result = (
+        client.table("trade_plan_events")
+        .select(
+            "event_id,plan_id,event_key,event_type,previous_status,new_status,"
+            "event_time,price,evidence,outcome_snapshot,created_at"
+        )
+        .eq("plan_id", str(plan_id))
+        .order("event_time", desc=False)
+        .limit(500)
+        .execute()
+    )
+    return list(result.data or [])
+
+
+ACTIVE_STATUSES = (
+    "OPEN",
+    "CREATED",
+    "PENDING",
+    "TRIGGERED",
+    "CONFIRMED",
+    "RUNNING",
+    "TP1",
+    "TP2",
+    "TP3",
+    "TP4",
+    "TP5",
+    "TP1_HIT",
+    "TP2_HIT",
+    "TP3_HIT",
+    "TP4_HIT",
+    "TP5_HIT",
+    "BREAKEVEN",
+    "TP1_SECURED",
+    "TRAILING",
+)
 
 
 def _instrument(parsed: dict[str, Any]) -> str:
@@ -406,7 +483,7 @@ def load_active_trade_plan(client: Any, instrument: str) -> dict[str, Any] | Non
         .select(
             "plan_id,instrument,as_of,route,side,state_at_creation,entry,stop,targets,"
             "status,entry_hit_at,sl_hit_at,tp1_hit_at,tp2_hit_at,tp3_hit_at,"
-            "outcome_snapshot,r_multiple,exit_price"
+            "outcome_snapshot,r_multiple,exit_price,lifecycle_version,last_event_id,updated_at"
         )
         .eq("instrument", instrument)
         .in_("status", list(ACTIVE_STATUSES))
@@ -781,6 +858,27 @@ def _insert_pending_plan(
         "outcome_snapshot": outcome_snapshot,
     }
     client.table("trade_plan_journal").insert([row]).execute()
+    # The projection is inserted as PENDING for compatibility with the
+    # existing active-plan evaluator.  The event stream starts at CREATED so
+    # the plan has an auditable origin even when the first heartbeat is retried.
+    try:
+        persist_plan_transition(
+            client,
+            make_transition(
+                {"plan_id": plan_id, "status": "CREATED"},
+                "PENDING",
+                "PLAN_CREATED",
+                _now(parsed),
+                price=_num(parsed.get("cfd_price")),
+                evidence=row["evidence_snapshot"],
+                outcome_snapshot=outcome_snapshot,
+            ),
+            update_projection=False,
+        )
+    except Exception as exc:
+        # Keep the existing plan projection usable during additive migration
+        # rollout, but make the missing lifecycle writer visible in CI/runtime.
+        print(f"⚠️ PLAN_CREATED lifecycle event unavailable: {type(exc).__name__}: {exc}")
     return {
         **row,
         "outcome_snapshot": outcome_snapshot,
@@ -983,5 +1081,7 @@ __all__ = [
     "load_trade_statistics",
     "mark_plan_outcome",
     "persist_trade_plan_journal",
+    "persist_plan_transition",
+    "load_plan_events",
     "sync_active_trade_plan",
 ]
