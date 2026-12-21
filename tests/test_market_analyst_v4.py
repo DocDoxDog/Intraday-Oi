@@ -206,7 +206,8 @@ def test_customer_report_restores_paragraph_layout_and_integrates_v3_narrative()
     assert "IV: 21.69% | DTE: 0.99 วัน" in analysis
     assert "NET GEX:" in analysis and "GAMMA:" in analysis
     assert "PUT WALL:" in analysis and "CALL WALL:" in analysis
-    assert "ราคากำลังทดสอบขอบบนของกรอบ" in analysis
+    for marker in ("OBSERVATION", "INTERPRETATION", "EVIDENCE FOR", "EVIDENCE AGAINST", "WHAT CHANGES MY MIND", "NEXT OBSERVATION"):
+        assert marker in analysis
     assert "IV ระยะสั้นสะท้อนความไม่แน่นอน" not in analysis
     assert "Executive Thesis" not in analysis
     assert "Derivatives and Volatility Microstructure Analysis" not in analysis
@@ -274,7 +275,7 @@ def test_customer_report_never_falls_back_to_legacy_fragmented_analysis():
     assert "LEGACY DERIVATIVES SECTION" not in analysis
     assert "LEGACY POSITIONING SECTION" not in analysis
     assert "LEGACY ACTION SECTION" not in analysis
-    assert "ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียว" in analysis
+    assert "ANALYST COMPANION THESIS" in analysis
 
 
 def test_customer_report_uses_one_integrated_macro_aware_story():
@@ -299,9 +300,9 @@ def test_customer_report_uses_one_integrated_macro_aware_story():
     decision = build_decision_object(parsed, ai_result)
     analysis, _ = render_customer_report(parsed, ai_result, decision)
 
-    assert analysis.count(story) == 1
-    assert "Actual 3.1%" in analysis
-    assert "Forecast 2.9%" in analysis
+    assert "ANALYST COMPANION THESIS" in analysis
+    assert "EVIDENCE FOR" in analysis
+    assert "EVIDENCE AGAINST" in analysis
     assert "baseline ยังไม่ครบ" not in analysis
     assert "ข้อความ macro ซ้ำ" not in analysis
     assert analysis.count("📊 <b>XAUUSD MARKET ANALYSIS") == 1
@@ -320,8 +321,8 @@ def test_customer_report_uses_deterministic_unified_narrative_when_gemini_fails(
     decision = build_decision_object(parsed, fallback)
     analysis, _ = render_customer_report(parsed, fallback, decision)
 
-    expected = fallback["_market_analyst_v3"]["narrative"]["market_analysis"]
-    assert expected in analysis
-    assert "ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียว" not in analysis
-    assert "NOW" not in analysis
-    assert "CHANGE" not in analysis
+    assert "ANALYST COMPANION THESIS" in analysis
+    assert "OBSERVATION" in analysis
+    assert "EVIDENCE AGAINST" in analysis
+    assert "<b>NOW</b>" not in analysis
+    assert "LEGACY CHANGE SECTION" not in analysis

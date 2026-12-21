@@ -586,6 +586,144 @@ def _append_section_paragraphs(report: str, heading: str, paragraphs: list[str])
     return report[:next_section] + addition + report[next_section:]
 
 
+def _companion_items(value: Any, *, limit: int = 4) -> list[str]:
+    """Render thesis evidence without leaking Python dict/list representations."""
+    if isinstance(value, dict):
+        for key in ("items", "points", "values", "confirm", "conditions"):
+            if key in value:
+                return _companion_items(value.get(key), limit=limit)
+        text = " · ".join(
+            f"{key}: {val}" for key, val in value.items()
+            if val not in (None, "", [], {})
+        )
+        return [text] if text else []
+    if isinstance(value, (list, tuple, set)):
+        result: list[str] = []
+        for item in value:
+            if isinstance(item, dict):
+                result.extend(_companion_items(item, limit=1))
+            elif str(item or "").strip():
+                result.append(str(item).strip())
+            if len(result) >= limit:
+                break
+        return result[:limit]
+    text = str(value or "").strip()
+    return [text] if text else []
+
+
+def _companion_text(value: Any, default: str) -> str:
+    items = _companion_items(value, limit=1)
+    return items[0] if items else default
+
+
+def render_analyst_companion(
+    parsed: dict[str, Any],
+    ai_result: dict[str, Any],
+    decision: DecisionObject,
+) -> str:
+    """Render the fund-desk Analyst Companion brief.
+
+    This is intentionally not an LLM prose passthrough. The customer report
+    must visibly separate observed facts from interpretation and execution
+    conditions on every heartbeat.
+    """
+    state = _state(parsed, ai_result)
+    thesis = state.get("thesis") or ai_result.get("thesis") or {}
+    thesis = thesis if isinstance(thesis, dict) else {}
+    price = _n((state.get("price") or {}).get("cfd")) or _n(parsed.get("cfd_price"))
+    levels = state.get("levels") or {}
+    low = _n(levels.get("support_current"))
+    high = _n(levels.get("resistance_current"))
+    technical = state.get("technical") or {}
+    trend_text = " / ".join(
+        f"{tf.upper()} {str((technical.get(tf) or {}).get('trend') or 'ยังไม่ชัด').upper()}"
+        for tf in ("h4", "h1", "m15", "m5")
+        if isinstance(technical.get(tf), dict)
+    )
+    location = (
+        f"ราคา {_fmt(price)} อยู่ในกรอบ {_fmt(low)}–{_fmt(high)}"
+        if price is not None and low is not None and high is not None and low < price < high
+        else f"ราคาอ้างอิงล่าสุดอยู่ที่ {_fmt(price)} และยังไม่มีการยืนยัน acceptance นอกกรอบ"
+    )
+    observation = _companion_text(
+        thesis.get("observation") or thesis.get("primary_thesis"),
+        f"{location}; โครงสร้างหลาย timeframe: {trend_text or 'ยังไม่ครบ'}",
+    )
+    interpretation = _companion_text(
+        thesis.get("interpretation") or thesis.get("preferred_action"),
+        "ภาพนี้ยังเป็น context มากกว่าสัญญาณเข้า จึงไม่ควรไล่ราคากลางกรอบ",
+    )
+    evidence_for = _companion_items(thesis.get("evidence") or thesis.get("evidence_for"), limit=4)
+    evidence_against = _companion_items(
+        thesis.get("contradictions") or thesis.get("evidence_against"), limit=4
+    )
+    gamma = state.get("gamma") or {}
+    flow = state.get("flow") or state.get("order_flow") or {}
+    liquidity = state.get("liquidity") or {}
+    if not evidence_for:
+        if trend_text:
+            evidence_for.append(f"โครงสร้าง timeframe: {trend_text}")
+        if _n(gamma.get("net_gex")) is not None:
+            evidence_for.append(
+                f"Gamma / GEX: {_fmt(gamma.get('net_gex'))}; ใช้เป็นบริบท volatility ไม่ใช่ inventory dealer"
+            )
+        if flow.get("oi_change_put") is not None or flow.get("oi_change_call") is not None:
+            evidence_for.append(
+                f"ΔOI รอบล่าสุด Put {_fmt(flow.get('oi_change_put'))} · Call {_fmt(flow.get('oi_change_call'))}"
+            )
+    if not evidence_against:
+        if price is not None and low is not None and high is not None and low < price < high:
+            evidence_against.append("ราคายังอยู่ในกรอบ จึงยังไม่มี acceptance นอกกรอบ")
+        evidence_against.append("OI ไม่สามารถบอก aggressor หรือ dealer inventory ได้โดยตรง")
+    change_mind = thesis.get("invalidation") or thesis.get("what_changes_mind")
+    change_items = _companion_items(change_mind, limit=4)
+    next_observation = _companion_text(
+        thesis.get("next_observation") or thesis.get("preferred_action"),
+        "รอดูการยืนเหนือ/ต่ำกว่าขอบกรอบและผล retest ก่อนเพิ่มความเสี่ยง",
+    )
+    action = str(
+        ((ai_result.get("trade_plan") or {}).get("execution_plan") or {}).get("trade_permission")
+        or decision.action
+        or "WAIT"
+    ).upper()
+    if decision.data_truth != "FRESH":
+        action = "NO TRADE"
+
+    def bullet(items: list[str], empty: str) -> str:
+        return "\n".join(f"• {_safe(item)}" for item in items) if items else f"• {empty}"
+
+    lines = [
+        f"<b>ANALYST COMPANION THESIS:</b> {_safe(thesis.get('market_view') or thesis.get('regime') or decision.market_state)} · <b>Action:</b> {action}",
+        "",
+        "<b>1) OBSERVATION — สิ่งที่เห็นจากข้อมูล</b>",
+        f"• {_safe(observation)}",
+        f"• {_safe(location)}{(' · ' + _safe(trend_text)) if trend_text else ''}",
+        "",
+        "<b>2) INTERPRETATION — การตีความของนักวิเคราะห์</b>",
+        f"• {_safe(interpretation)}",
+        "",
+        "<b>MARKET CONTEXT — บริบทที่ใช้ประกอบการตัดสินใจ</b>",
+        f"• Gamma/GEX: {_safe(_fmt(gamma.get('net_gex')))} · IV: {_safe(_fmt((state.get('volatility') or {}).get('iv') or parsed.get('vol')))}",
+        "• OI เป็นโครงสร้างประกอบ ไม่ใช่หลักฐานว่าใครเป็นผู้ซื้อ/ผู้ขาย",
+        f"• สภาพคล่อง: {_safe(liquidity.get('gate') or 'ยังไม่มี gate ที่ยืนยัน')} · ต้องรอ price reaction ก่อนเพิ่มความเสี่ยง",
+        "",
+        "<b>3) EVIDENCE FOR — หลักฐานที่สนับสนุน thesis</b>",
+        bullet(evidence_for, "ยังไม่มีหลักฐานสนับสนุนที่แยกออกมาได้ชัดเจน"),
+        "",
+        "<b>4) EVIDENCE AGAINST — หลักฐานที่คัดค้าน thesis</b>",
+        bullet(evidence_against, "ยังไม่พบ contradiction ใหม่ แต่ต้องเฝ้าระวังการหลุดกรอบ"),
+        "",
+        "<b>5) WHAT CHANGES MY MIND — สิ่งที่จะทำให้เปลี่ยนมุมมอง</b>",
+        bullet(change_items, "ราคายืนยันทิศทางนอกกรอบและ retest ผ่าน/ไม่ผ่านอย่างชัดเจน"),
+        "",
+        "<b>6) NEXT OBSERVATION — สิ่งที่ต้องดูต่อใน heartbeat ถัดไป</b>",
+        f"• {_safe(next_observation)}",
+        "",
+        f"<b>EXECUTION:</b> {action} · Analyst Companion ไม่สร้าง Trade Plan ใหม่เพียงเพราะมี heartbeat ใหม่",
+    ]
+    return sanitize_customer_card("\n".join(lines), card="analysis")
+
+
 def render_customer_report(
     parsed: dict[str, Any],
     ai_result: dict[str, Any],
@@ -640,43 +778,10 @@ def render_customer_report(
         f"PUT WALL: {display(put_wall)} | CALL WALL: {display(call_wall)}",
     ]
 
-    unified = narrative.get("market_analysis") or narrative.get("now")
-    if isinstance(unified, str) and unified.strip():
-        story = unified.strip()
-        if not _customer_story_has_required_coverage(story, parsed):
-            deterministic_story = _deterministic_customer_story(parsed, narrative, ai_result)
-            if deterministic_story:
-                story = deterministic_story
-        paragraphs = [escape(story, quote=False)]
-    else:
-        # Do not fall back to legacy fragmented sections. The deterministic
-        # writer needs the enriched psychology layer as evidence, not only
-        # headline telemetry, before it may author a complete market note.
-        psychology = (parsed.get("raw_series") or {}).get("market_psychology") or {}
-        deterministic_story = (
-            _deterministic_customer_story(parsed, narrative, ai_result)
-            if psychology else ""
-        )
-        paragraphs = [escape(deterministic_story, quote=False)] if deterministic_story else []
-
-    if not paragraphs:
-        paragraphs = [
-            "รอบนี้ AI ยังไม่ส่งบทวิเคราะห์แบบรวมชุดเดียวที่ผ่านการตรวจสอบ "
-            "ระบบจึงงดใช้ข้อความวิเคราะห์รูปแบบเก่าและไม่อนุญาตให้เปิดสถานะใหม่"
-        ]
-
-    safe_paragraphs = [
-        sanitize_customer_card(paragraph, card="analysis")
-        for paragraph in paragraphs
-    ]
-    safe_paragraphs = [item for item in safe_paragraphs if item]
-    if not safe_paragraphs:
-        # Deterministic evidence-backed prose replaces a narrative that
-        # contains ticket fields or execution instructions.
-        fallback = render_market_analysis_card(decision)
-        return fallback, render_trade_plan_card(decision)
-
-    analysis = "\n".join(header) + "\n\n" + "\n\n".join(safe_paragraphs)
+    # The old narrative.market_analysis path is deliberately not used here.
+    # It produced a polished paragraph but collapsed observation, judgment and
+    # counter-evidence into one opaque market story.
+    analysis = "\n".join(header) + "\n\n" + render_analyst_companion(parsed, ai_result, decision)
     analysis = sanitize_customer_card(analysis, card="analysis")
 
 

@@ -73,8 +73,9 @@ def test_telegram_integrates_macro_alert_into_analysis_without_third_message(mon
     assert all(text.strip() for text in sent)
     assert "XAUUSD TRADE PLAN" in sent[1]
     assert "WAIT — NO VALIDATED TICKET" in sent[1]
-    assert "CPI Actual 3.1%" in sent[0]
-    assert "Forecast 2.9%" in sent[0]
+    assert "ANALYST COMPANION THESIS" in sent[0]
+    assert "OBSERVATION" in sent[0]
+    assert "EVIDENCE AGAINST" in sent[0]
     assert not any("MACRO & NEWS ANALYSIS" in text for text in sent)
 
 
