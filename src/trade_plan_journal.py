@@ -390,6 +390,111 @@ def persist_trade_plan_journal(
     return len(result.data or rows)
 
 
+def _legacy_lifecycle_status(plan: dict[str, Any]) -> str:
+    """Translate compatibility statuses into the canonical lifecycle state."""
+    stored = str(plan.get("lifecycle_status") or "").upper()
+    legacy = str(plan.get("status") or "PENDING").upper()
+    if stored and not (stored == "PENDING" and legacy not in {"OPEN", "PENDING"}):
+        return stored
+    return {
+        "OPEN": "PENDING",
+        "PENDING": "PENDING",
+        "RUNNING": "RUNNING",
+        "TP1_SECURED": "TP1_HIT",
+        "TRAILING": "TP1_HIT",
+        "TP1": "TP1_HIT",
+        "TP2": "TP2_HIT",
+        "TP3": "TP3_HIT",
+        "TP4": "TP4_HIT",
+        "TP5": "TP5_HIT",
+        "SL": "SL_HIT",
+        "BREAKEVEN": "BREAKEVEN",
+        "INVALIDATED": "INVALIDATED",
+        "EXPIRED": "EXPIRED",
+        "CLOSED": "CLOSED",
+    }.get(legacy, "PENDING")
+
+
+def _lifecycle_target_status(state: dict[str, Any]) -> str:
+    status = str(state.get("lifecycle_state") or state.get("status") or "PENDING").upper()
+    return {
+        "OPEN": "PENDING",
+        "PENDING": "PENDING",
+        "RUNNING": "RUNNING",
+        "TP1_SECURED": "TP1_HIT",
+        "TRAILING": "TP1_HIT",
+        "TP1": "TP1_HIT",
+        "TP2": "TP2_HIT",
+        "TP3": "TP3_HIT",
+        "TP4": "TP4_HIT",
+        "TP5": "TP5_HIT",
+        "SL": "SL_HIT",
+        "BREAKEVEN": "BREAKEVEN",
+        "INVALIDATED": "INVALIDATED",
+        "EXPIRED": "EXPIRED",
+        "CLOSED": "CLOSED",
+    }.get(status, "PENDING")
+
+
+def _lifecycle_event_type(status: str) -> str:
+    if status == "RUNNING":
+        return "ENTRY_CONFIRMED"
+    if status.endswith("_HIT"):
+        return status
+    return {
+        "PENDING": "PLAN_CREATED",
+        "INVALIDATED": "INVALIDATED",
+        "EXPIRED": "EXPIRED",
+        "BREAKEVEN": "BREAKEVEN",
+        "CLOSED": "PLAN_CLOSED",
+    }.get(status, status)
+
+
+def _persist_reconciliation_transition(
+    client: Any,
+    plan: dict[str, Any],
+    state: dict[str, Any],
+    now: datetime,
+) -> dict[str, Any] | None:
+    """Persist new evaluator state while retaining legacy projection status."""
+    previous = _legacy_lifecycle_status(plan)
+    target = _lifecycle_target_status(state)
+    if previous == target:
+        return None
+    transitions: list[tuple[str, str]] = []
+    # A single OHLC bar can contain fill and target/stop. Preserve both facts.
+    if previous == "PENDING" and target not in {"RUNNING", "INVALIDATED", "EXPIRED", "SUPERSEDED"}:
+        transitions.append(("RUNNING", "ENTRY_CONFIRMED"))
+        previous = "RUNNING"
+    transitions.append((target, _lifecycle_event_type(target)))
+    latest: dict[str, Any] | None = None
+    current = previous if transitions and transitions[0][0] == "RUNNING" else _legacy_lifecycle_status(plan)
+    for next_status, event_type in transitions:
+        transition_plan = {"plan_id": plan.get("plan_id"), "status": current}
+        transition = make_transition(
+            transition_plan,
+            next_status,
+            event_type,
+            now,
+            price=_num(state.get("exit_price") or state.get("current_price")),
+            evidence={
+                "source": "active_trade_reconciliation",
+                "legacy_status": state.get("status"),
+                "early_exit": state.get("early_exit"),
+                "early_exit_reason": state.get("early_exit_reason"),
+            },
+            outcome_snapshot=state,
+            bar_time=state.get("closed_at") or state.get("entry_hit_at"),
+        )
+        if persist_plan_transition(client, transition, update_projection=True):
+            latest = transition.as_dict()
+        current = next_status
+    if latest:
+        state["lifecycle_status"] = target
+        state["lifecycle_event"] = latest
+    return latest
+
+
 def persist_plan_transition(
     client: Any,
     transition: PlanTransition,
@@ -421,11 +526,12 @@ def persist_plan_transition(
     inserted = bool(result.data)
     if inserted and update_projection:
         client.table("trade_plan_journal").update({
-            "status": transition.new_status,
+            "lifecycle_status": transition.new_status,
+            "last_event_key": transition.event_key,
             "updated_at": transition.event_time,
             "last_event_id": (result.data[0] or {}).get("event_id"),
         }).eq("plan_id", transition.plan_id).eq(
-            "status", transition.previous_status
+            "lifecycle_status", transition.previous_status
         ).execute()
     return inserted
 
@@ -483,7 +589,7 @@ def load_active_trade_plan(client: Any, instrument: str) -> dict[str, Any] | Non
         .select(
             "plan_id,instrument,as_of,route,side,state_at_creation,entry,stop,targets,"
             "status,entry_hit_at,sl_hit_at,tp1_hit_at,tp2_hit_at,tp3_hit_at,"
-            "outcome_snapshot,r_multiple,exit_price,lifecycle_version,last_event_id,updated_at"
+            "outcome_snapshot,r_multiple,exit_price,lifecycle_status,lifecycle_version,last_event_id,updated_at"
         )
         .eq("instrument", instrument)
         .in_("status", list(ACTIVE_STATUSES))
@@ -855,32 +961,38 @@ def _insert_pending_plan(
             "active_order": _pending_payload(order),
         },
         "status": "PENDING",
+        "lifecycle_status": "PENDING",
         "outcome_snapshot": outcome_snapshot,
     }
     client.table("trade_plan_journal").insert([row]).execute()
     # The projection is inserted as PENDING for compatibility with the
     # existing active-plan evaluator.  The event stream starts at CREATED so
     # the plan has an auditable origin even when the first heartbeat is retried.
+    created_event: dict[str, Any] | None = None
     try:
-        persist_plan_transition(
+        created_transition = make_transition(
+            {"plan_id": plan_id, "status": "CREATED"},
+            "PENDING",
+            "PLAN_CREATED",
+            _now(parsed),
+            price=_num(parsed.get("cfd_price")),
+            evidence=row["evidence_snapshot"],
+            outcome_snapshot=outcome_snapshot,
+        )
+        inserted = persist_plan_transition(
             client,
-            make_transition(
-                {"plan_id": plan_id, "status": "CREATED"},
-                "PENDING",
-                "PLAN_CREATED",
-                _now(parsed),
-                price=_num(parsed.get("cfd_price")),
-                evidence=row["evidence_snapshot"],
-                outcome_snapshot=outcome_snapshot,
-            ),
+            created_transition,
             update_projection=False,
         )
+        if inserted:
+            created_event = created_transition.as_dict()
     except Exception as exc:
         # Keep the existing plan projection usable during additive migration
         # rollout, but make the missing lifecycle writer visible in CI/runtime.
         print(f"⚠️ PLAN_CREATED lifecycle event unavailable: {type(exc).__name__}: {exc}")
     return {
         **row,
+        "lifecycle_event": created_event,
         "outcome_snapshot": outcome_snapshot,
     }
 
@@ -947,6 +1059,12 @@ def sync_active_trade_plan(
             entry_touched=bool(path.get("entry_touched")),
         )
         state["origin_as_of"] = plan.get("as_of")
+        try:
+            _persist_reconciliation_transition(client, plan, state, now)
+        except Exception as exc:
+            # Additive rollout: the compatibility projection still updates when
+            # the new event table has not been deployed in the target database.
+            print(f"⚠️ lifecycle transition persistence unavailable: {type(exc).__name__}: {exc}")
         state["stats"] = load_trade_statistics(client, instrument)
         _update_plan(client, str(plan["plan_id"]), state)
         return state
@@ -1007,6 +1125,10 @@ def sync_active_trade_plan(
                         "exit_price": current,
                     }
                     _update_plan(client, str(active["plan_id"]), invalid)
+                    try:
+                        _persist_reconciliation_transition(client, active, invalid, now)
+                    except Exception as exc:
+                        print(f"⚠️ invalidation event persistence unavailable: {type(exc).__name__}: {exc}")
                     closed_trade_state = invalid | {
                         "plan_id": active.get("plan_id"),
                         "entry": active.get("entry"),
@@ -1044,6 +1166,9 @@ def sync_active_trade_plan(
             raw_series=parsed.get("raw_series") or {},
             now=now,
         )
+        if inserted.get("lifecycle_event"):
+            next_state["lifecycle_event"] = inserted["lifecycle_event"]
+            next_state["lifecycle_status"] = "PENDING"
         next_state["stats"] = load_trade_statistics(client, instrument)
         if closed_trade_state:
             next_state["closed_trade"] = closed_trade_state

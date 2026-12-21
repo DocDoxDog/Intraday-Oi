@@ -56,6 +56,8 @@ from src.multi_domain_engine import build_multi_domain_context
 from src.trade_plan_engine import build_trade_execution_plan, apply_active_trade_state
 from src.historical_memory import load_multi_timeframe_memory
 from src.trade_plan_journal import append_signal_plan_ledger, persist_trade_plan_journal, sync_active_trade_plan
+from src.thesis_memory import persist_thesis_memory
+from src.plan_lifecycle_delivery import render_telegram_lifecycle_update, build_discord_lifecycle_payload
 from src.expiry_intelligence import build_expiry_intelligence
 from src.plan_outcome_engine import evaluate_open_trade_plans
 from intelligence.news.free_feed import collect_free_news
@@ -2074,6 +2076,21 @@ def run():
             )
         )
 
+    # Persist the Analyst Companion thesis independently of the executable
+    # plan, so a refreshed heartbeat does not create a new trade ticket.
+    try:
+        thesis_memory = persist_thesis_memory(get_client(), parsed, ai_result)
+        parsed.setdefault("raw_series", {})["thesis_memory"] = thesis_memory
+        print(
+            "    thesis memory: key={} event={} heartbeat={}".format(
+                thesis_memory.get("thesis_key"),
+                thesis_memory.get("event_type"),
+                thesis_memory.get("heartbeat_count"),
+            )
+        )
+    except Exception as thesis_error:
+        print(f"⚠️  Analyst thesis memory unavailable; live path continues: {thesis_error}", file=sys.stderr)
+
     # Compact Git quant archive: structured evidence only, never PNG images.
     try:
         # GitHub stores non-OI evidence only. Full OI/options snapshots remain in Supabase.
@@ -2275,6 +2292,35 @@ def run():
             "    ❌ Customer delivery blocked: no authorized Telegram recipients",
             file=sys.stderr,
         )
+
+    # Lifecycle events are durable, material plan changes. Deliver them from
+    # the canonical plan identity, independently of the analyst-bundle
+    # cooldown, and let the outbox deduplicate per recipient/event.
+    lifecycle_event = (active_trade_state or {}).get("lifecycle_event") or {}
+    lifecycle_event_key = str(lifecycle_event.get("event_key") or "").strip()
+    if delivery_enabled and chat_ids and lifecycle_event_key:
+        lifecycle_plan_id = str(
+            (active_trade_state or {}).get("plan_id")
+            or lifecycle_event.get("plan_id")
+            or "unknown"
+        )
+        lifecycle_event_id = f"plan-lifecycle:{lifecycle_plan_id}:{lifecycle_event_key}"
+        try:
+            lifecycle_text = render_telegram_lifecycle_update(active_trade_state or {})
+            lifecycle_sent = _send_telegram_event_with_outbox(
+                lifecycle_text,
+                chat_ids=chat_ids,
+                event_id=lifecycle_event_id,
+                phase="PLAN_LIFECYCLE",
+                source="telegram_plan_lifecycle",
+                audit_sink=pending_delivery_events,
+            )
+            print(f"✅ Lifecycle Telegram update delivered to {len(lifecycle_sent)} recipient(s)")
+        except Exception as lifecycle_error:
+            print(
+                f"⚠️  Telegram lifecycle update failed; will retry from outbox: {lifecycle_error}",
+                file=sys.stderr,
+            )
 
     if delivery_enabled and chat_ids and daily_news_brief:
         brief_kind, brief_text = daily_news_brief
@@ -2597,6 +2643,7 @@ def run():
                     ("05_chart_h1.png", market_story_h1_bytes),
                     ("06_smc_structure.png", smc_chart_bytes),
                 ],
+                lifecycle_state=active_trade_state,
             )
         except Exception as e:
             # Discord is an additional delivery sink; it must never block

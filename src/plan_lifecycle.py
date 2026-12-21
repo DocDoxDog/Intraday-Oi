@@ -38,7 +38,10 @@ ACTIVE_STATES = frozenset({
 
 _ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
     "CREATED": frozenset({"PENDING", "INVALIDATED", "EXPIRED", "SUPERSEDED"}),
-    "PENDING": frozenset({"TRIGGERED", "INVALIDATED", "EXPIRED", "SUPERSEDED"}),
+    # The OHLC reconciliation path can observe a pending trigger and confirmed
+    # entry in one closed-bar replay. Keep the direct edge auditable instead of
+    # inventing a second heartbeat solely to manufacture intermediate states.
+    "PENDING": frozenset({"TRIGGERED", "RUNNING", "INVALIDATED", "EXPIRED", "SUPERSEDED"}),
     "TRIGGERED": frozenset({"CONFIRMED", "RUNNING", "INVALIDATED", "EXPIRED", "SUPERSEDED"}),
     "CONFIRMED": frozenset({"RUNNING", "INVALIDATED", "EXPIRED", "SUPERSEDED"}),
     "RUNNING": frozenset({"TP1_HIT", "TP2_HIT", "TP3_HIT", "TP4_HIT", "TP5_HIT", "BREAKEVEN", "SL_HIT", "CLOSED", "INVALIDATED"}),
