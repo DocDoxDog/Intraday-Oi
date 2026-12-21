@@ -672,7 +672,7 @@ def record_delivery_event(
 
 
 def get_active_chat_ids() -> list[str]:
-    """Return customer delivery recipients after applying explicit entitlements."""
+    """Return Telegram recipients from Supabase plus explicit hardcoded exceptions."""
     from src.customer_access import resolve_telegram_access
 
     try:
@@ -691,7 +691,11 @@ def get_active_chat_ids() -> list[str]:
             .data
             or []
         )
-        audit = resolve_telegram_access(customers, entitlement_rows)
+        audit = resolve_telegram_access(
+            customers,
+            entitlement_rows,
+            include_hardcoded_recipients=True,
+        )
         legacy = audit["legacy_fallback"]
         if legacy:
             print(
@@ -710,6 +714,14 @@ def get_active_chat_ids() -> list[str]:
                         f'{item.get("customer_id")}:{item.get("reason")}'
                         for item in blocked
                     )
+                ),
+                flush=True,
+            )
+        hardcoded = audit.get("hardcoded_recipients") or {}
+        if hardcoded:
+            print(
+                "    ➕ Hardcoded Telegram recipients enabled: {}".format(
+                    ", ".join(f"{name} ({chat_id})" for chat_id, name in hardcoded.items())
                 ),
                 flush=True,
             )
