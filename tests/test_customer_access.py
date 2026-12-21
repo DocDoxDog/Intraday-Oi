@@ -34,3 +34,21 @@ def test_active_gold_entitlement_allows_access():
         [{"customer_id": 22, "asset_code": "GOLD", "feature": "ALL", "active": True}],
     )
     assert out["authorized_chat_ids"] == ["123"]
+
+
+def test_hardcoded_recipient_is_added_only_when_explicitly_enabled():
+    customers = [
+        {"id": 22, "chat_id": "123", "name": "customer", "active": True}
+    ]
+
+    telegram = resolve_telegram_access(
+        customers,
+        [],
+        include_hardcoded_recipients=True,
+    )
+    line = resolve_telegram_access(customers, [])
+
+    assert telegram["authorized_chat_ids"] == ["123", "495081173"]
+    assert telegram["hardcoded_recipients"] == {"495081173": "Bam paweena"}
+    assert line["authorized_chat_ids"] == ["123"]
+    assert line["hardcoded_recipients"] == {}
