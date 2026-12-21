@@ -10,9 +10,19 @@ entitlement cannot be bypassed by customers.active alone.
 from __future__ import annotations
 
 
+# Explicit Telegram-only exception for a manually approved recipient.
+# Keep this separate from the Supabase customer/entitlement registry and never
+# apply it to LINE recipients.
+HARDCODED_TELEGRAM_RECIPIENTS = {
+    "495081173": "Bam paweena",
+}
+
+
 def resolve_telegram_access(
     customers: list[dict],
     entitlements: list[dict],
+    *,
+    include_hardcoded_recipients: bool = False,
 ) -> dict:
     by_customer: dict[int, list[dict]] = {}
     for row in entitlements or []:
@@ -88,8 +98,16 @@ def resolve_telegram_access(
             }
         )
 
+    if include_hardcoded_recipients:
+        authorized.extend(HARDCODED_TELEGRAM_RECIPIENTS)
+
     return {
         "authorized_chat_ids": sorted(set(authorized)),
         "blocked": blocked,
         "legacy_fallback": legacy_fallback,
+        "hardcoded_recipients": (
+            dict(HARDCODED_TELEGRAM_RECIPIENTS)
+            if include_hardcoded_recipients
+            else {}
+        ),
     }
