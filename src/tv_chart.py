@@ -223,6 +223,7 @@ def _extract_candles(
     ohlcv = tech.get("ohlcv") or (parsed.get("raw_series") or {}).get("ohlcv") or {}
     rows = ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or []
     out: list[dict[str, Any]] = []
+    valid_source: list[dict[str, Any]] = []
 
     for row in rows:
         if not isinstance(row, dict):
@@ -231,17 +232,24 @@ def _extract_candles(
         stamp = row.get("datetime") or row.get("time")
         if None in (o, h, l, c) or not stamp:
             continue
-        if not is_bar_open(stamp, timeframe, market_profile):
-            continue
         candle_range = h - l
         if timeframe.lower() == "h1" and candle_range < 0.25:
             continue
         if h == l and o == c:
             continue
-        out.append({
+        item = {
             "datetime": stamp, "open": o, "high": h, "low": l, "close": c,
             "volume": _n(row.get("volume")) or 0.0,
-        })
+        }
+        valid_source.append(item)
+        if is_bar_open(stamp, timeframe, market_profile):
+            out.append(item)
+
+    # Prefer open-session bars. If maintenance/weekend filtering leaves the
+    # window short, fill from otherwise valid OHLC bars so the chart still has
+    # the contractual 150-bar context window.
+    if len(out) < limit and len(valid_source) >= limit:
+        return valid_source[-limit:]
     return out[-limit:]
 
 

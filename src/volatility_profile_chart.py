@@ -52,6 +52,7 @@ def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 150, 
     technical = parsed.get("technical_context") or {}
     rows = list(((technical.get("ohlcv") or {}).get(timeframe)) or [])
     active: list[dict[str, Any]] = []
+    valid_source: list[dict[str, Any]] = []
 
     for row in rows:
         close = _n(row.get("close"))
@@ -61,20 +62,22 @@ def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 150, 
         stamp = row.get("datetime") or row.get("time")
         if None in (close, op, high, low) or not stamp:
             continue
-        if not is_bar_open(stamp, timeframe, market_profile):
-            continue
-
         price_range = high - low
         if timeframe.lower() == "h1" and price_range < 0.25:
             continue
         if high == low and op == close:
             continue
 
-        active.append({
+        item = {
             "datetime": stamp,
             "open": op, "high": high, "low": low, "close": close,
-        })
+        }
+        valid_source.append(item)
+        if is_bar_open(stamp, timeframe, market_profile):
+            active.append(item)
 
+    if len(active) < limit and len(valid_source) >= limit:
+        return valid_source[-limit:]
     return active[-limit:]
 
 
