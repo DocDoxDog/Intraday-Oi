@@ -45,6 +45,8 @@ Required server-side environment variables:
 - `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY`
 
+Optional: `DASHBOARD_PASSWORD` protects the page and `/api/market` with a browser login (any user name).
+
 Do not expose the service-role key with a `NEXT_PUBLIC_` variable.
 
 ## Mobile UX

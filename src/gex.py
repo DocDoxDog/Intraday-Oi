@@ -12,9 +12,10 @@ GC_CONTRACT_MULTIPLIER = 100.0
 
 def _num(v: Any) -> float | None:
     try:
-        return None if v is None else float(v)
-    except (TypeError, ValueError):
+        number = None if v is None else float(v)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if number is None or math.isfinite(number) else None
 
 
 def _crossing_level(rows: list[dict[str, Any]], key: str) -> float | None:
@@ -37,7 +38,9 @@ def _crossing_level(rows: list[dict[str, Any]], key: str) -> float | None:
 
 
 def black76_gamma(F: float, strike: float, iv_percent: float | None, dte_days: float) -> float | None:
-    if F <= 0 or strike <= 0 or iv_percent is None or dte_days <= 0:
+    if iv_percent is None or not all(map(math.isfinite, (F, strike, iv_percent, dte_days))):
+        return None
+    if F <= 0 or strike <= 0 or dte_days <= 0:
         return None
     sigma = iv_percent / 100.0
     T = dte_days / 365.0

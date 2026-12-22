@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -113,6 +114,51 @@ def _build_snapshot(
     }
 
 
+_ROUTE_ORDER = {
+    "LONG_SUPPORT": "BUY_LIMIT", "LONG_RECLAIM": "BUY_STOP",
+    "SHORT_REJECTION": "SELL_LIMIT", "SHORT_BREAKDOWN": "SELL_STOP",
+}
+
+
+def _setup_still_valid(setup: Any, price: float) -> bool:
+    """Is a pending plan still placeable at the new price?
+
+    Invalid when price is through the stop, has already reached TP1, or has
+    crossed the entry (the pending order could no longer be placed).
+    """
+    if not isinstance(setup, dict):
+        return False
+    order = str(setup.get("order_type") or "").upper().replace(" ", "_")
+    order = order or _ROUTE_ORDER.get(str(setup.get("route") or "").upper(), "")
+    entry = next((n for n in (_number(setup.get(k)) for k in ("entry", "trigger", "entry_reference")) if n is not None), None)
+    stop = _number(setup.get("stop"))
+    targets = [n for n in (_number(x) for x in setup.get("targets") or []) if n is not None]
+    if order not in {"BUY_LIMIT", "BUY_STOP", "SELL_LIMIT", "SELL_STOP"} or entry is None or stop is None or not targets:
+        return False
+    sign = 1 if order.startswith("BUY") else -1
+    if (entry - stop) * sign <= 0 or (price - stop) * sign <= 0 or (targets[0] - price) * sign <= 0:
+        return False
+    above_entry = price > entry
+    return above_entry if order in {"BUY_LIMIT", "SELL_STOP"} else price < entry
+
+
+def _plan_survives_move(ai_result: dict[str, Any], price: float, move: float, atr: float | None) -> bool:
+    execution = (ai_result.get("trade_plan") or {}).get("execution_plan")
+    if not isinstance(execution, dict):
+        return False
+    hard_cap = max(
+        (atr or 0.0) * float(os.environ.get("OI_MAX_DRIFT_ATR", "1.5")),
+        float(os.environ.get("OI_MAX_DRIFT_POINTS", "8")),
+    )
+    pending = [x for x in execution.get("pending_orders") or [] if isinstance(x, dict)]
+    primary = pending[0] if pending else execution.get("primary_setup")
+    if abs(move) > hard_cap or not _setup_still_valid(primary, price):
+        return False
+    if pending:
+        execution["pending_orders"] = [x for x in pending if _setup_still_valid(x, price)]
+    return True
+
+
 def refresh_delivery_price(
     parsed: dict[str, Any],
     ai_result: dict[str, Any],
@@ -176,7 +222,10 @@ def refresh_delivery_price(
 
         status = "REFRESHED"
         reason = None
-        if move is not None and abs(move) > tolerance:
+        moved = move is not None and abs(move) > tolerance
+        if moved and _plan_survives_move(ai_result, new_price, move, atr):
+            status = "PRICE_MOVED_PLAN_VALID"
+        elif moved:
             status = "PRICE_MOVED"
             reason = "PRICE_MOVED_AFTER_ANALYSIS"
             snapshot["quality_status"] = "MOVED_AFTER_ANALYSIS"

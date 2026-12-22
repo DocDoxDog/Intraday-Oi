@@ -26,9 +26,14 @@ MAX_MESSAGES_PER_REQUEST = 5
 LINE_MAX_TEXT_LENGTH = 5000
 
 
+def _utf16_len(value: str) -> int:
+    """LINE counts UTF-16 code units, so most emoji count as two."""
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2
+
+
 def _text_message(text: str) -> dict:
     value = str(text or "")
-    if len(value) > LINE_MAX_TEXT_LENGTH:
+    if _utf16_len(value) > LINE_MAX_TEXT_LENGTH:
         raise ValueError("LINE_TEXT_MESSAGE_TOO_LONG")
     return {"type": "text", "text": value}
 
@@ -36,9 +41,15 @@ def _text_message(text: str) -> dict:
 def _text_messages(text: str) -> list[dict]:
     value = str(text or "")
     chunks: list[str] = []
-    while len(value) > LINE_MAX_TEXT_LENGTH:
-        boundary = value.rfind("\n", 0, LINE_MAX_TEXT_LENGTH)
-        boundary = boundary + 1 if boundary > 0 else LINE_MAX_TEXT_LENGTH
+    while _utf16_len(value) > LINE_MAX_TEXT_LENGTH:
+        limit = units = 0
+        for char in value:
+            units += 2 if ord(char) > 0xFFFF else 1
+            if units > LINE_MAX_TEXT_LENGTH:
+                break
+            limit += 1
+        boundary = value.rfind("\n", 0, limit)
+        boundary = boundary + 1 if boundary > 0 else limit
         chunks.append(value[:boundary])
         value = value[boundary:]
     if value or not chunks:

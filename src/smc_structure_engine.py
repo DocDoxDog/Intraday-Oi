@@ -282,7 +282,7 @@ def _fresh_live_quote(parsed: dict[str, Any], timeframe: str, rows: list[dict[st
 def build_smc_structure(parsed: dict[str, Any], timeframe: str = "m15") -> dict[str, Any]:
     tf = str(timeframe or "m15").lower()
     # Keep structural indices aligned with the 115 candles displayed by the chart.
-    rows = _rows(parsed, tf)[-115:]
+    rows = _rows(parsed, tf)[-185:]
     if len(rows) < 30:
         return {
             "version": "smc-structure-v2", "status": "INSUFFICIENT_DATA",
@@ -300,7 +300,7 @@ def build_smc_structure(parsed: dict[str, Any], timeframe: str = "m15") -> dict[
     internal_highs, internal_lows = _confirmed_pivots(rows, 2, 2)
     events, bias = _structure_events(rows, external_highs, external_lows, atr)
     internal_events, internal_bias = _structure_events(rows, internal_highs, internal_lows, atr)
-    lookback = rows[-80:]
+    lookback = rows[-150:]
     range_high = max(x["high"] for x in lookback)
     range_low = min(x["low"] for x in lookback)
     equilibrium = (range_high + range_low) / 2.0

@@ -13,7 +13,7 @@ import os
 import re
 
 from src.market_state import desk_note_schedule, _validated_option_walls
-from src.desk_voice import render_desk_note, render_news, voice_inputs
+from src.desk_voice import playbook_routes, render_desk_note, render_news, render_playbook, voice_inputs
 
 
 TRUTH_VALUES = {"FRESH", "STALE", "PARTIAL", "INVALID"}
@@ -1280,7 +1280,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         price_reference=price_reference,
         alternative_scenario=alternative_scenario,
         contingency_plan=contingency_plan,
-        voice=voice_inputs(parsed, state),
+        voice={**voice_inputs(parsed, state), "routes": playbook_routes(execution), "block": execution.get("red_team_block")},
     )
 
 
@@ -1373,6 +1373,9 @@ def _price_reference_lines(
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
     """Render one desk-style analysis card shared by Telegram and Discord."""
+    if brief_style():
+        from src.brief_card import render_telegram_brief
+        return render_telegram_brief(decision)
     # OI_CARD_STYLE=classic restores the previous long report.
     if os.environ.get("OI_CARD_STYLE", "desk").strip().lower() != "classic":
         price_lines = _price_reference_lines(decision.price_reference)
@@ -1766,7 +1769,20 @@ def _render_status_only_trade_card(
     return sanitize_customer_card("\n".join(lines), card="trade")
 
 
+def brief_style() -> bool:
+    return os.environ.get("OI_CARD_STYLE", "desk").strip().lower() == "brief"
+
+
 def render_trade_plan_card(decision: DecisionObject) -> str:
+    """Ticket or status card, followed by the conditional playbook."""
+    card = _render_ticket_card(decision)
+    if os.environ.get("OI_CARD_STYLE", "desk").strip().lower() == "classic":
+        return card
+    playbook = render_playbook(decision)
+    return f"{card}\n\n{playbook}" if playbook else card
+
+
+def _render_ticket_card(decision: DecisionObject) -> str:
     """Render a validated ticket or an explicit fail-closed status card."""
     active_status = str(decision.active_trade.get("status") or "").upper()
     has_active = active_status in {"RUNNING", "TP1_SECURED", "TRAILING"}

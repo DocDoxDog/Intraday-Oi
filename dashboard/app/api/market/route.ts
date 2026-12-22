@@ -374,20 +374,24 @@ async function load() {
 }
 
 
-const TTL_MS = Math.max(0, Number(process.env.MARKET_CACHE_TTL_SECONDS ?? "30")) * 1000;
+const TTL_MS = Math.max(0, Number(process.env.MARKET_CACHE_TTL_SECONDS ?? "120")) * 1000;
 let cache: { at: number; body: unknown } | null = null;
+// Never let a shared cache hold the response when the dashboard is password protected.
+const CACHE_CONTROL = process.env.DASHBOARD_PASSWORD
+  ? "private, max-age=120"
+  : "public, s-maxage=120, stale-while-revalidate=300";
 
 export async function GET() {
   const now = Date.now();
   if (cache && TTL_MS > 0 && now - cache.at < TTL_MS) {
-    return NextResponse.json(cache.body, { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60", "X-Cache": "HIT" } });
+    return NextResponse.json(cache.body, { headers: { "Cache-Control": CACHE_CONTROL, "X-Cache": "HIT" } });
   }
   const res = await load();
   let body: any = null;
   try { body = await res.clone().json(); } catch {}
   if (res.status === 200 && body?.status === "OK") {
     cache = { at: now, body };
-    res.headers.set("Cache-Control", "public, s-maxage=30, stale-while-revalidate=60");
+    res.headers.set("Cache-Control", CACHE_CONTROL);
     res.headers.set("X-Cache", "MISS");
     return res;
   }

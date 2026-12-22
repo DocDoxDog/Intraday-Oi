@@ -81,7 +81,7 @@ def _smc(rows, atr, current, highs, lows):
     events, bias = _structure_events(rows, highs, lows, atr)
     fvg = _fvg_zones(rows, atr, current)
     obs = _order_blocks(rows, events, current)
-    lookback = rows[-80:]
+    lookback = rows[-150:]
     rh, rl = max(r["high"] for r in lookback), min(r["low"] for r in lookback)
     eq = (rh + rl) / 2.0
     location = "PREMIUM" if current > eq else "DISCOUNT"

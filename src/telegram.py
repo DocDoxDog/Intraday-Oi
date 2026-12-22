@@ -14,6 +14,7 @@ import requests
 from src.customer_briefing import render_market_commentary, render_trade_plan, render_macro_news
 from src.decision_object import (
     DecisionObject,
+    brief_style,
     build_decision_object,
     render_market_analysis_card,
     render_trade_plan_card,
@@ -572,6 +573,7 @@ def send(
         flush=True,
     )
     errors: list[str] = []
+    brief = brief_style()
     for cid in chat_ids:
         sent_messages = 0
         photo_failures: list[str] = []
@@ -585,8 +587,8 @@ def send(
                 sent_messages += 1
                 time.sleep(0.25)
 
-            # 2. Deterministic XAUUSD Trade Plan
-            for chunk in _chunk(trade_plan_message):
+            # 2. Deterministic XAUUSD Trade Plan (not part of the brief style)
+            for chunk in ([] if brief else _chunk(trade_plan_message)):
                 _post_with_retry(
                     TELEGRAM_API.format(token=token),
                     {"chat_id": cid, "text": chunk, "parse_mode": "HTML"},
@@ -622,6 +624,10 @@ def send(
             ]
 
             photo_requested = any(image_bytes or image_url for image_bytes, image_url, _ in photo_jobs)
+            if brief:
+                from src.decision_map_chart import render_decision_map
+                photo_jobs = [(render_decision_map(decision), None, "XAUUSD DECISION MAP")]
+                photo_requested = bool(photo_jobs[0][0])
             for image_bytes, image_url, caption in photo_jobs:
                 if not (image_bytes or image_url):
                     photo_failures.append(f"{caption}: MISSING_SOURCE")

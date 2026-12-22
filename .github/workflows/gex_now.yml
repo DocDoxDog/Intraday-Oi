@@ -3,6 +3,13 @@ name: One-shot GC GEX
 on:
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
+concurrency:
+  group: gex-now
+  cancel-in-progress: false
+
 jobs:
   gex:
     runs-on: ubuntu-latest

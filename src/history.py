@@ -13,6 +13,7 @@ history.py
 import os
 import re
 from datetime import datetime, timezone, timedelta
+from typing import Any
 try:
     from .supabase_client import get_client
     from .price_memory import build_price_memory
@@ -341,14 +342,22 @@ def get_previous_multi_expiry_snapshots(
             return []
 
         expiry_ids = [row.get("id") for row in expiries if row.get("id") is not None]
-        strikes = (
-            client.table("option_strike_observations")
-            .select("expiration_id,strike,call_oi,put_oi,net_gex")
-            .in_("expiration_id", expiry_ids)
-            .execute()
-            .data
-            or []
-        )
+        strikes: list[dict] = []
+        while True:
+            page = (
+                client.table("option_strike_observations")
+                .select("expiration_id,strike,call_oi,put_oi,net_gex")
+                .in_("expiration_id", expiry_ids)
+                .order("expiration_id")
+                .order("strike")
+                .range(len(strikes), len(strikes) + 999)
+                .execute()
+                .data
+                or []
+            )
+            strikes.extend(page)
+            if len(page) < 1000:
+                break
         by_expiry: dict[Any, list[dict]] = {}
         for row in strikes:
             by_expiry.setdefault(row.get("expiration_id"), []).append(row)

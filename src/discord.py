@@ -19,6 +19,7 @@ import requests
 from zoneinfo import ZoneInfo
 
 from src.decision_object import (
+    brief_style,
     build_decision_object,
     render_market_analysis_card,
     render_trade_plan_card,
@@ -687,30 +688,34 @@ def send_event_updates(
         # The desk note already carries the news block.
         if os.environ.get("OI_CARD_STYLE", "desk").strip().lower() != "classic":
             cards = [c for c in cards if c[0] != "macro_news"]
+        if brief_style():
+            from src.brief_card import render_discord_detail
+            cards = [("analysis", render_discord_detail(decision))]
     except Exception as exc:
         cards = []
         print(f"🟠 Discord customer briefing renderer degraded: {type(exc).__name__}: {exc}", flush=True)
 
+    required_names: tuple[str, ...] = (
+        "01_gamma.png", "02_gamma_full.png", "03_oi_source.png",
+        "04_market_story_m15.png", "05_chart_h1.png", "06_smc_structure.png",
+    )
+    if brief_style() and cards:
+        from src.decision_map_chart import render_decision_map
+        source = dict(images or []).get("03_oi_source.png")
+        images = [("00_decision_map.png", render_decision_map(decision)), ("03_oi_source.png", source)]
+        required_names = ("00_decision_map.png",)
     attach = os.environ.get("DISCORD_ATTACH_CHARTS", "1").strip().lower() not in {"0", "false", "no", "off"}
     supplied_images = {
         str(name): _prepare_discord_attachment(str(name), data)
         for name, data in (images or [])
         if data
     }
-    required_names = (
-        "01_gamma.png",
-        "02_gamma_full.png",
-        "03_oi_source.png",
-        "04_market_story_m15.png",
-        "05_chart_h1.png",
-        "06_smc_structure.png",
-    )
     require_bundle = os.environ.get("DISCORD_REQUIRE_FOUR_IMAGES", "1").strip().lower() not in {
         "0", "false", "no", "off"
     }
     missing_images = [name for name in required_names if not supplied_images.get(name)]
     image_files = (
-        [(name, supplied_images[name]) for name in required_names]
+        [(name, data) for name, data in sorted(supplied_images.items()) if data]
         if attach and not missing_images
         else []
     )

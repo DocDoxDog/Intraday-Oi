@@ -7,6 +7,7 @@ Orchestrate: scrape -> parse -> analyze -> insert
 
 import sys
 import hashlib
+import json
 import os
 import time
 from datetime import datetime, timezone
@@ -26,6 +27,7 @@ from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
 from src.basis_memory import load_basis_memory, append_basis_observation
 from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
 from src.technical_analysis import build_context
+from src.decision_object import build_decision_object
 from src.supabase_client import (
     insert_snapshot,
     insert_oi_intelligence,
@@ -55,8 +57,16 @@ from src.market_flow_engine import build_flow_context
 from src.multi_domain_engine import build_multi_domain_context
 from src.trade_plan_engine import build_trade_execution_plan, apply_active_trade_state
 from src.historical_memory import load_multi_timeframe_memory
-from src.trade_plan_journal import append_signal_plan_ledger, persist_trade_plan_journal, sync_active_trade_plan
+from src.trade_plan_journal import build_signal_plan_ledger_rows, append_signal_plan_ledger, persist_trade_plan_journal, sync_active_trade_plan
 from src.thesis_memory import persist_thesis_memory
+from src.data_hygiene import inspect_ohlcv
+from src.edge_shadow import build_shadow_context, red_team
+from src.direction_gate import enforce_red_team
+from src.market_calendar import is_market_open
+from src.continuous_improvement import tuning_advice
+from src.quality_tracking import (
+    calibration_report, record_forecasts, record_news_reactions, record_news_revisions,
+)
 from src.plan_lifecycle_delivery import render_telegram_lifecycle_update, build_discord_lifecycle_payload
 from src.expiry_intelligence import build_expiry_intelligence
 from src.plan_outcome_engine import evaluate_open_trade_plans
@@ -1218,6 +1228,10 @@ def run():
             except Exception as archive_error:
                 print(f"⚠️  Git news archive unavailable: {archive_error}", file=sys.stderr)
             print(f"    market_news upserted={stored_market_news}")
+            try:
+                print(f"    news revisions recorded={record_news_revisions(get_client(), market_news_items)}")
+            except Exception as revision_error:
+                print(f"⚠️  news revision history skipped: {type(revision_error).__name__}", file=sys.stderr)
         except Exception as news_store_error:
             print(
                 f"⚠️  market_news warehouse unavailable; live news continues: "
@@ -2033,6 +2047,25 @@ def run():
     if canonical_execution:
         ai_result.setdefault("trade_plan", {})["execution_plan"] = canonical_execution
 
+    # Red-team gate. It runs before the plan is journalled or made active, and
+    # checks the price feed first so DATA_FEED_SUSPECT can actually fire.
+    try:
+        if is_market_open(datetime.now(timezone.utc), "GOLD_COMPOSITE"):
+            parsed.setdefault("raw_series", {})["data_hygiene"] = inspect_ohlcv(
+                (parsed.get("technical_context") or {}).get("ohlcv")
+            )
+        mode = os.environ.get("RED_TEAM_MODE", "shadow").strip().lower()
+        actions = enforce_red_team(
+            ai_result, red_team(parsed, ai_result, now=datetime.now(timezone.utc)), mode=mode
+        )
+        if actions:
+            print(f"    [red-team:{mode}] {' '.join(actions)}", flush=True)
+        if canonical_execution:
+            canonical_execution = ai_result["trade_plan"]["execution_plan"]
+            parsed["raw_series"]["canonical_execution_plan"] = canonical_execution
+    except Exception as e:  # the gate must not stop delivery
+        print(f"⚠️  red-team gate skipped: {type(e).__name__}", file=sys.stderr)
+
     # Freeze the generated candidate set before the active lifecycle can replace
     # customer-facing plans with an existing trade's management state.
     signal_generation_ai = {
@@ -2085,6 +2118,14 @@ def run():
 
     # Persist the Analyst Companion thesis independently of the executable
     # plan, so a refreshed heartbeat does not create a new trade ticket.
+    if os.environ.get("OI_EDGE_SHADOW", "1") == "1":
+        try:
+            shadow = build_shadow_context(parsed, ai_result)
+            parsed.setdefault("raw_series", {})["edge_shadow"] = shadow
+            print("    [edge-shadow] " + json.dumps(shadow, ensure_ascii=False, default=str), flush=True)
+        except Exception as e:  # research context must never stop delivery
+            print(f"⚠️  edge shadow skipped: {type(e).__name__}", file=sys.stderr)
+
     try:
         thesis_memory = persist_thesis_memory(get_client(), parsed, ai_result)
         parsed.setdefault("raw_series", {})["thesis_memory"] = thesis_memory
@@ -2128,6 +2169,15 @@ def run():
         print(f"⚠️  OI SD lock failed; chart will use live SD fallback: {e}", file=sys.stderr)
 
     _sync_live_candles(parsed)
+    try:
+        # Closed markets repeat prices by design, so only check while open.
+        if is_market_open(datetime.now(timezone.utc), "GOLD_COMPOSITE"):
+            hygiene = inspect_ohlcv((parsed.get("technical_context") or {}).get("ohlcv"))
+            parsed.setdefault("raw_series", {})["data_hygiene"] = hygiene
+            if hygiene:
+                print("⚠️  [data-hygiene] " + json.dumps(hygiene), file=sys.stderr, flush=True)
+    except Exception as e:  # a detector must never stop delivery
+        print(f"⚠️  data hygiene check skipped: {type(e).__name__}", file=sys.stderr)
     try:
         upsert_market_ohlcv(
             get_client(),
@@ -2252,6 +2302,15 @@ def run():
     if delivery_enabled and _skip_closed_market(datetime.now(timezone.utc)):
         print("⏸️ Gold market closed (weekend/holiday/break) — no customer analysis this cycle")
         delivery_enabled = False
+    if delivery_enabled:
+        try:
+            from src.bias_journal import update_journal
+            parsed.setdefault("raw_series", {})["desk_journal"] = update_journal(
+                get_client(), parsed, build_decision_object(parsed, ai_result)
+            )
+        except Exception as e:
+            # Missing table or a DB outage must never stop delivery.
+            print(f"🟠 Bias journal unavailable: {type(e).__name__}", file=sys.stderr)
     emergency_delivery_enabled = bool(policy.notify and _emergency_delivery_enabled())
     registry_available = False
     chat_ids: list[str] = []
@@ -2766,6 +2825,13 @@ def run():
             expiry_hours=signal_expiry_hours,
         )
         print(f"    ✅ Append-only signal ledger persisted: {signal_count}")
+        try:
+            signals = build_signal_plan_ledger_rows(
+                parsed, signal_generation_ai, snapshot_id=snapshot_id, expiry_hours=signal_expiry_hours
+            )
+            record_forecasts(get_client(), signals)
+        except Exception as forecast_error:
+            print(f"⚠️  forecast scoring skipped: {type(forecast_error).__name__}", file=sys.stderr)
     except Exception as signal_error:
         print(f"⚠️  Signal ledger persistence failed: {signal_error}", file=sys.stderr)
 
@@ -2803,6 +2869,15 @@ def run():
                 print(f"    ✅ Option-strike rows persisted: {written}")
             except Exception as e:
                 print(f"⚠️  Option-chain persistence failed: {e}", file=sys.stderr)
+
+    try:
+        print(f"    news reactions measured={record_news_reactions(get_client())}")
+        print(f"    calibration={json.dumps(calibration_report(get_client()))}")
+        reviews = (get_client().table("quant_trade_reviews").select("failure_type")
+                   .order("reviewed_at", desc=True).limit(50).execute().data or [])
+        print(f"    tuning={json.dumps(tuning_advice(reviews))}")
+    except Exception as quality_error:
+        print(f"⚠️  quality tracking skipped: {type(quality_error).__name__}", file=sys.stderr)
 
     # Grade the append-only Signal Ledger independently of snapshot persistence.
     # A failed/missing snapshot must not stall forward research for signals already saved.

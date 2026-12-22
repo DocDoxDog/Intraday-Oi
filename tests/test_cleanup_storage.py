@@ -10,7 +10,7 @@ SPEC = importlib.util.spec_from_file_location(
 )
 cs = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cs)
-NOW = datetime(2026, 12, 6, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 
 
 class FakeBucket:

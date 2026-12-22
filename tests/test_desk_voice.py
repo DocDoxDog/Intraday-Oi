@@ -59,3 +59,22 @@ def test_charts_never_pad_with_closed_bars():
     rows = [{"datetime": "2026-12-20T05:00:00+00:00", **bar}, {"datetime": "2026-12-22T15:00:00+00:00", **bar}]
     out = _cfd_ohlcv({"technical_context": {"ohlcv": {"m15": rows}}}, "m15", limit=2)
     assert [r["datetime"] for r in out] == ["2026-12-22T15:00:00+00:00"]
+
+
+def test_small_move_keeps_a_pending_plan_that_is_still_placeable():
+    from src.live_price_refresh import _plan_survives_move
+    setup = {"order_type": "BUY_LIMIT", "entry": 4300.0, "stop": 4290.0, "targets": [4340.0]}
+    ai = {"trade_plan": {"execution_plan": {"primary_setup": setup}}}
+    assert _plan_survives_move(ai, 4325.0, 4.0, 6.0)
+    assert not _plan_survives_move(ai, 4299.0, -4.0, 6.0)   # entry already crossed
+    assert not _plan_survives_move(ai, 4341.0, 4.0, 6.0)    # TP1 already reached
+    assert not _plan_survives_move(ai, 4325.0, 20.0, 6.0)   # beyond hard cap
+
+
+def test_playbook_lists_conditional_routes(monkeypatch):
+    from src.decision_object import render_trade_plan_card
+    monkeypatch.setenv("OI_CARD_STYLE", "desk")
+    parsed = {"cfd_price": 4330.0, "future_price": 4340.0, "observed_at": datetime.now(timezone.utc).isoformat()}
+    ai = {"trade_plan": {"execution_plan": {"long_support": {"trigger": 4300.0, "stop": 4290.0, "targets": [4340.0]}}}}
+    card = render_trade_plan_card(build_decision_object(parsed, ai))
+    assert "ฉากที่รออยู่" in card and "4,300" in card

@@ -6,6 +6,8 @@ helpers or recompute trade logic.
 """
 from __future__ import annotations
 
+import hashlib
+
 import math
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -1330,6 +1332,14 @@ def _draw_structure_lines(
         _gutter_pill(ax, label_level, f"{_PILL_NAMES.get(label, label)} {level:.1f}", color)
 
 
+def _chart_snapshot_id(parsed: dict[str, Any], snapshot: dict[str, Any], observed: str) -> str:
+    """Delivery snapshot id, or a repeatable chart id so an image is always traceable."""
+    if snapshot.get("snapshot_id"):
+        return str(snapshot["snapshot_id"])[:10]
+    identity = f"{parsed.get('contract')}|{parsed.get('future_price')}|{observed}"
+    return "C-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:8]
+
+
 def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, title: str = "GOLD MARKET", *, current_price: float | None = None, last_bar_time: Any = None, live_bar: bool = False) -> None:
     snapshot = _delivery_snapshot(parsed)
     spot_reference = _spot_reference_price(parsed)
@@ -1363,6 +1373,10 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, title: str = 
     sd = implied_sd(current, iv, dte)
     down_1sd, up_1sd = _oi_1sd_bounds(parsed, current, sd)
     oi_label = f"OI 1SD {_fmt(down_1sd, 1)} / {_fmt(up_1sd, 1)}" if down_1sd is not None and up_1sd is not None else f"OI 1SD {_fmt(sd)}"
+    if down_1sd is not None and up_1sd is not None and current is not None:
+        anchor = (down_1sd + up_1sd) / 2.0
+        if abs(anchor - current) > 0.5:
+            oi_label += f" @ {_fmt(anchor, 1)}"
     if live_bar and spot_reference is not None:
         price_line = (
             f"XAU/USD SPOT REF {_fmt(spot_reference)}  ·  CFD-EQUIV {_fmt(cfd_equivalent)}"
@@ -1371,7 +1385,7 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, title: str = 
         )
         source = str(snapshot.get("source") or "unknown").upper()
         endpoint = str(snapshot.get("source_endpoint") or "").upper()
-        snapshot_id = str(snapshot.get("snapshot_id") or "NO-ID")[:10]
+        snapshot_id = _chart_snapshot_id(parsed, snapshot, observed)
         reference_meta = (
             f"SPOT REF SOURCE {source}/{endpoint}  ·  "
             f"SNAPSHOT {snapshot_id}  ·  FRESH  ·  NOT BROKER EXECUTION QUOTE"
@@ -1384,7 +1398,7 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, title: str = 
             f"  ·  {oi_label}  ·  IV {_fmt(iv)}%  ·  DTE {_fmt(dte)}"
         )
         quality = str(snapshot.get("quality_status") or "UNAVAILABLE").upper()
-        snapshot_id = str(snapshot.get("snapshot_id") or "NO-ID")[:10]
+        snapshot_id = _chart_snapshot_id(parsed, snapshot, observed)
         reference_meta = f"LAST AVAILABLE BAR  ·  SPOT REF {quality}  ·  SNAPSHOT {snapshot_id}  ·  NO LIVE PRICE OVERLAY"
         meta_color = GOLD
 
@@ -1461,7 +1475,7 @@ def _draw_kpi_strip(fig: Any, parsed: dict[str, Any], state: dict[str, Any], cur
 
     tiles = [
         ("GAX REGIME", label, colour, ""),
-        ("GAX FLIP LINE", _fmt(flip, 1) if flip is not None else "n/a", ORANGE, dist(flip)),
+        ("GAX FLIP LINE", _fmt(flip, 1) if flip is not None else ("NO CROSS" if net is not None else "NO DATA"), ORANGE, dist(flip)),
         ("MAX PAIN", _fmt(mp, 1) if mp is not None else "n/a", MAXPAIN, dist(mp)),
         ("PUT / CALL WALL", f"{_fmt(pw, 0)} / {_fmt(cw, 0)}" if pw is not None and cw is not None else "n/a", TEXT, ""),
         ("NET GAX (M)", f"{net / 1e6:+.1f}M" if net is not None else "n/a", (UP if (net or 0) >= 0 else DOWN) if net is not None else MUTED, ""),
@@ -1483,15 +1497,15 @@ _LEVEL_HELP = {
     "MAX PAIN": ("MAX PAIN", "Strike where total option payout at expiry is smallest.",
                  "Price is often drawn toward it into expiry; it is a magnet, not a guarantee."),
     "C-WALL": ("CALL WALL", "Strike with the heaviest call open interest.",
-               "Often acts as resistance; a clean M15 close above it removes that cap."),
+               "Often acts as resistance; a clean {tf} close above it removes that cap."),
     "P-WALL": ("PUT WALL", "Strike with the heaviest put open interest.",
-               "Often acts as support; a clean M15 close below it opens air below."),
+               "Often acts as support; a clean {tf} close below it opens air below."),
     "WALL": ("CALL/PUT WALL", "Call and put OI peak at the same strike.",
              "A pin zone: expect chop around it until a decisive close either side."),
 }
 
 
-def _draw_level_card(ax: Any, state: dict[str, Any], current: float | None, basis: float | None, low: float, high: float, candles: list[dict[str, Any]] | None = None) -> None:
+def _draw_level_card(ax: Any, state: dict[str, Any], current: float | None, basis: float | None, low: float, high: float, candles: list[dict[str, Any]] | None = None, *, timeframe: str = "m15") -> None:
     """Small explainer for the nearest key level, placed on the emptier side of the chart (cf. the reference tooltip)."""
     if current is None:
         return
@@ -1508,7 +1522,7 @@ def _draw_level_card(ax: Any, state: dict[str, Any], current: float | None, basi
     title, what, behave = _LEVEL_HELP[key]
     val = cands[key]
     import textwrap
-    body = ["WHAT   " + what, "WATCH  " + behave]
+    body = ["WHAT   " + what, "WATCH  " + behave.format(tf=timeframe.upper())]
     wrapped = []
     for line in body:
         wrapped += textwrap.wrap(line, 52, subsequent_indent="       ")
@@ -1746,15 +1760,9 @@ def render_tv_chart(
     ax.set_xticklabels(labels)
 
     _draw_kpi_strip(fig, parsed, display_state, current, basis)
-    _draw_level_card(ax, display_state, current, basis, low, high, candles)
+    _draw_level_card(ax, display_state, current, basis, low, high, candles, timeframe=timeframe)
     # GAX-style OI profile overlaid on the chart (right-anchored, grows left).
     _draw_oi_overlay(ax, profile, low, high, current=current)
-    ax.text(
-        0.995, 0.992, "OI PROFILE · C = CALL  P = PUT  (± = ΔOI)",
-        transform=ax.transAxes, color=MUTED, fontsize=8.4, ha="right", va="top", zorder=18,
-        fontfamily=MONO,
-    )
-
     # Footer with the same coordinate context used by the text cards.
     down_span = (current - down_1sd) if current is not None and down_1sd is not None else None
     up_span = (up_1sd - current) if current is not None and up_1sd is not None else None
@@ -1780,7 +1788,7 @@ def render_tv_chart(
     fig.text(
         0.985,
         0.032,
-        "OI = structure / ΔOI = position-change evidence / SD = expected move magnitude",
+        "OI profile: C = call, P = put · OI = structure / ΔOI = position-change evidence / SD = expected move magnitude",
         color=MUTED,
         fontsize=7.6,
         ha="right",

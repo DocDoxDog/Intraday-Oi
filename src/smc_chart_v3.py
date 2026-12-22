@@ -27,13 +27,13 @@ from src import technique_engine as te
 from src.plan_overlay import load_plan_view
 from src.tv_chart import (
     BG, DOWN, GRID, LEFT_MARGIN, FUTURE_SLOTS, MONO, MUTED, TEXT, UP,
-    _draw_candles, _draw_header, _draw_oi_overlay, _extract_candles,
+    _draw_candles, _draw_header, _draw_oi_overlay, _extract_candles, _has_live_chart_quote,
     _extract_oi_profile, _fmt, _gutter_pill, _ict_date, _ict_label, _n,
     _spot_reference_price, _tick_step,
 )
 
 BARS = 150
-HISTORY = 250
+HISTORY = 800
 MIN_BARS = 30
 GOLD = "#facc15"
 BULL_C, BEAR_C, NEUT_C = "#4ade80", "#f87171", "#94a3b8"
@@ -79,7 +79,6 @@ def _draw_board(fig: Any, techniques: dict[str, dict[str, Any]]) -> None:
 
 
 # ------------------------------------------------------------- overlays
-_RL: list[float] = []
 
 
 def _x(index: int, off: int) -> int:
@@ -92,26 +91,57 @@ def _inside(ax, y: float) -> bool:
 
 
 def _rlabel(ax, y, text, color, size=8.4, right=None):
-    """Level label on the right edge; stacked so two labels never overlap."""
+    """Queue a right-edge level label; _flush_rlabels places them all at once."""
     lo, hi = ax.get_ylim()
-    if not lo <= y <= hi:
-        return
-    gap = (hi - lo) * 0.021
-    pos = y
-    for k in range(0, 7):
-        for sign in ((1,) if k == 0 else (1, -1)):
-            trial = y + sign * k * gap
-            if lo <= trial <= hi and all(abs(trial - other) >= gap for other in _RL):
-                pos = trial
-                break
+    if lo <= y <= hi:
+        # Queue lives on the Axes so concurrent or failed renders cannot leak labels.
+        if not hasattr(ax, "_rlabels"):
+            ax._rlabels = []
+        ax._rlabels.append((float(y), str(text), color, size))
+
+
+def layout_labels(prices, low, high, gap, merge_tol=0.35):
+    """Place labels top-down without ever reordering them.
+
+    `prices` is a list of (price, text). Returns (price, label_y, text, indexes)
+    sorted from high to low. Prices within merge_tol share one label. When the
+    axis is too crowded the gap shrinks instead of dropping or swapping labels.
+    """
+    groups: list[list] = []
+    for i in sorted(range(len(prices)), key=lambda i: -prices[i][0]):
+        price, text = prices[i]
+        if groups and groups[-1][0] - price <= merge_tol:
+            groups[-1][1].append(text)
+            groups[-1][2].append(i)
         else:
-            continue
-        break
-    _RL.append(pos)
+            groups.append([price, [text], [i]])
+    if not groups:
+        return []
+    if len(groups) > 1:
+        gap = min(gap, (high - low) / (len(groups) - 1))
+    ys = [g[0] for g in groups]
+    for i in range(len(ys)):
+        ys[i] = min(ys[i], high if i == 0 else ys[i - 1] - gap)
+    for i in range(len(ys) - 1, -1, -1):
+        ys[i] = max(ys[i], low if i == len(ys) - 1 else ys[i + 1] + gap)
+    return [(g[0], y, " · ".join(dict.fromkeys(g[1])), g[2]) for g, y in zip(groups, ys)]
+
+
+def _flush_rlabels(ax):
+    lo, hi = ax.get_ylim()
+    gap = (hi - lo) * 0.021
     x1 = ax.get_xlim()[1] - 0.5
-    ax.annotate(text, (x1, pos), xytext=(0, 0), textcoords="offset points", color=color, fontsize=size,
-                fontfamily=MONO, fontweight="bold", ha="right", va="center", zorder=15, annotation_clip=False,
-                bbox=dict(boxstyle="round,pad=0.16", facecolor="#0b1118", edgecolor=color, linewidth=0.6, alpha=0.92))
+    queue = getattr(ax, "_rlabels", [])
+    placed = layout_labels([(y, t) for y, t, _, _ in queue], lo + gap / 2, hi - gap / 2, gap)
+    for price, pos, text, indexes in placed:
+        _, _, color, size = queue[indexes[0]]
+        if abs(pos - price) > (hi - lo) * 0.004:
+            ax.plot([x1 - 9.0, x1 - 6.0], [price, pos], color=color, linewidth=0.7,
+                    linestyle=":", zorder=14, clip_on=False)
+        ax.annotate(text, (x1, pos), xytext=(0, 0), textcoords="offset points", color=color, fontsize=size,
+                    fontfamily=MONO, fontweight="bold", ha="right", va="center", zorder=15, annotation_clip=False,
+                    bbox=dict(boxstyle="round,pad=0.16", facecolor="#0b1118", edgecolor=color, linewidth=0.6, alpha=0.92))
+    ax._rlabels = []
 
 
 def _label(ax, x, y, text, color, *, va="bottom", ha="left", size=8.8, dy=0, bg=True):
@@ -377,8 +407,10 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
         raise ValueError(f"SMC_{tf.upper()}_NOT_ENOUGH_CANDLES:{len(history)}")
 
     spot = _spot_reference_price(parsed)
-    current = spot or _n(parsed.get("cfd_price")) or _n(parsed.get("spot_price")) or history[-1]["close"]
     candles = history[-BARS:]
+    # Same price rule as GOLD MARKET, so both charts show one number.
+    live = _has_live_chart_quote(parsed, tf, candles)
+    current = spot if live and spot is not None else _n(candles[-1]["close"])
     off = len(history) - len(candles)
     count = len(candles)
 
@@ -386,7 +418,6 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
     techniques = analysis.get("techniques", {})
     zones = analysis.get("confluence", [])
     layers = _layers()
-    _RL.clear()
 
     lows = [c["low"] for c in candles] + [float(current)]
     highs_ = [c["high"] for c in candles] + [float(current)]
@@ -400,7 +431,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
     low, high = lo - pad, hi + pad
 
     futures = _n(parsed.get("future_price"))
-    basis = futures - current if spot is not None and futures is not None else _n(parsed.get("basis_diff"))
+    basis = futures - current if live and spot is not None and futures is not None else _n(parsed.get("basis_diff"))
     if basis is None and futures is not None:
         basis = futures - current
 
@@ -423,7 +454,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
     ax.yaxis.set_major_locator(MultipleLocator(_tick_step(high - low, 24, (5.0, 10.0, 20.0, 25.0, 50.0, 100.0))))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
 
-    _draw_header(fig, parsed, tf, title="GOLD TECHNIQUE MAP", current_price=float(current), last_bar_time=candles[-1].get("datetime") or candles[-1].get("time"))
+    _draw_header(fig, parsed, tf, title="GOLD TECHNIQUE MAP", current_price=float(current), last_bar_time=candles[-1].get("datetime") or candles[-1].get("time"), live_bar=live)
     _draw_board(fig, techniques)
 
     profile = _extract_oi_profile(parsed, basis if basis is not None else 0.0)
@@ -457,6 +488,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
 
     if plan:
         _draw_plan(ax, plan, current, right, count)
+    _flush_rlabels(ax)
     ax.axhline(current, color="#22c55e", linewidth=1.1, linestyle=(0, (1.5, 2.5)), zorder=20)
     ax.annotate(
         f" {_fmt(current)} ", xy=(1.0, current), xycoords=("axes fraction", "data"), xytext=(3, 0),

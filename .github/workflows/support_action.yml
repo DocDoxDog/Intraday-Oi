@@ -8,9 +8,16 @@ on:
         required: true
         default: "false"
 
+permissions: {}
+
+concurrency:
+  group: support-broadcast
+  cancel-in-progress: false
+
 jobs:
   support:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Send support message via LINE

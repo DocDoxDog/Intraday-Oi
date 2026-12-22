@@ -9,6 +9,7 @@ Neither view proves actual dealer inventory or live hedge activity.
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
 GC_CONTRACT_MULTIPLIER = 100.0
@@ -20,9 +21,10 @@ def _num(value: Any) -> float | None:
     if isinstance(value, bool) or value in (None, ""):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def calculate_dex(

@@ -7,9 +7,19 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from datetime import datetime, timedelta, UTC
 from typing import Any
 from zoneinfo import ZoneInfo
+
+try:
+    from .market_calendar import is_bar_open
+    from .performance_metrics import expectancy_stats
+    from .quality_tracking import resolve_forecast
+except ImportError:  # script-style execution with src/ on sys.path
+    from market_calendar import is_bar_open
+    from performance_metrics import expectancy_stats
+    from quality_tracking import resolve_forecast
 
 
 DEFAULT_HORIZON_HOURS = 4
@@ -120,7 +130,133 @@ def _market_ohlcv_symbol(instrument: str) -> str:
     return raw
 
 
+def _bar_coverage(
+    bars: list[dict[str, Any]], start: datetime, end: datetime
+) -> dict[str, Any]:
+    """Count M5 bars missing between fill and resolution while the market was open."""
+    step = timedelta(minutes=5)
+    seen = sorted({
+        t for bar in bars or [] if isinstance(bar, dict) and _num(bar.get("close")) is not None
+        for t in [_dt(bar.get("bar_time") or bar.get("ts_utc") or bar.get("datetime"))]
+        if t is not None and start <= t <= end
+    })
+    missing = 0
+    max_gap = 0
+    for previous, current in zip(seen, seen[1:]):
+        slot = previous + step
+        run = 0
+        while slot < current:
+            if is_bar_open(slot, "m5", "EXNESS_XAUUSD"):
+                run += 1
+            slot += step
+        missing += run
+        max_gap = max(max_gap, run * 300)
+    expected = len(seen) + missing
+    return {
+        "expected_bars": expected,
+        "observed_bars": len(seen),
+        "bar_coverage_pct": round(100.0 * len(seen) / expected, 2) if expected else None,
+        "max_gap_sec": max_gap,
+        "data_gap_flag": missing > 0,
+    }
+
+
+def _net_r(plan: dict[str, Any], result: dict[str, Any]) -> float | None:
+    """Gross R minus spread and slippage. Unknown spread means unknown net."""
+    gross = _num(result.get("gross_r"))
+    spread = _num(plan.get("spread_at_signal"))
+    entry = _num(plan.get("entry_price", plan.get("entry")))
+    stop = _num(plan.get("stop_loss", plan.get("stop")))
+    slippage = _num(os.environ.get("OI_SLIPPAGE_USD", "0")) or 0.0
+    if None in (gross, spread, entry, stop) or entry == stop:
+        return None
+    return round(gross - (spread + slippage) / abs(entry - stop), 4)
+
+
+def _failure_tag(
+    plan: dict[str, Any], bars: list[dict[str, Any]], result: dict[str, Any],
+    *, now: datetime | None, horizon_seconds: int,
+) -> str:
+    """Why a stop-out happened, using only what OHLC can show."""
+    snapshot = result["outcome_snapshot"]
+    if snapshot.get("data_gap_flag"):
+        return "DATA_ARTIFACT"
+    side = str(plan.get("direction") or plan.get("side") or "").upper()
+    targets = snapshot.get("targets") or _targets(plan.get("targets") or [plan.get("tp1")], side)
+    stopped = _dt(result.get("sl_hit_at"))
+    planned = _dt(plan.get("as_of_ts_utc") or plan.get("as_of"))
+    if not targets or stopped is None or planned is None:
+        return "UNCLASSIFIED"
+    end = planned + timedelta(seconds=horizon_seconds)
+    now_dt = (now or datetime.now(UTC)).astimezone(UTC)
+    for bar in bars:
+        when = _dt(bar.get("bar_time") or bar.get("ts_utc") or bar.get("datetime"))
+        if when and stopped < when <= min(end, now_dt) and _range_hit(bar, side=side, level=targets[0]):
+            return "EARLY_SL_THEN_HIT_TP"
+    if now_dt < end:
+        return "PENDING_HORIZON"
+    if (_num(result.get("mfe")) or 0.0) < 0.3:
+        return "DIRECTION_WRONG"
+    if str(plan.get("regime_label") or "").upper() in {"POS_GEX", "PINNING"}:
+        return "CHOP_IN_POSITIVE_GAMMA"
+    return "UNCLASSIFIED"
+
+
+# Engine tag -> quant_trade_reviews.failure_type. Unclassified and pending stay out.
+_REVIEW_TYPES = {
+    "DIRECTION_WRONG": "DIRECTION_WRONG",
+    "EARLY_SL_THEN_HIT_TP": "EARLY_SL_THEN_HIT_TP",
+    "CHOP_IN_POSITIVE_GAMMA": "CHOP_OVERTRADED",
+    "DATA_ARTIFACT": "DATA_OR_BASIS_ARTIFACT",
+}
+
+
+def _save_review(client: Any, signal_id: str, result: dict[str, Any], reviewed_at: datetime) -> bool:
+    """Store a classified stop-out. Never lets a review failure stop grading."""
+    snapshot = result.get("outcome_snapshot") or {}
+    failure = _REVIEW_TYPES.get(str(snapshot.get("failure_tag") or ""))
+    if not failure:
+        return True
+    coverage = _num(snapshot.get("bar_coverage_pct"))
+    try:
+        client.table("quant_trade_reviews").upsert(
+            {
+                "plan_id": signal_id,
+                "failure_type": failure,
+                "gross_r": result.get("gross_r"),
+                "net_r": snapshot.get("net_r"),
+                "bar_coverage_pct": None if coverage is None else max(0.0, min(100.0, coverage)),
+                "reviewed_at": reviewed_at.isoformat(),
+            },
+            on_conflict="plan_id",
+        ).execute()
+    except Exception:
+        return False
+    return True
+
+
 def evaluate_plan(
+    plan: dict[str, Any],
+    bars: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    horizon_seconds: int = DEFAULT_HORIZON_HOURS * 3600,
+) -> dict[str, Any] | None:
+    """Grade a plan, then annotate filled outcomes with bar coverage."""
+    result = _grade_plan(plan, bars, now=now, horizon_seconds=horizon_seconds)
+    if result and result.get("entry_hit_at"):
+        snapshot = result["outcome_snapshot"]
+        start = _dt(result["entry_hit_at"])
+        end = _dt(snapshot.get("observed_at"))
+        if start and end:
+            snapshot.update(_bar_coverage(bars, start, end))
+        snapshot["net_r"] = _net_r(plan, result)
+        if result.get("status") == "SL":
+            snapshot["failure_tag"] = _failure_tag(plan, bars, result, now=now, horizon_seconds=horizon_seconds)
+    return result
+
+
+def _grade_plan(
     plan: dict[str, Any],
     bars: list[dict[str, Any]],
     *,
@@ -147,6 +283,9 @@ def evaluate_plan(
     order_type = str(
         plan.get("order_type") or (active_order or {}).get("order_type") or ""
     ).upper()
+    # A bare "LIMIT" takes its direction from the trade side.
+    if order_type == "LIMIT" and side in {"LONG", "SHORT"}:
+        order_type = "BUY_LIMIT" if side == "LONG" else "SELL_LIMIT"
     targets_value = plan.get("targets")
     if targets_value is None:
         targets_value = [
@@ -305,7 +444,10 @@ def evaluate_plan(
         "cost_adjusted": False,
         "quote_fill_available": False,
     }
-    if entry_bar_stop_hit and entry_bar_target_hit:
+    # A limit order fills before price can travel on to the stop, so that loss
+    # is certain. For stop/unknown orders a stop-only fill bar stays ambiguous.
+    limit_fill = order_type.replace("-", "_") in {"BUY_LIMIT", "SELL_LIMIT"}
+    if entry_bar_stop_hit and (entry_bar_target_hit or limit_fill):
         return {
             "status": "SL",
             "outcome_state": "STOP",
@@ -326,7 +468,9 @@ def evaluate_plan(
             "outcome_snapshot": {
                 **base_snapshot,
                 "observed_at": entry_hit_at.isoformat(),
-                "same_bar_rule": "STOP_FIRST_ENTRY_BAR_COLLISION",
+                "same_bar_rule": (
+                    "STOP_FIRST_ENTRY_BAR_COLLISION" if entry_bar_target_hit else "STOP_ON_ENTRY_BAR"
+                ),
                 "entry_bar_excursions": "EXCLUDED_AMBIGUOUS",
             },
         }
@@ -483,7 +627,10 @@ def _fetch_paged_rows(
 
 def summarize_paper_outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Summarize genuinely filled/closed OHLC paper outcomes, not live P&L."""
-    wins = losses = breakeven = unfilled_expired = invalidated = not_triggered = 0
+    wins = losses = breakeven = unfilled_expired = invalidated = not_triggered = gap_affected = 0
+    filled_r: list[float] = []
+    net_r: list[float] = []
+    failures: dict[str, int] = {}
     for row in rows or []:
         status = str(row.get("status") or "").upper()
         if status == "INVALIDATED":
@@ -497,6 +644,15 @@ def summarize_paper_outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         if not row.get("entry_hit_at"):
             continue
+        if row.get("data_gap_flag") is True:
+            gap_affected += 1
+            continue
+        if _num(row.get("gross_r")) is not None:
+            filled_r.append(_num(row.get("gross_r")))
+        if _num(row.get("net_r")) is not None:
+            net_r.append(_num(row.get("net_r")))
+        if row.get("failure_tag"):
+            failures[str(row["failure_tag"])] = failures.get(str(row["failure_tag"]), 0) + 1
         if status in {"TP1", "TP2", "TP3", "TP4", "TP5", "WIN"}:
             wins += 1
         elif status in {"SL", "LOSS"}:
@@ -523,6 +679,10 @@ def summarize_paper_outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "unfilled_expired": unfilled_expired,
         "not_triggered": not_triggered,
         "invalidated": invalidated,
+        "gap_affected_excluded": gap_affected,
+        "gross": expectancy_stats(filled_r),
+        "net": expectancy_stats(net_r),
+        "failure_counts": failures,
         "win_rate_status": "SUPPRESSED_INSUFFICIENT_SAMPLE" if sample < 30 else "SUPPRESSED_WIDE_UNCERTAINTY",
     }
     if sample:
@@ -557,7 +717,8 @@ def fetch_paper_outcome_summary(
     def build_query():
         query = (
             client.table("trade_plan_paper_execution_runs")
-            .select("signal_id,status,entry_hit_at,gross_r")
+            .select("signal_id,status,entry_hit_at,gross_r,data_gap_flag:outcome_snapshot->data_gap_flag,"
+                    "net_r:outcome_snapshot->net_r,failure_tag:outcome_snapshot->>failure_tag")
             .eq("execution_model", PAPER_EXECUTION_MODEL)
             .order("evaluated_at", desc=True)
         )
@@ -652,7 +813,7 @@ def evaluate_open_trade_plans(
             continue
         rows = (
             client.table("trade_plan_paper_execution_runs")
-            .select("signal_id,status")
+            .select("signal_id,status,failure_tag:outcome_snapshot->>failure_tag")
             .in_("signal_id", id_batch)
             .eq("execution_model", PAPER_EXECUTION_MODEL)
             .eq("outcome_horizon_seconds", horizon_seconds)
@@ -670,6 +831,8 @@ def evaluate_open_trade_plans(
         str(row.get("signal_id"))
         for row in existing
         if row.get("signal_id") and str(row.get("status") or "").upper() in terminal_statuses
+        # A stop-out stays open for review until its horizon has passed.
+        and row.get("failure_tag") != "PENDING_HORIZON"
     }
     pending = [row for row in plans if str(row.get("signal_id")) not in terminal_ids]
     if not pending:
@@ -767,6 +930,12 @@ def evaluate_open_trade_plans(
                 payload,
                 on_conflict="signal_id,execution_model,outcome_horizon_seconds",
             ).execute()
+            if not _save_review(client, str(signal.get("signal_id")), result, now_dt):
+                diagnostics["review_write_errors"] = diagnostics.get("review_write_errors", 0) + 1
+            try:
+                resolve_forecast(client, str(signal.get("signal_id")), result, now_dt)
+            except Exception:
+                diagnostics["forecast_write_errors"] = diagnostics.get("forecast_write_errors", 0) + 1
             evaluated += 1
             has_fill = bool(result.get("entry_hit_at"))
             if has_fill and status in {"SL", "TP1", "TP2", "TP3", "TP4", "TP5", "CLOSED"}:

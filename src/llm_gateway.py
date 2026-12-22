@@ -113,6 +113,17 @@ def _validate_pit(envelope: dict[str, Any]) -> None:
             raise LLMGatewayError(f"INVALID_PIT_ORDER:{ref}:availability>ingestion")
 
 
+def _require_availability(envelope: dict[str, Any]) -> None:
+    """No model call unless every evidence item proves when it became known."""
+    clocks = ("availability_time", "ingestion_time", "observed_at", "retrieved_at")
+    for ref, item in envelope["evidence"].items():
+        if not isinstance(item, dict) or not any(item.get(k) for k in clocks):
+            raise LLMGatewayError(f"MISSING_AVAILABILITY_TIME:{ref}")
+        if item.get("retrieved_at"):
+            if _parse_ts(item["retrieved_at"], f"evidence.{ref}.retrieved_at") > _parse_ts(envelope["as_of"], "as_of"):
+                raise LLMGatewayError(f"EVIDENCE_AFTER_AS_OF:{ref}:retrieved_at")
+
+
 def validate_request(envelope: dict[str, Any]) -> None:
     required = ("request_id","run_id","task","repo","product","as_of","data_status","dataset_version",
                 "calculation_version","prompt_version","input_refs","input_payload","evidence",
@@ -167,6 +178,7 @@ class LLMGateway:
     def generate(self, envelope: dict[str, Any], *, static_prefix: str,
                  dynamic_suffix: dict[str, Any], response_schema: dict[str, Any] | None = None) -> dict[str, Any]:
         validate_request(envelope)
+        _require_availability(envelope)
         task = envelope["task"]
         task_config = self.router.task(task)
         canonical_schema = _schema_for_task(task)

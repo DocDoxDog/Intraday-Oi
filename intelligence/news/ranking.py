@@ -239,18 +239,16 @@ def _news_key(row: dict[str, Any]) -> tuple[str, str, str, str]:
     )
 
 
-def _freshness_score(age_hours: float | None) -> int:
+# Hours until a story loses half its freshness weight.
+_HALF_LIFE_HOURS = {"GEOPOLITICAL": 48.0, "MACRO": 18.0, "INFLATION": 18.0, "LABOR": 18.0}
+_DEFAULT_HALF_LIFE_HOURS = 12.0
+
+
+def _freshness_score(age_hours: float | None, category: str = "") -> int:
     if age_hours is None:
         return 4
-    if age_hours <= 1:
-        return 24
-    if age_hours <= 6:
-        return 20
-    if age_hours <= 24:
-        return 15
-    if age_hours <= 72:
-        return 8
-    return 2
+    half_life = _HALF_LIFE_HOURS.get(str(category).upper(), _DEFAULT_HALF_LIFE_HOURS)
+    return max(2, round(24 * 0.5 ** (max(0.0, age_hours) / half_life)))
 
 
 
@@ -425,7 +423,7 @@ def rank_news(items: list[dict[str, Any]], *, detected_at: datetime | None = Non
         published = row.get("published_at")
         age = _age_hours(published, now)
         source = str(row.get("source") or "UNKNOWN")
-        freshness = _freshness_score(age)
+        freshness = _freshness_score(age, row.get("category"))
         source_score = _source_score(source)
         relevance_score, categories = _market_relevance(row)
         severity_map = {"CRITICAL": 25, "HIGH": 21, "MEDIUM": 13, "LOW": 5, "IGNORE": 0}

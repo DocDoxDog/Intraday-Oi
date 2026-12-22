@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Any
 
+from src.bias_journal import review_lines
+
 NEAR = 60.0          # strikes within this distance of spot are "in play"
 IV_MOVE = 0.15       # IV points that count as a real move
 MIN_FLOW = 10.0      # contracts; smaller changes are noise, not intent
@@ -82,6 +84,48 @@ def render_news(decision: Any) -> str:
     return "📰 <b>ข่าว</b>\n" + body
 
 
+ROUTES = (
+    ("long_support", "BUY", "ย่อลงมารับที่"),
+    ("long_reclaim", "BUY", "กลับขึ้นไปยืนเหนือ"),
+    ("short_rejection", "SELL", "เด้งขึ้นไปโดนปฏิเสธที่"),
+    ("short_breakdown", "SELL", "หลุดลงไปต่ำกว่า"),
+)
+
+
+def playbook_routes(execution: dict[str, Any]) -> list[dict[str, Any]]:
+    """The engine's conditional routes that have source-derived levels."""
+    out = []
+    for key, side, verb in ROUTES:
+        route = execution.get(key)
+        if not isinstance(route, dict):
+            continue
+        entry = _n(route.get("trigger") if route.get("trigger") is not None else route.get("entry_reference"))
+        stop = _n(route.get("stop"))
+        sign = 1 if side == "BUY" else -1
+        if entry is None or stop is None or (entry - stop) * sign <= 0:
+            continue
+        targets = [n for n in (_n(x) for x in route.get("targets") or []) if n is not None and (n - entry) * sign > 0]
+        out.append({"side": side, "verb": verb, "entry": entry, "stop": stop, "targets": targets[:3]})
+    return out
+
+
+def render_playbook(decision: Any) -> str:
+    quality = str((decision.price_reference or {}).get("quality_status") or "FRESH").upper()
+    routes = (decision.voice or {}).get("routes") or []
+    if decision.data_truth != "FRESH" or quality != "FRESH" or not routes or (decision.voice or {}).get("block"):
+        return ""
+    lines = ["🗺 <b>ฉากที่รออยู่</b> (ยังไม่ใช่คำสั่ง ต้องเกิดเงื่อนไขก่อน)"]
+    for r in routes:
+        side = "ซื้อ" if r["side"] == "BUY" else "ขาย"
+        line = f"• ถ้า{r['verb']} {_p(r['entry'])} → มอง{side} ผิดที่ {_p(r['stop'])}"
+        if r["targets"]:
+            line += " เป้า " + " / ".join(_p(t) for t in r["targets"])
+        else:
+            line += " ยังไม่มีเป้าจากโครงสร้าง"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     raw = parsed.get("raw_series") or {}
     cfd, fut = _n(parsed.get("cfd_price")), _n(parsed.get("future_price"))
@@ -105,6 +149,7 @@ def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
         "trends": {tf: str((technical.get(tf) or {}).get("trend") or "").lower() for tf in TF_WEIGHT},
         "iv_change": _n((state.get("volatility") or {}).get("iv_change_1h")),
         "flows": flows[:4],
+        "journal": raw.get("desk_journal"),
         "news": _news(parsed),
         "news_failed": str((raw.get("news_source_health") or {}).get("status") or "").upper() == "FAILED",
     }
@@ -166,6 +211,25 @@ def read_bias(decision: Any) -> dict[str, Any]:
     return {"side": side, "score": round(score, 2), "conviction": conviction, "reads": reads[:3]}
 
 
+def call_levels(decision: Any) -> dict[str, Any] | None:
+    """The gradeable form of the current view, or None when there is no call."""
+    spot = _n(decision.telemetry.get("cfd"))
+    if spot is None or decision.data_truth != "FRESH":
+        return None
+    bias = read_bias(decision)
+    if bias["side"] == "BOTH":
+        return None
+    low = _n(decision.price_structure.get("range_low"))
+    high = _n(decision.price_structure.get("range_high"))
+    sign = 1 if bias["side"] == "UP" else -1
+    target, line = (high, low) if sign > 0 else (low, high)
+    if target is not None and (target - spot) * sign <= 0:
+        target = None
+    if line is not None and (spot - line) * sign <= 0:
+        line = None
+    return {"side": bias["side"], "price": spot, "target": target, "invalidation": line, "score": bias["score"]}
+
+
 def render_desk_note(decision: Any) -> str:
     spot = _n(decision.telemetry.get("cfd"))
     low = _n(decision.price_structure.get("range_low"))
@@ -211,6 +275,14 @@ def render_desk_note(decision: Any) -> str:
     if line is not None and (spot - line) * sign <= 0:
         line = None
     blocks.append(f"{call}\n{price_line}")
+    blocked = str((decision.voice or {}).get("block") or "")
+    if blocked:
+        why = {"DATA_FEED_SUSPECT": "ฟีดราคาน่าสงสัย",
+               "HIGH_IMPACT_EVENT_WITHIN_30M": "ข่าวแรงกำลังจะออกใน 30 นาที"}.get(blocked, "เป้าแรกไม่คุ้มความเสี่ยง")
+        blocks.append(f"⛔ พักการเข้าไม้: {why}")
+    history = review_lines(inputs_journal, side) if (inputs_journal := (decision.voice or {}).get("journal")) else []
+    if history:
+        blocks.append("\n".join(history))
 
     if bias["reads"]:
         blocks.append("<b>เงินกำลังทำอะไร</b>\n" + "\n".join(f"• {r}" for r in bias["reads"]))

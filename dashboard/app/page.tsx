@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Data = any;
 
+const POLL_MS = 5 * 60_000;
+
 const nf = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function price(v: unknown) {
@@ -354,7 +356,7 @@ export default function Dashboard() {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/market", { cache: "no-store" });
+      const res = await fetch("/api/market");
       const json = await res.json();
       if (!res.ok || json.status === "ERROR") throw new Error(json.error ?? "โหลดข้อมูลไม่สำเร็จ");
       setData(json);
@@ -367,9 +369,20 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    load();
-    const id = window.setInterval(load, 60_000);
-    return () => window.clearInterval(id);
+    // Poll only while the tab is visible; refresh on return if the data is old.
+    let last = 0;
+    const tick = () => {
+      if (document.hidden || Date.now() - last < POLL_MS) return;
+      last = Date.now();
+      load();
+    };
+    tick();
+    const id = window.setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [load]);
 
   if (loading && !data) return <main className="shell"><div className="loading">กำลังโหลด Market State…</div></main>;

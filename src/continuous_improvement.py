@@ -152,4 +152,23 @@ def build_report(
     }
 
 
-__all__ = ["ImprovementDecision", "build_report", "next_decision"]
+def tuning_advice(reviews: list[dict[str, Any]], *, minimum: int = 15) -> dict[str, Any]:
+    """Suggest (never apply) a change from recent failure types."""
+    total = len(reviews)
+    if total < minimum:
+        return {"reviews": total, "advice": [], "note": f"need {minimum} reviews"}
+    share = {
+        kind: sum(r.get("failure_type") == kind for r in reviews) / total
+        for kind in ("EARLY_SL_THEN_HIT_TP", "CHOP_OVERTRADED", "DIRECTION_WRONG")
+    }
+    advice = []
+    if share["EARLY_SL_THEN_HIT_TP"] >= 0.25:
+        advice.append("stops look tight: test a wider ATR stop in shadow")
+    if share["CHOP_OVERTRADED"] >= 0.30:
+        advice.append("many chop losses: test a higher conviction floor in shadow")
+    if share["DIRECTION_WRONG"] >= 0.50:
+        advice.append("direction is the main loss: review bias inputs before stops")
+    return {"reviews": total, "share": {k: round(v, 2) for k, v in share.items()}, "advice": advice}
+
+
+__all__ = ["ImprovementDecision", "build_report", "next_decision", "tuning_advice"]

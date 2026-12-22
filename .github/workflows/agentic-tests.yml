@@ -9,6 +9,9 @@ on:
       - "docs/V3.2_AGENTIC_RESEARCH.md"
       - ".github/workflows/agentic-tests.yml"
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
