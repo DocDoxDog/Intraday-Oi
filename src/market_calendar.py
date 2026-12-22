@@ -1,6 +1,7 @@
 """DST-aware Gold session calendar shared by storage, analytics and charts."""
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Any
@@ -78,8 +79,31 @@ def cme_gc_status(value: Any) -> str:
     return "OPEN"
 
 
+def is_holiday_closed(value: Any) -> bool:
+    """Full closures and year-end early closes (Chicago clock).
+
+    Covers Dec 2026 - Mar 2027. Add more full-day closures with
+    OI_MARKET_HOLIDAYS=YYYY-MM-DD,YYYY-MM-DD. US-holiday early halts
+    are not modelled.
+    """
+    dt = parse_market_timestamp(value)
+    if dt is None:
+        return False
+    local = dt.astimezone(CHICAGO)
+    day, minute = local.date().isoformat(), _minute_of_day(local)
+    closed = {"2026-12-25", "2027-01-01", "2027-03-26"}
+    closed.update(x.strip() for x in os.environ.get("OI_MARKET_HOLIDAYS", "").split(",") if x.strip())
+    if day in closed:
+        return True
+    if day == "2026-12-24":
+        return minute >= 12 * 60 + 45
+    return day == "2026-12-31" and minute >= 16 * 60
+
+
 def market_status(value: Any, profile: str = "GOLD_COMPOSITE") -> str:
     profile = str(profile or "GOLD_COMPOSITE").upper()
+    if is_holiday_closed(value):
+        return "CLOSED"
     if profile in {"EXNESS_XAUUSD", "XAUUSD", "XAUUSD_M"}:
         return exness_xauusd_status(value)
     if profile in {"CME_GC", "GC"}:

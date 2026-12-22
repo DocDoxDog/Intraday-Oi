@@ -6,6 +6,8 @@ permission from the LLM or the scenario renderer.
 """
 from __future__ import annotations
 
+import os
+
 from dataclasses import replace
 from html import escape
 from typing import Any
@@ -783,6 +785,8 @@ def render_customer_report(
     # counter-evidence into one opaque market story.
     analysis = "\n".join(header) + "\n\n" + render_analyst_companion(parsed, ai_result, decision)
     analysis = sanitize_customer_card(analysis, card="analysis")
+    if os.environ.get("OI_CARD_STYLE", "desk").strip().lower() != "classic":
+        analysis = render_market_analysis_card(decision)
 
 
     trade_decision = decision

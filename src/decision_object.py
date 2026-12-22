@@ -9,9 +9,11 @@ from dataclasses import dataclass, field
 import html
 from datetime import datetime, timezone
 from typing import Any
+import os
 import re
 
 from src.market_state import desk_note_schedule, _validated_option_walls
+from src.desk_voice import render_desk_note, render_news, voice_inputs
 
 
 TRUTH_VALUES = {"FRESH", "STALE", "PARTIAL", "INVALID"}
@@ -52,6 +54,7 @@ class DecisionObject:
     price_reference: dict[str, Any] = field(default_factory=dict)
     alternative_scenario: dict[str, Any] = field(default_factory=dict)
     contingency_plan: dict[str, Any] = field(default_factory=dict)
+    voice: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.data_truth not in TRUTH_VALUES:
@@ -1277,6 +1280,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         price_reference=price_reference,
         alternative_scenario=alternative_scenario,
         contingency_plan=contingency_plan,
+        voice=voice_inputs(parsed, state),
     )
 
 
@@ -1369,6 +1373,13 @@ def _price_reference_lines(
 
 def render_market_analysis_card(decision: DecisionObject) -> str:
     """Render one desk-style analysis card shared by Telegram and Discord."""
+    # OI_CARD_STYLE=classic restores the previous long report.
+    if os.environ.get("OI_CARD_STYLE", "desk").strip().lower() != "classic":
+        price_lines = _price_reference_lines(decision.price_reference)
+        note = "\n\n".join(x for x in (render_desk_note(decision), "\n".join(price_lines)) if x)
+        # News is appended after sanitising: an English headline must not
+        # trip the execution-word filter and drop the block.
+        return sanitize_customer_card(note, card="analysis") + "\n\n" + render_news(decision)
     t = decision.telemetry
     p = decision.price_structure
     o = decision.options

@@ -684,6 +684,9 @@ def send_event_updates(
             ("trade_plan", render_trade_plan_card(decision)),
             ("macro_news", render_macro_news(parsed, ai_result)),
         ]
+        # The desk note already carries the news block.
+        if os.environ.get("OI_CARD_STYLE", "desk").strip().lower() != "classic":
+            cards = [c for c in cards if c[0] != "macro_news"]
     except Exception as exc:
         cards = []
         print(f"🟠 Discord customer briefing renderer degraded: {type(exc).__name__}: {exc}", flush=True)

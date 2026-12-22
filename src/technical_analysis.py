@@ -328,7 +328,7 @@ def _structure(candles: list[dict]) -> dict:
     }
 
 
-def _fetch(symbol: str, interval: str, key: str, outputsize: int = 250) -> list[dict]:
+def _fetch(symbol: str, interval: str, key: str, outputsize: int = 800) -> list[dict]:
     params = {
         "symbol": symbol,
         "interval": interval,

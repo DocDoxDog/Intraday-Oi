@@ -245,11 +245,7 @@ def _extract_candles(
         if is_bar_open(stamp, timeframe, market_profile):
             out.append(item)
 
-    # Prefer open-session bars. If maintenance/weekend filtering leaves the
-    # window short, fill from otherwise valid OHLC bars so the chart still has
-    # the contractual 150-bar context window.
-    if len(out) < limit and len(valid_source) >= limit:
-        return valid_source[-limit:]
+    # Closed-session bars are never used to pad a short window.
     return out[-limit:]
 
 

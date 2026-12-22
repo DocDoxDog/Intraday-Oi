@@ -76,8 +76,7 @@ def _cfd_ohlcv(parsed: dict[str, Any], timeframe: str = "h1", limit: int = 150, 
         if is_bar_open(stamp, timeframe, market_profile):
             active.append(item)
 
-    if len(active) < limit and len(valid_source) >= limit:
-        return valid_source[-limit:]
+    # Closed-session bars are never used to pad a short window.
     return active[-limit:]
 
 

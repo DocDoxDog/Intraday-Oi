@@ -1,0 +1,61 @@
+from datetime import datetime, timezone
+
+from src.decision_object import build_decision_object, render_market_analysis_card
+
+
+def _card(monkeypatch, **extra):
+    monkeypatch.setenv("OI_CARD_STYLE", "desk")
+    parsed = {
+        "cfd_price": 4330.0, "future_price": 4340.0,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "raw_series": {
+            "strike_rows": [{"strike": 4320, "oiPutChange": 900}],
+            "market_state": {
+                "volatility": {"iv_change_1h": -0.4},
+                "technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}},
+            },
+        },
+    }
+    parsed.update(extra)
+    return render_market_analysis_card(build_decision_object(parsed, {}))
+
+
+def test_desk_note_commits_to_a_side(monkeypatch):
+    card = _card(monkeypatch)
+    assert "ผมอยู่ฝั่งขึ้น" in card
+    assert "ขาย Put รับของ" in card
+    assert "Entry" not in card
+
+
+def test_desk_note_without_price_does_not_guess(monkeypatch):
+    card = _card(monkeypatch, cfd_price=None)
+    assert "ผมไม่เดา" in card
+
+
+def test_telegram_report_uses_desk_voice_and_news(monkeypatch):
+    from src.market_analyst_v4 import render_customer_report
+    monkeypatch.setenv("OI_CARD_STYLE", "desk")
+    parsed = {
+        "cfd_price": 4330.0, "future_price": 4340.0,
+        "observed_at": "2026-12-22T00:00:00+00:00",
+        "news_context": [{"headline": "Fed trigger talk", "impact_tier": "HIGH",
+                          "published_at": "2026-12-21T15:00:00+00:00"}],
+    }
+    analysis, _ = render_customer_report(parsed, {}, build_decision_object(parsed, {}))
+    assert "เพื่อนโต๊ะเทรด" in analysis and "Fed trigger talk" in analysis
+    assert "ANALYST COMPANION" not in analysis
+
+
+def test_holidays_and_weekend_are_closed():
+    from src.market_calendar import is_market_open
+    assert not is_market_open("2026-12-20T05:00:00+00:00")
+    assert not is_market_open("2026-12-25T15:00:00+00:00")
+    assert is_market_open("2026-12-22T15:00:00+00:00")
+
+
+def test_charts_never_pad_with_closed_bars():
+    from src.volatility_profile_chart import _cfd_ohlcv
+    bar = {"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5}
+    rows = [{"datetime": "2026-12-20T05:00:00+00:00", **bar}, {"datetime": "2026-12-22T15:00:00+00:00", **bar}]
+    out = _cfd_ohlcv({"technical_context": {"ohlcv": {"m15": rows}}}, "m15", limit=2)
+    assert [r["datetime"] for r in out] == ["2026-12-22T15:00:00+00:00"]

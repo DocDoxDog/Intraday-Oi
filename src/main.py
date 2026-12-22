@@ -577,6 +577,13 @@ def _send_runtime_degraded_alert(
         return False
 
 
+def _skip_closed_market(now: datetime) -> bool:
+    if os.environ.get("OI_SEND_WHEN_CLOSED", "").strip() == "1":
+        return False
+    from src.market_calendar import market_status
+    return market_status(now) == "CLOSED"
+
+
 def run():
     # Snapshot, market and outcome persistence remains best-effort. Duplicate-
     # sensitive lifecycle news is the exception: it must claim a durable
@@ -2242,6 +2249,9 @@ def run():
     # Separate customer-content approval from emergency transport. A blocked
     # customer bundle must never silence the owner/admin diagnostic path.
     delivery_enabled = bool(policy.notify and runtime_quality.get("delivery_allowed", True))
+    if delivery_enabled and _skip_closed_market(datetime.now(timezone.utc)):
+        print("⏸️ Gold market closed (weekend/holiday/break) — no customer analysis this cycle")
+        delivery_enabled = False
     emergency_delivery_enabled = bool(policy.notify and _emergency_delivery_enabled())
     registry_available = False
     chat_ids: list[str] = []
