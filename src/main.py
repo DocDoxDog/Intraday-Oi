@@ -24,7 +24,12 @@ from src.parser import parse, ParseError
 from src.analyze import analyze
 from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
 from src.basis_memory import load_basis_memory, append_basis_observation
-from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
+from src.recipient_memory import (
+    clean_chat_ids,
+    load_cached_chat_ids,
+    resolve_degraded_telegram_recipients,
+    save_authorized_chat_ids,
+)
 from src.technical_analysis import build_context
 from src.supabase_client import (
     insert_snapshot,
@@ -2275,9 +2280,14 @@ def run():
             configured_ids = clean_chat_ids(
                 str(os.environ.get("OI_ACTIVE_TELEGRAM_CHAT_IDS") or "").split(",")
             )
-            chat_ids = clean_chat_ids(cached_ids + configured_ids)
+            chat_ids = resolve_degraded_telegram_recipients(
+                cached_ids,
+                configured_ids,
+            )
             print(
-                f"    🟠 Telegram authorization registry unavailable; using last-known authorized recipients: {e}",
+                "    🟠 Telegram authorization registry unavailable; using "
+                f"last-known/configured recipients plus explicit exceptions "
+                f"({len(chat_ids)} total): {e}",
                 file=sys.stderr,
             )
     else:
