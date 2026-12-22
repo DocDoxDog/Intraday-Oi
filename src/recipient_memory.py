@@ -21,6 +21,27 @@ def clean_chat_ids(values: list[str] | tuple[str, ...] | None) -> list[str]:
     return sorted({str(item).strip() for item in (values or []) if is_valid_chat_id(item)})
 
 
+def resolve_degraded_telegram_recipients(
+    cached_ids: list[str] | None,
+    configured_ids: list[str] | None,
+) -> list[str]:
+    """Merge last-known/configured IDs with explicit Telegram-only exceptions.
+
+    This resolver is used only when the Supabase customer registry is
+    unavailable. Explicit hardcoded recipients remain authorized in degraded
+    mode, while quarantined IDs stay excluded after Telegram rejects delivery.
+    """
+    from src.customer_access import HARDCODED_TELEGRAM_RECIPIENTS
+
+    candidates = clean_chat_ids(
+        list(cached_ids or [])
+        + list(configured_ids or [])
+        + list(HARDCODED_TELEGRAM_RECIPIENTS)
+    )
+    quarantined = load_quarantined_chat_ids()
+    return [chat_id for chat_id in candidates if chat_id not in quarantined]
+
+
 def recipient_cache_path() -> Path:
     return Path(
         os.environ.get(
