@@ -57,7 +57,7 @@ def test_emergency_uses_cached_customer_registry_before_owner_fallback(monkeypat
     recipients = emergency._get_active_chat_ids_with_emergency()
     assert "123" in recipients
     assert "456" in recipients
-    assert len(recipients) == 10
+    assert len(recipients) == 12
 
 
 def test_degraded_delivery_merges_allowlist_and_cache(monkeypatch, tmp_path):
@@ -83,7 +83,7 @@ def test_degraded_delivery_merges_allowlist_and_cache(monkeypatch, tmp_path):
     assert emergency.os.environ["OI_EMERGENCY_ACTIVE"] == "1"
     cached = emergency.load_cached_chat_ids(path=cache)
     assert all(item in cached for item in ("123", "456", "789"))
-    assert len(cached) == 11
+    assert len(cached) == 12
 
 
 def test_hardcoded_active_customers_prevent_owner_only_fallback(monkeypatch, tmp_path):
@@ -101,7 +101,8 @@ def test_hardcoded_active_customers_prevent_owner_only_fallback(monkeypatch, tmp
     )
 
     recipients = emergency._get_active_chat_ids_with_emergency()
-    assert len(recipients) == 8
+    assert len(recipients) == 9
+    assert "8166755737" in recipients
     assert "999" not in recipients
 
 
