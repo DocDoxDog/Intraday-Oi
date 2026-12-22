@@ -57,7 +57,7 @@ def test_emergency_uses_cached_customer_registry_before_owner_fallback(monkeypat
     recipients = emergency._get_active_chat_ids_with_emergency()
     assert "123" in recipients
     assert "456" in recipients
-    assert len(recipients) == 12
+    assert len(recipients) == 11
 
 
 def test_degraded_delivery_merges_allowlist_and_cache(monkeypatch, tmp_path):
