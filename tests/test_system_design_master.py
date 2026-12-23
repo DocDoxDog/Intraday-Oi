@@ -36,13 +36,15 @@ def test_live_candle_expands_high_low_when_live_breaks_envelope():
     assert candles[-1]["high"] == 3780.02
 
 
-def test_bullish_oi_1sd_is_wider_above_live():
+def test_bullish_oi_1sd_is_wider_above_live(monkeypatch):
+    monkeypatch.setenv("OI_SD_DIRECTIONAL_SKEW", "1")
     levels = _compute_levels(_parsed("BULLISH"))
     assert levels is not None
     assert levels["+1SD"] - 3780.0 > 3780.0 - levels["-1SD"]
 
 
-def test_bearish_oi_1sd_is_wider_below_live():
+def test_bearish_oi_1sd_is_wider_below_live(monkeypatch):
+    monkeypatch.setenv("OI_SD_DIRECTIONAL_SKEW", "1")
     levels = _compute_levels(_parsed("BEARISH"))
     assert levels is not None
     assert 3780.0 - levels["-1SD"] > levels["+1SD"] - 3780.0
@@ -70,7 +72,14 @@ def test_m15_viewport_is_at_least_155_and_bullish_is_top_heavy():
 
 
 
-def test_bullish_oi_1sd_uses_implied_iv_as_base_and_65_35():
+def test_default_1sd_is_symmetric_even_with_a_bullish_bias(monkeypatch):
+    monkeypatch.delenv("OI_SD_DIRECTIONAL_SKEW", raising=False)
+    levels = _compute_levels(_parsed("BULLISH"))
+    assert round(3780.0 - levels["-1SD"], 4) == round(levels["+1SD"] - 3780.0, 4)
+
+
+def test_bullish_oi_1sd_uses_implied_iv_as_base_and_65_35(monkeypatch):
+    monkeypatch.setenv("OI_SD_DIRECTIONAL_SKEW", "1")
     parsed = _parsed("BULLISH")
     parsed["vol"] = 29.69
     parsed["dte"] = 0.19

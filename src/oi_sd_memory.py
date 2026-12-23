@@ -41,6 +41,13 @@ def _contract(parsed: dict[str, Any]) -> str:
     return str(parsed.get("expiration_code") or parsed.get("contract") or "").strip()
 
 
+def _lock_version() -> str:
+    """Differs by window shape so a stored skewed lock is never reused as symmetric."""
+    if os.environ.get("OI_SD_DIRECTIONAL_SKEW") == "1":
+        return "oi-sd-lock-v3-live-asymmetric"
+    return "oi-sd-lock-v4-symmetric"
+
+
 def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     raw = parsed.get("raw_series") or {}
     rows = raw.get("strike_rows") or []
@@ -102,9 +109,12 @@ def _compute_levels(parsed: dict[str, Any]) -> dict[str, float] | None:
     if base_iv_1sd is None or base_iv_1sd <= 0:
         base_iv_1sd = std
 
-    # total_1sd_span = 2 * base_iv_1sd. Split it 65/35, 35/65 or 50/50.
+    # A 1SD window is symmetric. 65/35 applies only with OI_SD_DIRECTIONAL_SKEW=1.
     total_1sd_span = 2.0 * base_iv_1sd
-    if structural == "BULLISH":
+    if os.environ.get("OI_SD_DIRECTIONAL_SKEW") != "1":
+        w_up = w_down = 0.50
+        direction = structural if structural in {"BULLISH", "BEARISH"} else "SIDEWAYS"
+    elif structural == "BULLISH":
         w_up, w_down, direction = 0.65, 0.35, "BULLISH"
     elif structural == "BEARISH":
         w_up, w_down, direction = 0.35, 0.65, "BEARISH"
@@ -175,7 +185,7 @@ class OISDLockStore:
             same_anchor = anchor is not None and live is not None and abs(anchor - live) <= 0.25
             if (
                 locked_at
-                and str(previous.get("version") or "") == "oi-sd-lock-v3-live-asymmetric"
+                and str(previous.get("version") or "") == _lock_version()
                 and isinstance(levels, dict)
                 and observed_at - locked_at <= timedelta(hours=max_age_hours)
                 and same_anchor
@@ -188,7 +198,7 @@ class OISDLockStore:
             return previous
 
         lock = {
-            "version": "oi-sd-lock-v3-live-asymmetric",
+            "version": _lock_version(),
             "status": "LOCKED",
             "source": "oi_weighted_current_snapshot",
             "data_quality": "OBSERVED_PAIRED_OI",

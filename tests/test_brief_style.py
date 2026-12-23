@@ -18,8 +18,8 @@ def _decision():
 
 def test_brief_has_levels_and_no_order(monkeypatch):
     monkeypatch.setenv("OI_CARD_STYLE", "brief")
-    card = render_market_analysis_card(_decision())
-    assert "XAUUSD ANALYSIS" in card and "Net GEX: NEGATIVE" in card
+    card = render_market_analysis_card(_decision(), allow_brief=True)
+    assert "XAUUSD ANALYSIS" in card and "Gamma: NEGATIVE" in card
     assert "3,653.81" in card and "Entry" not in card and "TP1" not in card
 
 
@@ -27,3 +27,11 @@ def test_map_is_sorted_and_renders():
     rows = map_rows({"cfd": 10.0, "call_wall": 12.0, "put_wall": 12.0, "low": 9.0, "high": None, "max_pain": None})
     assert [r[0] for r in rows] == [12.0, 10.0, 9.0] and "+" in rows[0][1]
     assert render_decision_map(_decision()).startswith(b"\x89PNG")
+
+
+def test_brief_is_opt_in_and_has_no_empty_values(monkeypatch):
+    monkeypatch.setenv("OI_CARD_STYLE", "brief")
+    decision = _decision()
+    assert "Gamma: NEGATIVE" not in render_market_analysis_card(decision)
+    card = render_market_analysis_card(decision, allow_brief=True)
+    assert "n/a%" not in card and "\n\n\n" not in card

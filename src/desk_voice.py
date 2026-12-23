@@ -97,7 +97,7 @@ def playbook_routes(execution: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for key, side, verb in ROUTES:
         route = execution.get(key)
-        if not isinstance(route, dict):
+        if not isinstance(route, dict) or route.get("enabled") is False:
             continue
         entry = _n(route.get("trigger") if route.get("trigger") is not None else route.get("entry_reference"))
         stop = _n(route.get("stop"))

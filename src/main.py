@@ -2064,7 +2064,7 @@ def run():
             canonical_execution = ai_result["trade_plan"]["execution_plan"]
             parsed["raw_series"]["canonical_execution_plan"] = canonical_execution
     except Exception as e:  # the gate must not stop delivery
-        print(f"⚠️  red-team gate skipped: {type(e).__name__}", file=sys.stderr)
+        print(f"⚠️  red-team gate skipped: {type(e).__name__}: {e}", file=sys.stderr)
 
     # Freeze the generated candidate set before the active lifecycle can replace
     # customer-facing plans with an existing trade's management state.
@@ -2824,7 +2824,8 @@ def run():
             was_notified=bool(pending_notified.get("telegram") or set()),
             expiry_hours=signal_expiry_hours,
         )
-        print(f"    ✅ Append-only signal ledger persisted: {signal_count}")
+        mark = "✅" if signal_count else "⏭️ "
+        print(f"    {mark} Append-only signal ledger persisted: {signal_count}")
         try:
             signals = build_signal_plan_ledger_rows(
                 parsed, signal_generation_ai, snapshot_id=snapshot_id, expiry_hours=signal_expiry_hours

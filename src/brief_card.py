@@ -5,6 +5,7 @@ the database. Every directional sentence follows the data for this run.
 """
 from __future__ import annotations
 
+from html import escape
 from typing import Any
 
 from src.desk_voice import _n, _p, read_bias, render_news
@@ -38,8 +39,10 @@ def _header(f: dict[str, Any]) -> list[str]:
     basis = "n/a" if f["basis"] is None else f"{f['basis']:+,.2f}"
     return [
         f"CFD: {_v(f['cfd'])} | Fut: {_v(f['fut'])} | Diff: {basis}",
-        f"IV: {_v(f['iv'])}% | DTE: {_v(f['dte'])} วัน | Max Pain: {_v(f['max_pain'])}",
-        f"GEX: {gex} | Net GEX: {gamma_label(net)}",
+        f"IV: {'n/a' if f['iv'] is None else _p(f['iv']) + '%'} | "
+        f"DTE: {'n/a' if f['dte'] is None else _p(f['dte']) + ' วัน'}",
+        f"ระดับ Max Pain: {_v(f['max_pain'])}",
+        f"ค่า GEX: {gex} | Gamma: {gamma_label(net)}",
         f"Put Wall: {_v(f['put_wall'])} | Call Wall: {_v(f['call_wall'])}",
     ]
 
@@ -53,7 +56,8 @@ def _view(decision: Any, f: dict[str, Any]) -> tuple[str, list[str], list[str]]:
     low, high = f["low"], f["high"]
     first = f"ภาพรวมให้น้ำหนัก{lean}"
     if low is not None and high is not None and f["cfd"] is not None:
-        where = "อยู่ในกรอบ" if low <= f["cfd"] <= high else "หลุดออกนอกกรอบ"
+        where = ("หลุดต่ำกว่ากรอบ" if f["cfd"] < low
+                 else "ยืนเหนือกรอบ" if f["cfd"] > high else "อยู่ในกรอบ")
         first += f" ราคา{where} {_p(low)}–{_p(high)}"
     if trends:
         first += f" โครงสร้าง {trends}"
@@ -69,20 +73,27 @@ def _view(decision: Any, f: dict[str, Any]) -> tuple[str, list[str], list[str]]:
         second.append(f"Max Pain {_p(f['max_pain'])} เป็นระดับอ้างอิง ไม่ใช่เป้าราคา")
     paragraphs = [first] + ([" · ".join(second)] if second else [])
 
+    cfd = f["cfd"]
     bullets = []
     if low is not None:
         wall = f" (จับตา Put Wall {_p(f['put_wall'])})" if f["put_wall"] is not None and f["put_wall"] < low else ""
-        bullets.append(f"หลุด {_p(low)} และยืนใต้ได้ = แรงขายชนะ{wall}")
+        if cfd is not None and cfd < low:
+            bullets.append(f"ยังอยู่ใต้ {_p(low)} = น้ำหนักยังเอียงฝั่งลง{wall}")
+        else:
+            bullets.append(f"หลุด {_p(low)} และยืนใต้ได้ = ยืนยันแรงกดฝั่งลง{wall}")
     if high is not None:
         wall = f" (จับตา Call Wall {_p(f['call_wall'])})" if f["call_wall"] is not None and f["call_wall"] > high else ""
-        bullets.append(f"ยืนเหนือ {_p(high)} ได้ = แรงซื้อชนะ{wall}")
+        if cfd is not None and cfd > high:
+            bullets.append(f"ยังอยู่เหนือ {_p(high)} = น้ำหนักยังเอียงฝั่งขึ้น{wall}")
+        else:
+            bullets.append(f"ยืนเหนือ {_p(high)} ได้ = ยืนยันแรงส่งฝั่งขึ้น{wall}")
     if side == "UP":
         bullets.reverse()
     return side, paragraphs, bullets
 
 
 def _render(decision: Any, *, detail: bool) -> str:
-    title = f"🏛️ <b>XAUUSD ANALYSIS — {decision.as_of_ict}</b>"
+    title = f"🏛️ <b>XAUUSD ANALYSIS — {escape(str(decision.as_of_ict), quote=False)}</b>"
     if decision.data_truth != "FRESH":
         return f"{title}\n\nดาต้ารอบนี้ไม่สด ({decision.data_truth}) ไม่สรุปมุมมองจากข้อมูลเก่า"
     f = brief_facts(decision)
@@ -90,10 +101,12 @@ def _render(decision: Any, *, detail: bool) -> str:
     blocks = [title, "\n".join(_header(f)), "<b>มุมมองตลาด</b>\n" + "\n\n".join(paragraphs)]
     reads = read_bias(decision)["reads"]
     if detail and reads:
-        blocks.append("<b>หลักฐาน OI</b>\n" + "\n".join(f"• {r}" for r in reads))
+        blocks.append("<b>หลักฐาน OI</b>\n" + "\n".join(f"• {escape(str(r), quote=False)}" for r in reads))
     if bullets:
         blocks.append("<b>ความคาดหวังหลัก</b>\n" + "\n".join(f"• {b}" for b in bullets))
-    blocks.append(render_news(decision))
+    news = render_news(decision)
+    if news:
+        blocks.append(news)
     if detail:
         blocks.append("<b>ข้อจำกัดข้อมูล</b>\n• OI change ไม่บอกว่าใครเป็นฝ่ายเข้าหา\n"
                       "• GEX และ Max Pain เป็นค่าประมาณ ไม่ใช่สัญญาณเข้าเทรด")

@@ -699,11 +699,17 @@ def send_event_updates(
         "01_gamma.png", "02_gamma_full.png", "03_oi_source.png",
         "04_market_story_m15.png", "05_chart_h1.png", "06_smc_structure.png",
     )
-    if brief_style() and cards:
-        from src.decision_map_chart import render_decision_map
+    is_brief = brief_style()
+    if is_brief:
         source = dict(images or []).get("03_oi_source.png")
-        images = [("00_decision_map.png", render_decision_map(decision)), ("03_oi_source.png", source)]
-        required_names = ("00_decision_map.png",)
+        decision_map = None
+        try:
+            from src.decision_map_chart import render_decision_map
+            decision_map = render_decision_map(decision)
+        except Exception as exc:
+            print(f"🟠 Discord decision map skipped: {type(exc).__name__}: {exc}", flush=True)
+        images = [("00_decision_map.png", decision_map), ("03_oi_source.png", source)]
+        required_names = ()
     attach = os.environ.get("DISCORD_ATTACH_CHARTS", "1").strip().lower() not in {"0", "false", "no", "off"}
     supplied_images = {
         str(name): _prepare_discord_attachment(str(name), data)
@@ -715,7 +721,11 @@ def send_event_updates(
     }
     missing_images = [name for name in required_names if not supplied_images.get(name)]
     image_files = (
-        [(name, data) for name, data in sorted(supplied_images.items()) if data]
+        (
+            [(name, data) for name, data in sorted(supplied_images.items()) if data]
+            if is_brief
+            else [(name, supplied_images[name]) for name in required_names]
+        )
         if attach and not missing_images
         else []
     )

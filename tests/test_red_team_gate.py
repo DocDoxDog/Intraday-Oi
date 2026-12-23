@@ -29,7 +29,7 @@ def test_enforce_drops_a_poor_route_and_its_orders():
     ai = _ai()
     enforce_red_team(ai, ["TP1_REWARD_BELOW_RISK:long_support"], mode="enforce")
     plan = ai["trade_plan"]["execution_plan"]
-    assert "long_support" not in plan and not plan["pending_orders"]
+    assert plan["long_support"]["enabled"] is False and not plan["pending_orders"]
     assert ai["trade_plan"]["status"] == "WAIT"
 
 
@@ -37,3 +37,11 @@ def test_tuning_needs_a_sample():
     rows = [{"failure_type": "EARLY_SL_THEN_HIT_TP"}] * 20
     assert tuning_advice(rows[:5])["advice"] == []
     assert tuning_advice(rows)["advice"]
+
+
+def test_other_ready_route_keeps_the_plan_alive():
+    ai = _ai()
+    execution = ai["trade_plan"]["execution_plan"]
+    execution["secondary_setup"] = {"route": "SHORT_BREAKDOWN", "execution_ready": True}
+    enforce_red_team(ai, ["TP1_REWARD_BELOW_RISK:long_support"], mode="enforce")
+    assert ai["trade_plan"]["status"] == "READY"

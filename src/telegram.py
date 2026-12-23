@@ -163,7 +163,7 @@ def _format_analysis_message(
     if decision is None:
         decision = ai_result.get("_decision_object_internal")
     if decision is not None:
-        return render_market_analysis_card(decision)
+        return render_market_analysis_card(decision, allow_brief=True)
     try:
         return render_market_commentary(parsed, ai_result)
     except Exception as exc:
@@ -193,7 +193,7 @@ def _fallback_analysis_message(parsed: dict, ai_result: dict) -> str:
     """Render a safe unified analysis card when the primary wrapper fails."""
     try:
         decision = ai_result.get("_decision_object_internal") or build_decision_object(parsed, ai_result)
-        return render_market_analysis_card(decision)
+        return render_market_analysis_card(decision, allow_brief=True)
     except Exception:
         observed = parsed.get("observed_at") or parsed.get("retrieved_at")
         schedule = ai_result.get("desk_note_context") or desk_note_schedule(observed)
@@ -574,6 +574,13 @@ def send(
     )
     errors: list[str] = []
     brief = brief_style()
+    brief_map: bytes | None = None
+    if brief and decision is not None:
+        try:
+            from src.decision_map_chart import render_decision_map
+            brief_map = render_decision_map(decision)
+        except Exception as exc:
+            print(f"🟠 Decision map render failed: {type(exc).__name__}: {exc}", flush=True)
     for cid in chat_ids:
         sent_messages = 0
         photo_failures: list[str] = []
@@ -625,9 +632,8 @@ def send(
 
             photo_requested = any(image_bytes or image_url for image_bytes, image_url, _ in photo_jobs)
             if brief:
-                from src.decision_map_chart import render_decision_map
-                photo_jobs = [(render_decision_map(decision), None, "XAUUSD DECISION MAP")]
-                photo_requested = bool(photo_jobs[0][0])
+                photo_jobs = [(brief_map, None, "XAUUSD DECISION MAP")] if brief_map else []
+                photo_requested = bool(photo_jobs)
             for image_bytes, image_url, caption in photo_jobs:
                 if not (image_bytes or image_url):
                     photo_failures.append(f"{caption}: MISSING_SOURCE")

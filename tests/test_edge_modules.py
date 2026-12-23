@@ -97,3 +97,13 @@ def test_stop_out_is_classified_and_costed():
     summary = summarize_paper_outcomes([{"status": "SL", "entry_hit_at": "x", "gross_r": -1.0,
                                          "net_r": -1.1, "failure_tag": "EARLY_SL_THEN_HIT_TP"}])
     assert summary["net"]["expectancy_r"] == -1.1 and summary["failure_counts"] == {"EARLY_SL_THEN_HIT_TP": 1}
+
+
+def test_confluence_score_counts_independent_families_only():
+    from src.technique_engine import _confluence
+    results = {name: {} for name in ("SMC", "ICT", "CRT", "WYCKOFF", "MSNR", "AMDX", "TURTLE", "LIQUIDITY")}
+    results["MSNR"] = {"levels": [{"price": 100.0, "kind": "V"}]}
+    results["TURTLE"] = {"level": 100.0}
+    results["LIQUIDITY"] = {"items": [{"level": 100.0, "side": "SSL", "swept": False}]}
+    zone = _confluence(results, 2.0, 101.0)[0]
+    assert len(zone["techniques"]) == 3 and zone["score"] == 1

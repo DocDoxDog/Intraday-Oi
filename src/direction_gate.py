@@ -82,7 +82,7 @@ def enforce_red_team(
         return []
     apply = mode == "enforce"
     actions: list[str] = []
-    hard = next((o for o in objections if o in HARD_BLOCKS), None)
+    hard = next((o for o in objections if o.split(":", 1)[0] in HARD_BLOCKS), None)
     if hard:
         actions.append(f"BLOCK_ALL:{hard}")
         if apply:
@@ -90,19 +90,31 @@ def enforce_red_team(
             plan.update(status="WAIT", direction="WAIT", skip_reason=hard)
         return actions
     for objection in objections:
-        if not objection.startswith("TP1_REWARD_BELOW_RISK:"):
+        code, _, raw_name = objection.partition(":")
+        name = raw_name.strip().lower()
+        if code != "TP1_REWARD_BELOW_RISK" or not name:
             continue
-        name = objection.split(":", 1)[1]
-        actions.append(f"DROP_ROUTE:{name}")
+        actions.append(f"DISABLE_ROUTE:{name}")
         if not apply:
             continue
-        execution.pop(name, None)
+        # Keep the route for the audit trail; only switch it off.
+        if isinstance(execution.get(name), dict):
+            execution[name].update(enabled=False, blocked_reason=objection)
         execution["pending_orders"] = [
             x for x in execution.get("pending_orders") or []
-            if str((x or {}).get("route") or "").lower() != name
+            if str((x or {}).get("route") or "").strip().lower() != name
         ]
-        primary = execution.get("primary_setup")
-        if isinstance(primary, dict) and str(primary.get("route") or "").lower() == name:
-            _block(execution, objection)
+        for key in ("primary_setup", "secondary_setup", "alternative_setup"):
+            setup = execution.get(key)
+            if isinstance(setup, dict) and str(setup.get("route") or "").strip().lower() == name:
+                setup.update(execution_ready=False, state="WAIT", trade_permission="BLOCKED_RED_TEAM")
+        # The whole plan waits only when no other route is still usable.
+        other_ready = any(
+            isinstance(execution.get(k), dict) and execution[k].get("execution_ready")
+            for k in ("primary_setup", "secondary_setup", "alternative_setup")
+        )
+        if not execution["pending_orders"] and not other_ready:
+            execution.update(status="WAIT", state="WAIT", trade_permission="BLOCKED_RED_TEAM",
+                             red_team_block=objection)
             plan.update(status="WAIT", direction="WAIT", skip_reason=objection)
     return actions

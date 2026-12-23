@@ -10,6 +10,8 @@ Visual contract derived from the supplied reference images:
 """
 from __future__ import annotations
 
+import os
+
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -562,7 +564,9 @@ def _chart_oi_sd(parsed: dict[str, Any], live_sd: dict[str, Any]) -> dict[str, A
         direction = structural if structural in {"BULLISH", "BEARISH"} else (
             h1 if h1 in {"BULLISH", "BEARISH"} else h4
         )
-        if direction == "BULLISH":
+        if os.environ.get("OI_SD_DIRECTIONAL_SKEW") != "1":
+            lower_span = upper_span = std
+        elif direction == "BULLISH":
             lower_span, upper_span = 0.80 * std, 1.20 * std
         elif direction == "BEARISH":
             lower_span, upper_span = 1.20 * std, 0.80 * std

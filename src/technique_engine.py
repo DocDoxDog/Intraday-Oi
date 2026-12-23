@@ -534,7 +534,19 @@ def _amdx(rows, atr, current):
             manip = {"index": i, "side": "LOW", "price": r["low"]}
             break
     rng = a_hi - a_lo
-    base = {"items": [], "asia": {"i0": asia[0], "i1": a_end, "high": a_hi, "low": a_lo}}
+    # Quarterly-theory boxes by New York clock: 18-00 A, 00-06 M, 06-12 D, 12-18 X.
+    # The letters name the time slot; the headline phase above is what price did.
+    slots: dict[str, list[int]] = {}
+    for i in idxs:
+        hour = _et(rows[i]["datetime"]).hour
+        slots.setdefault("AMDX"[((hour - 18) % 24) // 6], []).append(i)
+    quarters = [
+        {"label": label, "i0": part[0], "i1": part[-1],
+         "high": max(rows[i]["high"] for i in part), "low": min(rows[i]["low"] for i in part)}
+        for label, part in slots.items()
+    ]
+    base = {"items": [], "asia": {"i0": asia[0], "i1": a_end, "high": a_hi, "low": a_lo},
+            "quarters": quarters}
     if not manip:
         return {**base, "status": NEUTRAL, "headline": f"A · range {_fmt(rng)}",
                 "detail": "Accumulation: Asia range is built; no London sweep yet"}
@@ -598,6 +610,14 @@ def _liquidity(rows, atr, current, highs, lows, ict):
 
 
 # -------------------------------------------------------------- CONFLUENCE
+# Techniques in one family are derived from the same prices, so they are not
+# independent confirmation of each other.
+EVIDENCE_FAMILY = {
+    "MSNR": "SWING", "LIQUIDITY": "SWING", "TURTLE": "SWING", "WYCKOFF": "SWING",
+    "SMC": "IMBALANCE", "ICT": "IMBALANCE", "CRT": "CANDLE_RANGE", "AMDX": "SESSION",
+}
+
+
 def _confluence(results, atr, current):
     cand: list[tuple[float, float, str, str]] = []  # (low, high, tech, label)
 
@@ -656,7 +676,7 @@ def _confluence(results, atr, current):
         lo, hi = min(c[0] for c in cl), max(c[1] for c in cl)
         mid = (lo + hi) / 2
         out.append({
-            "low": lo, "high": hi, "mid": mid, "score": len(techs), "techniques": techs,
+            "low": lo, "high": hi, "mid": mid, "score": len({EVIDENCE_FAMILY.get(t, t) for t in techs}), "techniques": techs,
             "labels": sorted({c[3] for c in cl}), "side": "ABOVE" if mid > current else "BELOW",
             "distance": 0.0 if lo <= current <= hi else min(abs(current - lo), abs(current - hi)),
         })

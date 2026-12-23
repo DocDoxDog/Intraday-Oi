@@ -334,6 +334,15 @@ def _draw_amdx(ax, res, off, right):
     ax.plot([x1, right], [a["high"], a["high"]], color="#a78bfa", linewidth=0.8, linestyle=":", zorder=2)
     ax.plot([x1, right], [a["low"], a["low"]], color="#a78bfa", linewidth=0.8, linestyle=":", zorder=2)
     _label(ax, x0 + 0.4, a["high"], "AMDX · A (Asia)", "#c4b5fd", va="bottom", size=8.4)
+    colors = {"A": "#f87171", "M": "#4ade80", "D": "#60a5fa", "X": "#facc15"}
+    for q in res.get("quarters") or []:
+        q0, q1 = max(_x(q["i0"], off), 0), _x(q["i1"], off)
+        if q1 < 0:
+            continue
+        color = colors[q["label"]]
+        ax.add_patch(Rectangle((q0 - 0.5, q["low"]), q1 - q0 + 1, q["high"] - q["low"], facecolor=color,
+                               edgecolor=color, alpha=0.09, linewidth=1.0, zorder=1.25))
+        _label(ax, (q0 + q1) / 2, q["high"], q["label"], color, va="top", ha="center", size=10)
     m = res.get("manip")
     if m:
         mx = _x(m["index"], off)
@@ -436,7 +445,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
         basis = futures - current
 
     fig = plt.figure(figsize=(18.0, 12.2), facecolor=BG)
-    ax = fig.add_axes([0.012, 0.075, 0.947, 0.672], facecolor=BG)
+    ax = fig.add_axes([0.012, 0.075, 0.872, 0.672], facecolor=BG)
     for spine in ax.spines.values():
         spine.set_visible(False)
     ax.spines["right"].set_visible(True)
@@ -459,7 +468,12 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
 
     profile = _extract_oi_profile(parsed, basis if basis is not None else 0.0)
     if profile:
-        _draw_oi_overlay(ax, profile, low, high, current=current, frac=0.20, labels=False, alpha_scale=0.55)
+        ox = fig.add_axes([0.928, 0.075, 0.064, 0.672], facecolor=BG, sharey=ax)
+        ox.set_xlim(0.0, 1.0)
+        ox.axis("off")
+        _draw_oi_overlay(ox, profile, low, high, current=current, frac=1.0, labels=False, alpha_scale=0.8)
+        ox.text(0.5, 1.008, "OI call / put", transform=ox.transAxes, color=MUTED, fontsize=8.0,
+                ha="center", va="bottom", fontfamily=MONO)
 
     _draw_candles(ax, candles)
 
@@ -512,10 +526,10 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
 
     fig.text(0.015, 0.030,
              f"{tf.upper()} · {count} bars · time = ICT (UTC+7) · sessions use New York clock · "
-             "★ = zone where ≥2 techniques agree",
+             "★ = independent evidence types in the zone",
              color=MUTED, fontsize=8.4, va="bottom")
     fig.text(0.985, 0.030,
-             "Elliott and Wyckoff are heuristic candidates, not forecasts · OI bars are faint context",
+             "Elliott and Wyckoff are heuristic candidates, not forecasts · OI column shows call / put by strike",
              color=MUTED, fontsize=7.8, ha="right", va="bottom")
 
     out = BytesIO()

@@ -1371,9 +1371,9 @@ def _price_reference_lines(
             lines.append("ราคาอ้างอิงไม่สดหรือยืนยันไม่ได้ — ภาพราคาปัจจุบันอาจเปลี่ยนแปลง จึงต้องประเมินข้อมูลใหม่เมื่อได้รับราคาอ้างอิงที่ตรวจสอบได้")
     return lines
 
-def render_market_analysis_card(decision: DecisionObject) -> str:
+def render_market_analysis_card(decision: DecisionObject, *, allow_brief: bool = False) -> str:
     """Render one desk-style analysis card shared by Telegram and Discord."""
-    if brief_style():
+    if allow_brief and brief_style():
         from src.brief_card import render_telegram_brief
         return render_telegram_brief(decision)
     # OI_CARD_STYLE=classic restores the previous long report.

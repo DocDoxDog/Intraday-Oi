@@ -154,8 +154,9 @@ def build_report(
 
 def tuning_advice(reviews: list[dict[str, Any]], *, minimum: int = 15) -> dict[str, Any]:
     """Suggest (never apply) a change from recent failure types."""
+    reviews = [r for r in reviews if r.get("failure_type")]  # unclassified rows dilute shares
     total = len(reviews)
-    if total < minimum:
+    if total < max(1, minimum):
         return {"reviews": total, "advice": [], "note": f"need {minimum} reviews"}
     share = {
         kind: sum(r.get("failure_type") == kind for r in reviews) / total

@@ -6,6 +6,8 @@ helpers or recompute trade logic.
 """
 from __future__ import annotations
 
+import os
+
 import hashlib
 
 import math
@@ -662,6 +664,8 @@ def _oi_1sd_bounds(parsed: dict[str, Any], current: float | None, sd: float | No
     h1 = str(((technical.get("timeframes") or {}).get("h1") or {}).get("trend") or "").upper()
     h4 = str(((technical.get("timeframes") or {}).get("h4") or {}).get("trend") or "").upper()
     bias = bias if bias in {"BULLISH", "BEARISH"} else (h1 if h1 in {"BULLISH", "BEARISH"} else h4)
+    if os.environ.get("OI_SD_DIRECTIONAL_SKEW") != "1":
+        return current - sd, current + sd
     if bias == "BULLISH": return current - (2.0 * sd * 0.35), current + (2.0 * sd * 0.65)
     if bias == "BEARISH": return current - (2.0 * sd * 0.65), current + (2.0 * sd * 0.35)
     return current - sd, current + sd
@@ -830,7 +834,7 @@ def _draw_oi_overlay(
     labels: bool = True,
     alpha_scale: float = 1.0,
 ) -> None:
-    """GAX-style OI profile drawn on the price chart itself.
+    """GEX-style OI profile drawn on the price chart itself.
 
     Call (blue) sits directly above Put (amber) at each strike, anchored to the
     right edge and growing left under the candles. Thin strikes fade so the real
@@ -898,7 +902,7 @@ def _draw_oi_overlay(
             y_off = 11
         ab = AnnotationBbox(
             box,
-            (x1 - (longest / max_oi) * span - 0.8, strike),
+            (x1 - (longest / max_oi) * span - (x1 - x0) * 0.008, strike),
             xybox=(0, y_off),
             xycoords="data",
             boxcoords="offset points",
@@ -1431,15 +1435,15 @@ def _max_pain_cfd(state: dict[str, Any], basis: float | None) -> float | None:
 
 
 def _regime(state: dict[str, Any], current: float | None) -> tuple[str, str, float | None]:
-    """('+GAX ZONE'|'-GAX ZONE', colour, flip). Above the flip dealers dampen moves; below they chase them."""
+    """('+GEX ZONE'|'-GEX ZONE', colour, flip). Above the flip dealers dampen moves; below they chase them."""
     gamma = state.get("gamma") or {}
     flip = _n(gamma.get("gamma_flip"))
     net = _n(gamma.get("net_gex"))
     if flip is not None and current is not None:
-        return ("+GAX ZONE", GAMMA_POS_SOFT, flip) if current >= flip else ("-GAX ZONE", GAMMA_NEG_SOFT, flip)
+        return ("+GEX ZONE", GAMMA_POS_SOFT, flip) if current >= flip else ("-GEX ZONE", GAMMA_NEG_SOFT, flip)
     if net is not None:
-        return ("+GAX ZONE", GAMMA_POS_SOFT, None) if net >= 0 else ("-GAX ZONE", GAMMA_NEG_SOFT, None)
-    return ("GAX n/a", MUTED, None)
+        return ("+GEX ZONE", GAMMA_POS_SOFT, None) if net >= 0 else ("-GEX ZONE", GAMMA_NEG_SOFT, None)
+    return ("GEX n/a", MUTED, None)
 
 
 def _draw_regime_zones(ax: Any, state: dict[str, Any], low: float, high: float, current: float | None) -> None:
@@ -1448,7 +1452,7 @@ def _draw_regime_zones(ax: Any, state: dict[str, Any], low: float, high: float, 
     if flip is not None and low < flip < high:
         ax.axhspan(flip, high, color=GAMMA_POS_FILL, alpha=0.025, zorder=0)
         ax.axhspan(low, flip, color=GAMMA_NEG_FILL, alpha=0.030, zorder=0)
-        for text, y, col, va in (("+GAX ZONE", high, GAMMA_POS_SOFT, "top"), ("-GAX ZONE", low, GAMMA_NEG_SOFT, "bottom")):
+        for text, y, col, va in (("+GEX ZONE", high, GAMMA_POS_SOFT, "top"), ("-GEX ZONE", low, GAMMA_NEG_SOFT, "bottom")):
             ax.annotate(text, (0.015, y), xytext=(0, -6 if va == "top" else 6), textcoords="offset points",
                         xycoords=ax.get_yaxis_transform(), color=col, fontsize=9.4, fontweight="bold", ha="left", va=va,
                         bbox=dict(boxstyle="round,pad=0.28", facecolor=BG, edgecolor=col, linewidth=1.0, alpha=0.95), zorder=16)
@@ -1461,7 +1465,7 @@ def _draw_regime_zones(ax: Any, state: dict[str, Any], low: float, high: float, 
 
 
 def _draw_kpi_strip(fig: Any, parsed: dict[str, Any], state: dict[str, Any], current: float | None, basis: float | None) -> None:
-    """Five tiles: regime, flip, max pain, put/call wall, net GAX - the 'what is the market doing' strip."""
+    """Five tiles: regime, flip, max pain, put/call wall, net GEX - the 'what is the market doing' strip."""
     from matplotlib.patches import FancyBboxPatch
 
     gamma = state.get("gamma") or {}
@@ -1474,11 +1478,11 @@ def _draw_kpi_strip(fig: Any, parsed: dict[str, Any], state: dict[str, Any], cur
         return "" if v is None or current is None else f"({v - current:+.1f})"
 
     tiles = [
-        ("GAX REGIME", label, colour, ""),
-        ("GAX FLIP LINE", _fmt(flip, 1) if flip is not None else ("NO CROSS" if net is not None else "NO DATA"), ORANGE, dist(flip)),
+        ("GEX REGIME", label, colour, ""),
+        ("GEX FLIP LINE", _fmt(flip, 1) if flip is not None else ("NO CROSS" if net is not None else "NO DATA"), ORANGE, dist(flip)),
         ("MAX PAIN", _fmt(mp, 1) if mp is not None else "n/a", MAXPAIN, dist(mp)),
         ("PUT / CALL WALL", f"{_fmt(pw, 0)} / {_fmt(cw, 0)}" if pw is not None and cw is not None else "n/a", TEXT, ""),
-        ("NET GAX (M)", f"{net / 1e6:+.1f}M" if net is not None else "n/a", (UP if (net or 0) >= 0 else DOWN) if net is not None else MUTED, ""),
+        ("NET GEX (M)", f"{net / 1e6:+.1f}M" if net is not None else "n/a", (UP if (net or 0) >= 0 else DOWN) if net is not None else MUTED, ""),
     ]
     x0, y0, w, h, gap = 0.012, 0.832, 0.1855, 0.058, 0.0075
     for i, (title, value, col, sub) in enumerate(tiles):
@@ -1492,7 +1496,7 @@ def _draw_kpi_strip(fig: Any, parsed: dict[str, Any], state: dict[str, Any], cur
 
 
 _LEVEL_HELP = {
-    "FLIP": ("GAX FLIP LINE", "Boundary between stabilising (+GAX) and accelerating (-GAX) dealer hedging.",
+    "FLIP": ("GEX FLIP LINE", "Boundary between stabilising (+GEX) and accelerating (-GEX) dealer hedging.",
              "Above it moves tend to fade; below it moves can run fast and reverse sharply."),
     "MAX PAIN": ("MAX PAIN", "Strike where total option payout at expiry is smallest.",
                  "Price is often drawn toward it into expiry; it is a magnet, not a guarantee."),
@@ -1596,7 +1600,7 @@ def render_tv_chart(
 
     fig = plt.figure(figsize=(18.0, 11.9), dpi=CHART_DPI, facecolor=BG)
     # One panel: candles, OI profile and the price scale share a single axes.
-    ax = fig.add_axes([0.012, 0.085, 0.947, 0.735], facecolor=BG)
+    ax = fig.add_axes([0.012, 0.085, 0.715, 0.735], facecolor=BG)
 
     for axis in (ax,):
         for spine in axis.spines.values():
@@ -1761,8 +1765,13 @@ def render_tv_chart(
 
     _draw_kpi_strip(fig, parsed, display_state, current, basis)
     _draw_level_card(ax, display_state, current, basis, low, high, candles, timeframe=timeframe)
-    # GAX-style OI profile overlaid on the chart (right-anchored, grows left).
-    _draw_oi_overlay(ax, profile, low, high, current=current)
+    # GEX-style OI profile overlaid on the chart (right-anchored, grows left).
+    ox = fig.add_axes([0.775, 0.085, 0.222, 0.735], facecolor=BG, sharey=ax)
+    ox.set_xlim(0.0, 1.0)
+    ox.axis("off")
+    _draw_oi_overlay(ox, profile, low, high, current=current, frac=0.42)
+    ox.text(1.0, -0.014, "OI PROFILE (contracts)", transform=ox.transAxes, color=MUTED,
+            fontsize=8.4, ha="right", va="top", fontfamily=MONO)
     # Footer with the same coordinate context used by the text cards.
     down_span = (current - down_1sd) if current is not None and down_1sd is not None else None
     up_span = (up_1sd - current) if current is not None and up_1sd is not None else None
