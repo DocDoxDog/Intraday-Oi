@@ -706,7 +706,7 @@ def send_event_updates(
         try:
             from src.decision_map_chart import render_decision_map
             decision_map = render_decision_map(decision)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - optional chart failure must not block message delivery.
             print(f"🟠 Discord decision map skipped: {type(exc).__name__}: {exc}", flush=True)
         images = [("00_decision_map.png", decision_map), ("03_oi_source.png", source)]
         required_names = ()

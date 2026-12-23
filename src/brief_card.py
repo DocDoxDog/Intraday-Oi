@@ -37,10 +37,11 @@ def _header(f: dict[str, Any]) -> list[str]:
     net = f["net_gex"]
     gex = "n/a" if net is None else f"{'-' if net < 0 else '+'}${abs(net) / 1e6:,.2f}M"
     basis = "n/a" if f["basis"] is None else f"{f['basis']:+,.2f}"
+    iv = "n/a" if f["iv"] is None else f"{_p(f['iv'])}%"
+    dte = "n/a" if f["dte"] is None else f"{_p(f['dte'])} วัน"
     return [
         f"CFD: {_v(f['cfd'])} | Fut: {_v(f['fut'])} | Diff: {basis}",
-        f"IV: {'n/a' if f['iv'] is None else _p(f['iv']) + '%'} | "
-        f"DTE: {'n/a' if f['dte'] is None else _p(f['dte']) + ' วัน'}",
+        f"IV: {iv} | DTE: {dte}",
         f"ระดับ Max Pain: {_v(f['max_pain'])}",
         f"ค่า GEX: {gex} | Gamma: {gamma_label(net)}",
         f"Put Wall: {_v(f['put_wall'])} | Call Wall: {_v(f['call_wall'])}",

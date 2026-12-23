@@ -579,7 +579,7 @@ def send(
         try:
             from src.decision_map_chart import render_decision_map
             brief_map = render_decision_map(decision)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - optional chart failure must not block message delivery.
             print(f"🟠 Decision map render failed: {type(exc).__name__}: {exc}", flush=True)
     for cid in chat_ids:
         sent_messages = 0
