@@ -238,8 +238,14 @@ def select_event_actions(
     return output
 
 
-def build_event_state(actions: list[dict[str, Any]], *, now: datetime | None = None) -> dict[str, Any]:
+def build_event_state(
+    actions: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    alert_actions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     current = (now or datetime.now(UTC)).astimezone(UTC)
+    deliverable = list(alert_actions or [])
     return {
         "version": "news-event-clock-v1",
         "as_of": current.isoformat(),
@@ -247,6 +253,8 @@ def build_event_state(actions: list[dict[str, Any]], *, now: datetime | None = N
         "phases": sorted({str(x.get("event_phase")) for x in actions}),
         "actions": actions,
         "count": len(actions),
+        "alert_actions": deliverable,
+        "alert_suppressed_count": max(0, len(actions) - len(deliverable)),
     }
 
 

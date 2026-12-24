@@ -1,6 +1,11 @@
 from datetime import datetime, timedelta, timezone
 
-from intelligence.news.event_clock import phase_for_event, select_event_actions, select_customer_news_card_actions
+from intelligence.news.event_clock import (
+    build_event_state,
+    phase_for_event,
+    select_event_actions,
+    select_customer_news_card_actions,
+)
 
 
 UTC = timezone.utc
@@ -71,6 +76,16 @@ def test_selector_prefers_release_over_preparation():
     future = item(now + timedelta(minutes=15), external_id="future")
     actions = select_event_actions([future, release], now=now, limit=2)
     assert actions[0]["event_phase"] == "RELEASE"
+
+
+def test_event_state_includes_final_lifecycle_alert_actions():
+    actions = [{"event_phase": "LOCK"}, {"event_phase": "PRE_T15"}]
+    deliverable = [actions[0]]
+    state = build_event_state(actions, alert_actions=deliverable)
+
+    assert state["actions"] == actions
+    assert state["alert_actions"] == deliverable
+    assert state["alert_suppressed_count"] == 1
 
 
 

@@ -1262,12 +1262,6 @@ def run():
             news_event_actions,
             sent_news_event_keys,
         )
-        news_event_state = build_event_state(news_event_actions, now=detected_at)
-        news_event_state["alert_actions"] = news_event_alert_actions
-        news_event_state["alert_suppressed_count"] = max(
-            0, len(news_event_actions) - len(news_event_alert_actions)
-        )
-
         # Customer Card 3 has its own smaller delivery contract:
         # NEW -> PRE_EVENT (<=30m) -> RELEASED. Each stage is sent once.
         customer_news_actions = select_customer_news_card_actions(
@@ -1307,6 +1301,11 @@ def run():
         customer_news_alert_actions = filter_market_news_actions(
             customer_news_alert_candidates,
             stages=market_news_stages,
+        )
+        news_event_state = build_event_state(
+            news_event_actions,
+            now=detected_at,
+            alert_actions=news_event_alert_actions,
         )
 
         try:

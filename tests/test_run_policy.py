@@ -17,6 +17,16 @@ def test_2330_heartbeat_automatically_persists_daily_oi_checkpoint():
     assert policy.persist_chain is True
     assert policy.daily_checkpoint is True
 
+
+def test_2330_checkpoint_accepts_delayed_heartbeat_but_not_next_slot():
+    delayed = load_run_policy({}, datetime(2026, 12, 4, 16, 31, tzinfo=timezone.utc))
+    last_minute = load_run_policy({}, datetime(2026, 12, 4, 16, 44, tzinfo=timezone.utc))
+    next_slot = load_run_policy({}, datetime(2026, 12, 4, 16, 45, tzinfo=timezone.utc))
+
+    assert delayed.daily_checkpoint is True
+    assert last_minute.daily_checkpoint is True
+    assert next_slot.daily_checkpoint is False
+
 def test_explicit_reconcile_still_works():
     policy = load_run_policy(
         {"OI_RUN_MODE": "reconcile", "OI_REPORT_SLOT": "manual"},

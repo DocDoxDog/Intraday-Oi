@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from src.news_daily_brief import build_daily_news_board, maybe_daily_board
+from src.news_daily_brief import build_daily_news_board, mark_sent, maybe_daily_board
 
 
 def _rows():
@@ -55,6 +55,7 @@ def test_daily_board_is_due_once_per_window(tmp_path, monkeypatch):
     monkeypatch.setenv("OI_NEWS_DAILY_STATE_PATH", str(tmp_path / "news.json"))
     now = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)  # 07:00 ICT
     first = maybe_daily_board(_rows(), now=now)
-    second = maybe_daily_board(_rows(), now=now)
     assert first and first[0] == "morning"
-    assert second and second[0] == "morning"  # claim occurs only after delivery
+    mark_sent(first[0], now)
+    second = maybe_daily_board(_rows(), now=now + timedelta(minutes=15))
+    assert second is None

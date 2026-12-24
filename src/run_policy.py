@@ -32,8 +32,8 @@ def _rolling_quarter(dt: datetime) -> str:
     return f"{dt.hour:02d}:{minute:02d}"
 
 def _auto_daily_checkpoint(dt: datetime, env: Mapping[str, str]) -> bool:
-    # cron-job.org runs every 15 minutes; 23:30 ICT is the single daily
-    # reconciliation heartbeat. No special cron job is required.
+    # cron-job.org runs every 15 minutes; tolerate scheduler startup delay
+    # within that heartbeat window after the configured daily checkpoint.
     try:
         hour = int(env.get("OI_DAILY_RECONCILE_HOUR", "23"))
     except (TypeError, ValueError):
@@ -44,7 +44,8 @@ def _auto_daily_checkpoint(dt: datetime, env: Mapping[str, str]) -> bool:
         minute = 30
     hour = min(23, max(0, hour))
     minute = min(59, max(0, minute))
-    return dt.hour == hour and dt.minute == minute
+    elapsed_minutes = (dt.hour * 60 + dt.minute) - (hour * 60 + minute)
+    return 0 <= elapsed_minutes < 15
 
 @dataclass(frozen=True)
 class RunPolicy:
