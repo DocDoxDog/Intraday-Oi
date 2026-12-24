@@ -1600,7 +1600,7 @@ def render_tv_chart(
 
     fig = plt.figure(figsize=(18.0, 11.9), dpi=CHART_DPI, facecolor=BG)
     # One panel: candles, OI profile and the price scale share a single axes.
-    ax = fig.add_axes([0.012, 0.085, 0.715, 0.735], facecolor=BG)
+    ax = fig.add_axes([0.012, 0.085, 0.947, 0.735], facecolor=BG)
 
     for axis in (ax,):
         for spine in axis.spines.values():
@@ -1766,12 +1766,7 @@ def render_tv_chart(
     _draw_kpi_strip(fig, parsed, display_state, current, basis)
     _draw_level_card(ax, display_state, current, basis, low, high, candles, timeframe=timeframe)
     # GEX-style OI profile overlaid on the chart (right-anchored, grows left).
-    ox = fig.add_axes([0.775, 0.085, 0.222, 0.735], facecolor=BG, sharey=ax)
-    ox.set_xlim(0.0, 1.0)
-    ox.axis("off")
-    _draw_oi_overlay(ox, profile, low, high, current=current, frac=0.42)
-    ox.text(1.0, -0.014, "OI PROFILE (contracts)", transform=ox.transAxes, color=MUTED,
-            fontsize=8.4, ha="right", va="top", fontfamily=MONO)
+    _draw_oi_overlay(ax, profile, low, high, current=current)
     # Footer with the same coordinate context used by the text cards.
     down_span = (current - down_1sd) if current is not None and down_1sd is not None else None
     up_span = (up_1sd - current) if current is not None and up_1sd is not None else None

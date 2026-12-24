@@ -230,6 +230,72 @@ def call_levels(decision: Any) -> dict[str, Any] | None:
     return {"side": bias["side"], "price": spot, "target": target, "invalidation": line, "score": bias["score"]}
 
 
+def render_stale_snapshot_context(decision: Any) -> list[str]:
+    """Explain the last available market context without presenting it as live."""
+    spot = _n(decision.telemetry.get("cfd"))
+    low = _n(decision.price_structure.get("range_low"))
+    high = _n(decision.price_structure.get("range_high"))
+    options = decision.options or {}
+    bias = read_bias(decision)
+    lines = [
+        "<b>บริบทจาก snapshot รอบนี้ — ไม่ใช่ราคาสด</b>",
+        f"คุณภาพข้อมูล {decision.data_truth}; งดใช้เป็นราคาเข้าเทรด",
+    ]
+
+    if spot is not None:
+        lines.append(f"CFD-equivalent ล่าสุดใน snapshot: {_p(spot)} (ไม่ใช่ราคา Spot สำหรับส่งคำสั่ง)")
+    if low is not None and high is not None:
+        if low < high and spot is not None and low <= spot <= high:
+            location = "ครึ่งบน" if spot >= (low + high) / 2 else "ครึ่งล่าง"
+            lines.append(
+                f"กรอบ snapshot {_p(low)}–{_p(high)}; ราคาที่บันทึกอยู่{location}ของกรอบ "
+                f"ห่างขอบบน {_p(high - spot)} จุด / ขอบล่าง {_p(spot - low)} จุด"
+            )
+            lines.append("กรอบนี้เป็นโครงสร้างจาก snapshot เท่านั้น ยังยืนยันการเบรกหรือการยืนราคาไม่ได้")
+        elif low < high and spot is not None:
+            edge = "เหนือขอบบน" if spot > high else "ใต้ขอบล่าง"
+            lines.append(
+                f"ราคาที่บันทึกใน snapshot อยู่{edge} {_p(low)}–{_p(high)}; ยังยืนยัน breakout ไม่ได้"
+            )
+        elif low < high:
+            lines.append(f"กรอบ snapshot ที่มีอยู่: {_p(low)}–{_p(high)}; ตำแหน่งราคาปัจจุบันยังยืนยันไม่ได้")
+
+    side_text = {
+        "UP": "เอนขึ้น",
+        "DOWN": "เอนลง",
+        "BOTH": "ยังสองทาง / ยังไม่มีฝั่งนำชัด",
+    }.get(bias["side"], "ยังสรุปทิศทางไม่ได้")
+    lines.append(
+        f"อ่านจาก trend/OI/IV ใน snapshot: {side_text}; ไม่ใช่สัญญาณสด"
+    )
+    if bias["reads"]:
+        lines.append("<b>หลักฐาน OI/IV ใน snapshot</b>")
+        lines.extend(f"• {read}" for read in bias["reads"])
+    else:
+        lines.append("snapshot นี้ไม่มี OI flow ใกล้ราคาที่เด่นพอ; น้ำหนักจึงมาจากแนวโน้มที่บันทึกไว้เท่านั้น")
+
+    flip = _n(options.get("gamma_flip"))
+    if flip is not None:
+        if spot is None:
+            lines.append(f"Gamma Flip ใน snapshot: {_p(flip)}; เทียบกับราคาที่ตรวจสอบได้ตอนนี้ไม่ได้")
+        else:
+            relation = "เหนือ" if spot >= flip else "ใต้"
+            lines.append(f"ราคาที่บันทึกอยู่{relation} Gamma Flip {_p(flip)} (ระดับอ้างอิงจาก snapshot)")
+    walls = [
+        f"Put Wall {_p(value)}" for value in [_n(options.get("put_wall"))] if value is not None
+    ] + [
+        f"Call Wall {_p(value)}" for value in [_n(options.get("call_wall"))] if value is not None
+    ]
+    if walls:
+        lines.append("ระดับ OI ที่ต้องตรวจซ้ำเมื่อได้ quote ใหม่: " + " / ".join(walls))
+
+    lines.append(
+        "⛔ สรุปการใช้งาน: ใช้ได้เฉพาะบริบท snapshot; งดเปิดสถานะใหม่และไม่สร้างระดับสั่งซื้อขาย "
+        "จนกว่าราคาใหม่จะผ่าน freshness gate"
+    )
+    return lines
+
+
 def render_desk_note(decision: Any) -> str:
     spot = _n(decision.telemetry.get("cfd"))
     low = _n(decision.price_structure.get("range_low"))
@@ -237,6 +303,8 @@ def render_desk_note(decision: Any) -> str:
     o = decision.options
     flip = _n(o.get("gamma_flip"))
     head = f"🧠 <b>XAUUSD · เพื่อนโต๊ะเทรดเล่าให้ฟัง {decision.as_of_ict} น.</b>"
+    if decision.data_truth != "FRESH":
+        return "\n\n".join([head, *render_stale_snapshot_context(decision)])
     if spot is None:
         return f"{head}\n\nรอบนี้ราคาไม่เข้า ผมไม่เดาให้ รอดาต้ารอบหน้า"
 
@@ -244,13 +312,6 @@ def render_desk_note(decision: Any) -> str:
     if low is not None and high is not None:
         price_line += f" กรอบ {_p(low)}–{_p(high)}"
     blocks = [head]
-
-    if decision.data_truth != "FRESH":
-        blocks.append(
-            f"เฮ้ย รอบนี้ดาต้าไม่สด ({decision.data_truth}) {price_line}\n"
-            "ผมไม่ฟันธงจากของเก่า รอรอบใหม่ก่อนค่อยว่ากัน"
-        )
-        return "\n\n".join(blocks)
 
     bias = read_bias(decision)
     side = bias["side"]

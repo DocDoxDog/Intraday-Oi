@@ -78,3 +78,38 @@ def test_playbook_lists_conditional_routes(monkeypatch):
     ai = {"trade_plan": {"execution_plan": {"long_support": {"trigger": 4300.0, "stop": 4290.0, "targets": [4340.0]}}}}
     card = render_trade_plan_card(build_decision_object(parsed, ai))
     assert "ฉากที่รออยู่" in card and "4,300" in card
+
+
+def test_invalid_price_keeps_snapshot_analysis_but_blocks_trade_levels(monkeypatch):
+    from src.brief_card import render_telegram_brief
+    from src.decision_object import render_trade_plan_card
+
+    monkeypatch.setenv("OI_CARD_STYLE", "desk")
+    parsed = {
+        "cfd_price": 4330.0,
+        "future_price": 4340.0,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "raw_series": {
+            "data_truth": "INVALID",
+            "strike_rows": [{"strike": 4320, "oiPutChange": 900}],
+            "market_state": {
+                "range": {"low": 4325.0, "high": 4335.0},
+                "levels": {"support_current": 4325.0, "resistance_current": 4335.0},
+                "gamma": {"gamma_flip": 4327.0, "put_wall": 4320.0, "call_wall": 4340.0},
+                "volatility": {"iv_change_1h": -0.4},
+                "technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}},
+            },
+        },
+    }
+    decision = build_decision_object(parsed, {})
+    analysis = render_market_analysis_card(decision)
+    brief = render_telegram_brief(decision)
+    ticket = render_trade_plan_card(decision)
+
+    assert decision.data_truth == "INVALID"
+    assert "บริบทจาก snapshot" in analysis and "ครึ่งบน" in analysis
+    assert "อ่านจาก trend/OI/IV ใน snapshot: เอนขึ้น" in analysis
+    assert "ขาย Put รับของ" in analysis
+    assert "ไม่ใช่ราคาสด" in brief and "เอนขึ้น" in brief
+    assert "NO TRADE — DATA INVALID" in ticket
+    assert all(label not in ticket for label in ("Entry:", "SL:", "TP1:"))

@@ -8,7 +8,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
-from src.desk_voice import _n, _p, read_bias, render_news
+from src.desk_voice import _n, _p, read_bias, render_news, render_stale_snapshot_context
 
 
 def brief_facts(decision: Any) -> dict[str, Any]:
@@ -96,7 +96,17 @@ def _view(decision: Any, f: dict[str, Any]) -> tuple[str, list[str], list[str]]:
 def _render(decision: Any, *, detail: bool) -> str:
     title = f"🏛️ <b>XAUUSD ANALYSIS — {escape(str(decision.as_of_ict), quote=False)}</b>"
     if decision.data_truth != "FRESH":
-        return f"{title}\n\nดาต้ารอบนี้ไม่สด ({decision.data_truth}) ไม่สรุปมุมมองจากข้อมูลเก่า"
+        blocks = [title, *render_stale_snapshot_context(decision)]
+        news = render_news(decision)
+        if news:
+            blocks.append(news)
+        if detail:
+            blocks.append(
+                "<b>ข้อจำกัดข้อมูล</b>\n"
+                "• ตัวเลขและ OI ด้านบนเป็น snapshot ไม่ใช่ราคาหรือ positioning สด\n"
+                "• ระบบคง NO TRADE จนกว่า Spot reference จะผ่าน freshness gate"
+            )
+        return "\n\n".join(blocks)
     f = brief_facts(decision)
     _, paragraphs, bullets = _view(decision, f)
     blocks = [title, "\n".join(_header(f)), "<b>มุมมองตลาด</b>\n" + "\n\n".join(paragraphs)]

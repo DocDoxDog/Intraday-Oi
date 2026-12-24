@@ -445,7 +445,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
         basis = futures - current
 
     fig = plt.figure(figsize=(18.0, 12.2), facecolor=BG)
-    ax = fig.add_axes([0.012, 0.075, 0.872, 0.672], facecolor=BG)
+    ax = fig.add_axes([0.012, 0.075, 0.947, 0.672], facecolor=BG)
     for spine in ax.spines.values():
         spine.set_visible(False)
     ax.spines["right"].set_visible(True)
@@ -468,12 +468,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
 
     profile = _extract_oi_profile(parsed, basis if basis is not None else 0.0)
     if profile:
-        ox = fig.add_axes([0.928, 0.075, 0.064, 0.672], facecolor=BG, sharey=ax)
-        ox.set_xlim(0.0, 1.0)
-        ox.axis("off")
-        _draw_oi_overlay(ox, profile, low, high, current=current, frac=1.0, labels=False, alpha_scale=0.8)
-        ox.text(0.5, 1.008, "OI call / put", transform=ox.transAxes, color=MUTED, fontsize=8.0,
-                ha="center", va="bottom", fontfamily=MONO)
+        _draw_oi_overlay(ax, profile, low, high, current=current, frac=0.20, labels=False, alpha_scale=0.55)
 
     _draw_candles(ax, candles)
 
