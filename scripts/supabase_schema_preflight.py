@@ -32,11 +32,12 @@ def inspect_table_contract(
     required_tables: Iterable[str] = REQUIRED_TABLES,
 ) -> dict[str, Any]:
     """Check table visibility through PostgREST without reading customer rows."""
+    required = tuple(required_tables)
     checked: list[str] = []
     missing: list[str] = []
     unavailable: list[dict[str, str]] = []
 
-    for table_name in required_tables:
+    for table_name in required:
         try:
             # LIMIT 0 validates table/schema-cache visibility but returns no
             # customer records and does not assume a particular table column.
@@ -59,7 +60,7 @@ def inspect_table_contract(
         "version": "supabase-schema-preflight-v1",
         "status": status,
         "checked_at": datetime.now(timezone.utc).isoformat(),
-        "required_count": len(tuple(required_tables)),
+        "required_count": len(required),
         "checked_count": len(checked),
         "missing_tables": missing,
         "unavailable_tables": unavailable,
