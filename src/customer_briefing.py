@@ -787,7 +787,7 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         "RELEASED": "ประกาศแล้ว",
         "POST_T5": "ประกาศแล้ว",
     }
-    paragraphs = ["📰 ข่าวเศรษฐกิจ USD/Gold ที่ผ่านเกณฑ์ความสด"]
+    paragraphs = ["📰 ข่าวเศรษฐกิจสหรัฐฯ ที่อาจส่งผลต่อทองคำ"]
     for item in rows:
         headline = str(item.get("headline") or item.get("title") or "ข่าวเศรษฐกิจ").strip()
         impact = str(
