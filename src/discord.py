@@ -315,12 +315,16 @@ def build_event_plan(
         last_structure is None
         or (current - last_structure).total_seconds() >= cooldown_minutes * 60
     )
+    # A scheduled London/New York deep dive already contains the current
+    # structure, so do not send a second structure alert in the same heartbeat.
+    deep_dive_due = any(item.get("context") in {"LONDON", "NEW_YORK"} for item in plan)
     # Keep Discord useful, not noisy: at most two text-only structure changes
     # per Bangkok calendar day, with a four-hour default cooldown.
     if (
         _is_material_structure_change(previous, signature)
         and cooldown_clear
         and len(today_structure) < 2
+        and not deep_dive_due
     ):
         plan.append(
             {
