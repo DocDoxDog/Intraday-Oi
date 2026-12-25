@@ -1151,3 +1151,33 @@ def test_ready_basis_does_not_block_confirmed_quikstrike_entry():
 
     assert decision.data_truth == "FRESH"
     assert decision.action == "BUY"
+
+
+
+def test_legacy_cfd_and_spot_flags_do_not_invalidate_quikstrike_market_read():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["runtime_quality"] = {
+        "status": "PASS",
+        "issues": [],
+        "critical_fields": {
+            "future_price": True,
+            "cfd_price": False,
+            "spot_reference": False,
+            "observed_at": True,
+        },
+    }
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+        }
+    }
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "WAIT"
