@@ -376,7 +376,7 @@ def test_critical_news_alert_is_compact_and_does_not_attach_charts(monkeypatch):
         observed_at="2026-12-08T02:00:00+00:00",
         decision_failure=True,
     )
-    assert delivered == ["news:core-pce-20261208t133000:discord"]
+    assert delivered == ["news:core-pce-20261208T133000:discord"]
     assert len(sent) == 1
     content = sent[0]["json"]["content"]
     assert "US Core PCE Price Index m/m" in content
