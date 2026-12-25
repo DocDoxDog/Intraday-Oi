@@ -111,36 +111,72 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
     raw = parsed.get("raw_series") or {}
     runtime = raw.get("runtime_quality") or {}
     explicit = str(raw.get("data_truth") or parsed.get("data_truth") or "").upper()
-    status = str(runtime.get("status") or "").upper()
+    runtime_status = str(runtime.get("status") or "").upper()
     issues = [str(x).upper() for x in (runtime.get("issues") or [])]
     critical = runtime.get("critical_fields") or {}
 
     stale_critical = any(
-        str(value).upper() in {"STALE", "EXPIRED"} for value in critical.values()
+        str(value).upper() in {"STALE", "EXPIRED"}
+        for value in critical.values()
     ) if isinstance(critical, dict) else False
     invalid_critical = any(
-        str(value).upper() in {"INVALID", "MISSING", "FALSE"} for value in critical.values()
+        str(value).upper() in {"INVALID", "MISSING", "FALSE"}
+        for value in critical.values()
     ) if isinstance(critical, dict) else False
 
-    if any("STALE" in issue or "EXPIRED" in issue for issue in issues) or stale_critical:
+    # Utility Layer publishes the canonical health packet under data_health.
+    # Older producers put a status field directly on market_state. Read both
+    # contracts; never turn a missing "status" key into an implicit FRESH.
+    utility_health = ((raw.get("utility_layer") or {}).get("data_health") or {})
+    market_health = ((raw.get("market_state") or {}).get("data_health") or {})
+    health = utility_health if utility_health else market_health
+    health_status = str(health.get("status") or health.get("overall") or "").upper()
+    health_missing = {str(x).upper() for x in (health.get("missing") or [])}
+    health_stale = {str(x).upper() for x in (health.get("stale") or [])}
+    health_invalid = {str(x).upper() for x in (health.get("invalid") or [])}
+    critical_sources = {
+        str(x).upper() for x in (health.get("critical_sources") or ("CFD", "FUTURES", "BASIS"))
+    }
+    critical_missing = bool(health_missing & critical_sources)
+    critical_stale = bool(health_stale & critical_sources)
+    critical_invalid = bool(health_invalid & critical_sources)
+    health_fail_closed = bool(health.get("fail_closed"))
+
+    if (
+        any("STALE" in issue or "EXPIRED" in issue for issue in issues)
+        or stale_critical
+        or critical_stale
+    ):
         truth = "STALE"
-    elif invalid_critical or any(
-        token in issue
-        for issue in issues
-        for token in ("MISSING", "INVALID")
+    elif (
+        invalid_critical
+        or critical_invalid
+        or critical_missing
+        or any(
+            token in issue
+            for issue in issues
+            for token in ("MISSING", "INVALID")
+        )
+        or runtime_status in {"BLOCKED", "FAILED", "INVALID"}
     ):
         truth = "INVALID"
-    elif status == "BLOCKED":
-        truth = "INVALID"
-    elif status == "PARTIAL":
+    elif health_fail_closed:
+        truth = "PARTIAL"
+    elif runtime_status == "PARTIAL":
+        truth = "PARTIAL"
+    elif health_status in {"DEGRADED", "PARTIAL", "UNKNOWN"}:
         truth = "PARTIAL"
     elif explicit in TRUTH_VALUES:
         truth = explicit
+    elif runtime_status == "PASS":
+        truth = "FRESH"
+    elif health_status in {"HEALTHY", "OK", "LIVE"}:
+        truth = "FRESH"
     else:
-        health = str(
-            ((raw.get("market_state") or {}).get("data_health") or {}).get("status") or ""
-        ).upper()
-        truth = "PARTIAL" if health in {"DEGRADED", "PARTIAL"} else "FRESH"
+        # Legacy snapshots without either quality packet may still use the
+        # explicit value above; absence of all quality evidence is not proof
+        # of freshness, so abstain rather than defaulting to FRESH.
+        truth = "PARTIAL"
 
     freshness: dict[str, str] = {}
     if isinstance(critical, dict):
@@ -153,6 +189,12 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
             )
     for key, value in (runtime.get("source_freshness") or {}).items():
         freshness[str(key)] = str(value).upper()
+    for row in (health.get("checks") or []):
+        if not isinstance(row, dict):
+            continue
+        freshness[str(row.get("name") or "UNKNOWN").lower()] = str(
+            row.get("status") or "UNKNOWN"
+        ).upper()
     return truth, freshness
 
 
