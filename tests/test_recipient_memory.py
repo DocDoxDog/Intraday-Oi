@@ -47,3 +47,30 @@ def test_quarantine_filters_rejected_chat_id(tmp_path, monkeypatch):
     assert quarantine_chat_id("123", path=quarantine, hours=24) is True
     assert "123" in load_quarantined_chat_ids(path=quarantine)
     assert filter_quarantined_chat_ids(["123", "456"]) == ["456"]
+
+
+
+def test_degraded_telegram_fallback_includes_hardcoded_recipient():
+    from src.recipient_memory import resolve_degraded_telegram_recipients
+
+    assert resolve_degraded_telegram_recipients([], []) == ["495081173"]
+    assert resolve_degraded_telegram_recipients(["123"], ["456"]) == [
+        "123", "456", "495081173"
+    ]
+
+
+def test_degraded_telegram_fallback_deduplicates_and_honors_quarantine(
+    tmp_path, monkeypatch
+):
+    from src.recipient_memory import (
+        quarantine_chat_id,
+        resolve_degraded_telegram_recipients,
+    )
+
+    quarantine = tmp_path / "quarantine.json"
+    monkeypatch.setenv("OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH", str(quarantine))
+    quarantine_chat_id("495081173", path=quarantine, hours=24)
+
+    assert resolve_degraded_telegram_recipients(
+        ["123", "123", "495081173"], ["456", "123"]
+    ) == ["123", "456"]
