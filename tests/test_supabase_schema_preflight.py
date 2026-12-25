@@ -73,3 +73,25 @@ def test_schema_preflight_can_be_limited_to_a_small_contract():
     assert result["status"] == "HEALTHY"
     assert result["required_count"] == 2
     assert result["checked_count"] == 2
+
+
+
+def test_missing_optional_research_table_is_partial_not_core_degraded():
+    result = inspect_table_contract(_Client({
+        "gold_market_economics_observations": _ApiError("PGRST205"),
+    }))
+    assert result["status"] == "PARTIAL"
+    assert result["critical_status"] == "HEALTHY"
+    assert result["missing_optional_tables"] == ["gold_market_economics_observations"]
+    assert result["missing_core_tables"] == []
+
+
+def test_missing_core_schema_table_degrades_critical_persistence_contract():
+    result = inspect_table_contract(_Client({
+        "market_news": _ApiError("PGRST205"),
+        "gold_market_economics_observations": _ApiError("PGRST205"),
+    }))
+    assert result["status"] == "DEGRADED"
+    assert result["critical_status"] == "DEGRADED"
+    assert result["missing_core_tables"] == ["market_news"]
+    assert result["missing_optional_tables"] == ["gold_market_economics_observations"]
