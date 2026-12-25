@@ -224,8 +224,7 @@ def enrich(current,previous=None):
         rows = raw.get("strike_rows")
     if not isinstance(rows, list):
         rows = []
-    raw["delta_exposure"]=delta_adjusted_exposure(rows)
-    raw["flow_hypotheses"]=build_flow_hypotheses(rows,current.get("future_chg"))
+    raw["delta_exposure"] = delta_adjusted_exposure(rows)
     previous_raw = previous.get("raw_series") if isinstance(previous, dict) else {}
     if not isinstance(previous_raw, dict):
         previous_raw = {}
@@ -236,7 +235,41 @@ def enrich(current,previous=None):
         pr = []
     raw["oi_migration"] = oi_migration(pr, rows)
     previous_obj = previous if isinstance(previous, dict) else {}
-    
+
+    # OI deltas are measured against the previous OI snapshot; therefore the
+    # price leg must use that exact same pair of snapshots. A generic
+    # future_chg may represent a daily/session change and is not horizon-aligned.
+    current_stamp = _epoch(
+        current.get("captured_at") or current.get("observed_at") or current.get("timestamp")
+    )
+    previous_stamp = _epoch(
+        previous_obj.get("captured_at") or previous_obj.get("observed_at") or previous_obj.get("timestamp")
+    )
+    elapsed_seconds = (
+        current_stamp - previous_stamp
+        if current_stamp is not None and previous_stamp is not None and current_stamp > previous_stamp
+        else None
+    )
+    current_future = _f(current.get("future_price"))
+    previous_future = _f(previous_obj.get("future_price"))
+    flow_price_change = (
+        current_future - previous_future
+        if elapsed_seconds is not None
+        and elapsed_seconds <= 7200
+        and current_future is not None
+        and previous_future is not None
+        else None
+    )
+    raw["flow_hypotheses"] = build_flow_hypotheses(rows, flow_price_change)
+    raw["flow_hypotheses"]["price_change_reference"] = {
+        "method": "current_future_minus_previous_oi_snapshot_future",
+        "price_change": flow_price_change,
+        "interval_seconds": elapsed_seconds,
+        "status": "VALID" if flow_price_change is not None else "UNKNOWN",
+        "max_interval_seconds": 7200,
+        "warning": "Price/OI co-movement only; does not infer aggressor or position owner.",
+    }
+
     def side_total(items, field):
         vals=[_f(r.get(field)) for r in items if _f(r.get(field)) is not None]
         return sum(vals) if vals else None
@@ -245,9 +278,6 @@ def enrich(current,previous=None):
     current_call=side_total(rows,"oiCall")
     previous_put=side_total(pr,"oiPut")
     previous_call=side_total(pr,"oiCall")
-    current_stamp = _epoch(current.get("captured_at") or current.get("observed_at") or current.get("timestamp"))
-    previous_stamp = _epoch(previous_obj.get("captured_at") or previous_obj.get("observed_at") or previous_obj.get("timestamp"))
-    elapsed_seconds = current_stamp - previous_stamp if current_stamp is not None and previous_stamp is not None and current_stamp >= previous_stamp else None
     history_delta = {
         "status": "VALID" if previous_put is not None and previous_call is not None else "UNKNOWN",
         "interval_seconds": elapsed_seconds,
