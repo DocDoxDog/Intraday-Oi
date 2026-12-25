@@ -319,6 +319,7 @@ jobs:
           critical_status="${OI_SUPABASE_PREFLIGHT_CRITICAL_STATUS:-DEGRADED}"
           missing="${OI_SUPABASE_PREFLIGHT_MISSING:-}"
           unavailable="${OI_SUPABASE_PREFLIGHT_UNAVAILABLE:-}"
+          rpc_unavailable="${OI_SUPABASE_PREFLIGHT_RPC_UNAVAILABLE:-}"
           {
             echo "## Final persistence gate"
             echo ""
@@ -331,6 +332,10 @@ jobs:
             if [ -n "${unavailable}" ]; then
               echo ""
               echo "**Tables not verified:** ${unavailable}"
+            fi
+            if [ -n "${rpc_unavailable}" ]; then
+              echo ""
+              echo "**Delivery RPCs not verified:** ${rpc_unavailable}"
             fi
             echo ""
             echo "This gate runs after the live analysis, customer delivery, archive attempt and durable state save."
