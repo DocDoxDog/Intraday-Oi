@@ -25,6 +25,19 @@ Heartbeat ตรวจเฉพาะฟิลด์ metadata ที่มีช
 
 เมื่อมี source timestamp ที่ parse ได้และมี timezone ระบบใช้ timestamp นั้นเป็น freshness authority ของ Futures/OI/GEX. หากมีเพียงวันที่ หรือไม่พบ timestamp ที่ยืนยันได้ จะรายงาน heartbeat เป็น PARTIAL/UNKNOWN และ fail-closed สำหรับแผนเข้าใหม่; ยังเก็บ Market Snapshot/diagnostics ได้. ค่าเริ่มต้นของ source-age guard คือ 72 ชั่วโมง และปรับได้ด้วย `QUIKSTRIKE_MAX_SOURCE_AGE_SECONDS`. ก่อนเปิดใช้จริงต้องยืนยันว่าฟิลด์ timestamp ที่ QuikStrike แสดงมีความหมายและ cadence ตรงกับ data product ที่บัญชีนี้ได้รับ.
 
+### QuikStrike EOD settlement date และ read-only source diagnostic
+
+Vol2Vol เป็นข้อมูล OI/settlement แบบ EOD: CME ระบุว่ารายงานอ้างอิง most recent final settlement และค่าบน chart ยกเว้น Intraday เป็นค่าจาก final settlement ล่าสุด. ดังนั้น freshness authority สำหรับ Vol2Vol ใช้ `Trade Date` / `Settlement Date` ที่ต้นทางระบุเป็นหลัก ไม่ใช่การบังคับให้ OI ตัวเลขเปลี่ยนทุก 15 นาที.
+
+- `source_trade_date` คือวันที่ข้อมูล settlement อ้างอิง หากตรงกับ CME trade date ล่าสุดที่คาดว่าจะเผยแพร่แล้ว ให้ถือว่า LIVE แม้ไม่มี intraday timestamp; ไม่สร้างเวลาเทียมให้ date-only field.
+- `source_timestamp` ใช้เป็น fallback ได้เมื่อ date label ไม่มี แต่ต้องเป็น timestamp ที่ parse พร้อม timezone ได้เท่านั้น.
+- `captured_at` เป็นเวลาที่ scraper เก็บหน้าเว็บ ใช้เป็น diagnostic เท่านั้น ไม่ใช่ source update.
+- `content_fingerprint` เทียบกับ history เพื่อแสดง CHANGED/UNCHANGED; payload ที่ไม่เปลี่ยนเป็นคำเตือนเชิงวินิจฉัย ไม่ใช่เหตุหยุดเทรดโดยตัวมันเอง.
+
+GC active-month settlement window ของ CME คือ 13:29–13:30 ET (12:29–12:30 Chicago). เนื่องจากเอกสารสาธารณะไม่ได้ระบุเวลา publish ที่แน่นอนสำหรับ QuikStrike จึงใช้ publication grace เริ่มต้น 60 นาทีหลัง settlement window. ปรับได้ด้วย `QUIKSTRIKE_EOD_PUBLICATION_GRACE_MINUTES` (0–240). การเทียบวันใช้ CME calendar ใน repository และ holiday override `OI_MARKET_HOLIDAYS`. Source Trade Date ที่เก่ากว่าวันที่คาดไว้จะ STALE; วันที่อยู่ในอนาคตจะ INVALID; ถ้าไม่พบทั้ง Trade Date และ source timestamp จะ fail-closed.
+
+Workflow `QuikStrike Source Diagnostic (read-only)` ใช้ bootstrap session แล้วอ่าน QuikStrike หนึ่งรอบเท่านั้น. Workflow ไม่เรียก main live pipeline, ไม่อ่าน/เขียน Supabase, ไม่ส่ง Telegram/LINE, ไม่ route orders และเก็บเฉพาะ metadata ที่ sanitize แล้วเป็น GitHub Actions artifact อายุ 2 วัน. ถ้า public session ไม่เปิดให้เข้าถึงหรือ QuikStrike ไม่แสดง Trade Date จะรายงาน NEEDS_SOURCE_DATE เพื่อให้ตรวจต่อ ไม่สร้าง timestamp ขึ้นเอง.
+
 ## ฟิลด์ที่ดึงได้จาก Intraday
 
 ใน `raw_series.strike_rows` มีข้อมูลต่อ strike ได้แก่ strike, call/put/straddle premium, settle, change, implied volatility, call/put delta, gamma, vega, theta และ call/put/total open interest. หากหน้า source ส่งค่า OI change ระบบจะเก็บไว้ตามจริง; ระบบไม่สร้าง Intraday Volume จาก OI

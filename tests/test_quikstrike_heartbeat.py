@@ -117,3 +117,71 @@ def test_content_fingerprint_ignores_ephemeral_image_urls_and_dom_ids():
     )
 
     assert first["content_fingerprint"] == repeated["content_fingerprint"]
+
+
+
+def test_json_array_trade_date_is_extracted_without_inherited_field_bug():
+    evidence = extract_timestamp_evidence({
+        "records": [
+            {"TradeDate": "2026-12-24"},
+            {"TradeDate": "2026-12-23"},
+        ]
+    })
+    assert [row["value"] for row in evidence] == ["2026-12-24", "2026-12-23"]
+
+
+def test_trade_date_populates_eod_date_but_last_updated_date_does_not():
+    trade_evidence = extract_labeled_timestamp_evidence("Trade Date: Dec 24, 2026")
+    last_updated_evidence = extract_labeled_timestamp_evidence("Last Updated: Dec 24, 2026")
+
+    trade = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": []},
+        page_heading="OGZ6 (3 DTE)",
+        timestamp_evidence=trade_evidence,
+    )
+    updated = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": []},
+        page_heading="OGZ6 (3 DTE)",
+        timestamp_evidence=last_updated_evidence,
+    )
+
+    assert trade["source_trade_date"] == "2026-12-24"
+    assert trade["source_trade_date_field"] == "trade_date"
+    assert trade["data_cadence"] == "EOD_SETTLEMENT"
+    assert trade["data_basis"] == "QUIKSTRIKE_VOL2VOL_MOST_RECENT_FINAL_SETTLEMENT"
+    assert updated["source_trade_date"] is None
+    assert updated["timestamp_status"] == "DATE_ONLY"
+
+ 
+ 
+def test_json_array_trade_date_is_extracted_without_inherited_field_bug():
+    evidence = extract_timestamp_evidence({
+        "records": [
+            {"TradeDate": "2026-12-24"},
+            {"TradeDate": "2026-12-23"},
+        ]
+    })
+    assert [row["value"] for row in evidence] == ["2026-12-24", "2026-12-23"]
+
+
+def test_trade_date_populates_eod_date_but_last_updated_date_does_not():
+    trade_evidence = extract_labeled_timestamp_evidence("Trade Date: Dec 24, 2026")
+    last_updated_evidence = extract_labeled_timestamp_evidence("Last Updated: Dec 24, 2026")
+
+    trade = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": []},
+        page_heading="OGZ6 (3 DTE)",
+        timestamp_evidence=trade_evidence,
+    )
+    updated = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": []},
+        page_heading="OGZ6 (3 DTE)",
+        timestamp_evidence=last_updated_evidence,
+    )
+
+    assert trade["source_trade_date"] == "2026-12-24"
+    assert trade["source_trade_date_field"] == "trade_date"
+    assert trade["data_cadence"] == "EOD_SETTLEMENT"
+    assert trade["data_basis"] == "QUIKSTRIKE_VOL2VOL_MOST_RECENT_FINAL_SETTLEMENT"
+    assert updated["source_trade_date"] is None
+    assert updated["timestamp_status"] == "DATE_ONLY"

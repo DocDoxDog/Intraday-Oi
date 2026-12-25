@@ -1,0 +1,75 @@
+from scripts.quikstrike_source_diagnostic import build_diagnostic_payload
+
+
+def test_diagnostic_reports_trade_date_and_safety_scope_without_urls():
+    raw = {
+        "source": "quikstrike_open_interest_image_map",
+        "page_heading": "Gold (OG|GC) OGF7 (3.08 DTE) vs 3646.7 - Open Interest",
+        "expiration_selection": {"selected": "OGF7", "dte_hint": 3.08, "policy": "multi_expiry_term_structure"},
+        "chart_data": {"strike_rows": [{"strike": 3600}, {"strike": 3650}]},
+        "page_text": "Trade Date: Dec 24, 2026\nLast Updated: Dec 25, 2026",
+        "quikstrike_heartbeat": {
+            "timestamp_status": "DATE_ONLY",
+            "captured_at": "2026-12-25T18:00:00+00:00",
+            "source_trade_date": "2026-12-24",
+            "source_trade_date_field": "trade_date",
+            "data_cadence": "EOD_SETTLEMENT",
+            "content_fingerprint": "abc123",
+            "transport_diagnostics": [{"host": "cmegroup-tools.quikstrike.net", "path": "/User/QuikStrikeView.aspx"}],
+        },
+    }
+
+    report = build_diagnostic_payload(raw)
+
+    assert report["status"] == "SOURCE_TRADE_DATE_CAPTURED"
+    assert report["heartbeat"]["source_trade_date"] == "2026-12-24"
+    assert report["chart_row_count"] == 2
+    assert report["safety_scope"]["database_access"] is False
+    assert report["safety_scope"]["customer_messaging"] is False
+    assert report["safety_scope"]["session_url_included"] is False
+    assert "session_url" not in report
+    assert "qsid=" not in str(report)
+    assert "insid=" not in str(report)
+
+
+def test_diagnostic_flags_missing_source_date_for_manual_validation():
+    raw = {
+        "page_heading": "Gold OGF7 (3.08 DTE)",
+        "page_text": "Last Updated: Dec 25, 2026",
+        "quikstrike_heartbeat": {
+            "timestamp_status": "DATE_ONLY",
+            "source_timestamp": None,
+            "source_trade_date": None,
+            "data_cadence": "EOD_SETTLEMENT",
+        },
+    }
+
+    report = build_diagnostic_payload(raw)
+
+    assert report["status"] == "NEEDS_SOURCE_DATE"
+    assert report["heartbeat"]["source_trade_date"] is None
+    assert report["date_label_lines"] == [
+        {"label": "Last Updated", "value": "Dec 25, 2026"}
+    ]
+
+
+def test_diagnostic_never_emits_query_strings_from_transport_diagnostics():
+    raw = {
+        "quikstrike_heartbeat": {
+            "timestamp_status": "VERIFIED",
+            "source_timestamp": "2026-12-24T18:30:00+00:00",
+            "transport_diagnostics": [{
+                "host": "cmegroup-tools.quikstrike.net",
+                "path": "/User/QuikStrikeView.aspx",
+                "date": "Fri, 25 Dec 2026 18:00:00 GMT",
+            }],
+        },
+    }
+
+    report = build_diagnostic_payload(raw)
+    serialized = str(report)
+
+    assert "qsid=" not in serialized
+    assert "insid=" not in serialized
+    assert "?" not in serialized
+    assert report["status"] == "SOURCE_TIMESTAMP_FALLBACK"

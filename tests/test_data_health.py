@@ -277,23 +277,98 @@ def test_unverified_quikstrike_timestamp_fails_closed_without_using_capture_time
     assert health["freshness_anchor"]["captured_at"] == parsed["observed_at"]
 
 
-def test_date_only_quikstrike_trade_date_is_partial_not_a_fresh_timestamp():
+def test_eod_trade_date_matches_latest_completed_cme_date_without_fabricating_timestamp():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["observed_at"] = "2026-12-25T18:00:00+00:00"  # 12:00 CT; Christmas full closure
     parsed["raw_series"]["quikstrike_heartbeat"] = {
         "version": "quikstrike-heartbeat-v1",
         "captured_at": parsed["observed_at"],
         "timestamp_status": "DATE_ONLY",
         "source_timestamp": None,
-        "source_trade_date": "2026-12-25",
+        "source_trade_date": "2026-12-24",
+        "source_trade_date_field": "Trade Date",
+        "data_cadence": "EOD_SETTLEMENT",
+        "content_fingerprint": "daily-oi-1",
     }
 
     health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
 
-    assert by_name["QUIKSTRIKE_HEARTBEAT"]["status"] == "PARTIAL"
-    assert all(by_name[name]["status"] == "PARTIAL" for name in ("FUTURES", "OI", "GEX"))
+    assert health["freshness_anchor"]["freshness_basis"] == "CME_EOD_TRADE_DATE"
+    assert health["freshness_anchor"]["source_trade_date"] == "2026-12-24"
+    assert health["freshness_anchor"]["expected_trade_date"] == "2026-12-24"
+    assert health["freshness_anchor"]["timestamp"] is None
+    assert by_name["QUIKSTRIKE_HEARTBEAT"]["status"] == "LIVE"
+    assert all(by_name[name]["status"] == "LIVE" for name in ("FUTURES", "OI", "GEX", "IV"))
+    assert health["decision_status"] == "HEALTHY"
+    assert health["fail_closed"] is False
+
+
+def test_eod_trade_date_from_prior_session_is_stale():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["observed_at"] = "2026-12-25T18:00:00+00:00"
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "timestamp_status": "DATE_ONLY", "source_timestamp": None,
+        "source_trade_date": "2026-12-23", "data_cadence": "EOD_SETTLEMENT",
+    }
+
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert health["freshness_anchor"]["expected_trade_date"] == "2026-12-24"
+    assert all(by_name[name]["status"] == "STALE" for name in ("FUTURES", "OI", "GEX"))
+    assert health["decision_status"] == "STALE"
+    assert health["fail_closed"] is True
+
+
+def test_eod_trade_date_from_future_is_invalid():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["observed_at"] = "2026-12-25T18:00:00+00:00"
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "timestamp_status": "DATE_ONLY", "source_timestamp": None,
+        "source_trade_date": "2026-12-26", "data_cadence": "EOD_SETTLEMENT",
+    }
+
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert all(by_name[name]["status"] == "INVALID" for name in ("FUTURES", "OI", "GEX"))
+    assert health["decision_status"] == "INVALID"
+    assert health["fail_closed"] is True
+
+
+def test_eod_trade_date_calendar_skips_weekend_and_christmas_closure():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["observed_at"] = "2026-12-28T16:00:00+00:00"  # 10:00 CT Monday after Christmas
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "timestamp_status": "DATE_ONLY", "source_timestamp": None,
+        "source_trade_date": "2026-12-24", "data_cadence": "EOD_SETTLEMENT",
+    }
+
+    health = _health(parsed)
+
+    assert health["freshness_anchor"]["expected_trade_date"] == "2026-12-24"
+    assert health["decision_status"] == "HEALTHY"
+    assert health["fail_closed"] is False
+
+
+def test_eod_trade_date_missing_still_fails_closed_and_never_uses_capture_time():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "captured_at": parsed["observed_at"],
+        "timestamp_status": "MISSING",
+        "source_timestamp": None,
+        "source_trade_date": None,
+        "data_cadence": "EOD_SETTLEMENT",
+    }
+
+    health = _health(parsed)
+
     assert health["decision_status"] == "PARTIAL"
     assert health["fail_closed"] is True
+    assert health["freshness_anchor"]["timestamp"] is None
+    assert health["freshness_anchor"]["source_trade_date"] is None
+    assert health["freshness_anchor"]["freshness_basis"] == "SOURCE_TIMESTAMP_FALLBACK_NO_TRADE_DATE"
 
 
 def test_quikstrike_source_timestamp_older_than_session_tolerance_is_stale():
@@ -374,3 +449,77 @@ def test_changed_oi_fingerprint_is_visible_against_previous_snapshot():
     assert health["content_heartbeat"]["status"] == "CHANGED"
     assert health["content_heartbeat"]["unchanged_samples"] == 0
     assert health["decision_status"] == "HEALTHY"
+
+
+
+def test_eod_trade_date_uses_trade_date_over_contract_settlement_date():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["observed_at"] = "2026-12-25T18:00:00+00:00"
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "timestamp_status": "DATE_ONLY",
+        "source_timestamp": None,
+        "source_trade_date": "2026-12-24",
+        "source_trade_date_field": "Trade Date",
+        "data_cadence": "EOD_SETTLEMENT",
+    }
+
+    health = _health(parsed)
+
+    assert health["freshness_anchor"]["source_trade_date_field"] == "Trade Date"
+    assert health["decision_status"] == "HEALTHY"
+
+
+def test_same_day_eod_trade_date_becomes_current_after_publication_grace():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["observed_at"] = "2026-12-28T19:30:00+00:00"  # 13:30 CT; 60-minute grace elapsed
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "timestamp_status": "DATE_ONLY",
+        "source_timestamp": None,
+        "source_trade_date": "2026-12-28",
+        "data_cadence": "EOD_SETTLEMENT",
+    }
+
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert health["freshness_anchor"]["expected_trade_date"] == "2026-12-28"
+    assert by_name["QUIKSTRIKE_HEARTBEAT"]["status"] == "LIVE"
+    assert health["decision_status"] == "HEALTHY"
+
+
+def test_before_same_day_eod_publication_grace_previous_business_date_is_expected():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["observed_at"] = "2026-12-28T19:29:00+00:00"  # 13:29 CT; grace not elapsed
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "timestamp_status": "DATE_ONLY",
+        "source_timestamp": None,
+        "source_trade_date": "2026-12-24",
+        "data_cadence": "EOD_SETTLEMENT",
+    }
+
+    health = _health(parsed)
+
+    assert health["freshness_anchor"]["expected_trade_date"] == "2026-12-24"
+    assert health["decision_status"] == "HEALTHY"
+
+
+def test_matching_eod_date_does_not_override_missing_required_gex():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["observed_at"] = "2026-12-28T19:30:00+00:00"
+    parsed["raw_series"]["gex"] = {"rows": [], "net_gex": None}
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "timestamp_status": "DATE_ONLY",
+        "source_timestamp": None,
+        "source_trade_date": "2026-12-28",
+        "data_cadence": "EOD_SETTLEMENT",
+    }
+
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert by_name["QUIKSTRIKE_HEARTBEAT"]["status"] == "LIVE"
+    assert by_name["FUTURES"]["status"] == "LIVE"
+    assert by_name["OI"]["status"] == "LIVE"
+    assert by_name["GEX"]["status"] == "MISSING"
+    assert health["decision_status"] == "INVALID"
+    assert health["fail_closed"] is True

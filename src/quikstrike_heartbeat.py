@@ -26,8 +26,11 @@ _FIELD_PRIORITY = {
     "settlementtime": 3,
     "tradetimestamp": 4,
     "tradetime": 4,
-    "settlementdate": 5,
+    "datadate": 5,
+    "marketdate": 5,
+    "asofdate": 5,
     "tradedate": 6,
+    "settlementdate": 7,
 }
 _DATETIME_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
@@ -153,7 +156,7 @@ def extract_timestamp_evidence(payload: Any, *, source: str = "JSON", limit: int
                 walk(value, child_path)
         elif isinstance(node, list):
             for index, value in enumerate(node[:500]):
-                walk(value, f"{path}[{index}]", inherited_field)
+                walk(value, f"{path}[{index}]")
 
     walk(payload, "$")
     return found[:limit]
@@ -166,6 +169,10 @@ def extract_labeled_timestamp_evidence(page_text: str, *, source: str = "DOM_TEX
         "updated at": "updated_at",
         "as of": "as_of",
         "trade date": "trade_date",
+        "current trade date": "trade_date",
+        "data date": "data_date",
+        "market date": "market_date",
+        "as of date": "as_of_date",
         "settlement date": "settlement_date",
     }
     lines = [line.strip() for line in (page_text or "").splitlines()]
@@ -173,7 +180,7 @@ def extract_labeled_timestamp_evidence(page_text: str, *, source: str = "DOM_TEX
     for index, line in enumerate(lines):
         if len(evidence) >= limit:
             break
-        match = re.match(r"^\s*(Last Updated|Updated At|As Of|Trade Date|Settlement Date)\s*:?\s*(.*?)\s*$", line, re.I)
+        match = re.match(r"^\s*(Last Updated|Updated At|As Of Date|As Of|Current Trade Date|Trade Date|Data Date|Market Date|Settlement Date)\s*:?\s*(.*?)\s*$", line, re.I)
         if not match:
             continue
         label = re.sub(r"\s+", " ", match.group(1).lower())
@@ -209,6 +216,8 @@ def build_quikstrike_heartbeat(
     timestamp_evidence: list[dict[str, Any]] | None = None,
     transport_headers: list[dict[str, Any]] | None = None,
     captured_at: str | None = None,
+    data_cadence: str = "EOD_SETTLEMENT",
+    data_basis: str = "QUIKSTRIKE_VOL2VOL_MOST_RECENT_FINAL_SETTLEMENT",
 ) -> dict[str, Any]:
     """Build a content heartbeat without confusing scrape time with source time."""
     captured = captured_at or datetime.now(timezone.utc).isoformat()
@@ -247,11 +256,17 @@ def build_quikstrike_heartbeat(
         timestamp_status = "UNVERIFIED" if selected else "MISSING"
         source_timestamp = None
 
-    source_trade_date = None
-    for _, _, item in ranked:
-        if item.get("trade_date"):
-            source_trade_date = item["trade_date"]
-            break
+    # Only explicitly labeled data dates are eligible to act as the EOD
+    # dataset date. A date-only "Last Updated" label is not a Trade Date.
+    date_fields = {"tradedate", "settlementdate", "datadate", "marketdate", "asofdate"}
+    date_candidates = [
+        (priority, item) for priority, _, item in ranked
+        if _field_key(item.get("field")) in date_fields and item.get("trade_date")
+    ]
+    date_candidates.sort(key=lambda pair: pair[0])
+    source_trade_date = date_candidates[0][1]["trade_date"] if date_candidates else None
+    source_trade_date_field = date_candidates[0][1]["field"] if date_candidates else None
+    source_trade_date_source = date_candidates[0][1]["source"] if date_candidates else None
 
     # Compare option-data payload, not per-request image URLs, DOM ids,
     # pixel coordinates or the live Futures marker embedded in the chart.
@@ -313,6 +328,10 @@ def build_quikstrike_heartbeat(
         "timestamp_status": timestamp_status,
         "source_timestamp": source_timestamp,
         "source_trade_date": source_trade_date,
+        "source_trade_date_field": source_trade_date_field,
+        "source_trade_date_source": source_trade_date_source,
+        "data_cadence": str(data_cadence or "UNKNOWN").upper(),
+        "data_basis": str(data_basis or "UNKNOWN"),
         "timestamp_evidence": [
             {
                 "source": item["source"],

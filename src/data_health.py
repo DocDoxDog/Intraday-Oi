@@ -7,11 +7,12 @@ supplemental evidence and do not need cross-provider timestamp synchronization.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import os
 from typing import Any
 
 from .market_snapshot import num, ts
+from .market_calendar import CHICAGO, cme_gc_status, is_holiday_closed
 
 
 MAX_SOURCE_AGE_SECONDS = 900
@@ -52,6 +53,52 @@ def _latest_ohlc_timestamp(technical: dict[str, Any]) -> Any:
                     candidates.append(stamp)
     return max(candidates).isoformat() if candidates else None
 
+
+
+def _latest_completed_eod_trade_date(as_of: Any) -> str | None:
+    """Latest completed CME GC settlement trade date, with a publication grace buffer.
+
+    GC active-month settlement is determined in the 13:29-13:30 ET window
+    (12:29-12:30 Chicago). QuikStrike publication latency is not documented,
+    so require a configurable 60-minute buffer before treating the same
+    Chicago date as the latest expected EOD record. The trade-day probe remains
+    at 12:30 so shortened sessions (for example Dec 24) remain valid.
+    """
+    observed = ts(as_of)
+    if observed is None:
+        return None
+    local = observed.astimezone(CHICAGO)
+    try:
+        grace_minutes = max(0, min(240, int(os.environ.get("QUIKSTRIKE_EOD_PUBLICATION_GRACE_MINUTES", "60"))))
+    except (TypeError, ValueError):
+        grace_minutes = 60
+    settlement_cutoff = (12 * 60) + 30 + grace_minutes
+    minute = local.hour * 60 + local.minute
+    candidate = local.date() if minute >= settlement_cutoff else local.date() - timedelta(days=1)
+    for _ in range(15):
+        if candidate.weekday() < 5:
+            probe = datetime.combine(candidate, datetime.min.time()).replace(tzinfo=CHICAGO) + timedelta(hours=12, minutes=30)
+            if not is_holiday_closed(probe) and cme_gc_status(probe) == "OPEN":
+                return candidate.isoformat()
+        candidate -= timedelta(days=1)
+    return None
+
+
+def _eod_trade_date_status(source_trade_date: Any, as_of: Any) -> tuple[str, str | None]:
+    """Validate the published EOD date against the latest completed CME date."""
+    try:
+        source_date = date.fromisoformat(str(source_trade_date))
+    except (TypeError, ValueError):
+        return "INVALID", _latest_completed_eod_trade_date(as_of)
+    expected = _latest_completed_eod_trade_date(as_of)
+    if expected is None:
+        return "UNKNOWN", None
+    expected_date = date.fromisoformat(expected)
+    if source_date > expected_date:
+        return "INVALID", expected
+    if source_date < expected_date:
+        return "STALE", expected
+    return "LIVE", expected
 
 def _content_heartbeat(current: dict[str, Any], history: dict[str, Any] | None, now: datetime) -> dict[str, Any]:
     """Compare the current OI payload fingerprint with persisted hourly samples.
@@ -103,10 +150,11 @@ def build_data_health(
 ) -> dict[str, Any]:
     """Build a point-in-time health contract using one decision authority.
 
-    A source-asserted QuikStrike timestamp anchors the required Futures/OI/GEX
-    packet when heartbeat metadata is available. Capture time is diagnostic
-    only in that case; legacy payloads retain their previous capture-time
-    fallback. Twelve Data Spot/Basis, OHLC, timeframe bars and news keep
+    QuikStrike is the only decision authority. For the Vol2Vol OI view, the
+    underlying option data is EOD/final-settlement data, so an explicit CME
+    Trade Date is the primary freshness check. A source timestamp is a fallback
+    only when no trade date is exposed; capture time is never promoted to a
+    source update. Twelve Data Spot/Basis, OHLC, timeframe bars and news keep
     independent diagnostic timestamps. A separate
     execution_status reports whether the Futures-to-CFD Basis transform is
     ready; the last-mile Spot quote is validated by the separate delivery gate.
@@ -126,25 +174,38 @@ def build_data_health(
     heartbeat_present = isinstance(heartbeat, dict)
     heartbeat_status = str((heartbeat or {}).get("timestamp_status") or "MISSING").upper()
     heartbeat_timestamp = ts((heartbeat or {}).get("source_timestamp"))
+    heartbeat_cadence = str((heartbeat or {}).get("data_cadence") or "UNKNOWN").upper()
+    source_trade_date = (heartbeat or {}).get("source_trade_date")
+    source_trade_date_field = (heartbeat or {}).get("source_trade_date_field")
+    expected_trade_date = None
+    freshness_basis = "SOURCE_TIMESTAMP"
     if heartbeat_present:
-        decision_timestamp = heartbeat_timestamp
         decision_age_limit = MAX_QUIKSTRIKE_SOURCE_AGE_SECONDS
-        if heartbeat_status == "VERIFIED" and heartbeat_timestamp is None:
-            heartbeat_forced_status = "INVALID"
-        elif heartbeat_status == "DATE_ONLY":
-            heartbeat_forced_status = "PARTIAL"
-        elif heartbeat_status in {"MISSING", "UNVERIFIED"}:
-            heartbeat_forced_status = "UNKNOWN"
-        elif heartbeat_status != "VERIFIED":
-            heartbeat_forced_status = "INVALID"
+        if heartbeat_cadence == "EOD_SETTLEMENT" and source_trade_date:
+            heartbeat_forced_status, expected_trade_date = _eod_trade_date_status(source_trade_date, now)
+            freshness_basis = "CME_EOD_TRADE_DATE"
+            # Date-only evidence is a valid EOD freshness anchor when it exactly
+            # matches the latest completed CME trade date. Do not manufacture a time.
+            decision_timestamp = None
         else:
-            heartbeat_forced_status = None
+            decision_timestamp = heartbeat_timestamp
+            if heartbeat_status == "VERIFIED" and heartbeat_timestamp is None:
+                heartbeat_forced_status = "INVALID"
+            elif heartbeat_status in {"MISSING", "UNVERIFIED", "DATE_ONLY"}:
+                heartbeat_forced_status = "UNKNOWN"
+            elif heartbeat_status != "VERIFIED":
+                heartbeat_forced_status = "INVALID"
+            else:
+                heartbeat_forced_status = None
+            if heartbeat_cadence == "EOD_SETTLEMENT":
+                freshness_basis = "SOURCE_TIMESTAMP_FALLBACK_NO_TRADE_DATE"
         content_heartbeat = _content_heartbeat(heartbeat, history, now)
     else:
         # Compatibility for pre-instrumentation snapshots and isolated unit callers.
         decision_timestamp = snapshot_time
         decision_age_limit = max_age_seconds
         heartbeat_forced_status = None
+        freshness_basis = "LEGACY_CAPTURE_TIME"
         content_heartbeat = {"status": "NOT_INSTRUMENTED", "previous_samples": 0, "unchanged_samples": 0, "unchanged_seconds": None}
     checks: list[dict[str, Any]] = []
 
@@ -169,6 +230,9 @@ def build_data_health(
             status = "STALE"
         elif forced == "STALE":
             status = "STALE"
+        elif forced == "LIVE":
+            # The EOD trade-date gate validates cadence, not payload completeness.
+            status = "LIVE" if ok else "MISSING"
         elif forced == "PARTIAL":
             status = "PARTIAL"
         elif not ok:
@@ -235,7 +299,7 @@ def build_data_health(
     if heartbeat_present:
         add(
             "QUIKSTRIKE_HEARTBEAT",
-            heartbeat_status == "VERIFIED" and heartbeat_timestamp is not None,
+            heartbeat_forced_status == "LIVE" or (heartbeat_status == "VERIFIED" and heartbeat_timestamp is not None),
             "QuikStrike",
             heartbeat_timestamp,
             detail={
@@ -243,7 +307,11 @@ def build_data_health(
                 "captured_at": heartbeat.get("captured_at"),
                 "selected_field": heartbeat.get("selected_timestamp_field"),
                 "selected_source": heartbeat.get("selected_timestamp_source"),
-                "source_trade_date": heartbeat.get("source_trade_date"),
+                "source_trade_date": source_trade_date,
+                "source_trade_date_field": source_trade_date_field,
+                "expected_trade_date": expected_trade_date,
+                "data_cadence": heartbeat_cadence,
+                "freshness_basis": freshness_basis,
                 "content_fingerprint": heartbeat.get("content_fingerprint"),
                 "content_status": content_heartbeat.get("status"),
                 "content_unchanged_seconds": content_heartbeat.get("unchanged_seconds"),
@@ -261,6 +329,11 @@ def build_data_health(
         "authority": "QUIKSTRIKE_DECISION_SNAPSHOT",
         "timestamp_status": heartbeat_status if heartbeat_present else "LEGACY_CAPTURE_TIME",
         "captured_at": snapshot_time.isoformat() if snapshot_time else None,
+        "source_timestamp": heartbeat.get("source_timestamp") if heartbeat_present else None,
+        "source_trade_date": source_trade_date,
+        "expected_trade_date": expected_trade_date,
+        "data_cadence": heartbeat_cadence,
+        "freshness_basis": freshness_basis,
         "content_fingerprint": (heartbeat or {}).get("content_fingerprint"),
         "content_status": content_heartbeat.get("status"),
     }
@@ -305,8 +378,10 @@ def build_data_health(
         "IV",
         num(parsed.get("vol")) is not None,
         "QuikStrike",
-        snapshot_time,
-        detail={"role": "SUPPLEMENTAL_VOLATILITY_CONTEXT"},
+        decision_timestamp,
+        detail={**decision_detail, "role": "SUPPLEMENTAL_VOLATILITY_CONTEXT"},
+        forced_status=heartbeat_forced_status,
+        age_limit_seconds=decision_age_limit,
     )
 
     # News health remains visible to the operator but is not a market-data
@@ -482,8 +557,13 @@ def build_data_health(
             "timestamp": decision_timestamp.isoformat() if decision_timestamp else None,
             "captured_at": snapshot_time.isoformat() if snapshot_time else None,
             "timestamp_status": heartbeat_status if heartbeat_present else "LEGACY_CAPTURE_TIME",
+            "source_timestamp": heartbeat.get("source_timestamp") if heartbeat_present else None,
+            "source_trade_date": source_trade_date,
+            "source_trade_date_field": source_trade_date_field,
+            "expected_trade_date": expected_trade_date,
+            "data_cadence": heartbeat_cadence,
+            "freshness_basis": freshness_basis,
             "selected_field": (heartbeat or {}).get("selected_timestamp_field"),
-            "source_trade_date": (heartbeat or {}).get("source_trade_date"),
             "content_fingerprint": (heartbeat or {}).get("content_fingerprint"),
             "content_status": content_heartbeat.get("status"),
             "content_unchanged_seconds": content_heartbeat.get("unchanged_seconds"),
