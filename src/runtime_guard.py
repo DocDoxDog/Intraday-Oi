@@ -45,7 +45,9 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
     if future is None:
         issues.append("FUTURES_PRICE_MISSING")
     if cfd is None:
-        issues.append("CFD_PRICE_MISSING")
+        # CFD conversion is supplemental to the QuikStrike market read.
+        # Entry readiness is checked separately through Basis + last-mile Spot.
+        warnings.append("CFD_PRICE_MISSING")
 
     price_conversion = parsed.get("price_conversion") or {}
     delivery_snapshot = parsed.get("delivery_price_snapshot") or (parsed.get("raw_series") or {}).get("delivery_price_snapshot") or {}
@@ -113,6 +115,9 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         "max_age_minutes": max_age_minutes,
         "critical_fields": {
             "future_price": future is not None,
+            "observed_at": observed is not None,
+        },
+        "supplemental_fields": {
             "cfd_price": cfd is not None,
             "spot_reference": (
                 reference_quality in {"FRESH", "MOVED_AFTER_ANALYSIS"}
@@ -120,7 +125,6 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
                 and price_age_seconds is not None
                 and price_age_seconds <= max_price_age_seconds
             ) if delivery_snapshot else None,
-            "observed_at": observed is not None,
         },
         "issues": issues,
         "warnings": warnings,
