@@ -51,7 +51,7 @@ def test_london_and_new_york_open_are_dst_aware():
 
 
 def test_session_events_skip_weekends_and_known_holidays():
-    saturday = datetime(2026, 12, 26, 0, 20, tzinfo=timezone.utc)
+    saturday = datetime(2026, 12, 19, 0, 20, tzinfo=timezone.utc)
     new_year = datetime(2027, 1, 1, 14, 50, tzinfo=timezone.utc)
     assert not any(x.get("kind") == "session" for x in discord._session_events(saturday))
     assert not any(x.get("kind") == "session" for x in discord._session_events(new_year))
