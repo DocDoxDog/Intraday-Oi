@@ -93,17 +93,18 @@ def test_gamma_flip_is_unknown_when_iv_surface_coverage_is_insufficient():
 def test_gex_aggregate_is_withheld_when_chain_coverage_is_below_threshold():
     rows = [
         {"strike": 4200 + i * 20, "gamma": 0.001, "oiCall": 100, "oiPut": 80}
-        for i in range(7)
+        for i in range(6)
     ]
     rows.extend([
-        {"strike": 4400, "gamma": 0.001, "oiCall": None, "oiPut": 80},
-        {"strike": 4420, "gamma": 0.001, "oiCall": 100, "oiPut": None},
-        {"strike": 4440, "gamma": None, "oiCall": 100, "oiPut": 80},
+        {"strike": 4340, "gamma": 0.001, "oiCall": None, "oiPut": 80},
+        {"strike": 4360, "gamma": 0.001, "oiCall": 100, "oiPut": None},
+        {"strike": 4380, "gamma": None, "oiCall": 100, "oiPut": 80},
+        {"strike": 4400, "gamma": 0.001, "oiCall": None, "oiPut": None},
     ])
     result = calculate_gex(rows, 4300, dte_days=30)
 
     assert result["coverage"]["input_rows"] == 10
-    assert result["coverage"]["net_pct"] == 0.7
+    assert result["coverage"]["net_pct"] == 0.6
     assert result["coverage_status"] == "PARTIAL"
     assert result["net_gex"] is None
     assert result["net_gex_status"] == "PARTIAL"
