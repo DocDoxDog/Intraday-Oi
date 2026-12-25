@@ -315,16 +315,13 @@ def build_event_plan(
         last_structure is None
         or (current - last_structure).total_seconds() >= cooldown_minutes * 60
     )
-    # A scheduled London/New York deep dive already contains the current
-    # structure, so do not send a second structure alert in the same heartbeat.
-    deep_dive_due = any(item.get("context") in {"LONDON", "NEW_YORK"} for item in plan)
     # Keep Discord useful, not noisy: at most two text-only structure changes
-    # per Bangkok calendar day, with a four-hour default cooldown.
+    # per Bangkok calendar day, with a four-hour default cooldown. If a deep
+    # dive succeeds in this heartbeat, its full report will coalesce the pulse.
     if (
         _is_material_structure_change(previous, signature)
         and cooldown_clear
         and len(today_structure) < 2
-        and not deep_dive_due
     ):
         plan.append(
             {
@@ -877,6 +874,21 @@ def send_event_updates(
         if key in state["sent"]:
             continue
         context = str(item.get("context") or "").upper()
+        if context == "STRUCTURE_CHANGE":
+            # Coalesce only when a full deep-dive actually succeeded in this
+            # same heartbeat. A held/failed deep-dive must not silence the pulse.
+            deep_dive_delivered = any(
+                str(scheduled.get("context") or "").upper() in {"LONDON", "NEW_YORK"}
+                and str(scheduled.get("key") or "") in delivered
+                for scheduled in plan
+            )
+            if deep_dive_delivered:
+                state["sent"][key] = now.astimezone(UTC).isoformat()
+                print(
+                    f"⏭️ Discord structure pulse coalesced into scheduled deep-dive: {key}",
+                    flush=True,
+                )
+                continue
         detailed_report = context in {"LONDON", "NEW_YORK"}
         if detailed_report and attach and require_bundle and missing_images:
             # Hold only the scheduled deep-dive when its required chart bundle
