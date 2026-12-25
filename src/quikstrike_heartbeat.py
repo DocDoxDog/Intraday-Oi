@@ -247,8 +247,13 @@ def extract_labeled_timestamp_evidence(page_text: str, *, source: str = "DOM_TEX
             continue
         label = re.sub(r"\s+", " ", match.group(1).lower())
         value = match.group(2).strip()
-        if not value and index + 1 < len(lines):
-            value = lines[index + 1].strip()
+        if not value:
+            # HTML table/definition-list labels often have one or more empty
+            # lines between the label element and its adjacent value element.
+            for candidate in lines[index + 1:index + 5]:
+                if candidate.strip():
+                    value = candidate.strip()
+                    break
         if value:
             evidence.append({
                 "source": source,

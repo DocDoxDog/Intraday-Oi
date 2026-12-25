@@ -280,3 +280,17 @@ def test_network_text_ignores_javascript_switch_case_trade_date_label():
     )
 
     assert evidence == []
+
+
+def test_html_table_trade_date_skips_empty_markup_lines():
+    from src.quikstrike_heartbeat import extract_timestamp_evidence_from_text
+
+    body = "<table><tr><th>Trade Date</th><td>Dec 24, 2026</td></tr></table>"
+    evidence = extract_timestamp_evidence_from_text(body, source="NETWORK_HTML")
+
+    assert evidence == [{
+        "source": "NETWORK_HTML",
+        "field": "trade_date",
+        "path": "body.text[3]",
+        "value": "Dec 24, 2026",
+    }]
