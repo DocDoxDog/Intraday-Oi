@@ -690,7 +690,7 @@ def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
             "source": "Archive",
             "impact_tier": "CRITICAL",
             "freshness": "FRESH",
-            "published_at": "2026-12-09T12:30:00+00:00",
+            "published_at": "2026-12-08T12:30:00+00:00",
         },
     ]
 

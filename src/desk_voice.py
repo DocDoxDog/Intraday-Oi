@@ -13,6 +13,7 @@ from html import escape
 from typing import Any
 
 from src.bias_journal import review_lines
+from src.customer_news import format_customer_news_lines, select_customer_news
 
 NEAR = 60.0          # strikes within this distance of spot are "in play"
 IV_MOVE = 0.15       # IV points that count as a real move
@@ -42,41 +43,8 @@ def _when(value: Any) -> datetime | None:
 
 
 def _news(parsed: dict[str, Any]) -> list[str]:
-    """Top headlines from the last 24h (not "today": US news lands before dawn in ICT)."""
-    raw = parsed.get("raw_series") or {}
-    now = _when(parsed.get("observed_at") or parsed.get("retrieved_at")) or datetime.now(timezone.utc)
-    event = raw.get("news_event") or {}
-    rows = list(event.get("customer_card_alert_actions") or event.get("alert_actions") or [])
-    rows += list(parsed.get("news_context") or raw.get("news_context") or [])
-    rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
-    picked: dict[str, tuple[int, float, str]] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        headline = str(row.get("headline") or row.get("title") or "").strip()
-        impact = str(row.get("impact_tier") or row.get("impact") or row.get("event_priority") or row.get("severity") or "").upper()
-        if not headline or impact not in rank or str(row.get("freshness") or "").upper() in {"STALE", "EXPIRED"}:
-            continue
-        # Scheduled events use event time; headlines use publication time.
-        when = _when(row.get("event_time") or row.get("scheduled_at_utc") or row.get("published_at") or row.get("published_at_utc"))
-        if when and not timedelta(hours=-24) <= now - when <= timedelta(hours=24):
-            continue
-        line = f"• [{impact}] {headline}"
-        for label, key in (("จริง", "actual"), ("คาด", "forecast"), ("ก่อน", "previous")):
-            value = row.get(key)
-            if value in (None, "") and isinstance(row.get("calendar"), dict):
-                value = row["calendar"].get(key)
-            if value not in (None, ""):
-                line += f" · {label} {value}"
-        bias = str(row.get("gold_bias") or "").upper()
-        if "BULL" in bias or "POSITIVE" in bias or "SUPPORT" in bias:
-            line += " → หนุนทอง"
-        elif "BEAR" in bias or "NEGATIVE" in bias:
-            line += " → กดทอง"
-        key = str(row.get("canonical_event_id") or row.get("event_key") or row.get("external_id") or headline).casefold()
-        picked.setdefault(key, (rank[impact], -(when or now).timestamp(), line))
-    return [line for _, _, line in sorted(picked.values())[:3]]
-
+    """Compatibility wrapper around the shared customer-news selector."""
+    return format_customer_news_lines(select_customer_news(parsed), limit=3)
 
 def render_news(decision: Any) -> str:
     inputs = decision.voice or {}
@@ -156,17 +124,18 @@ def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
             if delta and abs(delta) >= MIN_FLOW:
                 flows.append((side, level, delta))
     flows.sort(key=lambda f: abs(f[2]), reverse=True)
+
+    news = select_customer_news(parsed)
     return {
         "trends": {tf: str((technical.get(tf) or {}).get("trend") or "").lower() for tf in TF_WEIGHT},
         "iv_change": _n((state.get("volatility") or {}).get("iv_change_1h")),
         "flows": flows[:4],
         "journal": raw.get("desk_journal"),
-        "news": _news(parsed),
-        "news_status": str((raw.get("news_source_health") or {}).get("status") or "UNKNOWN").upper(),
-        "news_pipeline_status": str((raw.get("news_source_health") or {}).get("pipeline_status") or "OK").upper(),
-        "news_failed": (str((raw.get("news_source_health") or {}).get("status") or "").upper() == "FAILED" or str((raw.get("news_source_health") or {}).get("pipeline_status") or "").upper() == "FAILED"),
+        "news": format_customer_news_lines(news, limit=3),
+        "news_failed": news["status"] == "FAILED" or news["pipeline_status"] == "FAILED",
+        "news_status": news["status"],
+        "news_pipeline_status": news["pipeline_status"],
     }
-
 
 def _read_flow(side: str, level: float, delta: float, spot: float, iv_change: float | None) -> tuple[float, str]:
     """Return (bias points, what the money is most likely doing)."""

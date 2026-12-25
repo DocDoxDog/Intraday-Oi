@@ -14,6 +14,7 @@ import re
 
 from src.market_state import desk_note_schedule, _validated_option_walls
 from src.desk_voice import playbook_routes, render_desk_note, render_news, render_playbook, voice_inputs
+from src.customer_news import select_customer_news
 
 
 TRUTH_VALUES = {"FRESH", "STALE", "PARTIAL", "INVALID"}
@@ -803,10 +804,60 @@ def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: fl
 
 
 def _catalyst(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
-    raw = parsed.get("raw_series") or {}
-    event = raw.get("news_event") or {}
-    actions = event.get("customer_card_alert_actions") or event.get("alert_actions") or []
-    news = [x for x in (parsed.get("news_context") or []) if isinstance(x, dict)]
+    selection = select_customer_news(parsed, limit=5)
+    status = str(selection.get("status") or "UNKNOWN").upper()
+    pipeline_status = str(selection.get("pipeline_status") or "UNKNOWN").upper()
+    items = []
+    for item in selection.get("items") or []:
+        headline = str(item.get("headline") or item.get("title") or "").strip()
+        if not headline:
+            continue
+        actual = item.get("actual")
+        forecast = item.get("forecast")
+        previous = item.get("previous")
+        actual_forecast = ""
+        if actual not in (None, "") and forecast not in (None, ""):
+            actual_forecast = f"Actual {actual} เทียบ Forecast {forecast}"
+            if previous not in (None, ""):
+                actual_forecast += f" · Previous {previous}"
+        elif forecast not in (None, ""):
+            actual_forecast = f"Forecast {forecast}"
+            if previous not in (None, ""):
+                actual_forecast += f" · Previous {previous}"
+        items.append({
+            "headline": headline,
+            "source": item.get("source"),
+            "published_at": item.get("published_at"),
+            "event_time": item.get("event_time"),
+            "event_phase": item.get("event_phase") or item.get("phase"),
+            "impact": str(item.get("impact_tier") or "MEDIUM").upper(),
+            "gold_bias": item.get("gold_bias"),
+            "gold_channel": item.get("gold_channel"),
+            "surprise": item.get("surprise"),
+            "actual_forecast": actual_forecast,
+        })
+
+    cross = bool(
+        (state.get("multi_domain") or {}).get("cross_market_conflict")
+        or state.get("cross_market_conflict")
+    )
+    incomplete = status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status != "OK"
+    if items:
+        summary = (
+            f"พบข่าวหรือเหตุการณ์ที่ผ่านเกณฑ์ freshness {len(items)} รายการ "
+            "โดยแยกเวลาประกาศออกจากเวลาเผยแพร่"
+        )
+        if incomplete:
+            summary += " แต่สถานะ feed/ขั้นตอนประมวลผลยังไม่สมบูรณ์ จึงอาจมีรายการตกหล่น"
+    elif status == "NO_NEWS" and pipeline_status == "OK":
+        summary = "ตรวจสอบ feed สำเร็จแล้ว และไม่พบข่าวหรือเหตุการณ์ USD/Gold ที่ผ่านเกณฑ์"
+    elif incomplete:
+        summary = "ยังยืนยันไม่ได้ว่าไม่มีข่าว เพราะ feed หรือขั้นตอนประมวลผลไม่ครบ/ไม่ทราบสถานะ"
+    else:
+        summary = "ไม่พบข่าวระดับกลางขึ้นไปในช่วงเวลาที่ตรวจสอบ"
+
+    if cross:
+        summary += " และข้อมูลตลาดเกี่ยวเนื่องยังขัดกัน"
     observed_raw = parsed.get("observed_at") or parsed.get("retrieved_at")
     observed_date = None
     try:
@@ -818,87 +869,15 @@ def _catalyst(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         pass
 
-    fresh_news = []
-    for item in news:
-        freshness = str(item.get("freshness") or item.get("novelty") or "").upper()
-        impact = str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "").upper()
-        if freshness in {"STALE", "EXPIRED", "OLD"} or impact not in {"HIGH", "CRITICAL"}:
-            continue
-        published = item.get("published_at") or item.get("published_at_utc") or item.get("event_time")
-        if observed_date and published:
-            try:
-                published_dt = datetime.fromisoformat(str(published).replace("Z", "+00:00"))
-                if published_dt.tzinfo is None:
-                    published_dt = published_dt.replace(tzinfo=timezone.utc)
-                from datetime import timedelta
-                local_date = (published_dt.astimezone(timezone.utc) + timedelta(hours=7)).date().isoformat()
-                if local_date != observed_date:
-                    continue
-            except (TypeError, ValueError):
-                pass
-        fresh_news.append(item)
-
-    fresh_news.sort(
-        key=lambda item: (
-            1 if str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "").upper() == "CRITICAL" else 0,
-            _n(item.get("news_score")) or 0.0,
-        ),
-        reverse=True,
-    )
-    items = []
-    for item in fresh_news[:3]:
-        headline = str(item.get("headline") or item.get("title") or "").strip()
-        if not headline:
-            continue
-        actual = item.get("actual")
-        forecast = item.get("forecast")
-        previous = item.get("previous")
-        delta_text = ""
-        if actual not in (None, "") and forecast not in (None, ""):
-            delta_text = f"Actual {actual} เทียบ Forecast {forecast}"
-            if previous not in (None, ""):
-                delta_text += f" · Previous {previous}"
-        items.append({
-            "headline": headline,
-            "source": item.get("source"),
-            "published_at": item.get("published_at") or item.get("published_at_utc") or item.get("event_time"),
-            "impact": str(item.get("impact_tier") or item.get("impact") or "HIGH").upper(),
-            "gold_bias": item.get("gold_bias"),
-            "gold_channel": item.get("gold_channel"),
-            "surprise": item.get("surprise"),
-            "actual_forecast": delta_text,
-        })
-
-    if not items and actions:
-        for action in actions[:3]:
-            headline = str(action.get("headline") or action.get("title") or "").strip() if isinstance(action, dict) else ""
-            if headline:
-                items.append({
-                    "headline": headline,
-                    "source": (action.get("source") if isinstance(action, dict) else None),
-                    "published_at": (action.get("published_at") if isinstance(action, dict) else None),
-                    "impact": "HIGH",
-                    "gold_bias": (action.get("gold_bias") if isinstance(action, dict) else None),
-                    "actual_forecast": "",
-                })
-    has_new = bool(items or actions)
-    cross = bool((state.get("multi_domain") or {}).get("cross_market_conflict") or state.get("cross_market_conflict"))
-    if items:
-        summary = f"พบข่าวสำคัญที่ผ่าน freshness gate {len(items)} รายการ; ประเมินผลผ่าน Actual/Forecast และการตอบสนองของราคา"
-    elif actions:
-        summary = "มี event alert ที่ผ่านเกณฑ์ระบบ แต่ไม่มี headline ที่ยืนยันซ้ำใน news context"
-    else:
-        summary = "ไม่พบข่าววันนี้ระดับสูงที่ผ่านการตรวจสอบและมีข้อมูลเพียงพอจะเปลี่ยนภาพทองคำ"
-    if cross:
-        summary += " และข้อมูลตลาดเกี่ยวเนื่องยังขัดกัน"
     return {
-        "has_new_catalyst": has_new,
+        "has_new_catalyst": bool(items),
         "cross_market_conflict": cross,
         "summary": summary,
         "items": items,
         "observed_date_ict": observed_date,
+        "news_status": status,
+        "news_pipeline_status": pipeline_status,
     }
-
 
 def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | None = None) -> DecisionObject:
     ai_result = ai_result or {}
