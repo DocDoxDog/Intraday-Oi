@@ -92,3 +92,27 @@ def test_stale_futures_basis_hold_is_not_reported_live():
     by_name = {row["name"]: row for row in health["checks"]}
     assert by_name["BASIS"]["status"] == "STALE"
     assert health["fail_closed"] is True
+
+
+def test_partial_news_feed_with_stale_health_timestamp_is_marked_stale():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00", news_status="PARTIAL")
+    parsed["raw_series"]["news_source_health"]["checked_at_utc"] = "2026-12-25T11:30:00+00:00"
+    health = build_data_health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+    assert by_name["NEWS"]["status"] == "STALE"
+
+
+def test_time_series_uses_real_latest_bar_time_not_build_time():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["time_series"] = {
+        "as_of": "2026-12-25T12:00:00+00:00",
+        "timeframes": {
+            "m15": {
+                "status": "VALID",
+                "latest_event_time": "2026-12-25T11:30:00+00:00",
+            }
+        },
+    }
+    health = build_data_health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+    assert by_name["TIME_SERIES"]["status"] == "STALE"
