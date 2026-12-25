@@ -343,7 +343,10 @@ def build_data_health(
     else:
         decision_status = "HEALTHY"
 
-    execution_sources = ("CFD", "BASIS")
+    # Basis is the coordinate transform for QuikStrike Futures levels into
+    # the customer's CFD chart. The last-mile quote refresh independently
+    # validates current Spot price immediately before delivery.
+    execution_sources = ("BASIS",)
     execution_states = [by_name.get(name, "UNKNOWN") for name in execution_sources]
     execution_ready = all(state == "LIVE" for state in execution_states)
     execution_reasons = [
