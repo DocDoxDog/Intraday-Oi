@@ -2438,7 +2438,7 @@ def run():
         and os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
     ):
         try:
-            lifecycle_line_ids = clean_chat_ids(get_active_line_user_ids())
+            lifecycle_line_ids = sorted({str(value).strip() for value in get_active_line_user_ids() if str(value).strip()})
             if lifecycle_line_ids:
                 line_lifecycle_sent = _send_line_plan_lifecycle_with_outbox(
                     active_trade_state or {},
