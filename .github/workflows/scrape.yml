@@ -312,23 +312,23 @@ jobs:
 
       - name: Enforce persistence health after customer delivery
         if: always()
-        env:
-          PREFLIGHT_STATUS: ${{ env.OI_SUPABASE_PREFLIGHT_STATUS }}
-          PREFLIGHT_MISSING: ${{ env.OI_SUPABASE_PREFLIGHT_MISSING }}
-          PREFLIGHT_UNAVAILABLE: ${{ env.OI_SUPABASE_PREFLIGHT_UNAVAILABLE }}
         run: |
-          status="${PREFLIGHT_STATUS:-UNKNOWN}"
+          # Values are written by the earlier preflight to GITHUB_ENV, so read
+          # them from the runner environment rather than expression-time context.
+          status="${OI_SUPABASE_PREFLIGHT_STATUS:-UNKNOWN}"
+          missing="${OI_SUPABASE_PREFLIGHT_MISSING:-}"
+          unavailable="${OI_SUPABASE_PREFLIGHT_UNAVAILABLE:-}"
           {
             echo "## Final persistence gate"
             echo ""
             echo "**Supabase schema status:** ${status}"
-            if [ -n "${PREFLIGHT_MISSING}" ]; then
+            if [ -n "${missing}" ]; then
               echo ""
-              echo "**Missing tables:** ${PREFLIGHT_MISSING}"
+              echo "**Missing tables:** ${missing}"
             fi
-            if [ -n "${PREFLIGHT_UNAVAILABLE}" ]; then
+            if [ -n "${unavailable}" ]; then
               echo ""
-              echo "**Tables not verified:** ${PREFLIGHT_UNAVAILABLE}"
+              echo "**Tables not verified:** ${unavailable}"
             fi
             echo ""
             echo "This gate runs after the live analysis, customer delivery, archive attempt and durable state save."
