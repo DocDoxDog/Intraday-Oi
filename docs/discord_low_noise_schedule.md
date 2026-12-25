@@ -34,7 +34,8 @@ heartbeat is a data-refresh cadence, **not** a Discord notification cadence.
   It is therefore a compact alert, separate from the scheduled deep dives.
 - Structure transitions are useful only when they are materially different.
   A four-hour cooldown and two-per-day ceiling prevents an unstable signature
-  from flooding Discord.
+  from flooding Discord. If a London/New York deep dive is already due in the
+  same heartbeat, its full structure section replaces the separate pulse.
 - A plan lifecycle event is operationally different from commentary and
   remains immediate; a TP/SL/invalidation update must not wait for a digest.
 
