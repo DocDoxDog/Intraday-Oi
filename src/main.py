@@ -412,6 +412,36 @@ def _send_line_event_with_outbox(
     return set(audit.sent_recipients)
 
 
+def _send_line_plan_lifecycle_with_outbox(
+    active_trade_state: dict,
+    *,
+    recipient_ids: list[str],
+    audit_sink: list[dict],
+) -> set[str]:
+    """Deliver one active-plan lifecycle transition to authorized LINE recipients."""
+    lifecycle_event = (active_trade_state or {}).get("lifecycle_event") or {}
+    event_key = str(lifecycle_event.get("event_key") or "").strip()
+    if not event_key or not recipient_ids:
+        return set()
+    plan_id = str(
+        (active_trade_state or {}).get("plan_id")
+        or lifecycle_event.get("plan_id")
+        or "unknown"
+    )
+    event_id = f"plan-lifecycle:{plan_id}:{event_key}"
+    message = render_telegram_lifecycle_update(active_trade_state or {})
+    if not str(message or "").strip():
+        return set()
+    return _send_line_event_with_outbox(
+        message,
+        recipient_ids=recipient_ids,
+        event_id=event_id,
+        phase="PLAN_LIFECYCLE",
+        source="line_plan_lifecycle",
+        audit_sink=audit_sink,
+    )
+
+
 def _filter_telegram_recipients(
     chat_ids: list[str],
     cooldown_minutes: int,
@@ -2400,6 +2430,31 @@ def run():
                 file=sys.stderr,
             )
 
+    # Active-plan transitions are immediate on LINE too. This uses LINE's own
+    # recipient-scoped outbox claims and is independent of the analyst cooldown.
+    if (
+        delivery_enabled
+        and lifecycle_event_key
+        and os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
+    ):
+        try:
+            lifecycle_line_ids = sorted({str(value).strip() for value in get_active_line_user_ids() if str(value).strip()})
+            if lifecycle_line_ids:
+                line_lifecycle_sent = _send_line_plan_lifecycle_with_outbox(
+                    active_trade_state or {},
+                    recipient_ids=lifecycle_line_ids,
+                    audit_sink=pending_delivery_events,
+                )
+                print(
+                    f"✅ Lifecycle LINE update delivered to {len(line_lifecycle_sent)} recipient(s)"
+                )
+        except Exception as line_lifecycle_error:
+            print(
+                f"⚠️  LINE lifecycle update failed; will retry from outbox: "
+                f"{type(line_lifecycle_error).__name__}",
+                file=sys.stderr,
+            )
+
     if delivery_enabled and chat_ids and daily_news_brief:
         brief_kind, brief_text = daily_news_brief
         try:
@@ -2939,7 +2994,8 @@ def run():
                 line_remaining = None
                 print(f"⚠️  LINE cooldown state unavailable: {e}", file=sys.stderr)
     
-            if force_notify or line_allowed:
+            line_daily_mode = policy.mode == "daily_plan"
+            if force_notify or line_allowed or line_daily_mode:
                 try:
                     line_user_ids = get_active_line_user_ids()
                 except Exception as e:
@@ -2950,22 +3006,43 @@ def run():
                 group_broadcast = os.environ.get("OI_LINE_GROUP_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
                 group_id = os.environ.get("LINE_GROUP_ID", "").strip() if group_broadcast else None
     
-                if line_user_ids or (public_broadcast and not line_user_ids):
+                if line_user_ids or (public_broadcast and not line_user_ids) or group_id:
                     try:
-                        line.send(
-                            parsed,
-                            ai_result,
-                            screenshot_url=screenshot_url,
-                            gamma_table_url=gamma_table_url,
-                            gamma_table_full_url=gamma_table_full_url,
-                            recipient_ids=line_user_ids,
-                            public_broadcast=public_broadcast,
-                            group_id=group_id,
-                            audit_callback=_make_delivery_audit(
-                                parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
-                                "line",
-                            ),
-                        )
+                        as_of = parsed.get("observed_at") or parsed.get("retrieved_at")
+                        if line_daily_mode:
+                            line_daily_plan = build_daily_market_plan(
+                                parsed,
+                                ai_result,
+                                parsed.get("news_context") or [],
+                                now=datetime.fromisoformat(str(as_of).replace("Z", "+00:00")) if as_of else None,
+                            )
+                            line.send_daily_plan(
+                                line_daily_plan,
+                                parsed=parsed,
+                                ai_result=ai_result,
+                                recipient_ids=line_user_ids,
+                                public_broadcast=public_broadcast,
+                                group_id=group_id,
+                                audit_callback=_make_delivery_audit(
+                                    as_of or "unknown",
+                                    "line_daily",
+                                ),
+                            )
+                        else:
+                            line.send(
+                                parsed,
+                                ai_result,
+                                screenshot_url=screenshot_url,
+                                gamma_table_url=gamma_table_url,
+                                gamma_table_full_url=gamma_table_full_url,
+                                recipient_ids=line_user_ids,
+                                public_broadcast=public_broadcast,
+                                group_id=group_id,
+                                audit_callback=_make_delivery_audit(
+                                    as_of or "unknown",
+                                    "line",
+                                ),
+                            )
                         try:
                             mark_notified("line")
                         except Exception as notify_error:

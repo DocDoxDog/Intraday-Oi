@@ -27,7 +27,7 @@ All times below are Asia/Bangkok (ICT). London and New York session times are co
 | LINE | Routine analyst cycle; initially keep the existing cooldown while comparing volume | One mobile-first digest: market state, CFD/Futures, up to three key levels, current system stance, next catalyst and data health | One text message plus at most one decision-map / primary chart image. Do not repeat the entire Telegram narrative or ship three separate chart images by default. |
 | LINE | Weekdays 08:30 | The same Daily Market Plan facts as Telegram, compressed to a mobile-readable version | One text message; no separate routine report in the same run. |
 | LINE | Validated high/critical customer news | Headline, impact, local event time, Actual/Forecast/Previous, one-line market reaction/context | Immediate compact text, using the existing recipient-scoped outbox. |
-| LINE | Active trade lifecycle | TP/SL/close/invalidation state change that materially affects an active customer plan | Target future extension: one immediate compact operational push. Do not enable until a LINE lifecycle outbox route and tests exist. |
+| LINE | Active trade lifecycle | TP/SL/close/invalidation state change that materially affects an active customer plan | Immediate compact operational push through the existing LINE-scoped durable outbox; independent of digest cooldown. |
 | Discord | Asia 07:15 | Overnight-to-Asia hand-off: price snapshot, bias/regime, 2-3 levels, next catalyst, current action status | One compact text post; no chart bundle. |
 | Discord | London deep dive: 08:15 London local | Full market analysis, OI/GEX and structure evidence, customer-news context, trade plan, invalidation and what changes the thesis | One well-structured text report plus six individually labelled chart attachments. |
 | Discord | New York deep dive: 09:45 New York local | Full US-session report, London-to-US delta, US catalysts, updated scenarios, trade plan and thesis invalidation | Same structure and six-chart sequence as London. |
@@ -118,7 +118,7 @@ CFD {cfd} · Futures {futures}
 LINE media policy:
 - One decision map / primary chart at most for a routine update.
 - Do not send the two gamma-table images and a separate source screenshot together on every cycle.
-- Keep text comfortably below LINE's 5,000 UTF-16-unit per-message limit; split only at paragraph boundaries when necessary.
+- Routine and Daily Plan digests are clipped safely to a single 4,700 UTF-16-unit text message; separate event/news feeds may still split at paragraph boundaries when longer.
 - Daily and weekly posts use one compact text message unless a single image materially improves comprehension.
 - Current implementation has a 50-minute channel cooldown shared through the existing notification setting. Do not change that value as part of a formatting-only rollout. A separate LINE cooldown can be evaluated later with its own configuration and delivery-volume evidence.
 
@@ -232,8 +232,8 @@ The same canonical event identifier can be observed on multiple platforms, but t
 The following points were verified in the code path inspected for this proposal:
 
 - **Telegram routine:** `src.telegram.send` renders a market-analysis section and a deterministic trade-plan section, then sends up to four chart images. Brief mode changes the bundle to a decision-map brief.
-- **LINE routine:** `src.line.send` currently builds up to three image messages (gamma overview, full gamma, QuikStrike screenshot) and three text sections (analysis, levels, trade plan). This is the main message-count reduction opportunity.
-- **Daily plan:** the dedicated `daily_plan` text is sent in the Telegram path. The later LINE delivery path still calls the normal `line.send` renderer. The target is to route the same daily-plan facts through a compact LINE daily-plan renderer and avoid an ordinary duplicate bundle in that run.
+- **LINE routine:** `src.line.send` builds one compact text digest and at most one primary image (prefer QuikStrike screenshot, fall back to Gamma overview). It uses the canonical `DecisionObject` and clips safely by UTF-16 units to remain a single LINE message.
+- **Daily plan:** Telegram retains the dedicated full plan. LINE now has `line.send_daily_plan`, a compact one-message Daily Plan renderer; the `daily_plan` run bypasses the routine LINE cooldown and does not also send the routine digest.
 - **Discord sessions:** PR #227 adds the Asia/London/New York schedule and sends the detailed London/New York bundle with six labelled attachments; compact events are text-only.
 - **Weekly:** `src.weekly_intelligence.send_weekly_report` already sends the weekly text report to Telegram, Discord, and LINE.
 
@@ -243,11 +243,11 @@ This PR defines the message contract. It does not silently claim that the target
 
 - [ ] Telegram normal mode renders exactly two customer text sections and the four images in documented order.
 - [ ] Telegram brief mode remains concise and does not duplicate the full ticket or chart pack.
-- [ ] LINE routine renders one compact text message and at most one image; UTF-16 length is validated.
-- [ ] LINE daily-plan mode sends the dedicated plan and does not also send the routine analyst bundle in the same run.
+- [x] LINE routine renders one compact text message and at most one image; UTF-16 length is validated.
+- [x] LINE daily-plan mode sends the dedicated plan and does not also send the routine analyst bundle in the same run.
 - [ ] Each platform displays the same decision action, as-of time, source freshness, price levels and validated ticket for the same observation.
 - [ ] Missing/stale market data causes explicit degraded status; no old Entry/SL/TP is replayed.
-- [ ] Critical news and active lifecycle messages bypass routine cooldowns and use recipient-scoped idempotency.
+- [x] Critical news and active LINE lifecycle messages bypass routine cooldowns and use recipient-scoped idempotency.
 - [ ] Discord Asia is text-only; London/New York send all six charts in the documented order.
 - [ ] Discord missing charts hold only a scheduled deep-dive, not compact event alerts.
 - [ ] Weekly recap and next-week plan are delivered once per platform and retain platform-specific rendering.
@@ -255,4 +255,4 @@ This PR defines the message contract. It does not silently claim that the target
 
 ## 7. Scope boundary
 
-This document does not authorize or perform a Production rollout. No cronjob.org settings, GitHub scheduled triggers, secrets, customer registry, Supabase schema, trading permissions, or live delivery settings are changed here. The first implementation step after approval should be the LINE compact/daily formatter and its tests, followed by preview snapshots for Telegram and Discord.
+This document does not authorize or perform a Production rollout. No cronjob.org settings, GitHub scheduled triggers, secrets, customer registry, Supabase schema, trading permissions, or live delivery settings are changed here. The implemented first step is the LINE compact/daily formatter plus outbox-routed lifecycle delivery. Remaining rollout work is preview snapshots for Telegram and Discord, followed by a live-like one-week volume comparison before Production activation.
