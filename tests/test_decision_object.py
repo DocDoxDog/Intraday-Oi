@@ -1101,3 +1101,53 @@ def test_optional_news_degradation_does_not_block_complete_price_oi_decision():
     }
     decision = build_decision_object(parsed, {})
     assert decision.data_truth == "FRESH"
+
+
+
+def _confirmed_plan(parsed):
+    plan = parsed["raw_series"]["canonical_execution_plan"]
+    plan["state"] = "CONFIRMED"
+    plan["trade_permission"] = "ENTER"
+    plan["primary_setup"]["execution_ready"] = True
+    return parsed
+
+
+def test_basis_readiness_blocks_new_entry_without_invalidating_market_read():
+    parsed = _confirmed_plan(_parsed(truth="FRESH"))
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": ["BASIS"],
+        }
+    }
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "NO TRADE"
+    assert "Basis" in decision.no_trade_reason
+
+
+def test_ready_basis_does_not_block_confirmed_quikstrike_entry():
+    parsed = _confirmed_plan(_parsed(truth="FRESH"))
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "READY",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": [],
+        }
+    }
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "BUY"
