@@ -22,7 +22,7 @@ def _parsed(*, spot_timestamp, news_status="NO_NEWS"):
         "raw_series": {
             "totals": {"open_interest_view_total": 1000},
             "gex": {"rows": [{"strike": 4300}], "net_gex": 10.0},
-            "time_series": {"status": "OK", "as_of": now},
+            "time_series": {"as_of": now, "timeframes": {"m15": {"status": "VALID", "latest_event_time": now}}},
             "news_source_health": {
                 "status": news_status,
                 "checked_at_utc": now,
@@ -42,6 +42,7 @@ def test_cfd_and_basis_use_spot_source_timestamp_not_heartbeat_timestamp():
     assert by_name["BASIS"]["status"] == "STALE"
     assert by_name["FUTURES"]["status"] == "LIVE"
     assert health["fail_closed"] is True
+    assert health["decision_status"] == "STALE"
 
 
 def test_successful_no_news_feed_is_not_marked_missing():
@@ -49,6 +50,8 @@ def test_successful_no_news_feed_is_not_marked_missing():
     health = build_data_health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
     assert by_name["NEWS"]["status"] == "LIVE"
+    assert by_name["TIME_SERIES"]["status"] == "LIVE"
+    assert health["decision_status"] == "HEALTHY"
 
 
 def test_partial_news_provider_health_is_visible_in_data_health():
@@ -57,6 +60,7 @@ def test_partial_news_provider_health_is_visible_in_data_health():
     by_name = {row["name"]: row for row in health["checks"]}
     assert by_name["NEWS"]["status"] == "PARTIAL"
     assert health["overall"] == "PARTIAL"
+    assert health["decision_status"] == "HEALTHY"
 
 
 def test_missing_spot_source_timestamp_is_unknown_and_fail_closed():
@@ -66,6 +70,7 @@ def test_missing_spot_source_timestamp_is_unknown_and_fail_closed():
     assert by_name["CFD"]["status"] == "UNKNOWN"
     assert by_name["BASIS"]["status"] == "UNKNOWN"
     assert health["fail_closed"] is True
+    assert health["decision_status"] == "PARTIAL"
 
 
 def test_explicit_stale_delivery_quality_overrides_a_recent_timestamp():
