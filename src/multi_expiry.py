@@ -8,6 +8,7 @@ real expiration identity.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any
 
 
@@ -22,7 +23,10 @@ class ExpirationIdentity:
 
 
 def _num(value: Any) -> float | None:
-    return float(value) if isinstance(value, (int, float)) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 def _expiry_from_snapshot(snapshot: dict[str, Any]) -> ExpirationIdentity:
@@ -66,6 +70,7 @@ def build_gamma_matrix(
 
     expirations: dict[str, dict[str, Any]] = {}
     cells: dict[str, dict[str, float | None]] = {}
+    expiration_cells: dict[str, dict[str, float | None]] = {}
 
     for snapshot in snapshots:
         identity = _expiry_from_snapshot(snapshot)
@@ -88,7 +93,9 @@ def build_gamma_matrix(
             if strike is None:
                 continue
             strike_key = str(int(strike)) if strike.is_integer() else str(strike)
-            cells.setdefault(strike_key, {})[key] = _num(row.get("net_gex"))
+            gex_value = _num(row.get("net_gex"))
+            cells.setdefault(strike_key, {})[key] = gex_value
+            expiration_cells.setdefault(key, {})[strike_key] = gex_value
 
     ordered_expirations = sorted(
         expirations.values(),
@@ -118,24 +125,56 @@ def build_gamma_matrix(
         matrix.append(row)
 
     totals = {}
+    quality: dict[str, dict[str, Any]] = {}
+    min_coverage = 0.80
     for exp in columns:
-        values = [
-            value for value in (row.get(exp["code"]) for row in matrix)
+        code = exp["code"]
+        observed = expiration_cells.get(code) or {}
+        non_null = [
+            value for value in observed.values()
             if isinstance(value, (int, float))
         ]
-        # No observations is UNKNOWN, not numeric zero.
-        totals[exp["code"]] = sum(values) if values else None
+        coverage = len(non_null) / len(observed) if observed else 0.0
+        if not observed or not non_null:
+            column_status = "UNKNOWN"
+        elif coverage < min_coverage:
+            column_status = "PARTIAL"
+        else:
+            column_status = "VALID"
+
+        exp["gex_status"] = column_status
+        exp["gex_coverage_pct"] = round(coverage * 100.0, 2)
+        exp["gex_rows"] = len(observed)
+        exp["valid_gex_rows"] = len(non_null)
+        quality[code] = {
+            "status": column_status,
+            "coverage_pct": round(coverage * 100.0, 2),
+            "observed_strikes": len(observed),
+            "valid_gex_strikes": len(non_null),
+            "minimum_coverage_pct": min_coverage * 100.0,
+        }
+        # A partial/unknown column is not promoted to a whole-expiry total.
+        totals[code] = sum(non_null) if column_status == "VALID" else None
+
+    statuses = [item["status"] for item in quality.values()]
+    overall_status = (
+        "UNKNOWN" if not columns or not matrix or not statuses or all(s == "UNKNOWN" for s in statuses)
+        else "VALID" if all(s == "VALID" for s in statuses)
+        else "PARTIAL"
+    )
 
     return {
-        "version": "gamma-matrix-v1",
+        "version": "gamma-matrix-v2",
         "current_price": current_price,
         "columns": columns,
         "strikes": strikes,
         "matrix": matrix,
         "totals": totals,
+        "column_quality": quality,
+        "minimum_expiry_coverage_pct": min_coverage * 100.0,
         "observation_count": len(snapshots),
         "expiration_count": len(columns),
-        "status": "VALID" if columns and matrix else "PARTIAL",
+        "status": overall_status,
     }
 
 
@@ -215,7 +254,8 @@ def summarize_gamma_zones(gamma_matrix: dict[str, Any]) -> dict[str, Any]:
         values = [
             _num(row.get(col["code"]))
             for col in columns
-            if _num(row.get(col["code"])) is not None
+            if str(col.get("gex_status") or "VALID").upper() == "VALID"
+            and _num(row.get(col["code"])) is not None
         ]
         if values:
             aggregate.append((float(row["strike"]), sum(values)))
@@ -255,7 +295,19 @@ def summarize_gamma_zones(gamma_matrix: dict[str, Any]) -> dict[str, Any]:
             {"strike": strike, "aggregate_gex": value} for strike, value in negative[:10]
         ],
         "selection_method": "local_prominence_tiered_selection_with_robust_noise_floor_and_spacing",
-        "status": "VALID" if aggregate else "UNKNOWN",
+        "status": (
+            "UNKNOWN" if not aggregate
+            else "PARTIAL" if any(
+                str(col.get("gex_status") or "VALID").upper() != "VALID"
+                for col in columns
+            )
+            else "VALID"
+        ),
+        "excluded_expirations": [
+            str(col.get("code"))
+            for col in columns
+            if str(col.get("gex_status") or "VALID").upper() != "VALID"
+        ],
     }
 
 
@@ -364,7 +416,23 @@ def merge_expected_expirations(
             row.get(col["code"]) for row in matrix
             if isinstance(row.get(col["code"]), (int, float))
         ]
-        totals[col["code"]] = sum(values) if values else None
+        column_status = str(col.get("gex_status") or "VALID").upper()
+        totals[col["code"]] = (
+            sum(values) if values and column_status == "VALID" else None
+        )
+
+    observed_statuses = [
+        str(col.get("gex_status") or "VALID").upper()
+        for col in observed_columns
+    ]
+    if not observed_columns or not observed_statuses or all(
+        value == "UNKNOWN" for value in observed_statuses
+    ):
+        matrix_status = "UNKNOWN"
+    elif all(value == "VALID" for value in observed_statuses):
+        matrix_status = "VALID"
+    else:
+        matrix_status = "PARTIAL"
 
     expected_missing = [
         item for item in expected
@@ -383,7 +451,7 @@ def merge_expected_expirations(
         "observed_expiration_count": len(observed_columns),
         "expiration_count": len(observed_columns),
         "display_complete": len(display_columns) >= count,
-        "status": "VALID" if matrix and observed_columns else "PARTIAL",
+        "status": matrix_status,
     })
     return out
 

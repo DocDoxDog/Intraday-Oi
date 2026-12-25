@@ -24,6 +24,23 @@ OI_SELECTOR = "map area[fields]"
 INTRADAY_LINK_ID = "MainContent_ucViewControl_IntegratedV2VExpectedRange_1_lbIntraday"
 OI_LINK_ID = "MainContent_ucViewControl_IntegratedV2VExpectedRange_lbOI"
 EXPIRATION_LINK_SELECTOR = "a[id*='lvExpirations'][id$='lbExpiration']"
+
+_GOLD_MONTH_CODES = "FGHJKMNQUVXZ"
+
+
+def _is_gold_options_expiration_code(value: str) -> bool:
+    """Accept only published Gold option roots, not arbitrary expiry-like symbols.
+
+    Standard monthlies: OG<month><year>, e.g. OGU6.
+    Friday weeklies: OG<week><month><year>, e.g. OG1V6.
+    Mon-Thu weeklies: G<week><weekday><month><year>, e.g. G5TZ6.
+    """
+    code = str(value or "").strip().upper()
+    month = re.escape(_GOLD_MONTH_CODES)
+    return bool(
+        re.fullmatch(rf"OG(?:[1-5])?[{month}]\d", code)
+        or re.fullmatch(rf"G[1-5][MTWR][{month}]\d", code)
+    )
 QUIKSTRIKE_REFERER = "https://www.cmegroup.com/tools-information/quikstrike/vol2vol-expected-range.html"
 QUIKSTRIKE_SESSION_STATE = os.environ.get("QUIKSTRIKE_SESSION_STATE", "/tmp/quikstrike_storage_state.json")
 
@@ -227,7 +244,10 @@ def _select_preferred_expiration(page) -> dict:
                 code = match.group(1).strip() if match else ""
         except Exception:
             continue
-        if not code.startswith("OG"):
+        if not re.fullmatch(
+            rf"OG(?:[1-5])?[{re.escape(_GOLD_MONTH_CODES)}]\d",
+            code.upper(),
+        ):
             continue
         match = re.search(r"\(([0-9]+(?:\.[0-9]+)?)\s*DTE\)", text, re.I)
         if not match:
@@ -257,7 +277,7 @@ def _select_preferred_expiration(page) -> dict:
         if match:
             dte = float(match.group("dte"))
             code = match.group("code")
-            if dte > 0:
+            if dte > 0 and _is_gold_options_expiration_code(code):
                 return {
                     "selected": code,
                     "policy": "active_heading_fallback",
@@ -648,6 +668,8 @@ def _discover_gold_expirations(page, limit: int = 7) -> list[dict]:
             code = code.strip()
             if not code or code.upper() in seen:
                 continue
+            if not _is_gold_options_expiration_code(code):
+                continue
 
             seen.add(code.upper())
             candidates.append({
@@ -675,9 +697,13 @@ def _discover_gold_expirations(page, limit: int = 7) -> list[dict]:
             heading,
             re.I,
         )
-        if match and float(match.group("dte")) > 0:
+        if (
+            match
+            and float(match.group("dte")) > 0
+            and _is_gold_options_expiration_code(match.group("code"))
+        ):
             code = match.group("code")
-            print(f"⚠️  QuikStrike expiration menu not rendered; using active heading {code} ({match.group('dte')} DTE)")
+            print(f"⚠️  QuikStrike expiration menu not rendered; using active Gold options heading {code} ({match.group('dte')} DTE)")
             return [{"code": code, "dte": float(match.group("dte"))}]
 
         if attempt < 2:
