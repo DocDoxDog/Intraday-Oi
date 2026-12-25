@@ -1034,6 +1034,7 @@ def test_utility_health_overall_degraded_overrides_explicit_fresh_truth():
         "data_health": {
             "status": "DEGRADED",
             "overall": "DEGRADED",
+            "decision_status": "HEALTHY",
             "fail_closed": False,
             "critical_sources": ["CFD", "FUTURES", "BASIS"],
             "missing": ["NEWS"],
@@ -1081,3 +1082,22 @@ def test_utility_health_critical_source_missing_is_invalid():
     decision = build_decision_object(parsed, {})
     assert decision.data_truth == "INVALID"
     assert decision.action == "NO TRADE"
+
+
+def test_optional_news_degradation_does_not_block_complete_price_oi_decision():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "status": "DEGRADED",
+            "overall": "DEGRADED",
+            "decision_status": "HEALTHY",
+            "fail_closed": False,
+            "critical_sources": ["CFD", "FUTURES", "BASIS"],
+            "decision_sources": ["CFD", "FUTURES", "BASIS", "OI", "GEX", "IV", "OHLC"],
+            "missing": ["NEWS"],
+            "stale": [],
+            "invalid": [],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    assert decision.data_truth == "FRESH"
