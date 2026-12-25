@@ -7,6 +7,7 @@ market-data timestamps.
 from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
+import html
 from hashlib import sha256
 import json
 import re
@@ -161,6 +162,55 @@ def extract_timestamp_evidence(payload: Any, *, source: str = "JSON", limit: int
     walk(payload, "$")
     return found[:limit]
 
+
+
+def extract_timestamp_evidence_from_text(
+    payload_text: str,
+    *,
+    source: str = "NETWORK_TEXT",
+    limit: int = 40,
+) -> list[dict[str, Any]]:
+    """Extract only explicitly named source-date fields from bounded response text.
+
+    This handles QuikStrike HTML fragments and embedded JavaScript responses.
+    It deliberately ignores generic HTTP Date/Last-Modified headers and does not
+    infer dates from unlabeled values.
+    """
+    text = str(payload_text or "")
+    if not text:
+        return []
+    text = text[:2_000_000]
+
+    # Keep inline script text, while converting markup boundaries to line breaks
+    # so an HTML table such as <th>Trade Date</th><td>Dec 24, 2026</td> is readable.
+    text = re.sub(r"(?is)<script\b[^>]*>(.*?)</script>", r"\n\1\n", text)
+    plain = html.unescape(re.sub(r"(?s)<[^>]+>", "\n", text))
+    evidence = extract_labeled_timestamp_evidence(plain, source=source, limit=limit)
+
+    field_pattern = re.compile(
+        r"""["']?(lastUpdatedAt|lastUpdated|updatedAt|marketDataAsOf|asOfUtc|asOfDate|asOf|settlementTimestamp|settlementTime|tradeTimestamp|tradeTime|dataDate|marketDate|tradeDate|settlementDate|Last Updated|Updated At|Trade Date|Current Trade Date|Settlement Date|Data Date|Market Date)["']?\s*[:=]\s*(?:"([^"]+)"|'([^']+)'|(\d{4}-\d{2}-\d{2}(?:[T ][^,}\]]+)?))""",
+        re.IGNORECASE,
+    )
+    seen = {
+        (_field_key(item.get("field")), str(item.get("value") or ""))
+        for item in evidence
+    }
+    for match in field_pattern.finditer(text):
+        field = match.group(1)
+        value = match.group(2) or match.group(3) or match.group(4)
+        key = (_field_key(field), str(value or "").strip())
+        if not key[1] or key in seen:
+            continue
+        seen.add(key)
+        evidence.append({
+            "source": source,
+            "field": field,
+            "path": "response.named_field",
+            "value": value.strip(),
+        })
+        if len(evidence) >= limit:
+            break
+    return evidence[:limit]
 
 def extract_labeled_timestamp_evidence(page_text: str, *, source: str = "DOM_TEXT", limit: int = 20) -> list[dict[str, Any]]:
     """Read values only when the page labels them as source/update/date metadata."""
@@ -408,5 +458,6 @@ __all__ = [
     "build_quikstrike_heartbeat",
     "extract_timestamp_evidence",
     "extract_labeled_timestamp_evidence",
+    "extract_timestamp_evidence_from_text",
     "select_primary_heartbeat",
 ]

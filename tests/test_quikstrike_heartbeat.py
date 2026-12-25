@@ -232,3 +232,35 @@ def test_primary_heartbeat_clears_fingerprint_when_selected_expiry_is_not_found(
     assert selected["source_trade_date"] == "2026-12-24"
     assert selected["content_fingerprint"] is None
     assert selected["content_scope_status"] == "UNMATCHED_PRIMARY_EXPIRY"
+
+
+def test_html_and_javascript_response_bodies_yield_only_named_source_dates():
+    from src.quikstrike_heartbeat import extract_timestamp_evidence_from_text
+
+    body = """
+    <table><tr><th>Trade Date</th><td>Dec 24, 2026</td></tr></table>
+    <script>
+      var source = {
+        lastUpdatedAt: "2026-12-25T17:05:00Z",
+        marketDataAsOf: "2026-12-24"
+      };
+    </script>
+    <div>Published by CME Group</div>
+    """
+    evidence = extract_timestamp_evidence_from_text(body, source="NETWORK_HTML")
+    values = {(row["field"].lower().replace(" ", ""), row["value"]) for row in evidence}
+
+    assert ("trade_date", "Dec 24, 2026") in values
+    assert ("lastupdatedat", "2026-12-25T17:05:00Z") in values
+    assert ("marketdataasof", "2026-12-24") in values
+    assert all(row["source"] == "NETWORK_HTML" for row in evidence)
+
+
+def test_network_text_does_not_treat_unlabeled_or_http_date_as_market_timestamp():
+    from src.quikstrike_heartbeat import extract_timestamp_evidence_from_text
+
+    evidence = extract_timestamp_evidence_from_text(
+        "Date: Fri, 25 Dec 2026 17:05:00 GMT\nLast-Modified: Fri, 25 Dec 2026 17:00:00 GMT\nPrice: 3646.7"
+    )
+
+    assert evidence == []

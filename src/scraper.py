@@ -22,6 +22,7 @@ try:
         build_quikstrike_heartbeat,
         extract_labeled_timestamp_evidence,
         extract_timestamp_evidence,
+        extract_timestamp_evidence_from_text,
     )
 except ImportError:  # direct script execution
     from quikstrike_heartbeat import (
@@ -354,14 +355,15 @@ EXTRACT_HEARTBEAT_DOM_JS = r"""
 
 def _listen_quikstrike_responses(page, source_url: str) -> dict:
     """Collect source-labeled JSON timestamps; transport headers stay diagnostic."""
-    capture = {"timestamp_evidence": [], "transport_headers": []}
+    capture = {"timestamp_evidence": [], "transport_headers": [], "responses_seen": 0}
     try:
         base_host = (urlsplit(source_url).hostname or "").lower()
     except Exception:
         base_host = ""
 
     def on_response(response) -> None:
-        if len(capture["transport_headers"]) >= 100:
+        capture["responses_seen"] += 1
+        if capture["responses_seen"] > 500 or len(capture["timestamp_evidence"]) >= 200:
             return
         try:
             parts = urlsplit(response.url)
@@ -377,22 +379,32 @@ def _listen_quikstrike_responses(page, source_url: str) -> dict:
                 return
             headers = response.headers or {}
             content_type = str(headers.get("content-type") or "").split(";", 1)[0]
-            capture["transport_headers"].append({
-                "host": host,
-                "path": parts.path or "/",
-                "status": response.status,
-                "content_type": content_type,
-                "date": headers.get("date"),
-                "last_modified": headers.get("last-modified"),
-                "etag": headers.get("etag"),
-                "age": headers.get("age"),
-            })
+            if len(capture["transport_headers"]) < 100:
+                capture["transport_headers"].append({
+                    "host": host,
+                    "path": parts.path or "/",
+                    "status": response.status,
+                    "content_type": content_type,
+                    "date": headers.get("date"),
+                    "last_modified": headers.get("last-modified"),
+                    "etag": headers.get("etag"),
+                    "age": headers.get("age"),
+                })
             content_length = int(headers.get("content-length") or 0)
-            if "json" not in content_type.lower() or content_length > 1_000_000:
+            if content_length > 2_000_000:
                 return
-            capture["timestamp_evidence"].extend(
-                extract_timestamp_evidence(response.json(), source="NETWORK_JSON")
-            )
+            if "json" in content_type.lower():
+                capture["timestamp_evidence"].extend(
+                    extract_timestamp_evidence(response.json(), source="NETWORK_JSON")
+                )
+            elif any(token in content_type.lower() for token in ("html", "javascript", "xml")):
+                body_text = response.text()
+                if len(body_text) <= 2_000_000:
+                    capture["timestamp_evidence"].extend(
+                        extract_timestamp_evidence_from_text(
+                            body_text, source="NETWORK_" + content_type.upper().replace("/", "_")
+                        )
+                    )
         except Exception:
             # Instrumentation must never break the primary scrape path.
             return
