@@ -301,6 +301,8 @@ def format_compact_digest(
     futures = telemetry.get("fut") if isinstance(telemetry, dict) else None
     basis = telemetry.get("basis") if isinstance(telemetry, dict) else None
     iv = telemetry.get("atm_iv") if isinstance(telemetry, dict) else None
+    dte = telemetry.get("dte") if isinstance(telemetry, dict) else None
+    volatility = getattr(decision, "volatility", {}) or {}
     prices = []
     if cfd is not None:
         prices.append(f"CFD {_show(cfd)}")
@@ -310,6 +312,8 @@ def format_compact_digest(
         prices.append(f"Basis {_show(basis)}")
     if iv is not None:
         prices.append(f"IV {_show(iv)}%")
+    if dte is not None:
+        prices.append(f"DTE {_show(dte)}d")
     if prices:
         lines.append("ราคา: " + " · ".join(prices))
 
@@ -358,8 +362,14 @@ def format_compact_digest(
         gamma_parts.append(f"Gamma {gamma_regime}")
     if gamma_flip not in (None, ""):
         gamma_parts.append(f"Flip {_show(gamma_flip)}")
+    max_pain = options.get("max_pain") if isinstance(options, dict) else None
+    if max_pain not in (None, ""):
+        gamma_parts.append(f"Max Pain {_show(max_pain)}")
     if gamma_parts:
         lines.append("Options: " + " · ".join(gamma_parts))
+    vol_summary = _compact_text(volatility.get("summary") or volatility.get("rv_state"), 120) if isinstance(volatility, dict) else ""
+    if vol_summary:
+        lines.append("Volatility: " + vol_summary)
 
     events = catalyst.get("items") if isinstance(catalyst, dict) else []
     if isinstance(events, list) and events:
@@ -370,7 +380,9 @@ def format_compact_digest(
             headline = _compact_text(item.get("headline") or "ข่าวไม่มีหัวข้อ", 100)
             impact = _compact_text(item.get("impact") or "UNKNOWN", 16).upper()
             when = _format_ict(item.get("event_time") or item.get("published_at"))
-            event_lines.append(f"{impact} · {when} · {headline}")
+            event_detail = _compact_text(item.get("actual_forecast"), 90)
+            suffix = f" · {event_detail}" if event_detail else ""
+            event_lines.append(f"{impact} · {when} · {headline}{suffix}")
         if event_lines:
             lines.append("Catalyst: " + " | ".join(event_lines))
     elif isinstance(catalyst, dict) and catalyst.get("summary"):
@@ -455,10 +467,18 @@ def format_daily_plan_digest(
         for row in events[:3]:
             if not isinstance(row, dict):
                 continue
+            values = []
+            for label, key in (("Actual", "actual"), ("Fcst", "forecast"), ("Prev", "previous")):
+                if row.get(key) not in (None, ""):
+                    values.append(f"{label} {_compact_text(row.get(key), 32)}")
+            gold_bias = _compact_text(row.get("gold_bias"), 44)
+            detail = " · " + " / ".join(values) if values else ""
+            if gold_bias and gold_bias.upper() not in {"UNKNOWN", "MIXED"}:
+                detail += f" · Gold {gold_bias}"
             lines.append(
                 f"• {_compact_text(row.get('event_time_ict') or _format_ict(row.get('event_time')), 28)}"
                 f" · {_compact_text(row.get('impact') or 'UNKNOWN', 16)}"
-                f" · {_compact_text(row.get('headline') or 'ข่าวไม่มีหัวข้อ', 110)}"
+                f" · {_compact_text(row.get('headline') or 'ข่าวไม่มีหัวข้อ', 110)}{detail}"
             )
     else:
         lines.append("• ไม่พบ high-impact scheduled event ที่ยืนยันได้")
