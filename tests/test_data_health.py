@@ -2,9 +2,9 @@ from src.data_health import build_data_health
 
 
 def _parsed(*, spot_timestamp, news_status="NO_NEWS"):
-    now = "2026-12-25T12:00:00+00:00"
+    observed_at = "2026-12-25T12:00:00+00:00"
     return {
-        "observed_at": now,
+        "observed_at": observed_at,
         "future_price": 4300.0,
         "cfd_price": 4295.0,
         "basis_diff": 5.0,
@@ -15,7 +15,7 @@ def _parsed(*, spot_timestamp, news_status="NO_NEWS"):
         },
         "technical_context": {
             "ohlcv": {
-                tf: [{"datetime": now, "open": 1, "high": 2, "low": 1, "close": 2}]
+                tf: [{"datetime": observed_at, "open": 1, "high": 2, "low": 1, "close": 2}]
                 for tf in ("m5", "m15", "h1", "h4")
             }
         },
@@ -24,12 +24,12 @@ def _parsed(*, spot_timestamp, news_status="NO_NEWS"):
             "totals": {"open_interest_view_total": 1000},
             "gex": {"rows": [{"strike": 4300}], "net_gex": 10.0},
             "time_series": {
-                "as_of": now,
+                "as_of": observed_at,
                 "timeframes": {
                     tf: {
                         "status": "VALID",
-                        "latest_event_time": now,
-                        "latest_final_time": now,
+                        "latest_event_time": observed_at,
+                        "latest_final_time": observed_at,
                         "staleness_seconds": 0,
                     }
                     for tf in ("m5", "m15", "h1", "h4")
@@ -37,7 +37,7 @@ def _parsed(*, spot_timestamp, news_status="NO_NEWS"):
             },
             "news_source_health": {
                 "status": news_status,
-                "checked_at_utc": now,
+                "checked_at_utc": observed_at,
                 "sources_succeeded": 2 if news_status in {"HEALTHY", "NO_NEWS"} else 1,
                 "sources_failed": 1 if news_status == "PARTIAL" else 0,
                 "items_returned": 0,
@@ -46,72 +46,141 @@ def _parsed(*, spot_timestamp, news_status="NO_NEWS"):
     }
 
 
-def test_cfd_and_basis_use_spot_source_timestamp_not_heartbeat_timestamp():
+def _health(parsed, *, checked_at=None, max_age_seconds=900):
+    return build_data_health(
+        parsed,
+        checked_at=checked_at or parsed["observed_at"],
+        max_age_seconds=max_age_seconds,
+    )
+
+
+def test_spot_timestamp_mismatch_is_diagnostic_not_a_market_decision_veto():
     parsed = _parsed(spot_timestamp="2026-12-25T11:30:00+00:00")
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["CFD"]["status"] == "STALE"
     assert by_name["BASIS"]["status"] == "STALE"
     assert by_name["FUTURES"]["status"] == "LIVE"
-    assert health["fail_closed"] is True
+    assert by_name["OI"]["status"] == "LIVE"
+    assert by_name["GEX"]["status"] == "LIVE"
+    assert health["decision_source"] == "QuikStrike"
+    assert health["decision_status"] == "HEALTHY"
+    assert health["fail_closed"] is False
+    assert health["execution_status"] == "WAIT_PRICE_REFERENCE"
+
+
+def test_one_quikstrike_timestamp_is_shared_by_all_required_decision_fields():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    timestamps = {
+        by_name[name]["observed_at"]
+        for name in ("FUTURES", "OI", "GEX")
+    }
+    assert timestamps == {"2026-12-25T12:00:00+00:00"}
+    assert {by_name[name]["source"] for name in ("FUTURES", "OI", "GEX")} == {"QuikStrike"}
+
+
+def test_stale_quikstrike_snapshot_blocks_core_market_decision():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    health = _health(parsed, checked_at="2026-12-25T12:20:00+00:00")
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert all(by_name[name]["status"] == "STALE" for name in ("FUTURES", "OI", "GEX"))
     assert health["decision_status"] == "STALE"
+    assert health["fail_closed"] is True
+
+
+def test_missing_quikstrike_gex_blocks_core_market_decision():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["gex"] = {"rows": [], "net_gex": None}
+    health = _health(parsed)
+
+    assert health["decision_status"] == "INVALID"
+    assert health["fail_closed"] is True
+    assert "GEX" in health["missing"]
+
+
+def test_missing_iv_is_supplemental_and_does_not_block_core_decision():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["vol"] = None
+    health = _health(parsed)
+
+    assert health["decision_status"] == "HEALTHY"
+    assert health["fail_closed"] is False
+    assert "IV" in health["missing"]
 
 
 def test_successful_no_news_feed_is_not_marked_missing():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00", news_status="NO_NEWS")
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["NEWS"]["status"] == "LIVE"
     assert by_name["TIME_SERIES"]["status"] == "LIVE"
     assert health["decision_status"] == "HEALTHY"
 
 
-def test_partial_news_provider_health_is_visible_in_data_health():
+def test_partial_news_provider_health_is_visible_but_not_a_decision_veto():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00", news_status="PARTIAL")
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["NEWS"]["status"] == "PARTIAL"
     assert health["overall"] == "PARTIAL"
     assert health["decision_status"] == "HEALTHY"
+    assert health["fail_closed"] is False
 
 
-def test_missing_spot_source_timestamp_is_unknown_and_fail_closed():
+def test_missing_spot_timestamp_is_diagnostic_and_blocks_only_execution_readiness():
     parsed = _parsed(spot_timestamp=None)
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["CFD"]["status"] == "UNKNOWN"
     assert by_name["BASIS"]["status"] == "UNKNOWN"
-    assert health["fail_closed"] is True
-    assert health["decision_status"] == "PARTIAL"
+    assert health["fail_closed"] is False
+    assert health["decision_status"] == "HEALTHY"
+    assert health["execution_status"] == "WAIT_PRICE_REFERENCE"
 
 
-def test_explicit_stale_delivery_quality_overrides_a_recent_timestamp():
+def test_explicit_stale_delivery_quality_blocks_execution_not_market_read():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
     parsed["delivery_price_snapshot"] = {
         "market_timestamp": "2026-12-25T11:59:55+00:00",
         "quality_status": "STALE",
     }
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["CFD"]["status"] == "STALE"
-    assert health["fail_closed"] is True
+    assert health["fail_closed"] is False
+    assert health["decision_status"] == "HEALTHY"
+    assert health["execution_status"] == "WAIT_PRICE_REFERENCE"
 
 
-def test_stale_futures_basis_hold_is_not_reported_live():
+def test_stale_basis_filter_blocks_execution_not_market_read():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
     parsed["price_conversion"]["basis_filter"] = {"status": "STALE_FUTURES_HOLD"}
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["BASIS"]["status"] == "STALE"
-    assert health["fail_closed"] is True
+    assert health["fail_closed"] is False
+    assert health["decision_status"] == "HEALTHY"
+    assert health["execution_status"] == "WAIT_PRICE_REFERENCE"
 
 
-def test_partial_news_feed_with_stale_health_timestamp_is_marked_stale():
+def test_partial_news_feed_with_old_health_timestamp_is_marked_stale():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00", news_status="PARTIAL")
     parsed["raw_series"]["news_source_health"]["checked_at_utc"] = "2026-12-25T11:30:00+00:00"
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["NEWS"]["status"] == "STALE"
+    assert health["decision_status"] == "HEALTHY"
 
 
 def test_time_series_uses_real_latest_bar_time_not_build_time():
@@ -126,29 +195,34 @@ def test_time_series_uses_real_latest_bar_time_not_build_time():
             }
         },
     }
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["TIME_SERIES"]["status"] == "STALE"
+    assert health["decision_status"] == "HEALTHY"
 
 
-def test_stale_h1_timeframe_is_not_hidden_by_fresh_m1_or_m15():
+def test_stale_h1_timeframe_is_context_only_and_not_a_decision_veto():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
-    now = "2026-12-25T12:00:00+00:00"
     parsed["raw_series"]["time_series"]["timeframes"]["h1"]["latest_final_time"] = "2026-12-25T08:00:00+00:00"
     parsed["raw_series"]["time_series"]["timeframes"]["h1"]["latest_event_time"] = "2026-12-25T08:00:00+00:00"
     parsed["raw_series"]["time_series"]["timeframes"]["h1"]["staleness_seconds"] = 14400
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["TIMEFRAME_H1"]["status"] == "STALE"
     assert by_name["TIMEFRAME_M15"]["status"] == "LIVE"
     assert by_name["TIMEFRAME_H4"]["status"] == "LIVE"
-    assert health["decision_status"] == "STALE"
+    assert health["decision_status"] == "HEALTHY"
+    assert health["fail_closed"] is False
 
 
-def test_forming_timeframe_without_final_bar_is_partial_not_live():
+def test_forming_timeframe_without_final_bar_is_partial_context_not_decision_block():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
     parsed["raw_series"]["time_series"]["timeframes"]["h1"]["latest_final_time"] = None
-    health = build_data_health(parsed)
+    health = _health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
+
     assert by_name["TIMEFRAME_H1"]["status"] == "PARTIAL"
-    assert health["decision_status"] == "PARTIAL"
+    assert health["decision_status"] == "HEALTHY"
+    assert health["fail_closed"] is False
