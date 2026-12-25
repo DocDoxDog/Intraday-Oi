@@ -36,6 +36,8 @@ CORE_REQUIRED_TABLES = (
     "user_entitlements",
     "bot_delivery_state",
     "delivery_events",
+    "delivery_outbox",
+    "trade_plan_delivery_receipts",
     "app_config",
 )
 
@@ -55,6 +57,12 @@ OPTIONAL_TABLES = (
 )
 
 REQUIRED_TABLES = CORE_REQUIRED_TABLES + OPTIONAL_TABLES
+
+REQUIRED_RPC_FUNCTIONS = (
+    "claim_delivery_outbox",
+    "complete_delivery_outbox",
+    "fail_delivery_outbox",
+)
 
 
 def inspect_table_contract(
@@ -121,6 +129,71 @@ def inspect_table_contract(
     }
 
 
+def _check_delivery_outbox_rpcs(client: Any) -> dict[str, Any]:
+    """Verify outbox RPC signatures using non-mutating sentinel calls.
+
+    claim_delivery_outbox validates the empty identity and raises before INSERT.
+    complete/fail use an impossible empty identity and can only return false;
+    they do not modify any row. A missing PostgREST function is recorded as
+    unavailable rather than assumed healthy.
+    """
+    checked: list[str] = []
+    unavailable: list[dict[str, str]] = []
+
+    claim_args = {
+        "p_channel": "",
+        "p_recipient_id": "",
+        "p_event_id": "",
+        "p_phase": "",
+        "p_payload_hash": "",
+        "p_payload_metadata": {},
+        "p_lease_owner": "preflight-no-op",
+        "p_lease_seconds": 15,
+    }
+    try:
+        client.rpc("claim_delivery_outbox", claim_args).execute()
+        unavailable.append({
+            "function": "claim_delivery_outbox",
+            "error_class": "UnexpectedNoOpResult",
+            "error_code": "INVALID_IDENTITY_GUARD_NOT_TRIGGERED",
+        })
+    except Exception as exc:
+        if "DELIVERY_OUTBOX_INVALID_IDENTITY" in str(exc):
+            checked.append("claim_delivery_outbox")
+        else:
+            unavailable.append({
+                "function": "claim_delivery_outbox",
+                "error_class": type(exc).__name__,
+                "error_code": str(getattr(exc, "code", "") or "RPC_UNAVAILABLE"),
+            })
+
+    no_match = {
+        "p_channel": "",
+        "p_recipient_id": "",
+        "p_event_id": "",
+        "p_phase": "",
+        "p_lease_owner": "preflight-no-op",
+    }
+    for function_name, args in (
+        ("complete_delivery_outbox", {**no_match, "p_message_count": 0}),
+        ("fail_delivery_outbox", {**no_match, "p_message_count": 0, "p_error": "preflight-no-op"}),
+    ):
+        try:
+            client.rpc(function_name, args).execute()
+            checked.append(function_name)
+        except Exception as exc:
+            unavailable.append({
+                "function": function_name,
+                "error_class": type(exc).__name__,
+                "error_code": str(getattr(exc, "code", "") or "RPC_UNAVAILABLE"),
+            })
+
+    return {
+        "checked_functions": checked,
+        "unavailable_functions": unavailable,
+    }
+
+
 def _write_github_outputs(result: dict[str, Any]) -> None:
     env_file = os.environ.get("GITHUB_ENV")
     if env_file:
@@ -133,6 +206,10 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
             handle.write(f"OI_SUPABASE_PREFLIGHT_CRITICAL_STATUS={result.get('critical_status', 'DEGRADED')}\n")
             handle.write(f"OI_SUPABASE_PREFLIGHT_MISSING={missing}\n")
             handle.write(f"OI_SUPABASE_PREFLIGHT_UNAVAILABLE={unavailable}\n")
+            rpc_unavailable = ",".join(
+                row["function"] for row in (result.get("unavailable_rpc_functions") or [])
+            )
+            handle.write(f"OI_SUPABASE_PREFLIGHT_RPC_UNAVAILABLE={rpc_unavailable}\n")
 
     summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_file:
@@ -150,6 +227,8 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
         unavailable_core = result.get("unavailable_core_tables") or []
         missing_optional = result.get("missing_optional_tables") or []
         unavailable_optional = result.get("unavailable_optional_tables") or []
+        checked_rpcs = result.get("checked_rpc_functions") or []
+        unavailable_rpcs = result.get("unavailable_rpc_functions") or []
         if missing:
             lines.extend(["", "**Missing from PostgREST schema cache:**"])
             lines.extend(f"- `{name}`" for name in missing)
@@ -171,6 +250,13 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
                 f"- `{row['table']}` — {row['error_class']} ({row['error_code']})"
                 for row in unavailable_optional
             )
+        lines.extend(["", f"**Delivery RPCs verified:** {len(checked_rpcs)} / {len(REQUIRED_RPC_FUNCTIONS)}"])
+        if unavailable_rpcs:
+            lines.extend(["", "**Delivery RPCs unavailable:**"])
+            lines.extend(
+                f"- `{row['function']}` — {row['error_class']} ({row['error_code']})"
+                for row in unavailable_rpcs
+            )
         lines.extend([
             "",
             "The preflight does not stop market analysis or emergency delivery. "
@@ -189,6 +275,12 @@ def main() -> int:
 
         client = create_client(url, key)
         result = inspect_table_contract(client)
+        rpc_health = _check_delivery_outbox_rpcs(client)
+        result["checked_rpc_functions"] = rpc_health["checked_functions"]
+        result["unavailable_rpc_functions"] = rpc_health["unavailable_functions"]
+        if rpc_health["unavailable_functions"]:
+            result["critical_status"] = "DEGRADED"
+            result["status"] = "DEGRADED"
     except Exception as exc:
         result = {
             "version": "supabase-schema-preflight-v1",
@@ -213,6 +305,12 @@ def main() -> int:
             }],
             "missing_optional_tables": [],
             "unavailable_optional_tables": [],
+            "checked_rpc_functions": [],
+            "unavailable_rpc_functions": [{
+                "function": name,
+                "error_class": type(exc).__name__,
+                "error_code": "CONNECTION_OR_CONFIGURATION",
+            } for name in REQUIRED_RPC_FUNCTIONS],
         }
 
     print(
@@ -220,7 +318,8 @@ def main() -> int:
         f"status={result['status']} critical={result.get('critical_status', 'DEGRADED')} "
         f"checked={result['checked_count']}/{result['required_count']} "
         f"missing={','.join(result.get('missing_tables') or []) or 'none'} "
-        f"unavailable={','.join(row['table'] for row in result.get('unavailable_tables') or []) or 'none'}",
+        f"unavailable={','.join(row['table'] for row in result.get('unavailable_tables') or []) or 'none'} "
+        f"rpc_unavailable={','.join(row['function'] for row in result.get('unavailable_rpc_functions') or []) or 'none'}",
         flush=True,
     )
     _write_github_outputs(result)
