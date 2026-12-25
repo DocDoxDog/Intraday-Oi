@@ -66,3 +66,24 @@ def test_missing_spot_source_timestamp_is_unknown_and_fail_closed():
     assert by_name["CFD"]["status"] == "UNKNOWN"
     assert by_name["BASIS"]["status"] == "UNKNOWN"
     assert health["fail_closed"] is True
+
+
+def test_explicit_stale_delivery_quality_overrides_a_recent_timestamp():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["delivery_price_snapshot"] = {
+        "market_timestamp": "2026-12-25T11:59:55+00:00",
+        "quality_status": "STALE",
+    }
+    health = build_data_health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+    assert by_name["CFD"]["status"] == "STALE"
+    assert health["fail_closed"] is True
+
+
+def test_stale_futures_basis_hold_is_not_reported_live():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["price_conversion"]["basis_filter"] = {"status": "STALE_FUTURES_HOLD"}
+    health = build_data_health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+    assert by_name["BASIS"]["status"] == "STALE"
+    assert health["fail_closed"] is True
