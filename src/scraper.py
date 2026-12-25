@@ -16,6 +16,19 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+try:
+    from .quikstrike_heartbeat import (
+        build_quikstrike_heartbeat,
+        extract_labeled_timestamp_evidence,
+        extract_timestamp_evidence,
+    )
+except ImportError:  # direct script execution
+    from quikstrike_heartbeat import (
+        build_quikstrike_heartbeat,
+        extract_labeled_timestamp_evidence,
+        extract_timestamp_evidence,
+    )
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
@@ -176,6 +189,103 @@ EXTRACT_HIGHCHARTS_JS = r"""
     return result;
 }
 """
+
+
+
+EXTRACT_HEARTBEAT_DOM_JS = r"""
+() => {
+    const evidence = [];
+    const attrs = [
+        ['[data-last-updated]', 'last_updated', 'data-last-updated'],
+        ['[data-updated-at]', 'updated_at', 'data-updated-at'],
+        ['[data-as-of]', 'as_of', 'data-as-of'],
+        ['[data-trade-date]', 'trade_date', 'data-trade-date'],
+        ['[data-settlement-date]', 'settlement_date', 'data-settlement-date'],
+    ];
+    for (const [selector, field, attr] of attrs) {
+        for (const node of [...document.querySelectorAll(selector)].slice(0, 10)) {
+            const value = node.getAttribute(attr);
+            if (value) evidence.push({source: 'DOM_ATTRIBUTE', field, path: selector, value});
+        }
+    }
+    const chart = document.querySelector('img.chart');
+    const panel = document.querySelector('[dataobjectid]');
+    return {
+        object_id: panel?.getAttribute('dataobjectid') || null,
+        chart_image_url: chart ? chart.getAttribute('src') : null,
+        timestamp_evidence: evidence
+    };
+}
+"""
+
+
+def _listen_quikstrike_responses(page, source_url: str) -> dict:
+    """Collect source-labeled JSON timestamps; transport headers stay diagnostic."""
+    capture = {"timestamp_evidence": [], "transport_headers": []}
+    try:
+        base_host = (urlsplit(source_url).hostname or "").lower()
+    except Exception:
+        base_host = ""
+
+    def on_response(response) -> None:
+        if len(capture["transport_headers"]) >= 100:
+            return
+        try:
+            parts = urlsplit(response.url)
+            host = (parts.hostname or "").lower()
+            if not host:
+                return
+            allowed = (
+                host == base_host or host == "cmegroup.com" or host.endswith(".cmegroup.com")
+                or host == "quikstrike.com" or host.endswith(".quikstrike.com")
+                or host == "bantix.com" or host.endswith(".bantix.com")
+            )
+            if not allowed:
+                return
+            headers = response.headers or {}
+            content_type = str(headers.get("content-type") or "").split(";", 1)[0]
+            capture["transport_headers"].append({
+                "host": host,
+                "path": parts.path or "/",
+                "status": response.status,
+                "content_type": content_type,
+                "date": headers.get("date"),
+                "last_modified": headers.get("last-modified"),
+                "etag": headers.get("etag"),
+                "age": headers.get("age"),
+            })
+            content_length = int(headers.get("content-length") or 0)
+            if "json" not in content_type.lower() or content_length > 1_000_000:
+                return
+            capture["timestamp_evidence"].extend(
+                extract_timestamp_evidence(response.json(), source="NETWORK_JSON")
+            )
+        except Exception:
+            # Instrumentation must never break the primary scrape path.
+            return
+
+    page.on("response", on_response)
+    return capture
+
+
+def _build_page_heartbeat(page, *, chart_data: dict, page_heading: str | None,
+                           page_text: str, network_capture: dict) -> dict:
+    try:
+        dom = page.evaluate(EXTRACT_HEARTBEAT_DOM_JS) or {}
+    except Exception:
+        dom = {}
+    evidence = []
+    evidence.extend(dom.get("timestamp_evidence") or [])
+    evidence.extend(extract_labeled_timestamp_evidence(page_text or ""))
+    evidence.extend(network_capture.get("timestamp_evidence") or [])
+    return build_quikstrike_heartbeat(
+        chart_data=chart_data,
+        page_heading=page_heading,
+        object_id=dom.get("object_id"),
+        chart_image_url=dom.get("chart_image_url"),
+        timestamp_evidence=evidence,
+        transport_headers=network_capture.get("transport_headers") or [],
+    )
 
 
 class ScrapeError(Exception):
@@ -426,6 +536,7 @@ def scrape(url: str | None = None) -> dict:
             context_options["storage_state"] = QUIKSTRIKE_SESSION_STATE
         context = browser.new_context(**context_options)
         page = context.new_page()
+        network_capture = _listen_quikstrike_responses(page, url)
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
             page.wait_for_timeout(500)
@@ -490,6 +601,13 @@ def scrape(url: str | None = None) -> dict:
                 "page_heading": page_heading,
                 "page_text": page_text,
                 "screenshot": screenshot,
+                "quikstrike_heartbeat": _build_page_heartbeat(
+                    page,
+                    chart_data=chart_data,
+                    page_heading=page_heading,
+                    page_text=page_text,
+                    network_capture=network_capture,
+                ),
             }
             return result
         finally:
@@ -871,6 +989,7 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
             context_options["storage_state"] = QUIKSTRIKE_SESSION_STATE
         context = browser.new_context(**context_options)
         page = context.new_page()
+        network_capture = _listen_quikstrike_responses(page, url)
         try:
             print("[scrape] goto QuikStrike...", flush=True)
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
@@ -989,6 +1108,13 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
                         "page_text": page.locator("body").inner_text(),
                         "screenshot": source_screenshot,
                         "source_screenshot": source_screenshot,
+                        "quikstrike_heartbeat": _build_page_heartbeat(
+                            page,
+                            chart_data=chart_data,
+                            page_heading=heading,
+                            page_text=page.locator("body").inner_text(),
+                            network_capture=network_capture,
+                        ),
                     }
 
                     snapshots.append(snapshot)

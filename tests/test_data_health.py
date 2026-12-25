@@ -228,3 +228,85 @@ def test_forming_timeframe_without_final_bar_is_partial_context_not_decision_blo
     assert by_name["TIMEFRAME_H1"]["status"] == "PARTIAL"
     assert health["decision_status"] == "HEALTHY"
     assert health["fail_closed"] is False
+
+
+
+def test_quikstrike_source_timestamp_overrides_scrape_capture_time():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "version": "quikstrike-heartbeat-v1",
+        "captured_at": "2026-12-25T12:00:00+00:00",
+        "timestamp_status": "VERIFIED",
+        "source_timestamp": "2026-12-25T11:55:00+00:00",
+        "selected_timestamp_field": "last_updated",
+        "content_fingerprint": "abc123",
+    }
+
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert health["decision_status"] == "HEALTHY"
+    assert {by_name[name]["observed_at"] for name in ("FUTURES", "OI", "GEX")} == {
+        "2026-12-25T11:55:00+00:00"
+    }
+    assert by_name["FUTURES"]["age_seconds"] == 300.0
+    assert health["freshness_anchor"]["timestamp"] == "2026-12-25T11:55:00+00:00"
+    assert health["freshness_anchor"]["captured_at"] == "2026-12-25T12:00:00+00:00"
+    assert health["freshness_anchor"]["timestamp_status"] == "VERIFIED"
+
+
+def test_unverified_quikstrike_timestamp_fails_closed_without_using_capture_time():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "version": "quikstrike-heartbeat-v1",
+        "captured_at": parsed["observed_at"],
+        "timestamp_status": "UNVERIFIED",
+        "source_timestamp": None,
+        "content_fingerprint": "same-content",
+    }
+
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert all(by_name[name]["status"] == "UNKNOWN" for name in ("FUTURES", "OI", "GEX"))
+    assert by_name["QUIKSTRIKE_HEARTBEAT"]["status"] == "UNKNOWN"
+    assert health["decision_status"] == "PARTIAL"
+    assert health["fail_closed"] is True
+    assert health["freshness_anchor"]["timestamp"] is None
+    assert health["freshness_anchor"]["captured_at"] == parsed["observed_at"]
+
+
+def test_date_only_quikstrike_trade_date_is_partial_not_a_fresh_timestamp():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "version": "quikstrike-heartbeat-v1",
+        "captured_at": parsed["observed_at"],
+        "timestamp_status": "DATE_ONLY",
+        "source_timestamp": None,
+        "source_trade_date": "2026-12-25",
+    }
+
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert by_name["QUIKSTRIKE_HEARTBEAT"]["status"] == "PARTIAL"
+    assert all(by_name[name]["status"] == "PARTIAL" for name in ("FUTURES", "OI", "GEX"))
+    assert health["decision_status"] == "PARTIAL"
+    assert health["fail_closed"] is True
+
+
+def test_quikstrike_source_timestamp_older_than_session_tolerance_is_stale():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "version": "quikstrike-heartbeat-v1",
+        "captured_at": parsed["observed_at"],
+        "timestamp_status": "VERIFIED",
+        "source_timestamp": "2026-12-22T11:59:00+00:00",
+    }
+
+    health = _health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+
+    assert all(by_name[name]["status"] == "STALE" for name in ("FUTURES", "OI", "GEX"))
+    assert health["decision_status"] == "STALE"
+    assert health["fail_closed"] is True

@@ -17,6 +17,14 @@ LLM ใน repository นี้เป็น downstream adapter เท่าน�
 
 ถ้า CME เปลี่ยนกลับไปสร้าง Highcharts, scraper ยังมี legacy fallback สำหรับ Highcharts object เดิม
 
+### QuikStrike source heartbeat และ timestamp
+
+ระบบแยกเวลาเป็น 3 ค่า: `captured_at` คือเวลาที่ scraper อ่านหน้าเสร็จ, `source_timestamp` คือเวลาที่ QuikStrike ระบุใน metadata ของข้อมูล และ `source_trade_date` คือวันที่ซื้อขาย/settlement ซึ่งมีความละเอียดเพียงระดับวัน. `observed_at` เดิมยังคงเป็นเวลาจับ snapshot เพื่อใช้จัดลำดับ run แต่ **ไม่ถือเป็นหลักฐานว่า QuikStrike อัปเดตข้อมูลแล้ว**.
+
+Heartbeat ตรวจเฉพาะฟิลด์ metadata ที่มีชื่อสื่อความหมายชัด เช่น Last Updated, Updated At, As Of, Trade Date และ Settlement Date จาก DOM/JSON ของ QuikStrike. HTTP Date, Last-Modified, ETag และ Age จะเก็บเป็น transport diagnostics เท่านั้น ไม่ถูกยกเป็น source timestamp. Fingerprint ของ heading, DataObjectId และ OI chart payload ช่วยบอกได้ว่า scrape รอบใหม่ได้รับเนื้อหาเดิมซ้ำหรือไม่ แต่การที่ OI ไม่เปลี่ยนระหว่างวันไม่ใช่ stale โดยอัตโนมัติ เพราะ OI/settlement มี cadence ตาม session.
+
+เมื่อมี source timestamp ที่ parse ได้และมี timezone ระบบใช้ timestamp นั้นเป็น freshness authority ของ Futures/OI/GEX. หากมีเพียงวันที่ หรือไม่พบ timestamp ที่ยืนยันได้ จะรายงาน heartbeat เป็น PARTIAL/UNKNOWN และ fail-closed สำหรับแผนเข้าใหม่; ยังเก็บ Market Snapshot/diagnostics ได้. ค่าเริ่มต้นของ source-age guard คือ 72 ชั่วโมง และปรับได้ด้วย `QUIKSTRIKE_MAX_SOURCE_AGE_SECONDS`. ก่อนเปิดใช้จริงต้องยืนยันว่าฟิลด์ timestamp ที่ QuikStrike แสดงมีความหมายและ cadence ตรงกับ data product ที่บัญชีนี้ได้รับ.
+
 ## ฟิลด์ที่ดึงได้จาก Intraday
 
 ใน `raw_series.strike_rows` มีข้อมูลต่อ strike ได้แก่ strike, call/put/straddle premium, settle, change, implied volatility, call/put delta, gamma, vega, theta และ call/put/total open interest. หากหน้า source ส่งค่า OI change ระบบจะเก็บไว้ตามจริง; ระบบไม่สร้าง Intraday Volume จาก OI

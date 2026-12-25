@@ -1,0 +1,85 @@
+from src.quikstrike_heartbeat import (
+    build_quikstrike_heartbeat,
+    extract_labeled_timestamp_evidence,
+    extract_timestamp_evidence,
+)
+
+
+def test_timezone_aware_quikstrike_updated_at_is_verified_utc():
+    evidence = extract_timestamp_evidence({
+        "metadata": {"LastUpdated": "2026-12-25T11:55:00-06:00"}
+    })
+    heartbeat = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": [{"strike": 4300, "oiCall": 100}]},
+        page_heading="OGZ6 (3 DTE)",
+        timestamp_evidence=evidence,
+        captured_at="2026-12-25T18:00:00+00:00",
+    )
+
+    assert heartbeat["timestamp_status"] == "VERIFIED"
+    assert heartbeat["source_timestamp"] == "2026-12-25T17:55:00+00:00"
+    assert heartbeat["captured_at"] == "2026-12-25T18:00:00+00:00"
+    assert heartbeat["selected_timestamp_field"] == "LastUpdated"
+
+
+def test_trade_date_is_recorded_as_date_only_not_an_intraday_timestamp():
+    evidence = extract_labeled_timestamp_evidence("Trade Date: Dec 25, 2026")
+    heartbeat = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": []},
+        page_heading="Gold Options",
+        timestamp_evidence=evidence,
+        captured_at="2026-12-25T18:00:00+00:00",
+    )
+
+    assert heartbeat["timestamp_status"] == "DATE_ONLY"
+    assert heartbeat["source_timestamp"] is None
+    assert heartbeat["source_trade_date"] == "2026-12-25"
+
+
+def test_http_date_header_is_not_accepted_as_source_data_timestamp():
+    heartbeat = build_quikstrike_heartbeat(
+        chart_data={"rows": [1]},
+        page_heading="Gold Options",
+        timestamp_evidence=[],
+        transport_headers=[{
+            "date": "Fri, 25 Dec 2026 18:00:00 GMT",
+            "last_modified": "Fri, 25 Dec 2026 17:59:00 GMT",
+            "etag": '"source-version-1"',
+        }],
+    )
+
+    assert heartbeat["timestamp_status"] == "MISSING"
+    assert heartbeat["source_timestamp"] is None
+    assert heartbeat["transport_diagnostics"][0]["date"].startswith("Fri, 25 Dec 2026")
+
+
+def test_timestamp_without_timezone_is_not_promoted_to_verified():
+    evidence = extract_labeled_timestamp_evidence("Last Updated: 12/25/2026 11:55 AM")
+    heartbeat = build_quikstrike_heartbeat(
+        chart_data={},
+        page_heading="",
+        timestamp_evidence=evidence,
+    )
+
+    assert heartbeat["timestamp_status"] == "UNVERIFIED"
+    assert heartbeat["source_timestamp"] is None
+
+
+def test_content_fingerprint_is_stable_for_same_chart_and_changes_with_payload():
+    common = {
+        "page_heading": "OGZ6 (3 DTE)",
+        "object_id": "12345",
+        "timestamp_evidence": [],
+    }
+    first = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": [{"strike": 4300, "oiCall": 100}]}, **common
+    )
+    repeated = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": [{"strike": 4300, "oiCall": 100}]}, **common
+    )
+    changed = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": [{"strike": 4300, "oiCall": 101}]}, **common
+    )
+
+    assert first["content_fingerprint"] == repeated["content_fingerprint"]
+    assert first["content_fingerprint"] != changed["content_fingerprint"]

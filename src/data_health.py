@@ -1,9 +1,9 @@
 """Data-health utility with one authoritative market-decision source.
 
-QuikStrike owns the decision snapshot clock and the required Futures/OI/GEX
-packet. Spot conversion, technical timeframes and news remain supplemental
-evidence; their timestamps are reported but are not required to synchronize
-with the QuikStrike snapshot before the market read can proceed.
+QuikStrike is the sole freshness authority for the required Futures/OI/GEX
+packet. When source timestamp metadata is available, it—not scrape completion
+time—anchors freshness. Spot conversion, technical timeframes and news remain
+supplemental evidence and do not need cross-provider timestamp synchronization.
 """
 from __future__ import annotations
 
@@ -55,10 +55,11 @@ def build_data_health(
 ) -> dict[str, Any]:
     """Build a point-in-time health contract using one decision authority.
 
-    The QuikStrike capture timestamp is the sole freshness anchor for the
-    required Futures/OI/GEX decision packet. Twelve Data Spot/Basis, OHLC,
-    timeframe bars and news retain their own diagnostic timestamps, but are
-    not forced to match the QuikStrike capture timestamp. A separate
+    A source-asserted QuikStrike timestamp anchors the required Futures/OI/GEX
+    packet when heartbeat metadata is available. Capture time is diagnostic
+    only in that case; legacy payloads retain their previous capture-time
+    fallback. Twelve Data Spot/Basis, OHLC, timeframe bars and news keep
+    independent diagnostic timestamps. A separate
     execution_status reports whether the Futures-to-CFD Basis transform is
     ready; the last-mile Spot quote is validated by the separate delivery gate.
     """
