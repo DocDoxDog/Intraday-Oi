@@ -52,3 +52,54 @@ def test_zone_summary_is_deterministic():
 def test_empty_expiration_total_is_unknown_not_zero():
     result = build_gamma_matrix([snapshot("OGU6", 1.0, [{"strike": 4600, "net_gex": None}])])
     assert result["totals"]["OGU6"] is None
+
+
+
+def test_multi_expiry_marks_columns_partial_when_gex_coverage_is_low():
+    result = build_gamma_matrix([
+        snapshot("OGU6", 1.0, [
+            {"strike": 4200, "net_gex": 100},
+            {"strike": 4210, "net_gex": None},
+            {"strike": 4220, "net_gex": None},
+            {"strike": 4230, "net_gex": None},
+            {"strike": 4240, "net_gex": None},
+        ]),
+        snapshot("G5TZ6", 2.0, [
+            {"strike": 4200, "net_gex": 50},
+            {"strike": 4210, "net_gex": 20},
+            {"strike": 4220, "net_gex": 30},
+            {"strike": 4230, "net_gex": 40},
+            {"strike": 4240, "net_gex": 60},
+        ]),
+    ])
+    columns = {col["code"]: col for col in result["columns"]}
+    assert result["status"] == "PARTIAL"
+    assert columns["OGU6"]["gex_status"] == "PARTIAL"
+    assert columns["OGU6"]["gex_coverage_pct"] == 20.0
+    assert columns["G5TZ6"]["gex_status"] == "VALID"
+    assert result["totals"]["OGU6"] is None
+    assert result["totals"]["G5TZ6"] == 200.0
+
+    zones = summarize_gamma_zones(result)
+    assert zones["status"] == "VALID"
+    assert "OGU6" in zones["excluded_expirations"]
+
+
+def test_multi_expiry_unknown_column_does_not_become_zero_or_valid_after_merge():
+    from src.multi_expiry import merge_expected_expirations
+
+    result = build_gamma_matrix([
+        snapshot("OGU6", 1.0, [
+            {"strike": 4200, "net_gex": None},
+            {"strike": 4210, "net_gex": None},
+        ])
+    ])
+    merged = merge_expected_expirations(
+        result,
+        as_of="2026-12-25T00:00:00+07:00",
+        count=1,
+    )
+    assert result["status"] == "UNKNOWN"
+    assert merged["columns"][0]["gex_status"] == "UNKNOWN"
+    assert merged["totals"]["OGU6"] is None
+    assert merged["status"] == "UNKNOWN"
