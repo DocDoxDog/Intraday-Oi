@@ -84,7 +84,7 @@ def render_news(decision: Any) -> str:
     pipeline_status = str(inputs.get("news_pipeline_status") or "OK").upper()
     if inputs.get("news"):
         body = "\n".join(escape(x, quote=False) for x in inputs["news"])
-        if status in {"PARTIAL", "FAILED"} or pipeline_status == "FAILED":
+        if status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status != "OK":
             body += "\n⚠️ ข่าวที่แสดงเป็นข้อมูลบางส่วน: มี feed หรือขั้นตอนประมวลผลขัดข้อง"
     elif inputs.get("news_failed") or status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status == "FAILED":
         body = "⚠️ รอบนี้ยืนยันไม่ได้ว่าไม่มีข่าว: ฟีดข่าวหรือขั้นตอนประมวลผลขัดข้อง/ข้อมูลไม่ครบ"
