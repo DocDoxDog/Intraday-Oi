@@ -81,7 +81,7 @@ def test_multi_expiry_marks_columns_partial_when_gex_coverage_is_low():
     assert result["totals"]["G5TZ6"] == 200.0
 
     zones = summarize_gamma_zones(result)
-    assert zones["status"] == "VALID"
+    assert zones["status"] == "PARTIAL"
     assert "OGU6" in zones["excluded_expirations"]
 
 
