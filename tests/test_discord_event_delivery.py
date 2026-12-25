@@ -313,7 +313,10 @@ def test_failed_structure_alert_keeps_previous_signature_so_it_retries(monkeypat
         ],
         state=tmp_state,
     )
-    assert any(k.startswith("structure:") for k in delivered)
+    # The successful London deep-dive contains the state transition, so
+    # the compact structure pulse is coalesced rather than sent separately.
+    assert any(k.startswith("structure:") for k in state["sent"])
+    assert state["last_structure_alert_at"] is not None
     assert state["last_signature"] != "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"
 
 
