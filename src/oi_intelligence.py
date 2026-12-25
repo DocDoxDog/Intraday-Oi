@@ -103,19 +103,112 @@ def build_flow_hypotheses(rows,future_change=None):
         if f["label"]!="UNKNOWN" or r.get("oi_delta_call") or r.get("oi_delta_put"):
             events.append({"strike":r.get("strike"),"call_oi":r.get("oiCall"),"put_oi":r.get("oiPut"),"delta_oi_call":r.get("oi_delta_call"),"delta_oi_put":r.get("oi_delta_put"),**f})
     return {"events":events,"unknown_rate":sum(e["label"]=="UNKNOWN" for e in events)/len(events) if events else 1.0}
-def oi_migration(previous_rows,current_rows):
-    prev={float(r["strike"]):r for r in (previous_rows or []) if isinstance(r, dict) and r.get("strike") is not None}; cur={float(r["strike"]):r for r in (current_rows or []) if isinstance(r, dict) and r.get("strike") is not None}; shifts=[]
-    for side,field in (("call","oiCall"),("put","oiPut")):
-        known_prev = {k: _f(v.get(field)) for k, v in prev.items() if _f(v.get(field)) is not None}
-        known_cur = {k: _f(v.get(field)) for k, v in cur.items() if _f(v.get(field)) is not None}
-        common = set(known_prev) & set(known_cur)
-        dec=sorted([(k, known_prev[k]-known_cur[k]) for k in common if known_prev[k] > known_cur[k]], key=lambda x:x[1], reverse=True)
-        inc=sorted([(k, known_cur[k]-known_prev[k]) for k in common if known_cur[k] > known_prev[k]], key=lambda x:x[1], reverse=True)
-        for fs,amt in dec[:10]:
-            if inc:
-                ts,target=min(inc,key=lambda x:abs(x[0]-fs)); qty=min(amt,target)
-                if qty>0:shifts.append({"side":side,"from_strike":fs,"to_strike":ts,"estimated_oi":qty})
-    return {"shifts":shifts,"method":"nearest-strike OI redistribution hypothesis","confidence":"low_without_trade_volume"}
+def oi_migration(previous_rows, current_rows):
+    """Match reductions to remaining increases without reusing the same OI pool.
+
+    This is a nearest-strike redistribution hypothesis, not proof that a
+    participant rolled a position. Only strikes observed in both snapshots
+    participate; unknown/missing OI is never treated as zero.
+    """
+    previous = {
+        float(row["strike"]): row
+        for row in (previous_rows or [])
+        if isinstance(row, dict) and row.get("strike") is not None
+    }
+    current = {
+        float(row["strike"]): row
+        for row in (current_rows or [])
+        if isinstance(row, dict) and row.get("strike") is not None
+    }
+    shifts = []
+    totals = {}
+
+    for side, field in (("call", "oiCall"), ("put", "oiPut")):
+        known_previous = {
+            strike: _f(row.get(field))
+            for strike, row in previous.items()
+            if _f(row.get(field)) is not None
+        }
+        known_current = {
+            strike: _f(row.get(field))
+            for strike, row in current.items()
+            if _f(row.get(field)) is not None
+        }
+        common = set(known_previous) & set(known_current)
+        decreases = [
+            [strike, known_previous[strike] - known_current[strike]]
+            for strike in common
+            if known_previous[strike] > known_current[strike]
+        ]
+        increases = [
+            [strike, known_current[strike] - known_previous[strike]]
+            for strike in common
+            if known_current[strike] > known_previous[strike]
+        ]
+        decreases.sort(key=lambda value: (-value[1], value[0]))
+        increases.sort(key=lambda value: (value[0]))
+
+        decrease_total = sum(value for _, value in decreases)
+        increase_total = sum(value for _, value in increases)
+        matched_total = 0.0
+
+        # Each increase is a finite pool. Consume it as it is allocated so
+        # several source strikes cannot all claim the same target contracts.
+        remaining_increases = [[strike, amount] for strike, amount in increases]
+        for source_strike, source_amount in decreases:
+            remaining_source = source_amount
+            while remaining_source > 0:
+                available = [
+                    (index, target[0], target[1])
+                    for index, target in enumerate(remaining_increases)
+                    if target[1] > 0
+                ]
+                if not available:
+                    break
+                index, target_strike, target_remaining = min(
+                    available,
+                    key=lambda item: (abs(item[1] - source_strike), item[1]),
+                )
+                quantity = min(remaining_source, target_remaining)
+                if quantity <= 0:
+                    break
+                shifts.append({
+                    "side": side,
+                    "from_strike": source_strike,
+                    "to_strike": target_strike,
+                    "estimated_oi": quantity,
+                })
+                remaining_source -= quantity
+                remaining_increases[index][1] -= quantity
+                matched_total += quantity
+
+        unmatched_decrease = max(0.0, decrease_total - matched_total)
+        unmatched_increase = max(0.0, increase_total - matched_total)
+        totals[side] = {
+            "decreased_oi": decrease_total,
+            "increased_oi": increase_total,
+            "matched_oi": matched_total,
+            "unmatched_decrease_oi": unmatched_decrease,
+            "unmatched_increase_oi": unmatched_increase,
+            "matched_coverage_pct": (
+                100.0 * matched_total / max(decrease_total, increase_total)
+                if max(decrease_total, increase_total) > 0
+                else None
+            ),
+        }
+
+    return {
+        "shifts": shifts,
+        "totals": totals,
+        "method": "nearest-strike OI redistribution hypothesis with bounded pools",
+        "confidence": "low_without_trade_volume",
+        "limitations": [
+            "OI redistribution is not direct evidence of participant roll activity.",
+            "Only common strikes with known OI in both snapshots are compared.",
+            "Open interest is unsigned and does not identify buyer/seller initiation.",
+        ],
+    }
+
 def enrich(current,previous=None):
     # History/parse payloads can legitimately contain null JSON objects.
     # Never let a missing raw_series turn deterministic intelligence into a
