@@ -93,7 +93,7 @@ def test_moved_delivery_spot_is_a_warning_not_a_market_data_failure():
 
     assert out["status"] == "PASS"
     assert "PRICE_MOVED_AFTER_ANALYSIS" in out["warnings"]
-    assert out["critical_fields"]["spot_reference"] is True
+    assert out["supplemental_fields"]["spot_reference"] is True
 
 
 def test_stale_delivery_spot_is_not_marked_as_critical_freshness():
@@ -113,4 +113,4 @@ def test_stale_delivery_spot_is_not_marked_as_critical_freshness():
 
     assert "DELIVERY_PRICE_STALE" in out["warnings"]
     assert "SPOT_REFERENCE_NOT_CURRENT" in out["warnings"]
-    assert out["critical_fields"]["spot_reference"] is False
+    assert out["supplemental_fields"]["spot_reference"] is False
