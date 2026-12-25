@@ -1000,6 +1000,18 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         str(ai_result.get("structural_bias") or ai_result.get("bias") or ""),
         price_reference_quality=price_reference_quality if price_reference else None,
     )
+    utility_health = (raw.get("utility_layer") or {}).get("data_health") or {}
+    market_health = (raw.get("market_state") or {}).get("data_health") or {}
+    execution_health = utility_health if utility_health else market_health
+    execution_status = str(execution_health.get("execution_status") or "").upper()
+    # Market read can stay valid when optional feeds disagree. New entries,
+    # however, need a current Basis transform to express Futures-derived
+    # levels in the CFD coordinate. The last-mile Spot quote is gated above.
+    if action in {"BUY", "SELL"} and (
+        "execution_status" in execution_health and execution_status != "READY"
+    ):
+        action = "NO TRADE"
+        no_trade_reason = "Basis สำหรับแปลงระดับ Futures เป็น CFD ยังไม่ผ่าน readiness gate"
     market_state = _market_state_label(state, cfd, low, high, truth)
     confidence = _confidence(
         action,
