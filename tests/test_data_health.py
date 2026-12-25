@@ -122,6 +122,7 @@ def test_time_series_uses_real_latest_bar_time_not_build_time():
             "m15": {
                 "status": "VALID",
                 "latest_event_time": "2026-12-25T11:30:00+00:00",
+                "latest_final_time": "2026-12-25T11:30:00+00:00",
             }
         },
     }
