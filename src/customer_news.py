@@ -71,7 +71,9 @@ def _event_timestamp(item: dict[str, Any], now: datetime) -> tuple[datetime | No
         or item.get("scheduled_at_utc")
         or item.get("scheduled_time")
     )
-    if event_time is not None and now < event_time <= now + _FUTURE_EVENT_WINDOW:
+    if event_time is not None and event_time > now:
+        # Never fall back to a recent publication timestamp for an event that
+        # is scheduled beyond our seven-day customer calendar horizon.
         return event_time, True
 
     published = _datetime(item.get("published_at") or item.get("published_at_utc"))
@@ -114,7 +116,9 @@ def select_customer_news(
     """
     raw = parsed.get("raw_series") or {}
     event = raw.get("news_event") or {}
-    observed = (now or _observed_at(parsed)).astimezone(timezone.utc)
+    observed = _datetime(now) if now is not None else _observed_at(parsed)
+    if observed is None:
+        observed = _observed_at(parsed)
 
     candidates: list[dict[str, Any]] = []
     for rows in (
@@ -200,10 +204,12 @@ def select_customer_news(
 
     ordered_keys = sorted(selected, key=lambda key: sort_details[key])
     health = news_health(parsed)
-    return {
-        **health,
-        "items": [selected[key] for key in ordered_keys[: max(0, int(limit))]],
-    }
+    items = [selected[key] for key in ordered_keys[: max(0, int(limit))]]
+    # A verified empty feed cannot truthfully coexist with eligible customer
+    # events in a separate action/context queue.
+    if health["status"] == "NO_NEWS" and items:
+        health["status"] = "PARTIAL"
+    return {**health, "items": items}
 
 
 def format_customer_news_lines(selection: dict[str, Any], *, limit: int = 3) -> list[str]:
