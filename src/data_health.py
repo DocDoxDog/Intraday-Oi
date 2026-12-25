@@ -67,16 +67,21 @@ def build_data_health(
     ) -> None:
         stamp = ts(source_timestamp)
         age = (now - stamp).total_seconds() if stamp is not None else None
-        if forced_status:
-            status = forced_status.upper()
+        forced = str(forced_status or "").upper()
+        if forced in {"INVALID", "MISSING"}:
+            status = forced
+        elif stamp is not None and age is not None and age < -MAX_FUTURE_SKEW_SECONDS:
+            status = "INVALID"
+        elif stamp is not None and age is not None and age > max_age_seconds:
+            status = "STALE"
+        elif forced == "STALE":
+            status = "STALE"
+        elif forced == "PARTIAL":
+            status = "PARTIAL"
         elif not ok:
             status = "MISSING"
         elif stamp is None:
             status = "UNKNOWN"
-        elif age is not None and age < -MAX_FUTURE_SKEW_SECONDS:
-            status = "INVALID"
-        elif age is not None and age > max_age_seconds:
-            status = "STALE"
         else:
             status = "LIVE"
         checks.append({
