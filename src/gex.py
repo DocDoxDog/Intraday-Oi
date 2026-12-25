@@ -50,6 +50,154 @@ def black76_gamma(F: float, strike: float, iv_percent: float | None, dte_days: f
     return math.exp(-0.5 * d1 * d1) / math.sqrt(2 * math.pi) / (F * sigma * math.sqrt(T))
 
 
+
+def _gamma_flip_from_iv_surface(
+    rows: list[dict[str, Any]],
+    future_price: float,
+    dte_days: float | None,
+    multiplier: float,
+    *,
+    min_rows: int = 5,
+    min_coverage: float = 0.80,
+    grid_points: int = 201,
+) -> dict[str, Any]:
+    """Revalue aggregate signed gamma over hypothetical futures prices.
+
+    A strike-ordered cumulative GEX crossing is not a gamma flip. This method
+    recomputes Black-76 gamma from the observed IV surface at each hypothetical
+    futures price and applies the same modeled dealer inventory sign convention
+    as calculate_gex. The dealer-sign convention remains an assumption.
+    """
+    dte = _num(dte_days)
+    if dte is None or dte <= 0:
+        return {
+            "status": "UNAVAILABLE",
+            "level": None,
+            "method": "BLACK76_IV_SURFACE_GRID",
+            "reason": "DTE_MISSING_OR_INVALID",
+            "surface_rows": 0,
+            "total_rows": len(rows),
+            "coverage": 0.0,
+            "crossings": [],
+        }
+
+    surface: list[tuple[float, float, float, float]] = []
+    for row in rows:
+        strike = _num(row.get("strike"))
+        iv = _num(row.get("vol"))
+        call_oi = _num(row.get("oiCall"))
+        put_oi = _num(row.get("oiPut"))
+        if (
+            strike is None or strike <= 0
+            or iv is None or iv <= 0
+            or call_oi is None or put_oi is None
+            or call_oi < 0 or put_oi < 0
+        ):
+            continue
+        surface.append((strike, iv, call_oi, put_oi))
+
+    coverage = len(surface) / len(rows) if rows else 0.0
+    if len(surface) < min_rows or coverage < min_coverage:
+        return {
+            "status": "INSUFFICIENT_COVERAGE",
+            "level": None,
+            "method": "BLACK76_IV_SURFACE_GRID",
+            "reason": "IV_AND_BOTH_OI_SIDES_REQUIRED",
+            "surface_rows": len(surface),
+            "total_rows": len(rows),
+            "coverage": coverage,
+            "crossings": [],
+        }
+
+    low = max(0.01, min(min(item[0] for item in surface), future_price) * 0.85)
+    high = max(max(item[0] for item in surface), future_price) * 1.15
+    if not math.isfinite(low) or not math.isfinite(high) or high <= low:
+        return {
+            "status": "UNAVAILABLE",
+            "level": None,
+            "method": "BLACK76_IV_SURFACE_GRID",
+            "reason": "INVALID_PRICE_GRID",
+            "surface_rows": len(surface),
+            "total_rows": len(rows),
+            "coverage": coverage,
+            "crossings": [],
+        }
+
+    def aggregate_at(underlying: float) -> float | None:
+        total = 0.0
+        for strike, iv, call_oi, put_oi in surface:
+            gamma = black76_gamma(underlying, strike, iv, dte)
+            if gamma is None:
+                return None
+            total += gamma * (call_oi - put_oi) * multiplier * (underlying ** 2) * 0.01
+        return total if math.isfinite(total) else None
+
+    points = max(21, int(grid_points))
+    grid = [
+        low + (high - low) * index / (points - 1)
+        for index in range(points)
+    ]
+    values = [(price, aggregate_at(price)) for price in grid]
+    if any(value is None for _, value in values):
+        return {
+            "status": "UNAVAILABLE",
+            "level": None,
+            "method": "BLACK76_IV_SURFACE_GRID",
+            "reason": "GAMMA_REVALUATION_FAILED",
+            "surface_rows": len(surface),
+            "total_rows": len(rows),
+            "coverage": coverage,
+            "crossings": [],
+        }
+
+    crossings: list[float] = []
+    for (left_price, left_value), (right_price, right_value) in zip(values, values[1:]):
+        assert left_value is not None and right_value is not None
+        if left_value == 0:
+            crossings.append(left_price)
+        elif (left_value < 0 <= right_value) or (left_value > 0 >= right_value):
+            if right_value == left_value:
+                crossings.append(right_price)
+            else:
+                root = left_price + (right_price - left_price) * (-left_value) / (right_value - left_value)
+                crossings.append(root)
+
+    crossings = sorted({round(value, 6) for value in crossings})
+    if not crossings:
+        return {
+            "status": "NO_CROSSING",
+            "level": None,
+            "method": "BLACK76_IV_SURFACE_GRID",
+            "reason": "NO_AGGREGATE_SIGN_CHANGE_IN_SEARCH_RANGE",
+            "surface_rows": len(surface),
+            "total_rows": len(rows),
+            "coverage": coverage,
+            "search_range": [low, high],
+            "grid_points": points,
+            "crossings": [],
+        }
+
+    level = min(crossings, key=lambda value: (abs(value - future_price), value))
+    return {
+        "status": "VALID",
+        "level": level,
+        "method": "BLACK76_IV_SURFACE_GRID",
+        "reason": None,
+        "surface_rows": len(surface),
+        "total_rows": len(rows),
+        "coverage": coverage,
+        "search_range": [low, high],
+        "grid_points": points,
+        "crossings": crossings,
+        "selected_root_distance": abs(level - future_price),
+        "assumption": "dealer_call_positive_put_negative",
+        "limitations": [
+            "Dealer inventory sign is modeled, not observed.",
+            "IV is held constant by strike across hypothetical underlying prices.",
+            "A sparse or stale surface can make the zero crossing unstable.",
+        ],
+    }
+
 def calculate_gex(
     rows: list[dict[str, Any]],
     future_price: float,
@@ -114,6 +262,12 @@ def calculate_gex(
     net = sum(net_values) if net_values else None
     call_total = sum(call_values) if call_values else None
     put_total = sum(put_values) if put_values else None
+    flip_result = _gamma_flip_from_iv_surface(
+        out,
+        F,
+        dte_days,
+        multiplier,
+    )
 
     call_rows = [row for row in out if _num(row.get("call_gex")) is not None]
     put_rows = [row for row in out if _num(row.get("put_gex")) is not None]
@@ -142,7 +296,20 @@ def calculate_gex(
         "call_wall": max(call_rows, key=lambda row: row["call_gex"])["strike"] if call_rows else None,
         "put_wall": min(put_rows, key=lambda row: row["put_gex"])["strike"] if put_rows else None,
         "max_abs_gex_strike": max(net_rows, key=lambda row: abs(row["net_gex"]))["strike"] if net_rows else None,
-        "gamma_flip": _crossing_level(net_rows, "cumulative_gex"),
+        # Only expose Gamma Flip when a sufficiently covered IV surface has
+        # an aggregate signed-GEX zero crossing under hypothetical repricing.
+        "gamma_flip": (
+            flip_result.get("level")
+            if flip_result.get("status") == "VALID"
+            else None
+        ),
+        "gamma_flip_status": flip_result.get("status"),
+        "gamma_flip_method": flip_result.get("method"),
+        "gamma_flip_coverage": flip_result.get("coverage"),
+        "gamma_flip_details": flip_result,
+        # Keep the old cumulative-by-strike crossing only as a diagnostic;
+        # it is not the market's gamma-flip price.
+        "cumulative_gex_zero_crossing_strike": _crossing_level(net_rows, "cumulative_gex"),
         "positive_gamma": net > 0 if net is not None else None,
         "source_gamma_count": sum(row["gamma_source"] == "quikstrike" for row in out),
         "derived_gamma_count": sum(row["gamma_source"] == "black76_from_iv" for row in out),
