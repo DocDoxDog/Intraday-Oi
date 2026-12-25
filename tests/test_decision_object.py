@@ -1180,7 +1180,8 @@ def test_legacy_cfd_and_spot_flags_do_not_invalidate_quikstrike_market_read():
     decision = build_decision_object(parsed, {})
 
     assert decision.data_truth == "FRESH"
-    assert decision.action == "WAIT"
+    assert decision.action == "NO TRADE"
+    assert "Basis" in decision.no_trade_reason
 
 
 
@@ -1254,3 +1255,37 @@ def test_basis_not_ready_suppresses_confirmed_entry_ticket_and_playbook():
     assert "ฉากที่รออยู่" not in card
     assert all(token not in card for token in ("Entry:", "SL:", "TP1:", "TP5:"))
     assert all(level not in card for level in ("3,780.00", "3,790.00", "3,770.00"))
+
+
+
+def test_basis_not_ready_does_not_block_active_position_management():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["active_trade_state"] = {
+        "status": "RUNNING",
+        "side": "LONG",
+        "entry": 3788.0,
+        "active_stop": 3789.0,
+        "order_type": "BUY_STOP",
+        "targets": [3800.0, 3810.0, 3820.0, 3830.0, 3840.0],
+        "hit_tps": [],
+    }
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": ["BASIS"],
+        }
+    }
+
+    decision = build_decision_object(parsed, {})
+    ticket = render_trade_plan_card(decision)
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "BUY"
+    assert "ACTIVE POSITION" in ticket
+    assert "Side: BUY" in ticket
+    assert "Entry: 3,788.00" in ticket
