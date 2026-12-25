@@ -200,7 +200,7 @@ EXTRACT_HEARTBEAT_DOM_JS = r"""
         const clean = String(value || '').replace(/\s+/g, ' ').trim();
         if (!clean) return;
         const key = field + '|' + clean;
-        if (seen.has(key) || evidence.length >= 40) return;
+        if (seen.has(key) || evidence.length >= 60) return;
         seen.add(key);
         evidence.push({source, field, path, value: clean});
     };
@@ -230,8 +230,7 @@ EXTRACT_HEARTBEAT_DOM_JS = r"""
         }
     }
 
-    // Read labels from visible and hidden table/tooltip markup. A label by itself
-    // is not a timestamp; only emit it when its adjacent value is available.
+    // Read labels from visible and hidden table/tooltip markup.
     const nodes = [...document.querySelectorAll(
         'label,th,td,dt,dd,span,div,p,strong,b,small,time,[title],[aria-label]'
     )].slice(0, 8000);
@@ -246,8 +245,6 @@ EXTRACT_HEARTBEAT_DOM_JS = r"""
                 break;
             }
         }
-
-        // Also inspect explicit title/aria-label strings when visible text omits them.
         if (!matched) {
             for (const attr of ['title', 'aria-label']) {
                 const attributeValue = node.getAttribute?.(attr);
@@ -263,7 +260,6 @@ EXTRACT_HEARTBEAT_DOM_JS = r"""
             }
         }
         if (!matched) continue;
-
         let value = matched.value;
         if (!value && node.nextElementSibling) {
             value = String(node.nextElementSibling.innerText || node.nextElementSibling.textContent || '').trim();
@@ -281,8 +277,54 @@ EXTRACT_HEARTBEAT_DOM_JS = r"""
         emit(matched.field, value, 'DOM_LABEL', node.tagName.toLowerCase());
     }
 
-    // <time datetime> and standard OpenGraph update metadata are useful only as
-    // source metadata when their attribute names clearly identify update time.
+    // A hidden form field can retain the selected Trade Date after a postback.
+    const fieldNames = {
+        lastupdated: 'last_updated',
+        lastupdatedat: 'last_updated',
+        updatedat: 'updated_at',
+        asof: 'as_of',
+        asofutc: 'as_of',
+        marketdataasof: 'as_of',
+        settlementtimestamp: 'settlement_timestamp',
+        settlementtime: 'settlement_timestamp',
+        tradetimestamp: 'trade_timestamp',
+        tradetime: 'trade_timestamp',
+        datadate: 'data_date',
+        marketdate: 'market_date',
+        asofdate: 'as_of_date',
+        tradedate: 'trade_date',
+        settlementdate: 'settlement_date',
+    };
+    for (const node of [...document.querySelectorAll('input[name],input[id]')].slice(0, 2000)) {
+        const name = String(node.getAttribute('name') || node.getAttribute('id') || '');
+        const normalized = name.replace(/[^a-z0-9]/gi, '').toLowerCase();
+        const field = fieldNames[normalized];
+        if (field) emit(field, node.value || node.getAttribute('value'), 'DOM_FORM_FIELD', name);
+    }
+
+    // Inspect bounded inline scripts for explicitly named source-date fields.
+    // Only values attached to known date/update keys are retained.
+    const scriptText = [...document.scripts]
+        .map(script => script.textContent || '')
+        .join('\n')
+        .slice(0, 500000);
+    const keyPattern = /["']?(lastUpdatedAt|lastUpdated|updatedAt|marketDataAsOf|asOfUtc|asOfDate|asOf|settlementTimestamp|settlementTime|tradeTimestamp|tradeTime|dataDate|marketDate|tradeDate|settlementDate)["']?\s*[:=]\s*(?:"([^"]+)"|'([^']+)'|(\d{4}-\d{2}-\d{2}(?:[T ][^,}\]]+)?))/gi;
+    let match;
+    let scriptHits = 0;
+    while ((match = keyPattern.exec(scriptText)) && scriptHits < 40) {
+        const rawKey = match[1].toLowerCase();
+        const field = fieldNames[rawKey.replace(/[^a-z0-9]/g, '')] || (
+            rawKey.includes('trade') ? 'trade_date'
+            : rawKey.includes('settlement') ? 'settlement_date'
+            : rawKey.includes('asof') ? 'as_of'
+            : rawKey.includes('market') ? 'market_date'
+            : rawKey.includes('data') ? 'data_date'
+            : 'last_updated'
+        );
+        emit(field, match[2] || match[3] || match[4], 'INLINE_SCRIPT', 'script');
+        scriptHits += 1;
+    }
+
     for (const node of [...document.querySelectorAll('time[datetime]')].slice(0, 20)) {
         const parentText = String(node.parentElement?.innerText || '').toLowerCase();
         if (/trade date|settlement date|as of date/.test(parentText)) {

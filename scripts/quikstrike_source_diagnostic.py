@@ -15,16 +15,6 @@ import re
 import sys
 from typing import Any
 
-# Isolate temporary browser state from the normal live-run path.
-os.environ.setdefault(
-    "QUIKSTRIKE_SESSION_STATE",
-    "/tmp/quikstrike-source-diagnostic-storage-state.json",
-)
-
-from src.scraper import scrape
-from src.url_manager import UrlManager
-
-
 DATE_LABEL_PATTERN = re.compile(
     r"^\s*(Last Updated|Updated At|As Of Date|As Of|Current Trade Date|Trade Date|Data Date|Market Date|Settlement Date)\s*:?\s*(.*?)\s*$",
     re.IGNORECASE,
@@ -146,6 +136,15 @@ def _write_report(report: dict[str, Any], output_path: str) -> None:
 
 
 def main() -> int:
+    # Import browser modules only when this read-only command is executed.
+    # A unit-test import of build_diagnostic_payload must not alter app env.
+    os.environ.setdefault(
+        "QUIKSTRIKE_SESSION_STATE",
+        "/tmp/quikstrike-source-diagnostic-storage-state.json",
+    )
+    from src.scraper import scrape
+    from src.url_manager import UrlManager
+
     output_path = os.environ.get(
         "QUIKSTRIKE_SOURCE_DIAGNOSTIC_OUTPUT",
         "/tmp/quikstrike-source-diagnostic.json",

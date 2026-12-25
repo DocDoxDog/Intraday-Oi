@@ -98,3 +98,14 @@ def test_diagnostic_summarizes_legacy_highcharts_when_strike_rows_are_empty():
     assert report["chart_schema"]["legacy_chart_titles"] == ["Open Interest"]
     assert report["chart_schema"]["legacy_series_names"] == ["Put", "Call"]
     assert report["chart_schema"]["legacy_point_count"] == 3
+
+
+def test_import_diagnostic_does_not_mutate_environment(monkeypatch):
+    import importlib
+    import os
+    import scripts.quikstrike_source_diagnostic as diagnostic
+
+    monkeypatch.delenv("QUIKSTRIKE_SESSION_STATE", raising=False)
+    importlib.reload(diagnostic)
+
+    assert "QUIKSTRIKE_SESSION_STATE" not in os.environ
