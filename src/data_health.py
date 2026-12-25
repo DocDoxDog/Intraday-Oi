@@ -194,18 +194,40 @@ def build_data_health(
     )
 
     time_series = raw.get("time_series") or {}
-    time_series_status = str(time_series.get("status") or "UNKNOWN").upper()
-    ts_force = (
-        "MISSING" if time_series_status in {"ERROR", "UNAVAILABLE", "UNKNOWN"}
-        else "PARTIAL" if time_series_status in {"DEGRADED", "PARTIAL"}
-        else None
-    )
+    timeframes = time_series.get("timeframes") or {}
+    valid_timeframes = [
+        (tf, item) for tf, item in timeframes.items()
+        if isinstance(item, dict) and str(item.get("status") or "").upper() == "VALID"
+    ]
+    missing_timeframes = [
+        tf for tf, item in timeframes.items()
+        if not isinstance(item, dict) or str(item.get("status") or "").upper() != "VALID"
+    ]
+    ts_timestamps = [
+        stamp
+        for _, item in valid_timeframes
+        if (stamp := ts(item.get("latest_event_time"))) is not None
+    ]
+    ts_timestamp = max(ts_timestamps).isoformat() if ts_timestamps else None
+    ts_top_status = str(time_series.get("status") or "").upper()
+    if ts_top_status in {"ERROR", "UNAVAILABLE", "FAILED"}:
+        ts_force = "MISSING"
+    elif valid_timeframes and missing_timeframes:
+        ts_force = "PARTIAL"
+    elif not valid_timeframes:
+        ts_force = "MISSING"
+    else:
+        ts_force = None
     add(
         "TIME_SERIES",
-        time_series_status not in {"ERROR", "UNAVAILABLE", "UNKNOWN"},
+        bool(valid_timeframes),
         "time_series",
-        time_series.get("as_of"),
-        detail=time_series_status,
+        ts_timestamp,
+        detail={
+            "top_level_status": ts_top_status or "NOT_PUBLISHED",
+            "timeframes_available": [tf for tf, _ in valid_timeframes],
+            "missing_timeframes": missing_timeframes,
+        },
         forced_status=ts_force,
     )
 
@@ -219,10 +241,22 @@ def build_data_health(
 
     by_name = {row["name"]: row["status"] for row in checks}
     critical_live = all(by_name.get(name) == "LIVE" for name in CRITICAL_SOURCES)
+    decision_sources = ("CFD", "FUTURES", "BASIS", "OI", "GEX", "IV", "OHLC")
+    decision_statuses = [by_name.get(name, "UNKNOWN") for name in decision_sources]
+    if any(value == "INVALID" for value in decision_statuses):
+        decision_status = "INVALID"
+    elif any(value == "STALE" for value in decision_statuses):
+        decision_status = "STALE"
+    elif any(value in {"MISSING", "UNKNOWN", "PARTIAL"} for value in decision_statuses):
+        decision_status = "PARTIAL"
+    else:
+        decision_status = "HEALTHY"
     return {
         "version": "data-health-v2",
         "overall": overall,
         "status": overall,  # Compatibility alias for consumers expecting status.
+        "decision_status": decision_status,
+        "decision_sources": list(decision_sources),
         "checks": checks,
         "missing": [row["name"] for row in checks if row["status"] == "MISSING"],
         "stale": [row["name"] for row in checks if row["status"] == "STALE"],
