@@ -446,6 +446,7 @@ def test_successful_deep_dive_coalesces_same_heartbeat_structure_pulse(monkeypat
     )
     assert delivered == ["session:LONDON:2026-12-08"]
     assert any(key.startswith("structure:") for key in final_state["sent"])
+    assert final_state["last_structure_alert_at"] == "2026-12-08T08:20:00+00:00"
     assert not any(
         "MARKET STRUCTURE CHANGE" in (call.get("json") or {}).get("content", "")
         for call in sent
