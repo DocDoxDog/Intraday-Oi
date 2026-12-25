@@ -99,6 +99,52 @@ def _report_date(value: Any) -> datetime | None:
         return None
 
 
+def _stale_cache_fallback(
+    cached: dict[str, Any] | None,
+    *,
+    current: datetime,
+    refresh_error: str,
+) -> dict[str, Any] | None:
+    """Retain the last verified weekly report when refresh fails, visibly stale.
+
+    The retrieval cache TTL controls when to retry the API; it does not define
+    whether the underlying weekly report itself is current. The report date
+    controls the data status and remains visible in the returned payload.
+    """
+    if not isinstance(cached, dict):
+        return None
+    report_date = _report_date(cached.get("as_of"))
+    managed_net = _number(cached.get("managed_money_net"))
+    if report_date is None or managed_net is None:
+        return None
+
+    age_days = max(0.0, (current - report_date).total_seconds() / 86400.0)
+    fetched_at = _report_date(cached.get("fetched_at"))
+    cache_age_hours = (
+        max(0.0, (current - fetched_at).total_seconds() / 3600.0)
+        if fetched_at is not None
+        else None
+    )
+    result = dict(cached)
+    result["status"] = "OK" if age_days <= 14 else "STALE"
+    result["report_age_days"] = round(age_days, 1)
+    result["cache_status"] = "STALE_FALLBACK"
+    result["cache_age_hours"] = (
+        round(cache_age_hours, 1) if cache_age_hours is not None else None
+    )
+    result["refresh_attempted_at"] = current.isoformat()
+    result["refresh_error"] = refresh_error
+    limitations = list(result.get("limitations") or [])
+    fallback_note = (
+        "Latest API refresh failed; retained the last verified weekly report. "
+        "Check report date and cache_status before interpretation."
+    )
+    if fallback_note not in limitations:
+        limitations.append(fallback_note)
+    result["limitations"] = limitations
+    return result
+
+
 def build_cot_state(
     *,
     now: datetime | None = None,
@@ -117,15 +163,25 @@ def build_cot_state(
         current = current.replace(tzinfo=timezone.utc)
     current = current.astimezone(timezone.utc)
     path = Path(cache_path)
+    stale_cache: dict[str, Any] | None = None
 
     if path.exists():
         try:
-            cached = json.loads(path.read_text(encoding="utf-8"))
-            fetched_at = _report_date(cached.get("fetched_at"))
-            age_hours = (current - fetched_at).total_seconds() / 3600 if fetched_at else None
-            if age_hours is not None and 0 <= age_hours < max(0.25, cache_max_age_hours):
-                cached["cache_status"] = "HIT"
-                return cached
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                fetched_at = _report_date(loaded.get("fetched_at"))
+                age_hours = (
+                    (current - fetched_at).total_seconds() / 3600
+                    if fetched_at is not None
+                    else None
+                )
+                if age_hours is not None and age_hours >= 0:
+                    stale_cache = loaded
+                if age_hours is not None and 0 <= age_hours < max(0.25, cache_max_age_hours):
+                    cached = dict(loaded)
+                    cached["cache_status"] = "HIT"
+                    cached["cache_age_hours"] = round(age_hours, 1)
+                    return cached
         except (OSError, ValueError, TypeError):
             pass
 
@@ -137,6 +193,13 @@ def build_cot_state(
             timeout=(5, 12),
         )
     except Exception as exc:
+        fallback = _stale_cache_fallback(
+            stale_cache,
+            current=current,
+            refresh_error=type(exc).__name__,
+        )
+        if fallback is not None:
+            return fallback
         return {
             "version": "cftc-cot-v1",
             "source": "CFTC_DISAGGREGATED_COMBINED",
@@ -172,6 +235,13 @@ def build_cot_state(
         })
     valid.sort(key=lambda item: item["report_date"], reverse=True)
     if not valid:
+        fallback = _stale_cache_fallback(
+            stale_cache,
+            current=current,
+            refresh_error="NO_VALID_GOLD_ROWS",
+        )
+        if fallback is not None:
+            return fallback
         return {
             "version": "cftc-cot-v1",
             "source": "CFTC_DISAGGREGATED_COMBINED",
