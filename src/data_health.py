@@ -94,6 +94,13 @@ def build_data_health(
         or conversion.get("source_timestamp")
         or (conversion.get("source") or {}).get("timestamp")
     )
+    delivery_quality = str(delivery.get("quality_status") or "").upper()
+    cfd_forced_status = (
+        "STALE" if delivery_quality == "STALE"
+        else "INVALID" if delivery_quality == "INVALID"
+        else "PARTIAL" if delivery_quality == "MOVED_AFTER_ANALYSIS"
+        else None
+    )
     add(
         "CFD",
         num(parsed.get("cfd_price")) is not None,
@@ -101,8 +108,9 @@ def build_data_health(
         spot_timestamp,
         detail={
             "source_age_seconds": conversion.get("source_age_seconds"),
-            "delivery_quality": delivery.get("quality_status"),
+            "delivery_quality": delivery_quality or "UNKNOWN",
         },
+        forced_status=cfd_forced_status,
     )
     add(
         "FUTURES",
@@ -110,12 +118,23 @@ def build_data_health(
         "QuikStrike",
         observed_at,
     )
+    basis_filter_status = str(
+        (conversion.get("basis_filter") or {}).get("status") or ""
+    ).upper()
+    basis_forced_status = (
+        "STALE" if basis_filter_status == "STALE_FUTURES_HOLD"
+        else "PARTIAL" if basis_filter_status in {
+            "PERSISTENT_SHIFT_PENDING_REANCHOR", "DAILY_BASIS_CAP"
+        }
+        else None
+    )
     add(
         "BASIS",
         num(parsed.get("basis_diff")) is not None,
         "derived",
         spot_timestamp,
-        detail=(conversion.get("basis_filter") or {}).get("status"),
+        detail=basis_filter_status or "UNKNOWN",
+        forced_status=basis_forced_status,
     )
 
     ohlc_timestamp = _latest_ohlc_timestamp(technical)
