@@ -10,6 +10,11 @@ from .market_snapshot import num, ts
 MAX_SOURCE_AGE_SECONDS = 900
 MAX_FUTURE_SKEW_SECONDS = 30
 CRITICAL_SOURCES = ("CFD", "FUTURES", "BASIS")
+TIMEFRAME_MINUTES = {
+    "m1": 1, "m5": 5, "m15": 15, "m30": 30,
+    "h1": 60, "h4": 240, "d1": 1440,
+}
+DECISION_TIMEFRAMES = ("m5", "m15", "h1", "h4")
 
 
 def _latest_ohlc_timestamp(technical: dict[str, Any]) -> Any:
@@ -64,6 +69,7 @@ def build_data_health(
         source_timestamp: Any,
         detail: Any = None,
         forced_status: str | None = None,
+        age_limit_seconds: int | None = None,
     ) -> None:
         stamp = ts(source_timestamp)
         age = (now - stamp).total_seconds() if stamp is not None else None
@@ -200,40 +206,85 @@ def build_data_health(
 
     time_series = raw.get("time_series") or {}
     timeframes = time_series.get("timeframes") or {}
-    valid_timeframes = [
-        (tf, item) for tf, item in timeframes.items()
-        if isinstance(item, dict) and str(item.get("status") or "").upper() == "VALID"
-    ]
-    missing_timeframes = [
-        tf for tf, item in timeframes.items()
-        if not isinstance(item, dict) or str(item.get("status") or "").upper() != "VALID"
-    ]
-    ts_timestamps = [
-        stamp
-        for _, item in valid_timeframes
-        if (stamp := ts(item.get("latest_event_time"))) is not None
-    ]
-    ts_timestamp = max(ts_timestamps).isoformat() if ts_timestamps else None
-    ts_top_status = str(time_series.get("status") or "").upper()
-    if ts_top_status in {"ERROR", "UNAVAILABLE", "FAILED"}:
-        ts_force = "MISSING"
-    elif valid_timeframes and missing_timeframes:
-        ts_force = "PARTIAL"
-    elif not valid_timeframes:
-        ts_force = "MISSING"
-    else:
-        ts_force = None
+    timeframe_statuses: dict[str, str] = {}
+    valid_timeframes: list[str] = []
+    missing_timeframes: list[str] = []
+    latest_final_times: list[datetime] = []
+
+    for timeframe, expected_minutes in TIMEFRAME_MINUTES.items():
+        payload = timeframes.get(timeframe) if isinstance(timeframes, dict) else None
+        payload = payload if isinstance(payload, dict) else {}
+        source_status = str(payload.get("status") or "NO_DATA").upper()
+        latest_final = ts(payload.get("latest_final_time"))
+        latest_any = ts(payload.get("latest_event_time"))
+
+        if source_status != "VALID":
+            forced = "MISSING"
+            timestamp = latest_any
+        elif latest_final is None:
+            # A forming candle is visible but not yet a completed observation.
+            forced = "PARTIAL"
+            timestamp = latest_any
+        else:
+            forced = None
+            timestamp = latest_final
+            valid_timeframes.append(timeframe)
+            latest_final_times.append(latest_final)
+
+        age_limit = expected_minutes * 120 + 60
+        check_name = "TIMEFRAME_" + timeframe.upper()
+        add(
+            check_name,
+            source_status == "VALID",
+            "TwelveData",
+            timestamp.isoformat() if timestamp is not None else None,
+            detail={
+                "source_status": source_status,
+                "latest_final_time": latest_final.isoformat() if latest_final else None,
+                "latest_event_time": latest_any.isoformat() if latest_any else None,
+                "staleness_seconds": payload.get("staleness_seconds"),
+                "expected_minutes": expected_minutes,
+                "age_limit_seconds": age_limit,
+            },
+            forced_status=forced,
+            age_limit_seconds=age_limit,
+        )
+        timeframe_statuses[timeframe] = checks[-1]["status"]
+        if checks[-1]["status"] != "LIVE":
+            missing_timeframes.append(timeframe)
+
+    time_series_status = (
+        "MISSING" if not valid_timeframes
+        else "LIVE" if all(
+            timeframe_statuses.get(tf) == "LIVE"
+            for tf in TIMEFRAME_MINUTES
+        )
+        else "PARTIAL"
+    )
+    series_stamp = max(latest_final_times).isoformat() if latest_final_times else None
     add(
         "TIME_SERIES",
         bool(valid_timeframes),
         "time_series",
-        ts_timestamp,
+        series_stamp,
         detail={
-            "top_level_status": ts_top_status or "NOT_PUBLISHED",
-            "timeframes_available": [tf for tf, _ in valid_timeframes],
-            "missing_timeframes": missing_timeframes,
+            "timeframes_live": [
+                tf for tf, status in timeframe_statuses.items() if status == "LIVE"
+            ],
+            "timeframes_partial": [
+                tf for tf, status in timeframe_statuses.items() if status == "PARTIAL"
+            ],
+            "timeframes_missing_or_stale": [
+                tf for tf, status in timeframe_statuses.items()
+                if status in {"MISSING", "STALE", "UNKNOWN", "INVALID"}
+            ],
+            "decision_timeframes": list(DECISION_TIMEFRAMES),
         },
-        forced_status=ts_force,
+        forced_status=(
+            "MISSING" if time_series_status == "MISSING"
+            else "PARTIAL" if time_series_status == "PARTIAL"
+            else None
+        ),
     )
 
     statuses = [row["status"] for row in checks]
@@ -246,7 +297,10 @@ def build_data_health(
 
     by_name = {row["name"]: row["status"] for row in checks}
     critical_live = all(by_name.get(name) == "LIVE" for name in CRITICAL_SOURCES)
-    decision_sources = ("CFD", "FUTURES", "BASIS", "OI", "GEX", "IV", "OHLC")
+    decision_sources = (
+        "CFD", "FUTURES", "BASIS", "OI", "GEX", "IV",
+        *("TIMEFRAME_" + tf.upper() for tf in DECISION_TIMEFRAMES),
+    )
     decision_statuses = [by_name.get(name, "UNKNOWN") for name in decision_sources]
     if any(value == "INVALID" for value in decision_statuses):
         decision_status = "INVALID"
@@ -274,4 +328,9 @@ def build_data_health(
     }
 
 
-__all__ = ["build_data_health", "CRITICAL_SOURCES"]
+__all__ = [
+    "build_data_health",
+    "CRITICAL_SOURCES",
+    "TIMEFRAME_MINUTES",
+    "DECISION_TIMEFRAMES",
+]
