@@ -35,3 +35,14 @@ def test_news_renderer_shows_scheduled_medium_events():
     })
     text = render_news(decision)
     assert "Core PCE Price Index" in text
+
+
+def test_unknown_feed_health_marks_displayed_headlines_as_unverified():
+    decision = SimpleNamespace(voice={
+        "news": ["• [MEDIUM] USD — CPI"],
+        "news_status": "UNKNOWN",
+        "news_pipeline_status": "OK",
+        "news_failed": False,
+    })
+    text = render_news(decision)
+    assert "ข้อมูลบางส่วน" in text
