@@ -1007,7 +1007,10 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     # Market read can stay valid when optional feeds disagree. New entries,
     # however, need a current Basis transform to express Futures-derived
     # levels in the CFD coordinate. The last-mile Spot quote is gated above.
-    if action in {"BUY", "SELL"} and (
+    has_active_position = str(active.get("status") or "").upper() in {
+        "RUNNING", "TP1_SECURED", "TRAILING"
+    }
+    if action in {"BUY", "SELL"} and not has_active_position and (
         "execution_status" in execution_health and execution_status != "READY"
     ):
         action = "NO TRADE"
