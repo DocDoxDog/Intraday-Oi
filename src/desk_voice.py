@@ -80,13 +80,19 @@ def _news(parsed: dict[str, Any]) -> list[str]:
 
 def render_news(decision: Any) -> str:
     inputs = decision.voice or {}
+    status = str(inputs.get("news_status") or "UNKNOWN").upper()
+    pipeline_status = str(inputs.get("news_pipeline_status") or "OK").upper()
     if inputs.get("news"):
-        body = "\n".join(escape(x, quote=False) for x in inputs["news"])
-    elif inputs.get("news_failed"):
-        body = "ฟีดข่าวรอบนี้ดึงไม่สำเร็จ เช็กปฏิทินข่าวเองก่อนเข้า"
+        body = "\\n".join(escape(x, quote=False) for x in inputs["news"])
+        if status in {"PARTIAL", "FAILED"} or pipeline_status == "FAILED":
+            body += "\\n⚠️ ข่าวที่แสดงเป็นข้อมูลบางส่วน: มี feed หรือขั้นตอนประมวลผลขัดข้อง"
+    elif inputs.get("news_failed") or status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status == "FAILED":
+        body = "⚠️ รอบนี้ยืนยันไม่ได้ว่าไม่มีข่าว: ฟีดข่าวหรือขั้นตอนประมวลผลขัดข้อง/ข้อมูลไม่ครบ"
+    elif status == "NO_NEWS":
+        body = "ไม่พบข่าวหรือเหตุการณ์ USD/Gold ที่ผ่านเกณฑ์ใน 24 ชม. (ตรวจ feed สำเร็จแล้ว)"
     else:
-        body = "ไม่มีข่าวแรงใน 24 ชม. จากฟีดที่ดึงได้"
-    return "📰 <b>ข่าว</b>\n" + body
+        body = "ไม่พบข่าวแรงใน 24 ชม. จาก feed ที่ตรวจสอบได้"
+    return "📰 <b>ข่าว</b>\\n" + body
 
 
 ROUTES = (
