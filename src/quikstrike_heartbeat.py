@@ -6,7 +6,7 @@ market-data timestamps.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 import json
 import re
@@ -96,13 +96,13 @@ def _parse_source_value(value: Any) -> tuple[str | None, str, str | None]:
         abbreviation = zone_match.group(1).upper()
         zone_name = {
             "CT": "America/Chicago",
-            "CST": "America/Chicago",
-            "CDT": "America/Chicago",
+            "CST": timezone(timedelta(hours=-6)),
+            "CDT": timezone(timedelta(hours=-5)),
             "ET": "America/New_York",
-            "EST": "America/New_York",
-            "EDT": "America/New_York",
-            "UTC": "UTC",
-            "GMT": "UTC",
+            "EST": timezone(timedelta(hours=-5)),
+            "EDT": timezone(timedelta(hours=-4)),
+            "UTC": timezone.utc,
+            "GMT": timezone.utc,
         }[abbreviation]
         text = text[: zone_match.start()].strip()
 
@@ -112,7 +112,8 @@ def _parse_source_value(value: Any) -> tuple[str | None, str, str | None]:
             if zone_name is None:
                 # A timestamp without a timezone cannot be normalized safely.
                 return None, "UNVERIFIED", None
-            parsed = parsed.replace(tzinfo=ZoneInfo(zone_name))
+            zone = ZoneInfo(zone_name) if isinstance(zone_name, str) else zone_name
+            parsed = parsed.replace(tzinfo=zone)
             return parsed.astimezone(timezone.utc).isoformat(), "VERIFIED", None
         except ValueError:
             continue
@@ -252,10 +253,35 @@ def build_quikstrike_heartbeat(
             source_trade_date = item["trade_date"]
             break
 
+    # Compare option-data payload, not per-request image URLs, DOM ids,
+    # pixel coordinates or the live Futures marker embedded in the chart.
+    volatile_keys = {
+        "chart_image_url", "chart_image_width", "chart_image_height", "object_id",
+        "coords", "template_id", "future_markers", "screenshot", "source_screenshot",
+        "captured_at", "retrieved_at",
+    }
+    def stable(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {str(key): stable(item) for key, item in value.items() if str(key).lower() not in volatile_keys}
+        if isinstance(value, list):
+            return [stable(item) for item in value]
+        return value
+
+    heading_match = re.match(r"^\s*([A-Za-z][A-Za-z0-9._-]*\d[A-Za-z0-9._-]*)", page_heading or "")
+    contract_identity = heading_match.group(1).upper() if heading_match else None
+    chart = chart_data or {}
+    if isinstance(chart, dict) and chart.get("strike_rows") is not None:
+        stable_chart = {
+            "mode": chart.get("mode"),
+            "strike_rows": stable(chart.get("strike_rows") or []),
+            "expected_ranges": stable(chart.get("expected_ranges") or []),
+            "delta_markers": stable(chart.get("delta_markers") or []),
+        }
+    else:
+        stable_chart = stable(chart)
     semantic_payload = {
-        "heading": page_heading or "",
-        "object_id": object_id or "",
-        "chart_data": chart_data or {},
+        "contract": contract_identity,
+        "chart_data": stable_chart,
     }
     encoded = json.dumps(
         semantic_payload,

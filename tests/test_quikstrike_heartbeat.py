@@ -99,3 +99,21 @@ def test_verified_as_of_is_preferred_when_higher_priority_last_updated_is_unpars
     assert heartbeat["timestamp_status"] == "VERIFIED"
     assert heartbeat["source_timestamp"] == "2026-12-25T17:55:00+00:00"
     assert heartbeat["selected_timestamp_field"] == "asOf"
+
+
+def test_content_fingerprint_ignores_ephemeral_image_urls_and_dom_ids():
+    base = {
+        "mode": "open_interest",
+        "strike_rows": [{"coords": "1,2,3,4", "template_id": "a", "fields": {"oiCall": 100}}],
+        "future_markers": ["Future: 4300"],
+    }
+    first = build_quikstrike_heartbeat(
+        chart_data={**base, "chart_image_url": "https://example.test/chart.png?token=one", "object_id": "object-1"},
+        page_heading="OGZ6 (3 DTE) vs 4300",
+    )
+    repeated = build_quikstrike_heartbeat(
+        chart_data={**base, "chart_image_url": "https://example.test/chart.png?token=two", "object_id": "object-2", "future_markers": ["Future: 4310"]},
+        page_heading="OGZ6 (3 DTE) vs 4310",
+    )
+
+    assert first["content_fingerprint"] == repeated["content_fingerprint"]
