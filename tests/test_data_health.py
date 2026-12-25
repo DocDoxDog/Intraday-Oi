@@ -15,14 +15,26 @@ def _parsed(*, spot_timestamp, news_status="NO_NEWS"):
         },
         "technical_context": {
             "ohlcv": {
-                "m15": [{"datetime": now, "open": 1, "high": 2, "low": 1, "close": 2}]
+                tf: [{"datetime": now, "open": 1, "high": 2, "low": 1, "close": 2}]
+                for tf in ("m5", "m15", "h1", "h4")
             }
         },
         "vol": 20.0,
         "raw_series": {
             "totals": {"open_interest_view_total": 1000},
             "gex": {"rows": [{"strike": 4300}], "net_gex": 10.0},
-            "time_series": {"as_of": now, "timeframes": {"m15": {"status": "VALID", "latest_event_time": now}}},
+            "time_series": {
+                "as_of": now,
+                "timeframes": {
+                    tf: {
+                        "status": "VALID",
+                        "latest_event_time": now,
+                        "latest_final_time": now,
+                        "staleness_seconds": 0,
+                    }
+                    for tf in ("m5", "m15", "h1", "h4")
+                },
+            },
             "news_source_health": {
                 "status": news_status,
                 "checked_at_utc": now,
@@ -116,3 +128,26 @@ def test_time_series_uses_real_latest_bar_time_not_build_time():
     health = build_data_health(parsed)
     by_name = {row["name"]: row for row in health["checks"]}
     assert by_name["TIME_SERIES"]["status"] == "STALE"
+
+
+def test_stale_h1_timeframe_is_not_hidden_by_fresh_m1_or_m15():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    now = "2026-12-25T12:00:00+00:00"
+    parsed["raw_series"]["time_series"]["timeframes"]["h1"]["latest_final_time"] = "2026-12-25T08:00:00+00:00"
+    parsed["raw_series"]["time_series"]["timeframes"]["h1"]["latest_event_time"] = "2026-12-25T08:00:00+00:00"
+    parsed["raw_series"]["time_series"]["timeframes"]["h1"]["staleness_seconds"] = 14400
+    health = build_data_health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+    assert by_name["TIMEFRAME_H1"]["status"] == "STALE"
+    assert by_name["TIMEFRAME_M15"]["status"] == "LIVE"
+    assert by_name["TIMEFRAME_H4"]["status"] == "LIVE"
+    assert health["decision_status"] == "STALE"
+
+
+def test_forming_timeframe_without_final_bar_is_partial_not_live():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["time_series"]["timeframes"]["h1"]["latest_final_time"] = None
+    health = build_data_health(parsed)
+    by_name = {row["name"]: row for row in health["checks"]}
+    assert by_name["TIMEFRAME_H1"]["status"] == "PARTIAL"
+    assert health["decision_status"] == "PARTIAL"
