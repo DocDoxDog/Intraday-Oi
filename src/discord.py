@@ -884,6 +884,7 @@ def send_event_updates(
             )
             if deep_dive_delivered:
                 state["sent"][key] = now.astimezone(UTC).isoformat()
+                state["last_structure_alert_at"] = now.astimezone(UTC).isoformat()
                 print(
                     f"⏭️ Discord structure pulse coalesced into scheduled deep-dive: {key}",
                     flush=True,
