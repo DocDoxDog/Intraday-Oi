@@ -182,3 +182,66 @@ def test_oi_migration_does_not_reuse_the_same_increase_pool():
     assert result["totals"]["call"]["matched_oi"] == 100
     assert result["totals"]["call"]["unmatched_decrease_oi"] == 100
     assert result["totals"]["call"]["unmatched_increase_oi"] == 0
+
+
+def test_oi_price_co_movement_uses_the_same_snapshot_interval():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "future_price": 4300.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80}
+            ]
+        },
+    }
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4305.0,
+        "future_chg": -10.0,  # Daily/session change deliberately disagrees.
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 160, "oiPut": 80}
+            ]
+        },
+    }
+    current = enrich_positioning(current, baseline)
+    raw = enrich_intelligence(current, baseline)["raw_series"]
+
+    event = raw["flow_hypotheses"]["events"][0]
+    reference = raw["flow_hypotheses"]["price_change_reference"]
+    assert event["positioning_state"] == "OI_EXPANSION"
+    assert event["price_state"] == "UP"
+    assert event["label"] == "OI_EXPANSION_PRICE_UP"
+    assert reference["price_change"] == 5.0
+    assert reference["interval_seconds"] == 900
+    assert reference["status"] == "VALID"
+
+
+def test_oi_price_co_movement_is_unknown_when_snapshot_interval_is_too_long():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "captured_at": "2026-12-11T07:00:00+00:00",
+        "future_price": 4300.0,
+        "raw_series": {"oi_positioning_rows": [{"strike": 4300, "oiCall": 100, "oiPut": 80}]},
+    }
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4305.0,
+        "future_chg": 20.0,
+        "raw_series": {"oi_positioning_rows": [{"strike": 4300, "oiCall": 160, "oiPut": 80}]},
+    }
+    current = enrich_positioning(current, baseline)
+    raw = enrich_intelligence(current, baseline)["raw_series"]
+
+    event = raw["flow_hypotheses"]["events"][0]
+    reference = raw["flow_hypotheses"]["price_change_reference"]
+    assert event["positioning_state"] == "OI_EXPANSION"
+    assert event["price_state"] == "UNKNOWN"
+    assert event["label"] == "OI_EXPANSION"
+    assert reference["status"] == "UNKNOWN"
+    assert reference["price_change"] is None
