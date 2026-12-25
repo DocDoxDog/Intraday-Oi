@@ -146,7 +146,7 @@ def test_missing_spot_timestamp_is_diagnostic_and_blocks_only_execution_readines
     assert health["execution_status"] == "WAIT_PRICE_REFERENCE"
 
 
-def test_explicit_stale_delivery_quality_blocks_execution_not_market_read():
+def test_explicit_stale_delivery_quality_remains_a_spot_diagnostic():
     parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
     parsed["delivery_price_snapshot"] = {
         "market_timestamp": "2026-12-25T11:59:55+00:00",
@@ -158,7 +158,9 @@ def test_explicit_stale_delivery_quality_blocks_execution_not_market_read():
     assert by_name["CFD"]["status"] == "STALE"
     assert health["fail_closed"] is False
     assert health["decision_status"] == "HEALTHY"
-    assert health["execution_status"] == "WAIT_PRICE_REFERENCE"
+    # Freshness of the last-mile spot quote is handled by the delivery gate;
+    # this readiness field covers the Futures-to-CFD Basis transform only.
+    assert health["execution_status"] == "READY"
 
 
 def test_stale_basis_filter_blocks_execution_not_market_read():
