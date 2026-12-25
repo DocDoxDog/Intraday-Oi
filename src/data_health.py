@@ -78,7 +78,9 @@ def build_data_health(
             status = forced
         elif stamp is not None and age is not None and age < -MAX_FUTURE_SKEW_SECONDS:
             status = "INVALID"
-        elif stamp is not None and age is not None and age > max_age_seconds:
+        elif stamp is not None and age is not None and age > (
+            age_limit_seconds if age_limit_seconds is not None else max_age_seconds
+        ):
             status = "STALE"
         elif forced == "STALE":
             status = "STALE"
