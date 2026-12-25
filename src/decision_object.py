@@ -146,6 +146,7 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
         any("STALE" in issue or "EXPIRED" in issue for issue in issues)
         or stale_critical
         or critical_stale
+        or health_status in {"STALE", "EXPIRED"}
     ):
         truth = "STALE"
     elif (
@@ -158,6 +159,7 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
             for token in ("MISSING", "INVALID")
         )
         or runtime_status in {"BLOCKED", "FAILED", "INVALID"}
+        or health_status in {"BLOCKED", "FAILED", "INVALID"}
     ):
         truth = "INVALID"
     elif health_fail_closed:
