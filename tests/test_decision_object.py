@@ -1181,3 +1181,76 @@ def test_legacy_cfd_and_spot_flags_do_not_invalidate_quikstrike_market_read():
 
     assert decision.data_truth == "FRESH"
     assert decision.action == "WAIT"
+
+
+
+def test_basis_not_ready_suppresses_wait_ticket_and_conditional_playbook():
+    from dataclasses import replace
+
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": ["BASIS"],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    decision = replace(decision, voice={
+        "routes": [{
+            "side": "BUY",
+            "verb": "ทะลุ",
+            "entry": 3790.0,
+            "stop": 3780.0,
+            "targets": [3800.0, 3810.0, 3820.0],
+        }]
+    })
+
+    card = render_trade_plan_card(decision)
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "NO TRADE"
+    assert "NO TRADE" in card
+    assert "ฉากที่รออยู่" not in card
+    assert all(token not in card for token in ("Entry:", "SL:", "TP1:", "TP5:"))
+    assert all(level not in card for level in ("3,790.00", "3,780.00", "3,800.00"))
+
+
+def test_basis_not_ready_suppresses_confirmed_entry_ticket_and_playbook():
+    from dataclasses import replace
+
+    parsed = _confirmed_plan(_parsed(truth="FRESH"))
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": ["BASIS"],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    decision = replace(decision, voice={
+        "routes": [{
+            "side": "SELL",
+            "verb": "หลุด",
+            "entry": 3780.0,
+            "stop": 3790.0,
+            "targets": [3770.0, 3760.0, 3750.0],
+        }]
+    })
+
+    card = render_trade_plan_card(decision)
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "NO TRADE"
+    assert "NO TRADE" in card
+    assert "ฉากที่รออยู่" not in card
+    assert all(token not in card for token in ("Entry:", "SL:", "TP1:", "TP5:"))
+    assert all(level not in card for level in ("3,780.00", "3,790.00", "3,770.00"))
