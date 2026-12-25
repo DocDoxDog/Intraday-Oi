@@ -175,7 +175,7 @@ def build_data_health(
     )
     add(
         "OI",
-        has_oi or bool(totals.get("open_interest_view_total")),
+        has_oi or num(totals.get("open_interest_view_total")) is not None,
         "QuikStrike",
         snapshot_time,
         detail={"authority": "QUIKSTRIKE_DECISION_SNAPSHOT"},
@@ -230,6 +230,15 @@ def build_data_health(
             "role": "OPTIONAL_CONTEXT",
         },
         forced_status=news_force,
+    )
+
+    ohlc_timestamp = _latest_ohlc_timestamp(technical)
+    add(
+        "OHLC",
+        bool(technical.get("ohlcv")),
+        "TwelveData",
+        ohlc_timestamp,
+        detail={"role": "OPTIONAL_TECHNICAL_CONTEXT"},
     )
 
     # Technical timeframes remain per-timeframe diagnostics because the
