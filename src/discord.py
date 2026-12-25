@@ -372,8 +372,10 @@ def _compact_event_text(
     action_name = str(getattr(decision, "action", "") or "").upper()
     confidence = str(getattr(decision, "confidence", "") or "").upper()
     truth = str(getattr(decision, "data_truth", "") or "").upper()
-    spot = telemetry.get("cfd") if isinstance(telemetry, dict) else parsed.get("cfd_price")
-    futures = telemetry.get("fut") if isinstance(telemetry, dict) else parsed.get("future_price")
+    spot = telemetry.get("cfd") if isinstance(telemetry, dict) else None
+    futures = telemetry.get("fut") if isinstance(telemetry, dict) else None
+    spot = parsed.get("cfd_price") if spot is None else spot
+    futures = parsed.get("future_price") if futures is None else futures
     price_line = (
         f"CFD {_fmt_price(spot)} · Futures {_fmt_price(futures)}"
         if spot is not None or futures is not None else "ราคาอ้างอิงยังไม่พร้อม"
@@ -806,6 +808,7 @@ def send_event_updates(
     )
     delivered: list[str] = []
 
+    decision = None
     try:
         # Build the canonical DecisionObject once; all customer cards consume it.
         decision = build_decision_object(parsed, ai_result)
