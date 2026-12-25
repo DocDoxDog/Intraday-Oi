@@ -130,7 +130,17 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
     utility_health = ((raw.get("utility_layer") or {}).get("data_health") or {})
     market_health = ((raw.get("market_state") or {}).get("data_health") or {})
     health = utility_health if utility_health else market_health
-    health_status = str(health.get("status") or health.get("overall") or "").upper()
+    # decision_status is the subset of data health that gates an OI/GEX
+    # decision. The full overall status also includes optional sources such as
+    # news discovery and extended timeframes; those should lower context
+    # completeness without automatically blocking an otherwise sound price/
+    # OI decision when the core decision packet is complete.
+    health_status = str(
+        health.get("decision_status")
+        or health.get("status")
+        or health.get("overall")
+        or ""
+    ).upper()
     health_missing = {str(x).upper() for x in (health.get("missing") or [])}
     health_stale = {str(x).upper() for x in (health.get("stale") or [])}
     health_invalid = {str(x).upper() for x in (health.get("invalid") or [])}
