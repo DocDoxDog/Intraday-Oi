@@ -161,7 +161,7 @@ def build_data_health(
         age = (now - stamp).total_seconds() if stamp is not None else None
         forced = str(forced_status or "").upper()
         limit = age_limit_seconds if age_limit_seconds is not None else max_age_seconds
-        if forced in {"INVALID", "MISSING", "UNAVAILABLE", "UNKNOWN", "PARTIAL"}:
+        if forced in {"INVALID", "MISSING", "UNAVAILABLE", "UNKNOWN"}:
             status = forced
         elif stamp is not None and age is not None and age < -MAX_FUTURE_SKEW_SECONDS:
             status = "INVALID"

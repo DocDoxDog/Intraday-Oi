@@ -127,7 +127,7 @@ def extract_timestamp_evidence(payload: Any, *, source: str = "JSON", limit: int
     """Extract only explicitly named market/update timestamp fields from JSON."""
     found: list[dict[str, Any]] = []
 
-    def walk(node: Any, path: str, inherited_field: str | None = None) -> None:
+    def walk(node: Any, path: str) -> None:
         if len(found) >= limit:
             return
         if isinstance(node, dict):
@@ -150,7 +150,7 @@ def extract_timestamp_evidence(payload: Any, *, source: str = "JSON", limit: int
                                 "path": f"{child_path}.{nested_key}",
                                 "value": value[nested_key],
                             })
-                walk(value, child_path, candidate_field)
+                walk(value, child_path)
         elif isinstance(node, list):
             for index, value in enumerate(node[:500]):
                 walk(value, f"{path}[{index}]", inherited_field)
