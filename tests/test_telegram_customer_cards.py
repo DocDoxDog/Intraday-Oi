@@ -29,6 +29,7 @@ def test_telegram_integrates_macro_alert_into_analysis_without_third_message(mon
         "raw_series": {
             "news_event": {"customer_card_alert_actions": [{"headline": "US CPI", "impact_tier": "HIGH"}]},
             "market_state": {
+                "data_health": {"status": "OK"},
                 "levels": {"support_current": 3749.90, "resistance_current": 3764.90},
                 "technical": {
                     "h4": {"trend": "neutral"},
