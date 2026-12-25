@@ -11,20 +11,50 @@ from datetime import datetime, timezone
 from typing import Any, Iterable
 
 
-REQUIRED_TABLES = (
+CORE_REQUIRED_TABLES = (
+    # Market, options and historical persistence used by the live runtime.
     "market_bars",
     "market_ohlcv",
     "market_state_snapshots",
     "options_flow_snapshots",
     "oi_exposure_snapshots",
     "oi_flow_events",
+    "oi_migration_events",
     "option_expirations",
+    "option_strike_observations",
+    # News and event lifecycle.
     "market_news",
     "news_announcements",
+    # Plans and analytical memory.
     "trade_plan_journal",
+    "trade_plan_events",
     "signal_plan_ledger",
     "analyst_thesis_memory",
+    "analyst_thesis_events",
+    # Customer access and delivery idempotency / audit.
+    "customers",
+    "user_entitlements",
+    "bot_delivery_state",
+    "delivery_events",
+    "app_config",
 )
+
+OPTIONAL_TABLES = (
+    # Extended market-structure graph / event outcomes.
+    "market_events",
+    "market_event_outcomes",
+    "structural_nodes",
+    "structural_transitions",
+    # Long-horizon physical economics and research feedback.
+    "gold_market_economics_observations",
+    "trade_plan_paper_execution_runs",
+    "quant_forecast_scores",
+    "quant_trade_reviews",
+    "market_news_revisions",
+    "market_news_reactions",
+)
+
+REQUIRED_TABLES = CORE_REQUIRED_TABLES + OPTIONAL_TABLES
 
 
 def inspect_table_contract(
@@ -33,6 +63,8 @@ def inspect_table_contract(
 ) -> dict[str, Any]:
     """Check table visibility through PostgREST without reading customer rows."""
     required = tuple(required_tables)
+    core = tuple(name for name in CORE_REQUIRED_TABLES if name in required)
+    optional = tuple(name for name in required if name not in core)
     checked: list[str] = []
     missing: list[str] = []
     unavailable: list[dict[str, str]] = []
@@ -55,15 +87,37 @@ def inspect_table_contract(
                     "error_code": code or "UNKNOWN",
                 })
 
-    status = "HEALTHY" if not missing and not unavailable else "DEGRADED"
+    missing_core = [name for name in missing if name in core]
+    unavailable_core = [
+        row for row in unavailable if row["table"] in core
+    ]
+    missing_optional = [name for name in missing if name in optional]
+    unavailable_optional = [
+        row for row in unavailable if row["table"] in optional
+    ]
+    critical_status = (
+        "HEALTHY" if not missing_core and not unavailable_core else "DEGRADED"
+    )
+    status = (
+        "DEGRADED" if critical_status != "HEALTHY"
+        else "PARTIAL" if missing_optional or unavailable_optional
+        else "HEALTHY"
+    )
     return {
         "version": "supabase-schema-preflight-v1",
         "status": status,
+        "critical_status": critical_status,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "required_count": len(required),
+        "core_required_count": len(core),
+        "optional_count": len(optional),
         "checked_count": len(checked),
         "missing_tables": missing,
         "unavailable_tables": unavailable,
+        "missing_core_tables": missing_core,
+        "unavailable_core_tables": unavailable_core,
+        "missing_optional_tables": missing_optional,
+        "unavailable_optional_tables": unavailable_optional,
     }
 
 
@@ -76,6 +130,7 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
         )
         with open(env_file, "a", encoding="utf-8") as handle:
             handle.write(f"OI_SUPABASE_PREFLIGHT_STATUS={result['status']}\n")
+            handle.write(f"OI_SUPABASE_PREFLIGHT_CRITICAL_STATUS={result.get('critical_status', 'DEGRADED')}\n")
             handle.write(f"OI_SUPABASE_PREFLIGHT_MISSING={missing}\n")
             handle.write(f"OI_SUPABASE_PREFLIGHT_UNAVAILABLE={unavailable}\n")
 
@@ -86,17 +141,35 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
             "",
             f"**Status:** {result['status']}",
             f"**Tables verified:** {result['checked_count']} / {result['required_count']}",
+            f"**Core persistence:** {result.get('critical_status', 'DEGRADED')}",
+            f"**Optional persistence:** {result['optional_count']} tables checked",
         ]
         missing = result.get("missing_tables") or []
         unavailable = result.get("unavailable_tables") or []
+        missing_core = result.get("missing_core_tables") or []
+        unavailable_core = result.get("unavailable_core_tables") or []
+        missing_optional = result.get("missing_optional_tables") or []
+        unavailable_optional = result.get("unavailable_optional_tables") or []
         if missing:
             lines.extend(["", "**Missing from PostgREST schema cache:**"])
             lines.extend(f"- `{name}`" for name in missing)
-        if unavailable:
-            lines.extend(["", "**Could not verify:**"])
+        if missing_core:
+            lines.extend(["", "**Missing core tables:**"])
+            lines.extend(f"- `{name}`" for name in missing_core)
+        if unavailable_core:
+            lines.extend(["", "**Core tables not verified:**"])
             lines.extend(
                 f"- `{row['table']}` — {row['error_class']} ({row['error_code']})"
-                for row in unavailable
+                for row in unavailable_core
+            )
+        if missing_optional:
+            lines.extend(["", "**Missing optional research tables:**"])
+            lines.extend(f"- `{name}`" for name in missing_optional)
+        if unavailable_optional:
+            lines.extend(["", "**Optional tables not verified:**"])
+            lines.extend(
+                f"- `{row['table']}` — {row['error_class']} ({row['error_code']})"
+                for row in unavailable_optional
             )
         lines.extend([
             "",
@@ -122,6 +195,8 @@ def main() -> int:
             "status": "DEGRADED",
             "checked_at": datetime.now(timezone.utc).isoformat(),
             "required_count": len(REQUIRED_TABLES),
+            "core_required_count": len(CORE_REQUIRED_TABLES),
+            "optional_count": len(OPTIONAL_TABLES),
             "checked_count": 0,
             "missing_tables": [],
             "unavailable_tables": [{
@@ -129,11 +204,20 @@ def main() -> int:
                 "error_class": type(exc).__name__,
                 "error_code": "CONNECTION_OR_CONFIGURATION",
             }],
+            "critical_status": "DEGRADED",
+            "missing_core_tables": [],
+            "unavailable_core_tables": [{
+                "table": "supabase_connection",
+                "error_class": type(exc).__name__,
+                "error_code": "CONNECTION_OR_CONFIGURATION",
+            }],
+            "missing_optional_tables": [],
+            "unavailable_optional_tables": [],
         }
 
     print(
         "SUPABASE_SCHEMA_PREFLIGHT "
-        f"status={result['status']} "
+        f"status={result['status']} critical={result.get('critical_status', 'DEGRADED')} "
         f"checked={result['checked_count']}/{result['required_count']} "
         f"missing={','.join(result.get('missing_tables') or []) or 'none'} "
         f"unavailable={','.join(row['table'] for row in result.get('unavailable_tables') or []) or 'none'}",
