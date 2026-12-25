@@ -44,6 +44,7 @@ HEARTBEAT_FIELDS = (
     "selected_timestamp_source",
     "timestamp_evidence",
     "content_fingerprint",
+    "content_scope_status",
     "data_object_id",
     "chart_image_path",
     "transport_diagnostics",
@@ -83,6 +84,29 @@ def build_diagnostic_payload(raw: dict[str, Any], *, captured_at: str | None = N
     selection = selection if isinstance(selection, dict) else {}
     chart_data = raw.get("chart_data")
     chart_data = chart_data if isinstance(chart_data, dict) else {}
+    legacy_charts = chart_data.get("charts") or []
+    legacy_series = [
+        series
+        for chart in legacy_charts if isinstance(chart, dict)
+        for series in (chart.get("series") or []) if isinstance(series, dict)
+    ]
+    chart_schema = {
+        "top_level_keys": sorted(str(key) for key in chart_data.keys()),
+        "strike_row_count": len(chart_data.get("strike_rows") or []),
+        "legacy_chart_count": len(legacy_charts),
+        "legacy_chart_titles": [
+            str(chart.get("title") or "")[:160]
+            for chart in legacy_charts if isinstance(chart, dict)
+        ][:12],
+        "legacy_series_names": [
+            str(series.get("name") or "")
+            for series in legacy_series
+        ][:30],
+        "legacy_point_count": sum(
+            len(series.get("data") or [])
+            for series in legacy_series
+        ),
+    }
 
     return {
         "schema_version": "quikstrike-source-diagnostic-v1",
@@ -96,6 +120,7 @@ def build_diagnostic_payload(raw: dict[str, Any], *, captured_at: str | None = N
             "policy": selection.get("policy"),
         },
         "chart_row_count": len(chart_data.get("strike_rows") or []),
+        "chart_schema": chart_schema,
         "secondary_views": sorted(
             str(key) for key in (raw.get("secondary_views") or {}).keys()
         ) if isinstance(raw.get("secondary_views"), dict) else [],

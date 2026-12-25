@@ -73,3 +73,28 @@ def test_diagnostic_never_emits_query_strings_from_transport_diagnostics():
     assert "insid=" not in serialized
     assert "?" not in serialized
     assert report["status"] == "SOURCE_TIMESTAMP_FALLBACK"
+
+
+def test_diagnostic_summarizes_legacy_highcharts_when_strike_rows_are_empty():
+    raw = {
+        "source": "quikstrike_highcharts_fallback",
+        "chart_data": {
+            "strike_rows": [],
+            "charts": [{
+                "title": "Open Interest",
+                "series": [
+                    {"name": "Put", "data": [{"x": 3600, "y": 100}, {"x": 3650, "y": 120}]},
+                    {"name": "Call", "data": [{"x": 3600, "y": 50}]},
+                ],
+            }],
+        },
+        "quikstrike_heartbeat": {"timestamp_status": "MISSING"},
+    }
+
+    report = build_diagnostic_payload(raw)
+
+    assert report["chart_row_count"] == 0
+    assert report["chart_schema"]["legacy_chart_count"] == 1
+    assert report["chart_schema"]["legacy_chart_titles"] == ["Open Interest"]
+    assert report["chart_schema"]["legacy_series_names"] == ["Put", "Call"]
+    assert report["chart_schema"]["legacy_point_count"] == 3

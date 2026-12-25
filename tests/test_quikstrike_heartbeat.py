@@ -1,5 +1,6 @@
 from src.quikstrike_heartbeat import (
     build_quikstrike_heartbeat,
+    select_primary_heartbeat,
     extract_labeled_timestamp_evidence,
     extract_timestamp_evidence,
 )
@@ -185,3 +186,49 @@ def test_trade_date_populates_eod_date_but_last_updated_date_does_not():
     assert trade["data_basis"] == "QUIKSTRIKE_VOL2VOL_MOST_RECENT_FINAL_SETTLEMENT"
     assert updated["source_trade_date"] is None
     assert updated["timestamp_status"] == "DATE_ONLY"
+
+
+def test_primary_heartbeat_follows_parser_selected_rollover_expiry():
+    raw = {
+        "quikstrike_heartbeat": {
+            "source_trade_date": "2026-12-24",
+            "content_fingerprint": "front-expiry",
+        },
+        "expiration_snapshots": [
+            {
+                "expiration_selection": {"selected": "OGF7"},
+                "quikstrike_heartbeat": {"source_trade_date": "2026-12-24", "content_fingerprint": "front-expiry"},
+            },
+            {
+                "expiration_selection": {"selected": "G5TZ6"},
+                "quikstrike_heartbeat": {"source_trade_date": "2026-12-24", "content_fingerprint": "rolled-expiry"},
+            },
+        ],
+    }
+
+    selected = select_primary_heartbeat(raw, {"expiration_code": "G5TZ6"})
+
+    assert selected["content_fingerprint"] == "rolled-expiry"
+    assert selected["content_scope_status"] == "MATCHED_PRIMARY_EXPIRY"
+    assert selected["source_trade_date"] == "2026-12-24"
+
+
+def test_primary_heartbeat_clears_fingerprint_when_selected_expiry_is_not_found():
+    raw = {
+        "quikstrike_heartbeat": {
+            "source_trade_date": "2026-12-24",
+            "content_fingerprint": "front-expiry",
+        },
+        "expiration_snapshots": [
+            {
+                "expiration_selection": {"selected": "OGF7"},
+                "quikstrike_heartbeat": {"content_fingerprint": "front-expiry"},
+            },
+        ],
+    }
+
+    selected = select_primary_heartbeat(raw, {"expiration_code": "G5TZ6"})
+
+    assert selected["source_trade_date"] == "2026-12-24"
+    assert selected["content_fingerprint"] is None
+    assert selected["content_scope_status"] == "UNMATCHED_PRIMARY_EXPIRY"

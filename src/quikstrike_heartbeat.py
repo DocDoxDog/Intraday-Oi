@@ -351,8 +351,62 @@ def build_quikstrike_heartbeat(
     }
 
 
+def select_primary_heartbeat(raw_payload: dict[str, Any], parsed_payload: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Select the heartbeat for the actual primary expiry used by the parser.
+
+    If the parser rolls a 0DTE front contract to the next expiry, do not carry
+    the first scraped expiry's fingerprint into the primary analytical packet.
+    Source date evidence remains useful when no exact expiry match exists, but
+    its content fingerprint is cleared so history comparisons cannot compare
+    different contracts.
+    """
+    parsed_payload = parsed_payload or {}
+    snapshots = raw_payload.get("expiration_snapshots") or []
+    top_level = raw_payload.get("quikstrike_heartbeat")
+    selected_code = str(
+        parsed_payload.get("primary_expiration_code")
+        or parsed_payload.get("expiration_code")
+        or ""
+    ).strip().upper()
+
+    if selected_code and isinstance(snapshots, list) and snapshots:
+        for snapshot in snapshots:
+            if not isinstance(snapshot, dict):
+                continue
+            selection = snapshot.get("expiration_selection") or {}
+            code = str(selection.get("selected") or snapshot.get("expiration_code") or "").strip().upper()
+            if code == selected_code:
+                heartbeat = snapshot.get("quikstrike_heartbeat")
+                if isinstance(heartbeat, dict):
+                    return {**heartbeat, "content_scope_status": "MATCHED_PRIMARY_EXPIRY"}
+
+        if isinstance(top_level, dict):
+            # Retain source-level date metadata, but never compare the first
+            # expiry's payload fingerprint with a different selected expiry.
+            return {
+                **top_level,
+                "content_fingerprint": None,
+                "content_scope_status": "UNMATCHED_PRIMARY_EXPIRY",
+            }
+        return None
+
+    if isinstance(top_level, dict):
+        return {**top_level, "content_scope_status": "SINGLE_PRIMARY_SNAPSHOT"}
+
+    if isinstance(snapshots, list):
+        for snapshot in snapshots:
+            if isinstance(snapshot, dict) and isinstance(snapshot.get("quikstrike_heartbeat"), dict):
+                return {
+                    **snapshot["quikstrike_heartbeat"],
+                    "content_scope_status": "FALLBACK_FIRST_EXPIRY",
+                }
+    return None
+
+
+
 __all__ = [
     "build_quikstrike_heartbeat",
     "extract_timestamp_evidence",
     "extract_labeled_timestamp_evidence",
+    "select_primary_heartbeat",
 ]

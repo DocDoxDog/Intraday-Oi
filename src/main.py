@@ -21,6 +21,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.scraper import scrape, scrape_multi_expiration, ScrapeError
+from src.quikstrike_heartbeat import select_primary_heartbeat
 from src.parser import parse, ParseError
 from src.analyze import analyze
 from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
@@ -713,10 +714,7 @@ def run():
     parsed["retrieved_at"] = datetime.now(timezone.utc).isoformat()
     parsed["observed_at"] = parsed["retrieved_at"]
     # Keep scrape completion time distinct from the timestamp asserted by QuikStrike.
-    source_heartbeat = raw.get("quikstrike_heartbeat")
-    if not isinstance(source_heartbeat, dict) and raw.get("expiration_snapshots"):
-        first_snapshot = (raw.get("expiration_snapshots") or [{}])[0]
-        source_heartbeat = first_snapshot.get("quikstrike_heartbeat") if isinstance(first_snapshot, dict) else None
+    source_heartbeat = select_primary_heartbeat(raw, parsed)
     if isinstance(source_heartbeat, dict):
         parsed.setdefault("raw_series", {})["quikstrike_heartbeat"] = source_heartbeat
     parsed.setdefault("raw_series", {})["run_policy"] = policy.as_dict()

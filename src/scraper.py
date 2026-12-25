@@ -195,19 +195,110 @@ EXTRACT_HIGHCHARTS_JS = r"""
 EXTRACT_HEARTBEAT_DOM_JS = r"""
 () => {
     const evidence = [];
+    const seen = new Set();
+    const emit = (field, value, source, path) => {
+        const clean = String(value || '').replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        const key = field + '|' + clean;
+        if (seen.has(key) || evidence.length >= 40) return;
+        seen.add(key);
+        evidence.push({source, field, path, value: clean});
+    };
+    const patterns = [
+        [/^Last Updated\s*:?\s*(.*)$/i, 'last_updated'],
+        [/^Updated At\s*:?\s*(.*)$/i, 'updated_at'],
+        [/^As Of Date\s*:?\s*(.*)$/i, 'as_of_date'],
+        [/^As Of\s*:?\s*(.*)$/i, 'as_of'],
+        [/^Current Trade Date\s*:?\s*(.*)$/i, 'trade_date'],
+        [/^Trade Date\s*:?\s*(.*)$/i, 'trade_date'],
+        [/^Data Date\s*:?\s*(.*)$/i, 'data_date'],
+        [/^Market Date\s*:?\s*(.*)$/i, 'market_date'],
+        [/^Settlement Date\s*:?\s*(.*)$/i, 'settlement_date'],
+    ];
     const attrs = [
         ['[data-last-updated]', 'last_updated', 'data-last-updated'],
         ['[data-updated-at]', 'updated_at', 'data-updated-at'],
         ['[data-as-of]', 'as_of', 'data-as-of'],
         ['[data-trade-date]', 'trade_date', 'data-trade-date'],
         ['[data-settlement-date]', 'settlement_date', 'data-settlement-date'],
+        ['[data-data-date]', 'data_date', 'data-data-date'],
+        ['[data-market-date]', 'market_date', 'data-market-date'],
     ];
     for (const [selector, field, attr] of attrs) {
         for (const node of [...document.querySelectorAll(selector)].slice(0, 10)) {
-            const value = node.getAttribute(attr);
-            if (value) evidence.push({source: 'DOM_ATTRIBUTE', field, path: selector, value});
+            emit(field, node.getAttribute(attr), 'DOM_ATTRIBUTE', selector);
         }
     }
+
+    // Read labels from visible and hidden table/tooltip markup. A label by itself
+    // is not a timestamp; only emit it when its adjacent value is available.
+    const nodes = [...document.querySelectorAll(
+        'label,th,td,dt,dd,span,div,p,strong,b,small,time,[title],[aria-label]'
+    )].slice(0, 8000);
+    for (const node of nodes) {
+        const raw = String(node.innerText || node.textContent || '').trim();
+        const firstLine = raw.split(/\r?\n/)[0].replace(/\s+/g, ' ').trim();
+        let matched = null;
+        for (const [pattern, field] of patterns) {
+            const result = firstLine.match(pattern);
+            if (result) {
+                matched = {field, value: (result[1] || '').trim()};
+                break;
+            }
+        }
+
+        // Also inspect explicit title/aria-label strings when visible text omits them.
+        if (!matched) {
+            for (const attr of ['title', 'aria-label']) {
+                const attributeValue = node.getAttribute?.(attr);
+                if (!attributeValue) continue;
+                for (const [pattern, field] of patterns) {
+                    const result = String(attributeValue).trim().match(pattern);
+                    if (result) {
+                        matched = {field, value: (result[1] || '').trim()};
+                        break;
+                    }
+                }
+                if (matched) break;
+            }
+        }
+        if (!matched) continue;
+
+        let value = matched.value;
+        if (!value && node.nextElementSibling) {
+            value = String(node.nextElementSibling.innerText || node.nextElementSibling.textContent || '').trim();
+        }
+        if (!value && node.parentElement?.nextElementSibling) {
+            value = String(
+                node.parentElement.nextElementSibling.innerText
+                || node.parentElement.nextElementSibling.textContent
+                || ''
+            ).trim();
+        }
+        if (!value && node.getAttribute?.('datetime')) {
+            value = node.getAttribute('datetime');
+        }
+        emit(matched.field, value, 'DOM_LABEL', node.tagName.toLowerCase());
+    }
+
+    // <time datetime> and standard OpenGraph update metadata are useful only as
+    // source metadata when their attribute names clearly identify update time.
+    for (const node of [...document.querySelectorAll('time[datetime]')].slice(0, 20)) {
+        const parentText = String(node.parentElement?.innerText || '').toLowerCase();
+        if (/trade date|settlement date|as of date/.test(parentText)) {
+            const field = /settlement date/.test(parentText)
+                ? 'settlement_date'
+                : /trade date/.test(parentText) ? 'trade_date' : 'as_of_date';
+            emit(field, node.getAttribute('datetime'), 'DOM_TIME', 'time[datetime]');
+        }
+    }
+    for (const node of [...document.querySelectorAll('meta[name],meta[property]')].slice(0, 100)) {
+        const name = String(node.getAttribute('name') || node.getAttribute('property') || '').toLowerCase();
+        if (/^(last-modified|updated_time|article:modified_time|og:updated_time)$/.test(name)) {
+            emit('last_updated', node.getAttribute('content'), 'DOM_META', 'meta[' + name + ']');
+        }
+    }
+
     const chart = document.querySelector('img.chart');
     const panel = document.querySelector('[dataobjectid]');
     return {

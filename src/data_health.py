@@ -313,6 +313,7 @@ def build_data_health(
                 "data_cadence": heartbeat_cadence,
                 "freshness_basis": freshness_basis,
                 "content_fingerprint": heartbeat.get("content_fingerprint"),
+                "content_scope_status": heartbeat.get("content_scope_status"),
                 "content_status": content_heartbeat.get("status"),
                 "content_unchanged_seconds": content_heartbeat.get("unchanged_seconds"),
                 "data_object_id": heartbeat.get("data_object_id"),
@@ -335,6 +336,7 @@ def build_data_health(
         "data_cadence": heartbeat_cadence,
         "freshness_basis": freshness_basis,
         "content_fingerprint": (heartbeat or {}).get("content_fingerprint"),
+        "content_scope_status": (heartbeat or {}).get("content_scope_status"),
         "content_status": content_heartbeat.get("status"),
     }
     add(
@@ -565,6 +567,7 @@ def build_data_health(
             "freshness_basis": freshness_basis,
             "selected_field": (heartbeat or {}).get("selected_timestamp_field"),
             "content_fingerprint": (heartbeat or {}).get("content_fingerprint"),
+            "content_scope_status": (heartbeat or {}).get("content_scope_status"),
             "content_status": content_heartbeat.get("status"),
             "content_unchanged_seconds": content_heartbeat.get("unchanged_seconds"),
             "max_age_seconds": decision_age_limit,
