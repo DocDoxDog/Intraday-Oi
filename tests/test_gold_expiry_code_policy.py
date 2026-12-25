@@ -1,3 +1,5 @@
+from src import scraper
+
 
 
 def test_gold_option_expiration_code_whitelist_accepts_monthly_and_weekly_roots():
