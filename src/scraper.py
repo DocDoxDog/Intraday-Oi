@@ -38,8 +38,8 @@ def _is_gold_options_expiration_code(value: str) -> bool:
     code = str(value or "").strip().upper()
     month = re.escape(_GOLD_MONTH_CODES)
     return bool(
-        re.fullmatch(rf"OG(?:[1-5])?[{month}]\\d", code)
-        or re.fullmatch(rf"G[1-5][MTWR][{month}]\\d", code)
+        re.fullmatch(rf"OG(?:[1-5])?[{month}]\d", code)
+        or re.fullmatch(rf"G[1-5][MTWR][{month}]\d", code)
     )
 QUIKSTRIKE_REFERER = "https://www.cmegroup.com/tools-information/quikstrike/vol2vol-expected-range.html"
 QUIKSTRIKE_SESSION_STATE = os.environ.get("QUIKSTRIKE_SESSION_STATE", "/tmp/quikstrike_storage_state.json")
@@ -245,7 +245,7 @@ def _select_preferred_expiration(page) -> dict:
         except Exception:
             continue
         if not re.fullmatch(
-            rf"OG(?:[1-5])?[{re.escape(_GOLD_MONTH_CODES)}]\\d",
+            rf"OG(?:[1-5])?[{re.escape(_GOLD_MONTH_CODES)}]\d",
             code.upper(),
         ):
             continue
