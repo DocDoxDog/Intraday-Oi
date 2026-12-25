@@ -1,4 +1,10 @@
-"""Data-health utility: source-specific freshness, completeness and provenance."""
+"""Data-health utility with one authoritative market-decision source.
+
+QuikStrike owns the decision snapshot clock and the required Futures/OI/GEX
+packet. Spot conversion, technical timeframes and news remain supplemental
+evidence; their timestamps are reported but are not required to synchronize
+with the QuikStrike snapshot before the market read can proceed.
+"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -9,7 +15,8 @@ from .market_snapshot import num, ts
 
 MAX_SOURCE_AGE_SECONDS = 900
 MAX_FUTURE_SKEW_SECONDS = 30
-CRITICAL_SOURCES = ("CFD", "FUTURES", "BASIS")
+# QuikStrike is the single authority for the OI/GEX market-decision packet.
+CRITICAL_SOURCES = ("FUTURES", "OI", "GEX")
 TIMEFRAME_MINUTES = {
     "m1": 1, "m5": 5, "m15": 15, "m30": 30,
     "h1": 60, "h4": 240, "d1": 1440,
@@ -44,14 +51,19 @@ def build_data_health(
     history: dict[str, Any] | None = None,
     *,
     max_age_seconds: int = MAX_SOURCE_AGE_SECONDS,
+    checked_at: Any = None,
 ) -> dict[str, Any]:
-    """Build a point-in-time health contract using each source's own timestamp.
+    """Build a point-in-time health contract using one decision authority.
 
-    A current pipeline heartbeat is not proof that every upstream price or bar
-    is current. Missing source timestamps remain UNKNOWN rather than LIVE.
+    The QuikStrike capture timestamp is the sole freshness anchor for the
+    required Futures/OI/GEX decision packet. Twelve Data Spot/Basis, OHLC,
+    timeframe bars and news retain their own diagnostic timestamps, but are
+    not forced to match the QuikStrike capture timestamp. A separate
+    execution_status reports whether CFD price conversion is ready.
     """
     observed_at = parsed.get("observed_at") or parsed.get("retrieved_at")
-    now = ts(observed_at) or datetime.now(timezone.utc)
+    snapshot_time = ts(observed_at)
+    now = ts(checked_at) or datetime.now(timezone.utc)
     raw = parsed.get("raw_series") or {}
     technical = parsed.get("technical_context") or {}
     conversion = parsed.get("price_conversion") or {}
@@ -74,13 +86,12 @@ def build_data_health(
         stamp = ts(source_timestamp)
         age = (now - stamp).total_seconds() if stamp is not None else None
         forced = str(forced_status or "").upper()
+        limit = age_limit_seconds if age_limit_seconds is not None else max_age_seconds
         if forced in {"INVALID", "MISSING", "UNAVAILABLE"}:
             status = forced
         elif stamp is not None and age is not None and age < -MAX_FUTURE_SKEW_SECONDS:
             status = "INVALID"
-        elif stamp is not None and age is not None and age > (
-            age_limit_seconds if age_limit_seconds is not None else max_age_seconds
-        ):
+        elif stamp is not None and age is not None and age > limit:
             status = "STALE"
         elif forced == "STALE":
             status = "STALE"
@@ -101,6 +112,7 @@ def build_data_health(
             "detail": detail,
         })
 
+    # Supplemental Spot/Basis timestamps are diagnostic and execution-only.
     spot_timestamp = (
         delivery.get("market_timestamp")
         or delivery.get("source_timestamp")
@@ -122,15 +134,11 @@ def build_data_health(
         detail={
             "source_age_seconds": conversion.get("source_age_seconds"),
             "delivery_quality": delivery_quality or "UNKNOWN",
+            "role": "SUPPLEMENTAL_EXECUTION_REFERENCE",
         },
         forced_status=cfd_forced_status,
     )
-    add(
-        "FUTURES",
-        num(parsed.get("future_price")) is not None,
-        "QuikStrike",
-        observed_at,
-    )
+
     basis_filter_status = str(
         (conversion.get("basis_filter") or {}).get("status") or ""
     ).upper()
@@ -150,14 +158,14 @@ def build_data_health(
         forced_status=basis_forced_status,
     )
 
-    ohlc_timestamp = _latest_ohlc_timestamp(technical)
-    if ohlc_timestamp is None:
-        ohlc_timestamp = technical.get("as_of") or technical.get("observed_at")
+    # All required decision fields inherit exactly the same QuikStrike
+    # snapshot timestamp. No cross-provider timestamp equality is required.
     add(
-        "OHLC",
-        bool(technical.get("ohlcv")),
-        "TwelveData",
-        ohlc_timestamp,
+        "FUTURES",
+        num(parsed.get("future_price")) is not None,
+        "QuikStrike",
+        snapshot_time,
+        detail={"authority": "QUIKSTRIKE_DECISION_SNAPSHOT"},
     )
     totals = raw.get("totals") or {}
     oi_rows = raw.get("oi_positioning_rows") or raw.get("strike_rows") or []
@@ -165,28 +173,45 @@ def build_data_health(
         num(row.get("oiCall")) is not None or num(row.get("oiPut")) is not None
         for row in oi_rows if isinstance(row, dict)
     )
-    add("OI", has_oi or bool(totals.get("open_interest_view_total")), "QuikStrike", observed_at)
+    add(
+        "OI",
+        has_oi or bool(totals.get("open_interest_view_total")),
+        "QuikStrike",
+        snapshot_time,
+        detail={"authority": "QUIKSTRIKE_DECISION_SNAPSHOT"},
+    )
 
     gex = raw.get("gex") or {}
     add(
         "GEX",
         bool(gex.get("rows")) and num(gex.get("net_gex")) is not None,
         "QuikStrike",
-        observed_at,
-        detail=gex.get("status"),
+        snapshot_time,
+        detail={
+            "authority": "QUIKSTRIKE_DECISION_SNAPSHOT",
+            "source_status": gex.get("status"),
+        },
     )
-    add("IV", num(parsed.get("vol")) is not None, "QuikStrike", observed_at)
+    # IV is useful context but is not allowed to veto a valid Futures/OI/GEX
+    # packet by itself.
+    add(
+        "IV",
+        num(parsed.get("vol")) is not None,
+        "QuikStrike",
+        snapshot_time,
+        detail={"role": "SUPPLEMENTAL_VOLATILITY_CONTEXT"},
+    )
 
+    # News health remains visible to the operator but is not a market-data
+    # freshness gate for the OI/GEX decision.
     news_health = raw.get("news_source_health") or {}
     news_status = str(news_health.get("status") or "").upper()
     news_checked = news_health.get("checked_at_utc") or news_health.get("as_of")
     news_force = None
-    if news_status in {"PARTIAL"}:
+    if news_status == "PARTIAL":
         news_force = "PARTIAL"
     elif news_status in {"FAILED", "NOT_RUN", "UNKNOWN"}:
         news_force = "MISSING"
-    elif news_status == "NO_NEWS":
-        news_force = None  # Successful empty collection is healthy, not missing.
     news_present = (
         bool(parsed.get("news_context"))
         or bool(raw.get("news_event"))
@@ -202,15 +227,17 @@ def build_data_health(
             "sources_succeeded": news_health.get("sources_succeeded"),
             "sources_failed": news_health.get("sources_failed"),
             "items_returned": news_health.get("items_returned"),
+            "role": "OPTIONAL_CONTEXT",
         },
         forced_status=news_force,
     )
 
+    # Technical timeframes remain per-timeframe diagnostics because the
+    # latest completed M5 and H4 bars are naturally not timestamp-identical.
     time_series = raw.get("time_series") or {}
     timeframes = time_series.get("timeframes") or {}
     timeframe_statuses: dict[str, str] = {}
     valid_timeframes: list[str] = []
-    missing_timeframes: list[str] = []
     latest_final_times: list[datetime] = []
 
     for timeframe, expected_minutes in TIMEFRAME_MINUTES.items():
@@ -225,8 +252,6 @@ def build_data_health(
             forced = "MISSING" if is_decision_timeframe else "UNAVAILABLE"
             timestamp = latest_any
         elif latest_final is None:
-            # A forming decision candle is partial; an optional timeframe
-            # without a final bar is visible but not a decision blocker.
             forced = "PARTIAL" if is_decision_timeframe else "UNAVAILABLE"
             timestamp = latest_any
         else:
@@ -236,9 +261,8 @@ def build_data_health(
             latest_final_times.append(latest_final)
 
         age_limit = expected_minutes * 120 + 60
-        check_name = "TIMEFRAME_" + timeframe.upper()
         add(
-            check_name,
+            "TIMEFRAME_" + timeframe.upper(),
             source_status == "VALID",
             "TwelveData",
             timestamp.isoformat() if timestamp is not None else None,
@@ -249,28 +273,27 @@ def build_data_health(
                 "staleness_seconds": payload.get("staleness_seconds"),
                 "expected_minutes": expected_minutes,
                 "age_limit_seconds": age_limit,
+                "role": "OPTIONAL_TECHNICAL_CONTEXT",
             },
             forced_status=forced,
             age_limit_seconds=age_limit,
         )
         timeframe_statuses[timeframe] = checks[-1]["status"]
-        if checks[-1]["status"] != "LIVE":
-            missing_timeframes.append(timeframe)
 
-    required_timeframe_states = [
-        timeframe_statuses.get(tf, "MISSING")
-        for tf in DECISION_TIMEFRAMES
-    ]
+    series_stamp = max(latest_final_times).isoformat() if latest_final_times else None
     time_series_status = (
-        "MISSING" if not any(state == "LIVE" for state in required_timeframe_states)
-        else "LIVE" if all(state == "LIVE" for state in required_timeframe_states)
+        "MISSING" if not any(
+            timeframe_statuses.get(tf) == "LIVE" for tf in DECISION_TIMEFRAMES
+        )
+        else "LIVE" if all(
+            timeframe_statuses.get(tf) == "LIVE" for tf in DECISION_TIMEFRAMES
+        )
         else "PARTIAL"
     )
-    series_stamp = max(latest_final_times).isoformat() if latest_final_times else None
     add(
         "TIME_SERIES",
         bool(valid_timeframes),
-        "time_series",
+        "TwelveData",
         series_stamp,
         detail={
             "timeframes_live": [
@@ -288,6 +311,8 @@ def build_data_health(
                 if status == "UNAVAILABLE"
             ],
             "decision_timeframes": list(DECISION_TIMEFRAMES),
+            "role": "OPTIONAL_TECHNICAL_CONTEXT",
+            "aggregate_status": time_series_status,
         },
         forced_status=(
             "MISSING" if time_series_status == "MISSING"
@@ -305,26 +330,42 @@ def build_data_health(
         overall = "HEALTHY"
 
     by_name = {row["name"]: row["status"] for row in checks}
-    critical_live = all(by_name.get(name) == "LIVE" for name in CRITICAL_SOURCES)
-    decision_sources = (
-        "CFD", "FUTURES", "BASIS", "OI", "GEX", "IV",
-        *("TIMEFRAME_" + tf.upper() for tf in DECISION_TIMEFRAMES),
-    )
-    decision_statuses = [by_name.get(name, "UNKNOWN") for name in decision_sources]
-    if any(value == "INVALID" for value in decision_statuses):
+    critical_states = [by_name.get(name, "UNKNOWN") for name in CRITICAL_SOURCES]
+    critical_live = all(state == "LIVE" for state in critical_states)
+    if any(state == "INVALID" for state in critical_states):
         decision_status = "INVALID"
-    elif any(value == "STALE" for value in decision_statuses):
+    elif any(state == "STALE" for state in critical_states):
         decision_status = "STALE"
-    elif any(value in {"MISSING", "UNKNOWN", "PARTIAL"} for value in decision_statuses):
+    elif any(state == "MISSING" for state in critical_states):
+        decision_status = "INVALID"
+    elif any(state in {"UNKNOWN", "PARTIAL"} for state in critical_states):
         decision_status = "PARTIAL"
     else:
         decision_status = "HEALTHY"
+
+    execution_sources = ("CFD", "BASIS")
+    execution_states = [by_name.get(name, "UNKNOWN") for name in execution_sources]
+    execution_ready = all(state == "LIVE" for state in execution_states)
+    execution_reasons = [
+        name for name in execution_sources if by_name.get(name) != "LIVE"
+    ]
+
     return {
-        "version": "data-health-v2",
+        "version": "data-health-v3",
         "overall": overall,
-        "status": overall,  # Compatibility alias for consumers expecting status.
+        "status": overall,
+        "decision_source": "QuikStrike",
         "decision_status": decision_status,
-        "decision_sources": list(decision_sources),
+        "decision_sources": list(CRITICAL_SOURCES),
+        "critical_sources": list(CRITICAL_SOURCES),
+        "freshness_anchor": {
+            "source": "QuikStrike",
+            "timestamp": snapshot_time.isoformat() if snapshot_time else None,
+            "max_age_seconds": max_age_seconds,
+        },
+        "execution_status": "READY" if execution_ready else "WAIT_PRICE_REFERENCE",
+        "execution_sources": list(execution_sources),
+        "execution_reasons": execution_reasons,
         "checks": checks,
         "missing": [row["name"] for row in checks if row["status"] == "MISSING"],
         "stale": [row["name"] for row in checks if row["status"] == "STALE"],
@@ -332,7 +373,6 @@ def build_data_health(
         "invalid": [row["name"] for row in checks if row["status"] == "INVALID"],
         "partial": [row["name"] for row in checks if row["status"] == "PARTIAL"],
         "unavailable": [row["name"] for row in checks if row["status"] == "UNAVAILABLE"],
-        "critical_sources": list(CRITICAL_SOURCES),
         "fail_closed": not critical_live,
         "checked_at": now.isoformat(),
     }
