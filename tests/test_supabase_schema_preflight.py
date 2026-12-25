@@ -95,3 +95,49 @@ def test_missing_core_schema_table_degrades_critical_persistence_contract():
     assert result["critical_status"] == "DEGRADED"
     assert result["missing_core_tables"] == ["market_news"]
     assert result["missing_optional_tables"] == ["gold_market_economics_observations"]
+
+
+
+class _RpcResponse:
+    def __init__(self, data=False):
+        self.data = data
+
+
+class _RpcClient(_Client):
+    def __init__(self, failures=None):
+        super().__init__(failures)
+        self.rpc_calls = []
+
+    def rpc(self, name, args):
+        self.rpc_calls.append((name, args))
+        failure = self.failures.get(name)
+        if failure:
+            raise failure
+        if name == "claim_delivery_outbox":
+            raise _ApiError("DELIVERY_OUTBOX_INVALID_IDENTITY")
+        return _RpcResponse(False)
+
+
+def test_outbox_rpc_contract_is_verified_with_non_mutating_no_op_calls():
+    from scripts.supabase_schema_preflight import REQUIRED_RPC_FUNCTIONS, _check_delivery_outbox_rpcs
+
+    client = _RpcClient()
+    result = _check_delivery_outbox_rpcs(client)
+    assert result["checked_functions"] == list(REQUIRED_RPC_FUNCTIONS)
+    assert result["unavailable_functions"] == []
+    assert [name for name, _ in client.rpc_calls] == list(REQUIRED_RPC_FUNCTIONS)
+    assert client.rpc_calls[0][1]["p_channel"] == ""
+    assert client.rpc_calls[0][1]["p_payload_hash"] == ""
+
+
+def test_missing_outbox_rpc_is_reported_as_unavailable():
+    from scripts.supabase_schema_preflight import _check_delivery_outbox_rpcs
+
+    result = _check_delivery_outbox_rpcs(_RpcClient({
+        "complete_delivery_outbox": _ApiError("Could not find the function", "PGRST202"),
+    }))
+    assert "complete_delivery_outbox" in [
+        row["function"] for row in result["unavailable_functions"]
+    ]
+    assert "claim_delivery_outbox" in result["checked_functions"]
+    assert "fail_delivery_outbox" in result["checked_functions"]
