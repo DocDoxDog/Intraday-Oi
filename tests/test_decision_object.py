@@ -1036,7 +1036,7 @@ def test_optional_news_degradation_does_not_block_core_market_readiness():
             "overall": "DEGRADED",
             "decision_status": "HEALTHY",
             "fail_closed": False,
-            "critical_sources": ["CFD", "FUTURES", "BASIS"],
+            "critical_sources": ["FUTURES", "OI", "GEX"],
             "missing": ["NEWS"],
             "stale": [],
             "invalid": [],
@@ -1048,16 +1048,16 @@ def test_optional_news_degradation_does_not_block_core_market_readiness():
     assert decision.action == "WAIT"
 
 
-def test_utility_health_critical_spot_stale_overrides_explicit_fresh_truth():
+def test_utility_health_critical_quikstrike_stale_overrides_explicit_fresh_truth():
     parsed = _parsed(truth="FRESH")
     parsed["raw_series"]["utility_layer"] = {
         "data_health": {
             "status": "DEGRADED",
             "overall": "DEGRADED",
             "fail_closed": True,
-            "critical_sources": ["CFD", "FUTURES", "BASIS"],
+            "critical_sources": ["FUTURES", "OI", "GEX"],
             "missing": [],
-            "stale": ["CFD"],
+            "stale": ["FUTURES"],
             "invalid": [],
         }
     }
@@ -1073,8 +1073,8 @@ def test_utility_health_critical_source_missing_is_invalid():
             "status": "DEGRADED",
             "overall": "DEGRADED",
             "fail_closed": True,
-            "critical_sources": ["CFD", "FUTURES", "BASIS"],
-            "missing": ["CFD"],
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "missing": ["GEX"],
             "stale": [],
             "invalid": [],
         }
@@ -1092,8 +1092,8 @@ def test_optional_news_degradation_does_not_block_complete_price_oi_decision():
             "overall": "DEGRADED",
             "decision_status": "HEALTHY",
             "fail_closed": False,
-            "critical_sources": ["CFD", "FUTURES", "BASIS"],
-            "decision_sources": ["CFD", "FUTURES", "BASIS", "OI", "GEX", "IV", "OHLC"],
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "decision_sources": ["FUTURES", "OI", "GEX"],
             "missing": ["NEWS"],
             "stale": [],
             "invalid": [],
