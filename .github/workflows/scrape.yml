@@ -316,12 +316,14 @@ jobs:
           # Values are written by the earlier preflight to GITHUB_ENV, so read
           # them from the runner environment rather than expression-time context.
           status="${OI_SUPABASE_PREFLIGHT_STATUS:-UNKNOWN}"
+          critical_status="${OI_SUPABASE_PREFLIGHT_CRITICAL_STATUS:-DEGRADED}"
           missing="${OI_SUPABASE_PREFLIGHT_MISSING:-}"
           unavailable="${OI_SUPABASE_PREFLIGHT_UNAVAILABLE:-}"
           {
             echo "## Final persistence gate"
             echo ""
             echo "**Supabase schema status:** ${status}"
+            echo "**Critical persistence status:** ${critical_status}"
             if [ -n "${missing}" ]; then
               echo ""
               echo "**Missing tables:** ${missing}"
@@ -334,8 +336,11 @@ jobs:
             echo "This gate runs after the live analysis, customer delivery, archive attempt and durable state save."
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$status" != "HEALTHY" ]; then
-            echo "::error::Supabase persistence contract is ${status}; live delivery and state preservation have already been attempted."
+          if [ "$critical_status" != "HEALTHY" ]; then
+            echo "::error::Supabase core persistence contract is ${critical_status}; live delivery and state preservation have already been attempted."
             exit 1
           fi
-          echo "✅ Supabase persistence contract is healthy"
+          if [ "$status" = "PARTIAL" ]; then
+            echo "::warning::Optional research persistence is partial; core live persistence is healthy."
+          fi
+          echo "✅ Supabase core persistence contract is healthy"
