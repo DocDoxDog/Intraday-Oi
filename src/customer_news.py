@@ -82,7 +82,7 @@ def _event_timestamp(item: dict[str, Any], now: datetime) -> tuple[datetime | No
     for key_name in ("event_key", "canonical_event_id", "external_id"):
         key_value = str(item.get(key_name) or "")
         match = re.search(
-            r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})",
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
             key_value,
         )
         if match:
