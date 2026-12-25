@@ -109,3 +109,25 @@ def test_import_diagnostic_does_not_mutate_environment(monkeypatch):
     importlib.reload(diagnostic)
 
     assert "QUIKSTRIKE_SESSION_STATE" not in os.environ
+
+
+def test_diagnostic_exposes_response_coverage_without_raw_body_or_query_strings():
+    raw = {
+        "source": "quikstrike_highcharts_fallback",
+        "chart_data": {"charts": [{"series": []}]},
+        "quikstrike_heartbeat": {
+            "timestamp_status": "MISSING",
+            "transport_response_count": 25,
+            "transport_content_type_counts": {"text/html": 1, "application/json": 2, "text/css": 22},
+            "transport_diagnostics": [
+                {"host": "cmegroup-tools.quikstrike.net", "path": "/api/market", "content_type": "application/json"}
+            ],
+        },
+    }
+
+    report = build_diagnostic_payload(raw)
+
+    assert report["heartbeat"]["transport_response_count"] == 25
+    assert report["heartbeat"]["transport_content_type_counts"]["application/json"] == 2
+    assert "body" not in report
+    assert "?" not in str(report)

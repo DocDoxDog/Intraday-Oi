@@ -294,3 +294,28 @@ def test_html_table_trade_date_skips_empty_markup_lines():
         "path": "body.text[3]",
         "value": "Dec 24, 2026",
     }]
+
+
+def test_transport_diagnostics_prioritize_application_endpoints_over_static_assets():
+    heartbeat = build_quikstrike_heartbeat(
+        chart_data={},
+        page_heading="OGZ6 (3 DTE)",
+        transport_response_count=5,
+        transport_content_type_counts={
+            "text/css": 4,
+            "application/json": 1,
+        },
+        transport_headers=[
+            {"host": "cmegroup-tools.quikstrike.net", "path": f"/static-{i}.css", "content_type": "text/css", "status": 200}
+            for i in range(4)
+        ] + [
+            {"host": "cmegroup-tools.quikstrike.net", "path": "/api/market-data", "content_type": "application/json", "status": 200}
+        ],
+    )
+
+    assert heartbeat["transport_response_count"] == 5
+    assert heartbeat["transport_content_type_counts"] == {
+        "text/css": 4,
+        "application/json": 1,
+    }
+    assert heartbeat["transport_diagnostics"][0]["path"] == "/api/market-data"

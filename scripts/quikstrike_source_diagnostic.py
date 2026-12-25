@@ -37,6 +37,8 @@ HEARTBEAT_FIELDS = (
     "content_scope_status",
     "data_object_id",
     "chart_image_path",
+    "transport_response_count",
+    "transport_content_type_counts",
     "transport_diagnostics",
 )
 

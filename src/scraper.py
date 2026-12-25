@@ -355,15 +355,14 @@ EXTRACT_HEARTBEAT_DOM_JS = r"""
 
 def _listen_quikstrike_responses(page, source_url: str) -> dict:
     """Collect source-labeled JSON timestamps; transport headers stay diagnostic."""
-    capture = {"timestamp_evidence": [], "transport_headers": [], "responses_seen": 0}
+    capture = {"timestamp_evidence": [], "transport_headers": [], "responses_seen": 0, "content_type_counts": {}}
     try:
         base_host = (urlsplit(source_url).hostname or "").lower()
     except Exception:
         base_host = ""
 
     def on_response(response) -> None:
-        capture["responses_seen"] += 1
-        if capture["responses_seen"] > 500 or len(capture["timestamp_evidence"]) >= 200:
+        if len(capture["timestamp_evidence"]) >= 200:
             return
         try:
             parts = urlsplit(response.url)
@@ -377,8 +376,14 @@ def _listen_quikstrike_responses(page, source_url: str) -> dict:
             )
             if not allowed:
                 return
+            capture["responses_seen"] += 1
+            if capture["responses_seen"] > 500:
+                return
             headers = response.headers or {}
-            content_type = str(headers.get("content-type") or "").split(";", 1)[0]
+            content_type = str(headers.get("content-type") or "").split(";", 1)[0].lower()
+            capture["content_type_counts"][content_type] = (
+                capture["content_type_counts"].get(content_type, 0) + 1
+            )
             if len(capture["transport_headers"]) < 100:
                 capture["transport_headers"].append({
                     "host": host,
@@ -430,6 +435,8 @@ def _build_page_heartbeat(page, *, chart_data: dict, page_heading: str | None,
         chart_image_url=dom.get("chart_image_url"),
         timestamp_evidence=evidence,
         transport_headers=network_capture.get("transport_headers") or [],
+        transport_response_count=network_capture.get("responses_seen"),
+        transport_content_type_counts=network_capture.get("content_type_counts") or {},
     )
 
 

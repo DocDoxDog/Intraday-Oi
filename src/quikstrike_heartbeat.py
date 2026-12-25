@@ -282,6 +282,8 @@ def build_quikstrike_heartbeat(
     chart_image_url: str | None = None,
     timestamp_evidence: list[dict[str, Any]] | None = None,
     transport_headers: list[dict[str, Any]] | None = None,
+    transport_response_count: int | None = None,
+    transport_content_type_counts: dict[str, int] | None = None,
     captured_at: str | None = None,
     data_cadence: str = "EOD_SETTLEMENT",
     data_basis: str = "QUIKSTRIKE_VOL2VOL_MOST_RECENT_FINAL_SETTLEMENT",
@@ -375,9 +377,25 @@ def build_quikstrike_heartbeat(
     fingerprint = sha256(encoded).hexdigest()
 
     diagnostics = []
-    for row in (transport_headers or [])[:12]:
-        if not isinstance(row, dict):
+    response_rows = [row for row in (transport_headers or []) if isinstance(row, dict)]
+    def _transport_priority(row: dict[str, Any]) -> tuple[int, str, str]:
+        content_type = str(row.get("content_type") or "").lower()
+        priority = (
+            0 if "json" in content_type
+            else 1 if "html" in content_type
+            else 2 if "javascript" in content_type
+            else 3 if "xml" in content_type
+            else 8
+        )
+        return priority, str(row.get("path") or ""), content_type
+
+    # Keep application/data endpoints visible before static CSS/JS assets.
+    seen_endpoints: set[tuple[str, str]] = set()
+    for row in sorted(response_rows, key=_transport_priority):
+        endpoint_key = (str(row.get("path") or ""), str(row.get("content_type") or ""))
+        if endpoint_key in seen_endpoints:
             continue
+        seen_endpoints.add(endpoint_key)
         diagnostics.append({
             "host": row.get("host"),
             "path": row.get("path"),
@@ -388,6 +406,13 @@ def build_quikstrike_heartbeat(
             "etag": row.get("etag"),
             "age": row.get("age"),
         })
+        if len(diagnostics) >= 24:
+            break
+    content_type_counts = {
+        str(key): int(value)
+        for key, value in (transport_content_type_counts or {}).items()
+        if isinstance(value, (int, float))
+    }
 
     return {
         "version": "quikstrike-heartbeat-v1",
@@ -414,6 +439,8 @@ def build_quikstrike_heartbeat(
         "data_object_id": str(object_id) if object_id else None,
         "chart_image_path": _safe_path(chart_image_url),
         "content_fingerprint": fingerprint,
+        "transport_response_count": int(transport_response_count or len(response_rows)),
+        "transport_content_type_counts": content_type_counts,
         "transport_diagnostics": diagnostics,
     }
 
