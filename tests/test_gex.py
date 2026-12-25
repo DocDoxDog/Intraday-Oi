@@ -88,3 +88,45 @@ def test_gamma_flip_is_unknown_when_iv_surface_coverage_is_insufficient():
     assert result["gamma_flip"] is None
     assert result["gamma_flip_status"] == "INSUFFICIENT_COVERAGE"
     assert result["gamma_flip_details"]["reason"] == "IV_AND_BOTH_OI_SIDES_REQUIRED"
+
+
+def test_gex_aggregate_is_withheld_when_chain_coverage_is_below_threshold():
+    rows = [
+        {"strike": 4200 + i * 20, "gamma": 0.001, "oiCall": 100, "oiPut": 80}
+        for i in range(7)
+    ]
+    rows.extend([
+        {"strike": 4400, "gamma": 0.001, "oiCall": None, "oiPut": 80},
+        {"strike": 4420, "gamma": 0.001, "oiCall": 100, "oiPut": None},
+        {"strike": 4440, "gamma": None, "oiCall": 100, "oiPut": 80},
+    ])
+    result = calculate_gex(rows, 4300, dte_days=30)
+
+    assert result["coverage"]["input_rows"] == 10
+    assert result["coverage"]["net_pct"] == 0.7
+    assert result["coverage_status"] == "PARTIAL"
+    assert result["net_gex"] is None
+    assert result["net_gex_status"] == "PARTIAL"
+    assert result["call_gex_total"] is None
+    assert result["put_gex_total"] is None
+    assert result["call_wall"] is None
+    assert result["put_wall"] is None
+    assert result["positive_gamma"] is None
+
+
+def test_gex_aggregate_is_valid_at_eighty_percent_coverage():
+    rows = [
+        {"strike": 4200 + i * 20, "gamma": 0.001, "oiCall": 100, "oiPut": 80}
+        for i in range(8)
+    ]
+    rows.extend([
+        {"strike": 4400, "gamma": 0.001, "oiCall": None, "oiPut": 80},
+        {"strike": 4420, "gamma": 0.001, "oiCall": 100, "oiPut": None},
+    ])
+    result = calculate_gex(rows, 4300, dte_days=30)
+
+    assert result["coverage"]["net_pct"] == 0.8
+    assert result["net_gex_status"] == "VALID"
+    assert result["net_gex"] is not None
+    assert result["call_wall"] is not None
+    assert result["put_wall"] is not None
