@@ -15,6 +15,7 @@ def _parsed():
         "news_context": [],
         "raw_series": {
             "market_state": {
+                "data_health": {"status": "OK"},
                 "levels": {
                     "support_current": 3749.90,
                     "resistance_current": 3764.90,
