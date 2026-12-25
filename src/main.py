@@ -70,7 +70,8 @@ from src.quality_tracking import (
 from src.plan_lifecycle_delivery import render_telegram_lifecycle_update, build_discord_lifecycle_payload
 from src.expiry_intelligence import build_expiry_intelligence
 from src.plan_outcome_engine import evaluate_open_trade_plans
-from intelligence.news.free_feed import collect_free_news
+from intelligence.news.free_feed import collect_free_news_with_health
+from intelligence.news.health import combine_news_source_health, mark_news_pipeline_failure
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
 from intelligence.news.event_clock import select_event_actions, build_event_state, select_customer_news_card_actions
 from src.news_event import format_news_event_alert
@@ -1135,8 +1136,15 @@ def run():
             "checked_at_utc": detected_at.astimezone(timezone.utc).isoformat(),
         }
         parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
-        free_items, _free_clusters = collect_free_news(detected_at=detected_at)
+        free_result = collect_free_news_with_health(detected_at=detected_at)
+        free_items = free_result.items
+        parsed.setdefault("raw_series", {})["free_news_source_health"] = free_result.health_dict()
         ff_breaking_rows = collect_new_ff_breaking(now=detected_at)
+        news_source_health = combine_news_source_health(
+            {"official": news_source_health, "discovery": free_result.health_dict()},
+            checked_at_utc=detected_at.astimezone(timezone.utc).isoformat(),
+        )
+        parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
 
         # Keep the governed feeds plus free calendar/geopolitical discovery.
         # News delivery is intentionally decided from the live ranked payload
@@ -1438,6 +1446,8 @@ def run():
             "count": 0,
             "error": type(e).__name__,
         }
+        news_source_health = mark_news_pipeline_failure(news_source_health, e)
+        parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
         if "news_context" not in parsed:
             parsed["news_context"] = []
         parsed["raw_series"]["news_context"] = parsed.get("news_context") or []

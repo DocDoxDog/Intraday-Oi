@@ -54,33 +54,44 @@ def _news(parsed: dict[str, Any]) -> list[str]:
         if not isinstance(row, dict):
             continue
         headline = str(row.get("headline") or row.get("title") or "").strip()
-        impact = str(row.get("impact_tier") or row.get("impact") or row.get("event_priority") or "").upper()
+        impact = str(row.get("impact_tier") or row.get("impact") or row.get("event_priority") or row.get("severity") or "").upper()
         if not headline or impact not in rank or str(row.get("freshness") or "").upper() in {"STALE", "EXPIRED"}:
             continue
-        when = _when(row.get("published_at") or row.get("published_at_utc") or row.get("event_time"))
+        # Scheduled events use event time; headlines use publication time.
+        when = _when(row.get("event_time") or row.get("scheduled_at_utc") or row.get("published_at") or row.get("published_at_utc"))
         if when and not timedelta(hours=-24) <= now - when <= timedelta(hours=24):
             continue
         line = f"• [{impact}] {headline}"
         for label, key in (("จริง", "actual"), ("คาด", "forecast"), ("ก่อน", "previous")):
-            if row.get(key) not in (None, ""):
-                line += f" · {label} {row[key]}"
+            value = row.get(key)
+            if value in (None, "") and isinstance(row.get("calendar"), dict):
+                value = row["calendar"].get(key)
+            if value not in (None, ""):
+                line += f" · {label} {value}"
         bias = str(row.get("gold_bias") or "").upper()
         if "BULL" in bias or "POSITIVE" in bias or "SUPPORT" in bias:
             line += " → หนุนทอง"
         elif "BEAR" in bias or "NEGATIVE" in bias:
             line += " → กดทอง"
-        picked.setdefault(headline.lower(), (rank[impact], -(when or now).timestamp(), line))
+        key = str(row.get("canonical_event_id") or row.get("event_key") or row.get("external_id") or headline).casefold()
+        picked.setdefault(key, (rank[impact], -(when or now).timestamp(), line))
     return [line for _, _, line in sorted(picked.values())[:3]]
 
 
 def render_news(decision: Any) -> str:
     inputs = decision.voice or {}
+    status = str(inputs.get("news_status") or "UNKNOWN").upper()
+    pipeline_status = str(inputs.get("news_pipeline_status") or "OK").upper()
     if inputs.get("news"):
         body = "\n".join(escape(x, quote=False) for x in inputs["news"])
-    elif inputs.get("news_failed"):
-        body = "ฟีดข่าวรอบนี้ดึงไม่สำเร็จ เช็กปฏิทินข่าวเองก่อนเข้า"
+        if status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status != "OK":
+            body += "\n⚠️ ข่าวที่แสดงเป็นข้อมูลบางส่วน: มี feed หรือขั้นตอนประมวลผลขัดข้อง"
+    elif inputs.get("news_failed") or status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status == "FAILED":
+        body = "⚠️ รอบนี้ยืนยันไม่ได้ว่าไม่มีข่าว: ฟีดข่าวหรือขั้นตอนประมวลผลขัดข้อง/ข้อมูลไม่ครบ"
+    elif status == "NO_NEWS":
+        body = "ไม่พบข่าวหรือเหตุการณ์ USD/Gold ที่ผ่านเกณฑ์ใน 24 ชม. (ตรวจ feed สำเร็จแล้ว)"
     else:
-        body = "ไม่มีข่าวแรงใน 24 ชม. จากฟีดที่ดึงได้"
+        body = "ไม่พบข่าวแรงใน 24 ชม. จาก feed ที่ตรวจสอบได้"
     return "📰 <b>ข่าว</b>\n" + body
 
 
@@ -151,7 +162,9 @@ def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
         "flows": flows[:4],
         "journal": raw.get("desk_journal"),
         "news": _news(parsed),
-        "news_failed": str((raw.get("news_source_health") or {}).get("status") or "").upper() == "FAILED",
+        "news_status": str((raw.get("news_source_health") or {}).get("status") or "UNKNOWN").upper(),
+        "news_pipeline_status": str((raw.get("news_source_health") or {}).get("pipeline_status") or "OK").upper(),
+        "news_failed": (str((raw.get("news_source_health") or {}).get("status") or "").upper() == "FAILED" or str((raw.get("news_source_health") or {}).get("pipeline_status") or "").upper() == "FAILED"),
     }
 
 
