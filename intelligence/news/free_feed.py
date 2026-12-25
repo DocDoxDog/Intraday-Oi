@@ -72,7 +72,9 @@ def collect_free_news_with_health(
 
     cutoff = now.astimezone(timezone.utc).timestamp() - 72 * 3600
     future_limit = now.astimezone(timezone.utc).timestamp() + 5 * 60
+    scheduled_future_limit = now.astimezone(timezone.utc).timestamp() + 7 * 24 * 3600
     items = []
+    normalization_failures = 0
     for row in provider_rows:
         try:
             if not gold_relevance(row)[0]:
@@ -82,14 +84,38 @@ def collect_free_news_with_health(
             if published_at.tzinfo is None:
                 continue
             ts = published_at.astimezone(timezone.utc).timestamp()
-            if cutoff <= ts <= future_limit:
+            event_time = getattr(item, "event_time", None)
+            if event_time is not None and event_time.tzinfo is not None:
+                event_ts = event_time.astimezone(timezone.utc).timestamp()
+            else:
+                event_ts = ts
+            scheduled = (
+                event_time is not None
+                or str(row.get("event_type") or "").upper() == "SCHEDULED_CALENDAR"
+            )
+            # Forex Factory uses the scheduled release timestamp in its
+            # published_at field. Future calendar rows must remain eligible
+            # until their event window; headline discovery may only be a few
+            # minutes ahead because provider clocks can differ slightly.
+            if scheduled:
+                if cutoff <= event_ts <= scheduled_future_limit:
+                    items.append(item)
+            elif cutoff <= ts <= future_limit:
                 items.append(item)
-        except (TypeError, ValueError, AttributeError):
-            # Invalid individual records must not discard valid records from
-            # the same provider response.
+        except Exception:
+            # A malformed record must not discard healthy rows from the same
+            # provider response. Count it so data health is not overstated.
+            normalization_failures += 1
             continue
 
-    clusters = cluster_news(items) if items else []
+    if normalization_failures:
+        errors.append(f"NEWS_NORMALIZATION:{normalization_failures}_INVALID_ROWS")
+    clusters = []
+    if items:
+        try:
+            clusters = cluster_news(items)
+        except Exception as exc:
+            errors.append(f"NEWS_CLUSTER:{type(exc).__name__}")
     failed = len(errors)
     attempted = len(providers)
     if failed and succeeded:
