@@ -219,14 +219,19 @@ def test_post_webhook_sends_images_as_multipart(monkeypatch):
     assert json.loads(seen["data"]["payload_json"])["content"] == "chart"
 
 
-def _run_event(monkeypatch, post, images=None, state=None, event_actions=None, observed_at="2026-12-08T08:20:00+00:00"):
+def _run_event(monkeypatch, post, images=None, state=None, event_actions=None, observed_at="2026-12-08T08:20:00+00:00", decision_failure=False):
     tmp = tempfile.mkdtemp()
     path = f"{tmp}/state.json"
     if state is not None:
         open(path, "w", encoding="utf-8").write(json.dumps(state))
     _enable(monkeypatch, path)
     monkeypatch.setattr(discord.requests, "post", post)
-    monkeypatch.setattr(discord, "build_decision_object", lambda p, a: object())
+    if decision_failure:
+        def fail_decision(p, a):
+            raise RuntimeError("synthetic briefing failure")
+        monkeypatch.setattr(discord, "build_decision_object", fail_decision)
+    else:
+        monkeypatch.setattr(discord, "build_decision_object", lambda p, a: object())
     monkeypatch.setattr(discord, "render_market_analysis_card", lambda decision: "CARD1 " + ("บทวิเคราะห์ " * 120))
     monkeypatch.setattr(discord, "render_trade_plan_card", lambda decision: "CARD2 TRADE PLAN")
     monkeypatch.setattr(discord, "render_macro_news", lambda p, a: "<b>CARD3 MACRO NEWS</b>")
@@ -369,6 +374,7 @@ def test_critical_news_alert_is_compact_and_does_not_attach_charts(monkeypatch):
             ("05_chart_h1.png", b"5"), ("06_smc_structure.png", b"6"),
         ],
         observed_at="2026-12-08T02:00:00+00:00",
+        decision_failure=True,
     )
     assert delivered == ["news:core-pce-20261208t133000:discord"]
     assert len(sent) == 1
@@ -377,6 +383,7 @@ def test_critical_news_alert_is_compact_and_does_not_attach_charts(monkeypatch):
     assert "Forecast 0.2%" in content
     assert "Previous 0.3%" in content
     assert "กำหนดการ" in content
+    assert "CFD 3,780.29" in content
     assert "CARD1" not in content
     assert "files" not in sent[0]
 
