@@ -103,3 +103,18 @@ def test_multi_expiry_unknown_column_does_not_become_zero_or_valid_after_merge()
     assert merged["columns"][0]["gex_status"] == "UNKNOWN"
     assert merged["totals"]["OGU6"] is None
     assert merged["status"] == "UNKNOWN"
+
+
+def test_nonfinite_and_boolean_gex_values_do_not_count_as_coverage():
+    result = build_gamma_matrix([
+        snapshot("OGU6", 1.0, [
+            {"strike": 4200, "net_gex": 100},
+            {"strike": 4210, "net_gex": float("nan")},
+            {"strike": 4220, "net_gex": float("inf")},
+            {"strike": 4230, "net_gex": True},
+            {"strike": 4240, "net_gex": None},
+        ])
+    ])
+    assert result["columns"][0]["gex_status"] == "PARTIAL"
+    assert result["columns"][0]["gex_coverage_pct"] == 20.0
+    assert result["totals"]["OGU6"] is None
