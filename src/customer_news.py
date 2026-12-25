@@ -76,6 +76,20 @@ def _event_timestamp(item: dict[str, Any], now: datetime) -> tuple[datetime | No
         # is scheduled beyond our seven-day customer calendar horizon.
         return event_time, True
 
+    # The event clock embeds the canonical scheduled timestamp in the
+    # event key. Some lifecycle alert rows carry no separate event_time field,
+    # so recover that source timestamp before deciding the item is undated.
+    for key_name in ("event_key", "canonical_event_id", "external_id"):
+        key_value = str(item.get(key_name) or "")
+        match = re.search(
+            r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})",
+            key_value,
+        )
+        if match:
+            keyed_time = _datetime(match.group(0))
+            if keyed_time is not None:
+                return keyed_time, keyed_time > now
+
     published = _datetime(item.get("published_at") or item.get("published_at_utc"))
     if published is not None:
         return published, False
@@ -167,6 +181,7 @@ def select_customer_news(
             original.get("event_time")
             or original.get("scheduled_at_utc")
             or original.get("scheduled_time")
+            or (timestamp.isoformat() if scheduled and timestamp is not None else None)
         )
         item["published_at"] = (
             original.get("published_at")
