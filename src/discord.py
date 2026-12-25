@@ -1,8 +1,8 @@
-"""Discord webhook delivery for event-based market analysis.
+"""Low-noise Discord delivery for scheduled gold-market deep dives.
 
-Telegram remains the 15-minute live feed. Discord is deliberately event-driven:
-session opens, pre/post high-impact news, and material market-state changes.
-The analysis text is the same deterministic customer narrative used by Telegram.
+The 15-minute engine heartbeat is not a Discord notification cadence. London
+and New York receive full research packets; Asia, high-impact news and material
+structure changes receive compact text-only pulses.
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from src.decision_object import (
     render_trade_plan_card,
 )
 from src.customer_briefing import render_macro_news
+from src.market_calendar import is_holiday_closed
 
 
 def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, Any]:
@@ -76,6 +77,7 @@ def _load_state() -> dict[str, Any]:
     return {
         "sent": payload.get("sent") if isinstance(payload.get("sent"), dict) else {},
         "last_signature": payload.get("last_signature"),
+        "last_structure_alert_at": payload.get("last_structure_alert_at"),
     }
 
 
@@ -124,24 +126,37 @@ def _now_from_parsed(parsed: dict[str, Any]) -> datetime:
     )
 
 
-def _session_due(now: datetime, tz: ZoneInfo, hour: int, minute: int) -> bool:
+def _session_due(
+    now: datetime,
+    tz: ZoneInfo,
+    hour: int,
+    minute: int,
+    *,
+    report_delay_minutes: int = 15,
+) -> bool:
+    """Fire once in a wide heartbeat window, 15 minutes after the local open."""
     local = now.astimezone(tz)
+    if local.weekday() >= 5:
+        return False
     opened = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    elapsed = (local - opened).total_seconds() / 60.0
+    report_at = opened + timedelta(minutes=report_delay_minutes)
+    elapsed = (local - report_at).total_seconds() / 60.0
     return 0.0 <= elapsed < 30.0
 
 
 def _session_events(now: datetime) -> list[dict[str, str]]:
     events: list[dict[str, str]] = []
-    # Tokyo 09:00 JST = 07:00 ICT.
+    if is_holiday_closed(now):
+        return events
+    # Tokyo 09:00 JST. Send a compact Asia pulse after the first 15 minutes.
     if _session_due(now, TOKYO, 9, 0):
-        events.append({"kind": "session", "name": "ASIA", "label": "🌏 ASIA OPEN"})
-    # London 08:00 local; zoneinfo handles DST.
+        events.append({"kind": "session", "name": "ASIA", "label": "🌏 ASIA SESSION PULSE"})
+    # London 08:00 local; the full deep dive is timed for 08:15 local.
     if _session_due(now, LONDON, 8, 0):
-        events.append({"kind": "session", "name": "LONDON", "label": "🇬🇧 LONDON OPEN"})
-    # New York cash/futures session reference: 09:30 local; zoneinfo handles DST.
+        events.append({"kind": "session", "name": "LONDON", "label": "🇬🇧 LONDON DEEP-DIVE"})
+    # New York 09:30 local; the full deep dive is timed for 09:45 local.
     if _session_due(now, NEW_YORK, 9, 30):
-        events.append({"kind": "session", "name": "NEW_YORK", "label": "🇺🇸 NEW YORK OPEN"})
+        events.append({"kind": "session", "name": "NEW_YORK", "label": "🇺🇸 NEW YORK DEEP-DIVE"})
     return events
 
 
@@ -279,13 +294,40 @@ def build_event_plan(
 
     signature = _market_signature(parsed, ai_result)
     previous = memory.get("last_signature")
-    if _is_material_structure_change(previous, signature):
-        local_date = current.astimezone(ICT).date().isoformat()
+    local_date = current.astimezone(ICT).date().isoformat()
+    sent = memory.get("sent") if isinstance(memory.get("sent"), dict) else {}
+    today_structure = [
+        (key, value)
+        for key, value in sent.items()
+        if str(key).startswith(f"structure:{local_date}:")
+    ]
+    try:
+        cooldown_minutes = int(os.environ.get("OI_DISCORD_STRUCTURE_COOLDOWN_MINUTES", "240"))
+    except (TypeError, ValueError):
+        cooldown_minutes = 240
+    cooldown_minutes = min(720, max(60, cooldown_minutes))
+    last_structure = _dt(memory.get("last_structure_alert_at"))
+    if last_structure is None:
+        sent_times = [_dt(value) for _, value in sent.items() if str(_).startswith("structure:")]
+        valid_times = [value for value in sent_times if value is not None]
+        last_structure = max(valid_times) if valid_times else None
+    cooldown_clear = (
+        last_structure is None
+        or (current - last_structure).total_seconds() >= cooldown_minutes * 60
+    )
+    # Keep Discord useful, not noisy: at most two text-only structure changes
+    # per Bangkok calendar day, with a four-hour default cooldown.
+    if (
+        _is_material_structure_change(previous, signature)
+        and cooldown_clear
+        and len(today_structure) < 2
+    ):
         plan.append(
             {
                 "key": f"structure:{local_date}:{signature}",
                 "title": "🚨 MARKET STRUCTURE CHANGE",
                 "context": "STRUCTURE_CHANGE",
+                "signature": signature,
             }
         )
     return plan
