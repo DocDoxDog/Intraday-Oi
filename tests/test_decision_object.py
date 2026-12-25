@@ -1028,7 +1028,7 @@ def test_telegram_always_sends_no_trade_card_when_data_is_invalid(monkeypatch):
     assert len(sent_photos) == 4
 
 
-def test_utility_health_overall_degraded_overrides_explicit_fresh_truth():
+def test_optional_news_degradation_does_not_block_core_market_readiness():
     parsed = _parsed(truth="FRESH")
     parsed["raw_series"]["utility_layer"] = {
         "data_health": {
@@ -1044,8 +1044,8 @@ def test_utility_health_overall_degraded_overrides_explicit_fresh_truth():
         }
     }
     decision = build_decision_object(parsed, {})
-    assert decision.data_truth == "PARTIAL"
-    assert decision.action == "NO TRADE"
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "WAIT"
 
 
 def test_utility_health_critical_spot_stale_overrides_explicit_fresh_truth():
