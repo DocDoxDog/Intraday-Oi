@@ -412,7 +412,23 @@ def merge_expected_expirations(
             row.get(col["code"]) for row in matrix
             if isinstance(row.get(col["code"]), (int, float))
         ]
-        totals[col["code"]] = sum(values) if values else None
+        column_status = str(col.get("gex_status") or "VALID").upper()
+        totals[col["code"]] = (
+            sum(values) if values and column_status == "VALID" else None
+        )
+
+    observed_statuses = [
+        str(col.get("gex_status") or "VALID").upper()
+        for col in observed_columns
+    ]
+    if not observed_columns or not observed_statuses or all(
+        value == "UNKNOWN" for value in observed_statuses
+    ):
+        matrix_status = "UNKNOWN"
+    elif all(value == "VALID" for value in observed_statuses):
+        matrix_status = "VALID"
+    else:
+        matrix_status = "PARTIAL"
 
     expected_missing = [
         item for item in expected
@@ -431,7 +447,7 @@ def merge_expected_expirations(
         "observed_expiration_count": len(observed_columns),
         "expiration_count": len(observed_columns),
         "display_complete": len(display_columns) >= count,
-        "status": "VALID" if matrix and observed_columns else "PARTIAL",
+        "status": matrix_status,
     })
     return out
 
