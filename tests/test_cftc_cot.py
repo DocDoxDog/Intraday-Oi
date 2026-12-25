@@ -123,3 +123,64 @@ def test_cot_52_week_statistics_require_52_observations(tmp_path, monkeypatch):
     assert result["history_complete_52w"] is True
     assert result["managed_money_net_percentile_52w"] is not None
     assert result["managed_money_net_zscore_52w"] is not None
+
+
+def test_cot_refresh_failure_retains_last_verified_weekly_report(tmp_path, monkeypatch):
+    rows = [{
+        "report_date_as_yyyy_mm_dd": "2026-12-08T00:00:00.000",
+        "open_interest_all": "500000",
+        "m_money_positions_long_all": "2000",
+        "m_money_positions_short_all": "1500",
+        "swap_positions_long_all": "1200",
+        "swap__positions_short_all": "800",
+        "prod_merc_positions_long": "900",
+        "prod_merc_positions_short": "1100",
+    }]
+    cache = tmp_path / "cot_state.json"
+    first_time = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(cot, "fetch_cot_rows", lambda **kwargs: rows)
+    first = cot.build_cot_state(now=first_time, cache_path=cache)
+
+    def unavailable(**kwargs):
+        raise cot.CFTCError("CFTC_COT_HTTP_503")
+
+    monkeypatch.setattr(cot, "fetch_cot_rows", unavailable)
+    fallback = cot.build_cot_state(
+        now=datetime(2026, 12, 12, 12, tzinfo=timezone.utc),
+        cache_path=cache,
+    )
+
+    assert first["status"] == "OK"
+    assert fallback["status"] == "OK"  # Report itself is still within its 14-day window.
+    assert fallback["cache_status"] == "STALE_FALLBACK"
+    assert fallback["cache_age_hours"] == 24.0
+    assert fallback["managed_money_net"] == 500.0
+    assert fallback["as_of"] == "2026-12-08T00:00:00+00:00"
+    assert fallback["refresh_error"] == "CFTCError"
+
+
+def test_cot_stale_cache_fallback_preserves_stale_report_label(tmp_path, monkeypatch):
+    rows = [{
+        "report_date_as_yyyy_mm_dd": "2026-12-01T00:00:00.000",
+        "open_interest_all": "500000",
+        "m_money_positions_long_all": "2000",
+        "m_money_positions_short_all": "1500",
+    }]
+    cache = tmp_path / "cot_state.json"
+    monkeypatch.setattr(cot, "fetch_cot_rows", lambda **kwargs: rows)
+    cot.build_cot_state(
+        now=datetime(2026, 12, 3, 12, tzinfo=timezone.utc),
+        cache_path=cache,
+    )
+
+    def unavailable(**kwargs):
+        raise cot.CFTCError("CFTC_COT_HTTP_503")
+
+    monkeypatch.setattr(cot, "fetch_cot_rows", unavailable)
+    result = cot.build_cot_state(
+        now=datetime(2026, 12, 20, 12, tzinfo=timezone.utc),
+        cache_path=cache,
+    )
+    assert result["status"] == "STALE"
+    assert result["cache_status"] == "STALE_FALLBACK"
+    assert result["report_age_days"] == 19.5
