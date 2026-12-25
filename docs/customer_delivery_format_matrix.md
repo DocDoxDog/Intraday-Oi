@@ -118,7 +118,7 @@ CFD {cfd} · Futures {futures}
 LINE media policy:
 - One decision map / primary chart at most for a routine update.
 - Do not send the two gamma-table images and a separate source screenshot together on every cycle.
-- Keep text comfortably below LINE's 5,000 UTF-16-unit per-message limit; split only at paragraph boundaries when necessary.
+- Routine and Daily Plan digests are clipped safely to a single 4,700 UTF-16-unit text message; separate event/news feeds may still split at paragraph boundaries when longer.
 - Daily and weekly posts use one compact text message unless a single image materially improves comprehension.
 - Current implementation has a 50-minute channel cooldown shared through the existing notification setting. Do not change that value as part of a formatting-only rollout. A separate LINE cooldown can be evaluated later with its own configuration and delivery-volume evidence.
 
