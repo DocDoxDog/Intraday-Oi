@@ -8,6 +8,7 @@ real expiration identity.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any
 
 
@@ -22,7 +23,10 @@ class ExpirationIdentity:
 
 
 def _num(value: Any) -> float | None:
-    return float(value) if isinstance(value, (int, float)) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 def _expiry_from_snapshot(snapshot: dict[str, Any]) -> ExpirationIdentity:
