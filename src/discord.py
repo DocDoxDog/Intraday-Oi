@@ -368,8 +368,6 @@ def _compact_event_text(
 ) -> str:
     """One-message text pulse for Asia, critical news and structure changes."""
     context = str(item.get("context") or "").upper()
-    raw = parsed.get("raw_series") or {}
-    state = raw.get("market_state") or {}
     telemetry = getattr(decision, "telemetry", {}) or {}
     action_name = str(getattr(decision, "action", "") or "").upper()
     confidence = str(getattr(decision, "confidence", "") or "").upper()
@@ -930,6 +928,8 @@ def send_event_updates(
             )
             continue
         state["sent"][key] = now.astimezone(UTC).isoformat()   # avoid re-sending part 1 next run
+        if key.startswith("structure:"):
+            state["last_structure_alert_at"] = now.astimezone(UTC).isoformat()
         delivered.append(key)
         print(f"✅ Discord delivered: {key}", flush=True)
 
