@@ -264,3 +264,19 @@ def test_network_text_does_not_treat_unlabeled_or_http_date_as_market_timestamp(
     )
 
     assert evidence == []
+
+def test_network_text_ignores_javascript_switch_case_trade_date_label():
+    from src.quikstrike_heartbeat import extract_timestamp_evidence_from_text
+
+    evidence = extract_timestamp_evidence_from_text(
+        '''
+        switch (field) {
+          case "tradeDate":
+            return "+ this.value;\\r\\n break;";
+          case "settlementDate":
+            return "N/A";
+        }
+        '''
+    )
+
+    assert evidence == []

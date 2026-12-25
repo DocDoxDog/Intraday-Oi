@@ -196,8 +196,20 @@ def extract_timestamp_evidence_from_text(
         for item in evidence
     }
     for match in field_pattern.finditer(text):
+        # A JavaScript switch label such as `case "tradeDate":` is code,
+        # not a data value. Ignore it before parsing the following branch text.
+        prefix = text[max(0, match.start() - 48):match.start()]
+        if re.search(r"\bcase\s*$", prefix, re.IGNORECASE):
+            continue
         field = match.group(1)
         value = match.group(2) or match.group(3) or match.group(4)
+        if not value:
+            continue
+        # Keep only date/time-like values. This rejects code fragments that
+        # happen to follow a switch label or a similarly named identifier.
+        _stamp, precision, _date = _parse_source_value(value.strip())
+        if precision not in {"VERIFIED", "DATE_ONLY"}:
+            continue
         key = (_field_key(field), str(value or "").strip())
         if not key[1] or key in seen:
             continue
