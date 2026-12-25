@@ -411,6 +411,19 @@ def test_structure_alert_has_four_hour_cooldown_and_two_per_ict_day(monkeypatch)
     assert not any(x["context"] == "STRUCTURE_CHANGE" for x in events)
 
 
+def test_scheduled_deep_dive_coalesces_simultaneous_structure_alert(monkeypatch):
+    old_signature = "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"
+    london_open = datetime(2026, 12, 8, 8, 20, tzinfo=timezone.utc)
+    events = discord.build_event_plan(
+        _parsed(),
+        {},
+        now=london_open,
+        state={"sent": {}, "last_signature": old_signature},
+    )
+    assert any(x["context"] == "LONDON" for x in events)
+    assert not any(x["context"] == "STRUCTURE_CHANGE" for x in events)
+
+
 def test_structure_alert_is_allowed_after_cooldown_when_daily_cap_not_reached(monkeypatch):
     monkeypatch.delenv("OI_DISCORD_STRUCTURE_COOLDOWN_MINUTES", raising=False)
     old_signature = "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"
