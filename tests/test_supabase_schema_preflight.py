@@ -102,6 +102,9 @@ class _RpcResponse:
     def __init__(self, data=False):
         self.data = data
 
+    def execute(self):
+        return self
+
 
 class _RpcClient(_Client):
     def __init__(self, failures=None):
