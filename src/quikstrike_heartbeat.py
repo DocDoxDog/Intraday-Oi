@@ -385,6 +385,7 @@ def build_quikstrike_heartbeat(
             else 1 if "html" in content_type
             else 2 if "javascript" in content_type
             else 3 if "xml" in content_type
+            else 4 if "plain" in content_type or "csv" in content_type
             else 8
         )
         return priority, str(row.get("path") or ""), content_type

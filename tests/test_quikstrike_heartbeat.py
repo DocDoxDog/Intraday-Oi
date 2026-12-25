@@ -319,3 +319,27 @@ def test_transport_diagnostics_prioritize_application_endpoints_over_static_asse
         "application/json": 1,
     }
     assert heartbeat["transport_diagnostics"][0]["path"] == "/api/market-data"
+
+
+def test_plain_text_data_endpoints_are_prioritized_over_static_assets():
+    rows = [
+        {"host": "cmegroup-tools.quikstrike.net", "path": f"/static-{idx:02d}.css", "content_type": "text/css", "status": 200}
+        for idx in range(30)
+    ]
+    rows.extend([
+        {"host": "cmegroup-tools.quikstrike.net", "path": "/AjaxPages/TradeDate.aspx", "content_type": "text/plain", "status": 200},
+        {"host": "cmegroup-tools.quikstrike.net", "path": "/AjaxPages/MarketCalendar.aspx", "content_type": "text/csv", "status": 200},
+    ])
+    heartbeat = build_quikstrike_heartbeat(
+        chart_data={},
+        page_heading="OGZ6 (3 DTE)",
+        transport_response_count=32,
+        transport_content_type_counts={"text/css": 30, "text/plain": 1, "text/csv": 1},
+        transport_headers=rows,
+    )
+
+    paths = [row["path"] for row in heartbeat["transport_diagnostics"]]
+
+    assert "/AjaxPages/TradeDate.aspx" in paths
+    assert "/AjaxPages/MarketCalendar.aspx" in paths
+    assert paths[0] == "/AjaxPages/MarketCalendar.aspx" or paths[0] == "/AjaxPages/TradeDate.aspx"

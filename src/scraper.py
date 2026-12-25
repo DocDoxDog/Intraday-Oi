@@ -402,7 +402,7 @@ def _listen_quikstrike_responses(page, source_url: str) -> dict:
                 capture["timestamp_evidence"].extend(
                     extract_timestamp_evidence(response.json(), source="NETWORK_JSON")
                 )
-            elif any(token in content_type.lower() for token in ("html", "javascript", "xml")):
+            elif any(token in content_type.lower() for token in ("html", "javascript", "xml", "plain", "csv")):
                 body_text = response.text()
                 if len(body_text) <= 2_000_000:
                     capture["timestamp_evidence"].extend(
