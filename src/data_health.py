@@ -8,6 +8,7 @@ supplemental evidence and do not need cross-provider timestamp synchronization.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from typing import Any
 
 from .market_snapshot import num, ts
@@ -15,6 +16,12 @@ from .market_snapshot import num, ts
 
 MAX_SOURCE_AGE_SECONDS = 900
 MAX_FUTURE_SKEW_SECONDS = 30
+# OI/settlement data follows a session cadence, not the 15-minute scrape cadence.
+# Three days tolerate weekends while still failing closed on a frozen source.
+try:
+    MAX_QUIKSTRIKE_SOURCE_AGE_SECONDS = max(900, int(os.environ.get("QUIKSTRIKE_MAX_SOURCE_AGE_SECONDS", "259200")))
+except (TypeError, ValueError):
+    MAX_QUIKSTRIKE_SOURCE_AGE_SECONDS = 259200
 # QuikStrike is the single authority for the OI/GEX market-decision packet.
 CRITICAL_SOURCES = ("FUTURES", "OI", "GEX")
 TIMEFRAME_MINUTES = {
@@ -46,6 +53,47 @@ def _latest_ohlc_timestamp(technical: dict[str, Any]) -> Any:
     return max(candidates).isoformat() if candidates else None
 
 
+def _content_heartbeat(current: dict[str, Any], history: dict[str, Any] | None, now: datetime) -> dict[str, Any]:
+    """Compare the current OI payload fingerprint with persisted hourly samples.
+
+    Equal payloads are diagnostic only: settlement/OI can legitimately remain
+    unchanged within a session, so content equality alone never blocks a trade.
+    """
+    fingerprint = str(current.get("content_fingerprint") or "")
+    captured = ts(current.get("captured_at")) or now
+    previous = []
+    for label in ("hour_ago", "two_hours_ago"):
+        record = (history or {}).get(label)
+        if not isinstance(record, dict):
+            continue
+        previous_raw = record.get("raw_series") or {}
+        if not isinstance(previous_raw, dict):
+            continue
+        prior = previous_raw.get("quikstrike_heartbeat") or {}
+        prior_fingerprint = str(prior.get("content_fingerprint") or "")
+        prior_captured = ts(prior.get("captured_at") or record.get("captured_at"))
+        if prior_fingerprint and prior_captured:
+            previous.append({
+                "source": label,
+                "fingerprint": prior_fingerprint,
+                "captured_at": prior_captured,
+            })
+    if not fingerprint or not previous:
+        return {"status": "NO_HISTORY", "previous_samples": len(previous), "unchanged_samples": 0, "unchanged_seconds": None}
+    matching = [row for row in previous if row["fingerprint"] == fingerprint]
+    if not matching:
+        return {"status": "CHANGED", "previous_samples": len(previous), "unchanged_samples": 0, "unchanged_seconds": 0}
+    oldest = min(row["captured_at"] for row in matching)
+    unchanged_seconds = max(0.0, (captured - oldest).total_seconds())
+    return {
+        "status": "UNCHANGED",
+        "previous_samples": len(previous),
+        "unchanged_samples": len(matching),
+        "unchanged_seconds": round(unchanged_seconds, 1),
+        "oldest_matching_capture": oldest.isoformat(),
+    }
+
+
 def build_data_health(
     parsed: dict[str, Any],
     history: dict[str, Any] | None = None,
@@ -74,6 +122,30 @@ def build_data_health(
         or raw.get("delivery_price_snapshot")
         or {}
     )
+    heartbeat = raw.get("quikstrike_heartbeat")
+    heartbeat_present = isinstance(heartbeat, dict)
+    heartbeat_status = str((heartbeat or {}).get("timestamp_status") or "MISSING").upper()
+    heartbeat_timestamp = ts((heartbeat or {}).get("source_timestamp"))
+    if heartbeat_present:
+        decision_timestamp = heartbeat_timestamp
+        decision_age_limit = MAX_QUIKSTRIKE_SOURCE_AGE_SECONDS
+        if heartbeat_status == "VERIFIED" and heartbeat_timestamp is None:
+            heartbeat_forced_status = "INVALID"
+        elif heartbeat_status == "DATE_ONLY":
+            heartbeat_forced_status = "PARTIAL"
+        elif heartbeat_status in {"MISSING", "UNVERIFIED"}:
+            heartbeat_forced_status = "UNKNOWN"
+        elif heartbeat_status != "VERIFIED":
+            heartbeat_forced_status = "INVALID"
+        else:
+            heartbeat_forced_status = None
+        content_heartbeat = _content_heartbeat(heartbeat, history, now)
+    else:
+        # Compatibility for pre-instrumentation snapshots and isolated unit callers.
+        decision_timestamp = snapshot_time
+        decision_age_limit = max_age_seconds
+        heartbeat_forced_status = None
+        content_heartbeat = {"status": "NOT_INSTRUMENTED", "previous_samples": 0, "unchanged_samples": 0, "unchanged_seconds": None}
     checks: list[dict[str, Any]] = []
 
     def add(
@@ -89,7 +161,7 @@ def build_data_health(
         age = (now - stamp).total_seconds() if stamp is not None else None
         forced = str(forced_status or "").upper()
         limit = age_limit_seconds if age_limit_seconds is not None else max_age_seconds
-        if forced in {"INVALID", "MISSING", "UNAVAILABLE"}:
+        if forced in {"INVALID", "MISSING", "UNAVAILABLE", "UNKNOWN", "PARTIAL"}:
             status = forced
         elif stamp is not None and age is not None and age < -MAX_FUTURE_SKEW_SECONDS:
             status = "INVALID"
@@ -160,14 +232,46 @@ def build_data_health(
         forced_status=basis_forced_status,
     )
 
-    # All required decision fields inherit exactly the same QuikStrike
-    # snapshot timestamp. No cross-provider timestamp equality is required.
+    if heartbeat_present:
+        add(
+            "QUIKSTRIKE_HEARTBEAT",
+            heartbeat_status == "VERIFIED" and heartbeat_timestamp is not None,
+            "QuikStrike",
+            heartbeat_timestamp,
+            detail={
+                "timestamp_status": heartbeat_status,
+                "captured_at": heartbeat.get("captured_at"),
+                "selected_field": heartbeat.get("selected_timestamp_field"),
+                "selected_source": heartbeat.get("selected_timestamp_source"),
+                "source_trade_date": heartbeat.get("source_trade_date"),
+                "content_fingerprint": heartbeat.get("content_fingerprint"),
+                "content_status": content_heartbeat.get("status"),
+                "content_unchanged_seconds": content_heartbeat.get("unchanged_seconds"),
+                "data_object_id": heartbeat.get("data_object_id"),
+                "transport_diagnostics": heartbeat.get("transport_diagnostics") or [],
+                "policy": "SOURCE_TIMESTAMP_ONLY_HTTP_HEADERS_ARE_DIAGNOSTIC",
+            },
+            forced_status=heartbeat_forced_status,
+            age_limit_seconds=decision_age_limit,
+        )
+
+    # All required decision fields inherit one source-asserted QuikStrike time.
+    # Legacy payloads without heartbeat metadata retain the capture-time fallback.
+    decision_detail = {
+        "authority": "QUIKSTRIKE_DECISION_SNAPSHOT",
+        "timestamp_status": heartbeat_status if heartbeat_present else "LEGACY_CAPTURE_TIME",
+        "captured_at": snapshot_time.isoformat() if snapshot_time else None,
+        "content_fingerprint": (heartbeat or {}).get("content_fingerprint"),
+        "content_status": content_heartbeat.get("status"),
+    }
     add(
         "FUTURES",
         num(parsed.get("future_price")) is not None,
         "QuikStrike",
-        snapshot_time,
-        detail={"authority": "QUIKSTRIKE_DECISION_SNAPSHOT"},
+        decision_timestamp,
+        detail=decision_detail,
+        forced_status=heartbeat_forced_status,
+        age_limit_seconds=decision_age_limit,
     )
     totals = raw.get("totals") or {}
     oi_rows = raw.get("oi_positioning_rows") or raw.get("strike_rows") or []
@@ -179,8 +283,10 @@ def build_data_health(
         "OI",
         has_oi or num(totals.get("open_interest_view_total")) is not None,
         "QuikStrike",
-        snapshot_time,
-        detail={"authority": "QUIKSTRIKE_DECISION_SNAPSHOT"},
+        decision_timestamp,
+        detail=decision_detail,
+        forced_status=heartbeat_forced_status,
+        age_limit_seconds=decision_age_limit,
     )
 
     gex = raw.get("gex") or {}
@@ -188,11 +294,10 @@ def build_data_health(
         "GEX",
         bool(gex.get("rows")) and num(gex.get("net_gex")) is not None,
         "QuikStrike",
-        snapshot_time,
-        detail={
-            "authority": "QUIKSTRIKE_DECISION_SNAPSHOT",
-            "source_status": gex.get("status"),
-        },
+        decision_timestamp,
+        detail={**decision_detail, "source_status": gex.get("status")},
+        forced_status=heartbeat_forced_status,
+        age_limit_seconds=decision_age_limit,
     )
     # IV is useful context but is not allowed to veto a valid Futures/OI/GEX
     # packet by itself.
@@ -374,13 +479,21 @@ def build_data_health(
         "critical_sources": list(CRITICAL_SOURCES),
         "freshness_anchor": {
             "source": "QuikStrike",
-            "timestamp": snapshot_time.isoformat() if snapshot_time else None,
-            "max_age_seconds": max_age_seconds,
+            "timestamp": decision_timestamp.isoformat() if decision_timestamp else None,
+            "captured_at": snapshot_time.isoformat() if snapshot_time else None,
+            "timestamp_status": heartbeat_status if heartbeat_present else "LEGACY_CAPTURE_TIME",
+            "selected_field": (heartbeat or {}).get("selected_timestamp_field"),
+            "source_trade_date": (heartbeat or {}).get("source_trade_date"),
+            "content_fingerprint": (heartbeat or {}).get("content_fingerprint"),
+            "content_status": content_heartbeat.get("status"),
+            "content_unchanged_seconds": content_heartbeat.get("unchanged_seconds"),
+            "max_age_seconds": decision_age_limit,
         },
         "execution_status": "READY" if execution_ready else "WAIT_PRICE_REFERENCE",
         "execution_sources": list(execution_sources),
         "execution_reasons": execution_reasons,
         "checks": checks,
+        "content_heartbeat": content_heartbeat,
         "missing": [row["name"] for row in checks if row["status"] == "MISSING"],
         "stale": [row["name"] for row in checks if row["status"] == "STALE"],
         "unknown": [row["name"] for row in checks if row["status"] == "UNKNOWN"],
@@ -397,4 +510,5 @@ __all__ = [
     "CRITICAL_SOURCES",
     "TIMEFRAME_MINUTES",
     "DECISION_TIMEFRAMES",
+    "MAX_QUIKSTRIKE_SOURCE_AGE_SECONDS",
 ]

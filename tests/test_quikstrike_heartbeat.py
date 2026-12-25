@@ -83,3 +83,19 @@ def test_content_fingerprint_is_stable_for_same_chart_and_changes_with_payload()
 
     assert first["content_fingerprint"] == repeated["content_fingerprint"]
     assert first["content_fingerprint"] != changed["content_fingerprint"]
+
+
+def test_verified_as_of_is_preferred_when_higher_priority_last_updated_is_unparseable():
+    evidence = [
+        {"source": "DOM_TEXT", "field": "Last Updated", "value": "not a timestamp"},
+        {"source": "NETWORK_JSON", "field": "asOf", "value": "2026-12-25T17:55:00Z"},
+    ]
+    heartbeat = build_quikstrike_heartbeat(
+        chart_data={"strike_rows": []},
+        page_heading="Gold Options",
+        timestamp_evidence=evidence,
+    )
+
+    assert heartbeat["timestamp_status"] == "VERIFIED"
+    assert heartbeat["source_timestamp"] == "2026-12-25T17:55:00+00:00"
+    assert heartbeat["selected_timestamp_field"] == "asOf"

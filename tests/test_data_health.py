@@ -46,9 +46,10 @@ def _parsed(*, spot_timestamp, news_status="NO_NEWS"):
     }
 
 
-def _health(parsed, *, checked_at=None, max_age_seconds=900):
+def _health(parsed, *, checked_at=None, max_age_seconds=900, history=None):
     return build_data_health(
         parsed,
+        history=history,
         checked_at=checked_at or parsed["observed_at"],
         max_age_seconds=max_age_seconds,
     )
@@ -310,3 +311,66 @@ def test_quikstrike_source_timestamp_older_than_session_tolerance_is_stale():
     assert all(by_name[name]["status"] == "STALE" for name in ("FUTURES", "OI", "GEX"))
     assert health["decision_status"] == "STALE"
     assert health["fail_closed"] is True
+
+
+def test_unchanged_oi_fingerprint_is_reported_but_not_a_veto_with_fresh_source_time():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "version": "quikstrike-heartbeat-v1",
+        "captured_at": parsed["observed_at"],
+        "timestamp_status": "VERIFIED",
+        "source_timestamp": "2026-12-25T11:55:00+00:00",
+        "content_fingerprint": "identical-oi-payload",
+    }
+    history = {
+        "hour_ago": {
+            "captured_at": "2026-12-25T11:00:00+00:00",
+            "raw_series": {
+                "quikstrike_heartbeat": {
+                    "captured_at": "2026-12-25T11:00:00+00:00",
+                    "content_fingerprint": "identical-oi-payload",
+                }
+            },
+        },
+        "two_hours_ago": {
+            "captured_at": "2026-12-25T10:00:00+00:00",
+            "raw_series": {
+                "quikstrike_heartbeat": {
+                    "captured_at": "2026-12-25T10:00:00+00:00",
+                    "content_fingerprint": "identical-oi-payload",
+                }
+            },
+        },
+    }
+
+    health = _health(parsed, history=history)
+
+    assert health["content_heartbeat"]["status"] == "UNCHANGED"
+    assert health["content_heartbeat"]["previous_samples"] == 2
+    assert health["content_heartbeat"]["unchanged_samples"] == 2
+    assert health["content_heartbeat"]["unchanged_seconds"] == 7200.0
+    assert health["decision_status"] == "HEALTHY"
+    assert health["fail_closed"] is False
+
+
+def test_changed_oi_fingerprint_is_visible_against_previous_snapshot():
+    parsed = _parsed(spot_timestamp="2026-12-25T11:59:55+00:00")
+    parsed["raw_series"]["quikstrike_heartbeat"] = {
+        "version": "quikstrike-heartbeat-v1",
+        "captured_at": parsed["observed_at"],
+        "timestamp_status": "VERIFIED",
+        "source_timestamp": "2026-12-25T11:55:00+00:00",
+        "content_fingerprint": "new-oi-payload",
+    }
+    history = {
+        "hour_ago": {
+            "captured_at": "2026-12-25T11:00:00+00:00",
+            "raw_series": {"quikstrike_heartbeat": {"content_fingerprint": "old-oi-payload"}},
+        }
+    }
+
+    health = _health(parsed, history=history)
+
+    assert health["content_heartbeat"]["status"] == "CHANGED"
+    assert health["content_heartbeat"]["unchanged_samples"] == 0
+    assert health["decision_status"] == "HEALTHY"

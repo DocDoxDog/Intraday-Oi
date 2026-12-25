@@ -6,7 +6,7 @@ market-data timestamps.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import re
@@ -29,7 +29,6 @@ _FIELD_PRIORITY = {
     "settlementdate": 5,
     "tradedate": 6,
 }
-_DATE_ONLY_FIELDS = {"settlementdate", "tradedate"}
 _DATETIME_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
     "%Y-%m-%d %H:%M",
@@ -133,7 +132,6 @@ def extract_timestamp_evidence(payload: Any, *, source: str = "JSON", limit: int
         if isinstance(node, dict):
             for key, value in node.items():
                 normalized = _field_key(key)
-                candidate_field = normalized if normalized in _FIELD_PRIORITY else inherited_field
                 child_path = f"{path}.{key}"
                 if normalized in _FIELD_PRIORITY and not isinstance(value, (dict, list)):
                     found.append({
@@ -236,7 +234,7 @@ def build_quikstrike_heartbeat(
                 "trade_date": trade_date,
             },
         ))
-    ranked.sort(key=lambda row: (row[0], row[1]))
+    ranked.sort(key=lambda row: (row[1], row[0]))
     selected = ranked[0][2] if ranked else None
     if selected and selected["precision"] == "VERIFIED" and selected["source_timestamp"]:
         timestamp_status = "VERIFIED"
