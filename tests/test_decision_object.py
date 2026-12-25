@@ -1026,3 +1026,58 @@ def test_telegram_always_sends_no_trade_card_when_data_is_invalid(monkeypatch):
     assert "คำสั่งใหม่:</b> ไม่มี" in sent_text[1]
     assert all(level not in sent_text[1] for level in ("Entry:", "SL:", "TP1:", "TP5:"))
     assert len(sent_photos) == 4
+
+
+def test_utility_health_overall_degraded_overrides_explicit_fresh_truth():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "status": "DEGRADED",
+            "overall": "DEGRADED",
+            "fail_closed": False,
+            "critical_sources": ["CFD", "FUTURES", "BASIS"],
+            "missing": ["NEWS"],
+            "stale": [],
+            "invalid": [],
+            "checks": [{"name": "NEWS", "status": "MISSING"}],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    assert decision.data_truth == "PARTIAL"
+    assert decision.action == "NO TRADE"
+
+
+def test_utility_health_critical_spot_stale_overrides_explicit_fresh_truth():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "status": "DEGRADED",
+            "overall": "DEGRADED",
+            "fail_closed": True,
+            "critical_sources": ["CFD", "FUTURES", "BASIS"],
+            "missing": [],
+            "stale": ["CFD"],
+            "invalid": [],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    assert decision.data_truth == "STALE"
+    assert decision.action == "NO TRADE"
+
+
+def test_utility_health_critical_source_missing_is_invalid():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "status": "DEGRADED",
+            "overall": "DEGRADED",
+            "fail_closed": True,
+            "critical_sources": ["CFD", "FUTURES", "BASIS"],
+            "missing": ["CFD"],
+            "stale": [],
+            "invalid": [],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    assert decision.data_truth == "INVALID"
+    assert decision.action == "NO TRADE"
