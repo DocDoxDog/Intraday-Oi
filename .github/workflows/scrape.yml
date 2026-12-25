@@ -199,33 +199,12 @@ jobs:
 
           python -m pip install pytest
 
-      - name: Supabase service preflight (non-blocking)
+      - name: Supabase schema preflight (non-blocking)
+        continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
-          python - <<'PY'
-          import os
-          from supabase import create_client
-
-          client = create_client(
-              os.environ["SUPABASE_URL"],
-              os.environ["SUPABASE_SERVICE_ROLE_KEY"],
-          )
-          try:
-              response = (
-                  client.table("market_bars")
-                  .select("bar_time")
-                  .order("bar_time", desc=True)
-                  .limit(1)
-                  .execute()
-              )
-              latest = (response.data or [{}])[0].get("bar_time")
-              print(f"✅ Supabase preflight OK latest_market_bar={latest}")
-          except Exception as exc:
-              # Supabase 402 must not stop live analysis or the owner-only emergency Telegram path.
-              print(f"🟠 Supabase preflight unavailable; continuing degraded: {exc}")
-          PY
+        run: python scripts/supabase_schema_preflight.py
 
       - name: Smoke-test package imports and local supaBOT core
         run: |
@@ -330,3 +309,43 @@ jobs:
             .runtime/news_daily_delivery.json
             .runtime/cot_state.json
           key: intraday-oi-state-main-${{ github.run_id }}
+
+      - name: Enforce persistence health after customer delivery
+        if: always()
+        run: |
+          # Values are written by the earlier preflight to GITHUB_ENV, so read
+          # them from the runner environment rather than expression-time context.
+          status="${OI_SUPABASE_PREFLIGHT_STATUS:-UNKNOWN}"
+          critical_status="${OI_SUPABASE_PREFLIGHT_CRITICAL_STATUS:-DEGRADED}"
+          missing="${OI_SUPABASE_PREFLIGHT_MISSING:-}"
+          unavailable="${OI_SUPABASE_PREFLIGHT_UNAVAILABLE:-}"
+          rpc_unavailable="${OI_SUPABASE_PREFLIGHT_RPC_UNAVAILABLE:-}"
+          {
+            echo "## Final persistence gate"
+            echo ""
+            echo "**Supabase schema status:** ${status}"
+            echo "**Critical persistence status:** ${critical_status}"
+            if [ -n "${missing}" ]; then
+              echo ""
+              echo "**Missing tables:** ${missing}"
+            fi
+            if [ -n "${unavailable}" ]; then
+              echo ""
+              echo "**Tables not verified:** ${unavailable}"
+            fi
+            if [ -n "${rpc_unavailable}" ]; then
+              echo ""
+              echo "**Delivery RPCs not verified:** ${rpc_unavailable}"
+            fi
+            echo ""
+            echo "This gate runs after the live analysis, customer delivery, archive attempt and durable state save."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$critical_status" != "HEALTHY" ]; then
+            echo "::error::Supabase core persistence contract is ${critical_status}; live delivery and state preservation have already been attempted."
+            exit 1
+          fi
+          if [ "$status" = "PARTIAL" ]; then
+            echo "::warning::Optional research persistence is partial; core live persistence is healthy."
+          fi
+          echo "✅ Supabase core persistence contract is healthy"
