@@ -114,15 +114,33 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
     runtime_status = str(runtime.get("status") or "").upper()
     issues = [str(x).upper() for x in (runtime.get("issues") or [])]
     critical = runtime.get("critical_fields") or {}
+    # Legacy runtime packets also listed CFD/Spot fields under critical_fields.
+    # Only QuikStrike Futures and the shared capture clock determine market
+    # truth; Basis and the delivery Spot quote have independent execution gates.
+    market_critical = (
+        {
+            key: value for key, value in critical.items()
+            if str(key).lower() in {"future_price", "futures", "observed_at"}
+        }
+        if isinstance(critical, dict)
+        else {}
+    )
 
     stale_critical = any(
         str(value).upper() in {"STALE", "EXPIRED"}
-        for value in critical.values()
-    ) if isinstance(critical, dict) else False
+        for value in market_critical.values()
+    )
     invalid_critical = any(
         str(value).upper() in {"INVALID", "MISSING", "FALSE"}
-        for value in critical.values()
-    ) if isinstance(critical, dict) else False
+        for value in market_critical.values()
+    )
+    core_issues = [
+        issue for issue in issues
+        if issue.startswith((
+            "FUTURES_", "QUIKSTRIKE_", "OBSERVED_AT_", "MARKET_STATE_",
+            "RUNTIME_GUARD_", "OI_", "GEX_",
+        ))
+    ]
 
     # Utility Layer publishes the canonical health packet under data_health.
     # Older producers put a status field directly on market_state. Read both
@@ -145,7 +163,7 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
     health_stale = {str(x).upper() for x in (health.get("stale") or [])}
     health_invalid = {str(x).upper() for x in (health.get("invalid") or [])}
     critical_sources = {
-        str(x).upper() for x in (health.get("critical_sources") or ("CFD", "FUTURES", "BASIS"))
+        str(x).upper() for x in (health.get("critical_sources") or ("FUTURES", "OI", "GEX"))
     }
     critical_missing = bool(health_missing & critical_sources)
     critical_stale = bool(health_stale & critical_sources)
@@ -153,7 +171,7 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
     health_fail_closed = bool(health.get("fail_closed"))
 
     if (
-        any("STALE" in issue or "EXPIRED" in issue for issue in issues)
+        any("STALE" in issue or "EXPIRED" in issue for issue in core_issues)
         or stale_critical
         or critical_stale
         or health_status in {"STALE", "EXPIRED"}
@@ -165,7 +183,7 @@ def _truth(parsed: dict[str, Any]) -> tuple[str, dict[str, str]]:
         or critical_missing
         or any(
             token in issue
-            for issue in issues
+            for issue in core_issues
             for token in ("MISSING", "INVALID")
         )
         or runtime_status in {"BLOCKED", "FAILED", "INVALID"}
