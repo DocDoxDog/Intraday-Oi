@@ -74,7 +74,7 @@ def build_data_health(
         stamp = ts(source_timestamp)
         age = (now - stamp).total_seconds() if stamp is not None else None
         forced = str(forced_status or "").upper()
-        if forced in {"INVALID", "MISSING"}:
+        if forced in {"INVALID", "MISSING", "UNAVAILABLE"}:
             status = forced
         elif stamp is not None and age is not None and age < -MAX_FUTURE_SKEW_SECONDS:
             status = "INVALID"
@@ -220,12 +220,14 @@ def build_data_health(
         latest_final = ts(payload.get("latest_final_time"))
         latest_any = ts(payload.get("latest_event_time"))
 
+        is_decision_timeframe = timeframe in DECISION_TIMEFRAMES
         if source_status != "VALID":
-            forced = "MISSING"
+            forced = "MISSING" if is_decision_timeframe else "UNAVAILABLE"
             timestamp = latest_any
         elif latest_final is None:
-            # A forming candle is visible but not yet a completed observation.
-            forced = "PARTIAL"
+            # A forming decision candle is partial; an optional timeframe
+            # without a final bar is visible but not a decision blocker.
+            forced = "PARTIAL" if is_decision_timeframe else "UNAVAILABLE"
             timestamp = latest_any
         else:
             forced = None
@@ -255,12 +257,13 @@ def build_data_health(
         if checks[-1]["status"] != "LIVE":
             missing_timeframes.append(timeframe)
 
+    required_timeframe_states = [
+        timeframe_statuses.get(tf, "MISSING")
+        for tf in DECISION_TIMEFRAMES
+    ]
     time_series_status = (
-        "MISSING" if not valid_timeframes
-        else "LIVE" if all(
-            timeframe_statuses.get(tf) == "LIVE"
-            for tf in TIMEFRAME_MINUTES
-        )
+        "MISSING" if not any(state == "LIVE" for state in required_timeframe_states)
+        else "LIVE" if all(state == "LIVE" for state in required_timeframe_states)
         else "PARTIAL"
     )
     series_stamp = max(latest_final_times).isoformat() if latest_final_times else None
@@ -279,6 +282,10 @@ def build_data_health(
             "timeframes_missing_or_stale": [
                 tf for tf, status in timeframe_statuses.items()
                 if status in {"MISSING", "STALE", "UNKNOWN", "INVALID"}
+            ],
+            "timeframes_unavailable_optional": [
+                tf for tf, status in timeframe_statuses.items()
+                if status == "UNAVAILABLE"
             ],
             "decision_timeframes": list(DECISION_TIMEFRAMES),
         },
@@ -324,6 +331,7 @@ def build_data_health(
         "unknown": [row["name"] for row in checks if row["status"] == "UNKNOWN"],
         "invalid": [row["name"] for row in checks if row["status"] == "INVALID"],
         "partial": [row["name"] for row in checks if row["status"] == "PARTIAL"],
+        "unavailable": [row["name"] for row in checks if row["status"] == "UNAVAILABLE"],
         "critical_sources": list(CRITICAL_SOURCES),
         "fail_closed": not critical_live,
         "checked_at": now.isoformat(),
