@@ -59,7 +59,8 @@ def build_data_health(
     required Futures/OI/GEX decision packet. Twelve Data Spot/Basis, OHLC,
     timeframe bars and news retain their own diagnostic timestamps, but are
     not forced to match the QuikStrike capture timestamp. A separate
-    execution_status reports whether CFD price conversion is ready.
+    execution_status reports whether the Futures-to-CFD Basis transform is
+    ready; the last-mile Spot quote is validated by the separate delivery gate.
     """
     observed_at = parsed.get("observed_at") or parsed.get("retrieved_at")
     snapshot_time = ts(observed_at)
