@@ -74,7 +74,7 @@ def test_same_view_is_stored_once():
 
     parsed = {
         "cfd_price": 4300.0, "future_price": 4310.0, "observed_at": datetime.now(timezone.utc).isoformat(),
-        "raw_series": {"market_state": {"technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}}}},
+        "raw_series": {"market_state": {"data_health": {"status": "OK"}, "technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}}}},
     }
     client = _Client()
     decision = build_decision_object(parsed, {})
