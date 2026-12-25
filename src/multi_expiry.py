@@ -293,11 +293,11 @@ def summarize_gamma_zones(gamma_matrix: dict[str, Any]) -> dict[str, Any]:
         "selection_method": "local_prominence_tiered_selection_with_robust_noise_floor_and_spacing",
         "status": (
             "UNKNOWN" if not aggregate
-            else "VALID" if any(
-                str(col.get("gex_status") or "VALID").upper() == "VALID"
+            else "PARTIAL" if any(
+                str(col.get("gex_status") or "VALID").upper() != "VALID"
                 for col in columns
             )
-            else "UNKNOWN"
+            else "VALID"
         ),
         "excluded_expirations": [
             str(col.get("code"))
