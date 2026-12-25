@@ -131,3 +131,54 @@ def test_history_delta_reports_actual_previous_snapshot_interval():
     assert result["history_delta_since_previous_snapshot"]["interval_seconds"] == 900
     assert result["history_delta_since_previous_snapshot"]["interval_label"] == "UNDER_30M"
     assert result["history_delta_1h"]["interval_seconds"] == 900
+
+
+def test_runtime_oi_pipeline_derives_delta_oi_before_flow_hypotheses():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80}
+            ]
+        },
+    }
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4305,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 160, "oiPut": 100}
+            ]
+        },
+    }
+    current = enrich_positioning(current, baseline)
+    result = enrich_intelligence(current, baseline)
+    raw = result["raw_series"]
+
+    assert raw["oi_positioning_rows"][0]["oi_delta_call"] == 60
+    assert raw["oi_positioning_rows"][0]["oi_delta_put"] == 20
+    assert raw["flow_hypotheses"]["events"][0]["positioning_state"] == "OI_EXPANSION"
+    assert raw["flow_hypotheses"]["events"][0]["classification_type"] == "OBSERVED_PATTERN_NOT_SIGNED_FLOW"
+
+
+def test_oi_migration_does_not_reuse_the_same_increase_pool():
+    result = oi_migration(
+        [
+            {"strike": 4300, "oiCall": 100},
+            {"strike": 4350, "oiCall": 100},
+            {"strike": 4400, "oiCall": 0},
+        ],
+        [
+            {"strike": 4300, "oiCall": 0},
+            {"strike": 4350, "oiCall": 0},
+            {"strike": 4400, "oiCall": 100},
+        ],
+    )
+    shifts = result["shifts"]
+    assert sum(row["estimated_oi"] for row in shifts) == 100
+    assert result["totals"]["call"]["matched_oi"] == 100
+    assert result["totals"]["call"]["unmatched_decrease_oi"] == 100
+    assert result["totals"]["call"]["unmatched_increase_oi"] == 0
