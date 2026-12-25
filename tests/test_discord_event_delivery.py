@@ -421,7 +421,58 @@ def test_scheduled_deep_dive_coalesces_simultaneous_structure_alert(monkeypatch)
         state={"sent": {}, "last_signature": old_signature},
     )
     assert any(x["context"] == "LONDON" for x in events)
-    assert not any(x["context"] == "STRUCTURE_CHANGE" for x in events)
+    assert any(x["context"] == "STRUCTURE_CHANGE" for x in events)
+
+
+def test_successful_deep_dive_coalesces_same_heartbeat_structure_pulse(monkeypatch):
+    sent = []
+    old_signature = "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"
+    state = {"sent": {}, "last_signature": old_signature}
+
+    def fake_post(url, **kw):
+        sent.append(kw)
+        return _Resp(204)
+
+    delivered, final_state = _run_event(
+        monkeypatch,
+        fake_post,
+        state=state,
+        observed_at="2026-12-08T08:20:00+00:00",
+        images=[
+            ("01_gamma.png", b"1"), ("02_gamma_full.png", b"2"),
+            ("03_oi_source.png", b"3"), ("04_market_story_m15.png", b"4"),
+            ("05_chart_h1.png", b"5"), ("06_smc_structure.png", b"6"),
+        ],
+    )
+    assert delivered == ["session:LONDON:2026-12-08"]
+    assert any(key.startswith("structure:") for key in final_state["sent"])
+    assert not any(
+        "MARKET STRUCTURE CHANGE" in (call.get("json") or {}).get("content", "")
+        for call in sent
+    )
+
+
+def test_structure_alert_is_not_suppressed_when_deep_dive_bundle_is_missing(monkeypatch):
+    sent = []
+    old_signature = "BEARISH|SELL|INSIDE|NEGATIVE|WAITING|OFF"
+    state = {"sent": {}, "last_signature": old_signature}
+
+    def fake_post(url, **kw):
+        sent.append(kw)
+        return _Resp(204)
+
+    delivered, final_state = _run_event(
+        monkeypatch,
+        fake_post,
+        state=state,
+        observed_at="2026-12-08T08:20:00+00:00",
+        images=[],
+    )
+    assert not any(key.startswith("session:") for key in delivered)
+    assert any(key.startswith("structure:") for key in delivered)
+    assert len(sent) == 1
+    assert "MARKET STRUCTURE CHANGE" in sent[0]["json"]["content"]
+    assert final_state["last_signature"] != old_signature
 
 
 def test_structure_alert_is_allowed_after_cooldown_when_daily_cap_not_reached(monkeypatch):
