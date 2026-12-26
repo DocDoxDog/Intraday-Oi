@@ -11,7 +11,7 @@ def _payload(**overrides):
         "price_source": "twelve_data",
         "price_timestamp": "2026-12-04T10:29:00+00:00",
         "price_source_status": {"status": "LIVE", "source": "twelve_data"},
-        "technical_context": {"ohlcv": {"m1": [{"bar_time": "2026-12-04T10:29:00+00:00", "open": 3788, "high": 3789, "low": 3787, "close": 3788}]}, "data_quality": {"status": "VALID", "timeframes": {"h4": {"status": "VALID"}, "h1": {"status": "VALID"}, "m15": {"status": "VALID"}, "m5": {"status": "VALID"}}}},
+        "technical_context": {"ohlcv": {"m1": [{"bar_time": "2026-12-04T10:29:00+00:00", "open": 3788, "high": 3789, "low": 3787, "close": 3788}]}, "data_quality": {"status": "VALID", "timeframes": {"h4": {"status": "VALID", "latest": "2026-12-04T10:29:00+00:00"}, "h1": {"status": "VALID", "latest": "2026-12-04T10:29:00+00:00"}, "m15": {"status": "VALID", "latest": "2026-12-04T10:29:00+00:00"}, "m5": {"status": "VALID", "latest": "2026-12-04T10:29:00+00:00"}}}},
         "observed_at": "2026-12-04T10:15:00+00:00",
         "raw_series": {
             "market_state": {
@@ -39,6 +39,14 @@ def test_missing_canonical_twelve_data_price_blocks_customer_delivery():
     out = audit_runtime_payload(_payload(market_price=None, spot_price=None), now=datetime(2026, 12, 4, 10, 30, tzinfo=timezone.utc))
     assert out["status"] == "BLOCKED"
     assert "TWELVEDATA_PRICE_MISSING" in out["issues"]
+
+def test_stale_required_twelve_data_timeframe_blocks_customer_delivery():
+    payload = _payload()
+    payload["technical_context"]["data_quality"]["timeframes"]["m5"]["latest"] = "2026-12-04T10:00:00+00:00"
+    out = audit_runtime_payload(payload, now=datetime(2026, 12, 4, 10, 30, tzinfo=timezone.utc))
+    assert out["status"] == "BLOCKED"
+    assert "TWELVEDATA_OHLC_M5_STALE" in out["issues"]
+
 
 def test_degraded_twelve_data_ohlc_blocks_customer_delivery():
     payload = _payload()
