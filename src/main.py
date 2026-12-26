@@ -2312,6 +2312,7 @@ def run():
             file=sys.stderr,
         )
     parsed.setdefault("raw_series", {})["runtime_quality"] = runtime_quality
+    ai_result["runtime_quality"] = runtime_quality
     if runtime_quality.get("status") == "BLOCKED":
         print(
             "    🛑 Customer delivery blocked by runtime quality gate: "
