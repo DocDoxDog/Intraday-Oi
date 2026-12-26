@@ -23,7 +23,7 @@ if __package__ in {None, ""}:
 from src.scraper import scrape, scrape_multi_expiration, ScrapeError
 from src.parser import parse, ParseError
 from src.analyze import analyze
-from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
+from src.twelve_data import fetch_spot, enrich_with_canonical_price, TwelveDataError
 from src.basis_memory import load_basis_memory, append_basis_observation
 from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
 from src.technical_analysis import build_context
@@ -562,10 +562,10 @@ def _runtime_degraded_alert(parsed: dict, runtime_quality: dict) -> str:
     issues = [str(item) for item in (runtime_quality.get("issues") or []) if str(item).strip()]
     warnings = [str(item) for item in (runtime_quality.get("warnings") or []) if str(item).strip()]
     observed = parsed.get("observed_at") or parsed.get("retrieved_at") or "UNKNOWN"
-    futures = parsed.get("future_price")
-    futures_text = "UNKNOWN"
+    canonical_price = parsed.get("market_price")
+    price_text = "UNKNOWN"
     try:
-        futures_text = f"{float(futures):,.2f}"
+        price_text = f"{float(canonical_price):,.2f}"
     except (TypeError, ValueError):
         pass
     issue_text = ", ".join(issues) or "RUNTIME_QUALITY_BLOCKED"
@@ -824,7 +824,7 @@ def run():
                 f"⚠️  Multi-expiry gamma build failed; continuing without term-structure layer: {e}",
                 file=sys.stderr,
             )
-    print(f"    product={parsed.get('product_symbol') or 'UNKNOWN'} contract={parsed['contract']} future={parsed['future_price']} "
+    print(f"    product={parsed.get('product_symbol') or 'UNKNOWN'} contract={parsed['contract']} options_reference={parsed.get('future_price')} "
           f"dte={parsed.get('dte')} retrieved_at={parsed['retrieved_at']}")
     if parsed.get("dte_low_confidence"):
         print("    ⚠️  DTE จับได้จาก fallback pattern เท่านั้น (ไม่เจอ 'vs <price>' ต่อท้าย) "
@@ -889,49 +889,49 @@ def run():
         }
         print(f"⚠️  Expiry intelligence failed (analysis continues): {e}", file=sys.stderr)
 
-    print("[3.5/9] Fetching XAU/USD spot and converting Futures levels to CFD...")
-    if os.environ.get("TWELVEDATA_API_KEY"):
-        try:
-            spot_data = fetch_spot()
-            local_basis_memory = load_basis_memory(contract=parsed.get("contract"))
-            # Basis is an instrument relationship, not an OI snapshot. When a
-            # QuikStrike contract label rolls/changes, keep using the recent
-            # durable basis history rather than resetting to raw Futures-Spot.
-            if not local_basis_memory:
-                local_basis_memory = load_basis_memory()
-            remote_basis_history = hist_context.get("option_series") or []
-            basis_history = local_basis_memory or remote_basis_history
-            enrich_with_basis(
-                parsed,
-                spot_data,
-                basis_history=basis_history,
+    print("[3.5/9] Fetching the sole canonical XAU/USD price from Twelve Data...")
+    try:
+        spot_data = fetch_spot(max_age_seconds=180)
+        parsed = enrich_with_canonical_price(parsed, spot_data)
+        print(
+            "    Twelve Data price={} symbol={} timestamp={} age={}s; "
+            "QuikStrike Futures reference is options-context only".format(
+                parsed.get("market_price"),
+                parsed.get("price_symbol"),
+                parsed.get("price_timestamp"),
+                parsed.get("price_age_seconds"),
             )
-            basis_filter = (parsed.get("price_conversion") or {}).get("basis_filter") or {}
-            try:
-                append_basis_observation(
-                    parsed.get("basis_observed_diff"),
-                    used_basis=parsed.get("basis_diff"),
-                    captured_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
-                    contract=parsed.get("contract"),
-                    future_price=parsed.get("future_price"),
-                    spot_price=parsed.get("spot_price"),
-                )
-            except Exception as memory_error:
-                print(f"⚠️  Basis memory save skipped: {memory_error}", file=sys.stderr)
-            print(
-                "    basis observed={} used={} filter={} history_n={} local_memory={}".format(
-                    parsed.get("basis_observed_diff", "UNKNOWN"),
-                    parsed.get("basis_diff", "UNKNOWN"),
-                    basis_filter.get("status", "UNKNOWN"),
-                    basis_filter.get("history_count", 0),
-                    max(0, len(basis_history) - 1),
-                )
-            )
-        except TwelveDataError as e:
-            print(f"⚠️  Twelve Data enrichment failed; CFD/Basis remain UNKNOWN and CFD levels will not be fabricated: {e}", file=sys.stderr)
-    else:
-        print("    ⏭️  ข้าม Twelve Data (ไม่ได้ตั้งค่า TWELVEDATA_API_KEY) — CFD/Basis remain UNKNOWN")
-
+        )
+    except TwelveDataError as e:
+        # Never substitute the QuikStrike Futures print or another provider.
+        parsed["market_price"] = None
+        parsed["spot_price"] = None
+        parsed["cfd_price"] = None
+        parsed["basis_diff"] = None
+        parsed["basis_observed_diff"] = None
+        parsed["price_source"] = "twelve_data"
+        parsed["price_timestamp"] = None
+        parsed["price_age_seconds"] = None
+        parsed["price_source_status"] = {
+            "status": "UNAVAILABLE",
+            "source": "twelve_data",
+            "reason": str(e),
+        }
+        parsed["price_conversion"] = {
+            "status": "UNAVAILABLE",
+            "basis_aligned": False,
+            "reason": "Twelve Data canonical price unavailable; no alternate price provider is permitted",
+            "basis_filter": {
+                "status": "UNAVAILABLE",
+                "outlier": True,
+                "stale_futures": True,
+            },
+        }
+        parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(parsed["price_source_status"])
+        print(
+            f"🛑 Twelve Data canonical price unavailable; new trade decisions will be blocked: {e}",
+            file=sys.stderr,
+        )
     print("[3.6/9] Fetching CME Gold reference snapshot...")
     try:
         parsed = enrich_parsed_with_cme(parsed)
