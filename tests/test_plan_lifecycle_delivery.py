@@ -205,3 +205,40 @@ def test_discord_renderer_does_not_claim_tp_without_matching_deal():
     assert "order-7002" in message
     assert "position-8001" in message
     assert "Realized net P&L: 21.5 USD" in message
+
+
+
+def test_position_snapshot_without_deal_history_does_not_invent_fill_time():
+    state = {
+        "plan_id": "plan-snapshot-123456",
+        "status": "OPEN",
+        "execution_mode": "BROKER_CONFIRMED",
+        "broker_confirmed": True,
+        "fill_deal_confirmed": False,
+        "snapshot_confirmed": True,
+        "fill_time_status": "POSITION_SNAPSHOT_ONLY",
+        "broker_position_id": "position-9001",
+        "avg_entry_price": 2642.5,
+        "initial_volume": 0.3,
+        "open_volume": 0.3,
+        "floating_pnl": 5.0,
+        "currency": "USD",
+        "lifecycle_event": {
+            "plan_id": "plan-snapshot-123456",
+            "event_type": "POSITION_SNAPSHOT",
+            "event_key": "POSITION_SNAPSHOT:9001",
+            "previous_status": "UNKNOWN",
+            "new_status": "OPEN",
+            "evidence": {"execution_mode": "BROKER_CONFIRMED", "broker_confirmed": True},
+        },
+    }
+
+    telegram_message = render_telegram_lifecycle_update(state)
+    discord_message = render_discord_lifecycle_update(state)
+
+    assert "ยังไม่มีเวลา Fill จาก Deal" in telegram_message
+    assert "ไม่พบประวัติ Deal เข้า" in telegram_message
+    assert "BROKER SNAPSHOT CONFIRMED" in discord_message
+    assert "first deal fill: NOT IN EVENT HISTORY" in discord_message
+    assert "no realized trade outcome inferred" in discord_message
+    assert "Avg entry: 2,642.50 | first fill:" not in discord_message
