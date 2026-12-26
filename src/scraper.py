@@ -865,11 +865,54 @@ def diagnose_quikstrike_products(
 
                     menu = _visible_product_menu_state(page)
                     record["product_group"] = group
+                    record["available_group_labels"] = [
+                        {
+                            "label": str(item.get("text") or "")[:100],
+                            "selected": bool(item.get("selected")),
+                        }
+                        for item in menu.get("groups", [])
+                    ][:60]
                     record["product_group_selected"] = any(
                         item.get("selected") and item.get("text", "").lower() == group.lower()
                         for item in menu.get("groups", [])
                     )
+
+                    # Energy has an additional product-family level (for example
+                    # Crude Oil). Resolve that family only from the visible menu,
+                    # never by assuming WTI uses the CL option product code.
+                    if symbol == "CL":
+                        family_links = root.locator(".product-selector.group a").filter(
+                            has_text=re.compile(r"^\s*Crude Oil\s*$", re.I)
+                        )
+                        family_group = next(
+                            (
+                                item for item in menu.get("groups", [])
+                                if str(item.get("text") or "").strip().lower() == "crude oil"
+                            ),
+                            None,
+                        )
+                        if family_group is not None and not family_group.get("selected"):
+                            if family_links.count() == 1:
+                                family_links.first.click(force=True, timeout=10_000)
+                                page.wait_for_timeout(500)
+                                menu = _visible_product_menu_state(page)
+                                record["product_family_selected"] = True
+                            else:
+                                record["product_family_selected"] = False
+                        else:
+                            record["product_family_selected"] = bool(
+                                family_group and family_group.get("selected")
+                            )
+                        record["available_group_labels_after_family"] = [
+                            {
+                                "label": str(item.get("text") or "")[:100],
+                                "selected": bool(item.get("selected")),
+                            }
+                            for item in menu.get("groups", [])
+                        ][:60]
+
                     labels = menu.get("product_labels") or []
+                    record["product_panel_text"] = str(menu.get("product_panel_text") or "")[:1200]
                     record["available_products"] = [
                         {
                             "label": str(item.get("text") or "")[:120],
