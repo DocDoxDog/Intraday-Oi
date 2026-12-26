@@ -5,6 +5,7 @@ def _snapshot(captured_at, future, put, call, gex=-100.0, vol=20.0):
     return {
         "captured_at": captured_at,
         "future_price": future,
+        "price_conversion": {"basis_aligned": True, "source_age_seconds": 0, "basis_filter": {"outlier": False, "stale_futures": False}},
         "vol": vol,
         "raw_series": {
             "totals": {
