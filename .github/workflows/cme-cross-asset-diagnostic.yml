@@ -1,0 +1,52 @@
+name: CME Cross-Asset Diagnostic (read-only)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - upgrade/data-truth-integrity-20261225
+    paths:
+      - "src/cme_products.py"
+      - "src/cme_market.py"
+      - "src/cme_volume_oi.py"
+      - "scripts/cme_cross_asset_diagnostic.py"
+      - ".github/workflows/cme-cross-asset-diagnostic.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  cme-cross-asset-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
+
+      - name: Fetch public CME Silver and WTI pages (read-only)
+        id: diagnostic
+        continue-on-error: true
+        run: python scripts/cme_cross_asset_diagnostic.py --output artifacts/cme-cross-asset-diagnostic.json
+
+      - name: Upload sanitized diagnostic
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cme-cross-asset-diagnostic
+          path: artifacts/cme-cross-asset-diagnostic.json
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Enforce source availability
+        if: steps.diagnostic.outcome == 'failure'
+        run: |
+          echo "One or more CME public feeds could not be parsed. See the sanitized diagnostic artifact."
+          exit 1
