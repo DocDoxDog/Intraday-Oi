@@ -10,6 +10,7 @@ Evidence hierarchy:
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from statistics import median
 from typing import Any
 
@@ -187,24 +188,28 @@ def _recent_wall_interactions(
 def _annotate_wall_event_freshness(
     wall_events: list[dict[str, Any]],
     m15_bars: list[dict[str, Any]],
+    *,
+    as_of: datetime | None = None,
     max_age_bars: int = 3,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Keep historical wall events visible but use only the last hour for live intent."""
-    bar_times = sorted({
-        str(row.get("bar_time") or row.get("datetime"))
-        for row in m15_bars
-        if row.get("bar_time") is not None or row.get("datetime") is not None
-    })
-    index_by_time = {value: index for index, value in enumerate(bar_times)}
-    latest_index = len(bar_times) - 1
+    """Use wall events only when their actual timestamp is within the last 3 M15 bars.
+
+    Missing as-of time is deliberately not fresh: an event cannot be called
+    current merely because it is the newest row in an old cached OHLC array.
+    """
     annotated: list[dict[str, Any]] = []
     fresh: list[dict[str, Any]] = []
+    horizon_seconds = max_age_bars * 15 * 60
     for event in wall_events:
         item = dict(event)
-        event_index = index_by_time.get(str(item.get("time") or ""))
-        age = latest_index - event_index if event_index is not None else None
-        item["age_m15_bars"] = age
-        item["fresh_for_intraday"] = age is not None and 0 <= age <= max_age_bars
+        event_time = _timestamp(item.get("time"))
+        age_seconds = (as_of - event_time).total_seconds() if as_of is not None and event_time is not None else None
+        age_bars = int(age_seconds // 900) if age_seconds is not None and age_seconds >= 0 else None
+        item["age_m15_bars"] = age_bars
+        item["age_seconds"] = round(age_seconds, 1) if age_seconds is not None else None
+        item["fresh_for_intraday"] = (
+            age_seconds is not None and 0 <= age_seconds <= horizon_seconds
+        )
         annotated.append(item)
         if item["fresh_for_intraday"]:
             fresh.append(item)
@@ -239,50 +244,155 @@ def _structure_events(parsed: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _timestamp(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        stamp = value
+    elif value:
+        try:
+            stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    else:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone.utc)
+
+
+def _confirmed_bars(parsed: dict[str, Any], timeframe: str) -> list[dict[str, Any]]:
+    """Return sorted, deduplicated closed bars only; open candles never confirm an event."""
+    minutes = {"m1": 1, "m5": 5, "m15": 15, "h1": 60, "h4": 240}.get(timeframe)
+    if minutes is None:
+        return []
+    as_of = _timestamp(parsed.get("observed_at") or parsed.get("retrieved_at"))
+    rows: dict[datetime, dict[str, Any]] = {}
+    for source in _bars(parsed, timeframe):
+        stamp = _timestamp(source.get("bar_time") or source.get("datetime"))
+        if stamp is None or (as_of is not None and stamp > as_of):
+            continue
+        if source.get("is_final") is False:
+            continue
+        if as_of is not None and stamp + timedelta(minutes=minutes) > as_of:
+            continue
+        if any(_n(source.get(key)) is None for key in ("open", "high", "low", "close")):
+            continue
+        row = dict(source)
+        row["_event_time"] = stamp
+        rows[stamp] = row
+    return [rows[key] for key in sorted(rows)]
+
+
+def _window_from_m1(
+    bars: list[dict[str, Any]],
+    minutes: int,
+    *,
+    as_of: datetime | None,
+) -> dict[str, Any]:
+    selected = bars[-minutes:]
+    expected = minutes
+    count = len(selected)
+    coverage = round(100.0 * count / expected, 1)
+    latest = selected[-1] if selected else None
+    latest_time = latest.get("_event_time") if latest else None
+    age = (
+        max(0.0, (as_of - (latest_time + timedelta(minutes=1))).total_seconds())
+        if as_of is not None and latest_time is not None else None
+    )
+    starts = [x for x in selected if _n(x.get("open")) is not None]
+    closes = [x for x in selected if _n(x.get("close")) is not None]
+    highs = [_n(x.get("high")) for x in selected if _n(x.get("high")) is not None]
+    lows = [_n(x.get("low")) for x in selected if _n(x.get("low")) is not None]
+    start = _n(starts[0].get("open")) if starts else None
+    end = _n(closes[-1].get("close")) if closes else None
+    move = end - start if start is not None and end is not None else None
+    recent_baseline = [
+        float(_n(x.get("high")) - _n(x.get("low")))
+        for x in bars[-21:-1]
+        if _n(x.get("high")) is not None and _n(x.get("low")) is not None
+    ]
+    baseline = median(recent_baseline) if len(recent_baseline) >= 6 else None
+    latest_range = (
+        float(_n(latest.get("high")) - _n(latest.get("low")))
+        if latest is not None else None
+    )
+    status = "NO_DATA" if not selected else "VALID"
+    if count < max(1, int(expected * 0.8)):
+        status = "PARTIAL"
+    if age is not None and age > 180:
+        status = "STALE"
+    return {
+        "status": status,
+        "minutes": minutes,
+        "bars": count,
+        "expected_bars": expected,
+        "coverage_pct": coverage,
+        "start_price": start,
+        "end_price": end,
+        "move": round(move, 5) if move is not None else None,
+        "move_pct": round(move / start * 100.0, 5) if move is not None and start not in (None, 0) else None,
+        "direction": "UP" if move is not None and move > 0 else "DOWN" if move is not None and move < 0 else "FLAT" if move is not None else "UNKNOWN",
+        "high": max(highs) if highs else None,
+        "low": min(lows) if lows else None,
+        "range": round(max(highs) - min(lows), 5) if highs and lows else None,
+        "latest_bar_time": latest_time.isoformat() if latest_time is not None else None,
+        "data_age_seconds": round(age, 1) if age is not None else None,
+        "latest_bar_range": latest_range,
+        "range_baseline": round(baseline, 5) if baseline is not None else None,
+        "range_expansion": round(latest_range / baseline, 3) if latest_range is not None and baseline not in (None, 0) else None,
+    }
+
+
 def _price_journey(parsed: dict[str, Any]) -> dict[str, Any]:
-    m5 = _bars(parsed, "m5")
-    m15 = _bars(parsed, "m15")
+    """Build a point-in-time OHLC path from closed M1 bars plus M5/M15/H1 context.
+
+    The M1 series stays in its own XAU/USD source basis; it is not silently
+    mixed with the current CFD quote or futures basis.
+    """
     current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    if current is None:
+        return {"status": "UNKNOWN", "windows": {}, "timeframes": {}}
 
-    if not current:
-        return {"status": "UNKNOWN"}
-
-    journey: dict[str, Any] = {"status": "VALID", "current_price": current, "timeframes": {}}
-    for tf, bars in (("m5", m5), ("m15", m15)):
-        if len(bars) < 3:
+    as_of = _timestamp(parsed.get("observed_at") or parsed.get("retrieved_at"))
+    m1 = _confirmed_bars(parsed, "m1")
+    windows = {
+        label: _window_from_m1(m1, minutes, as_of=as_of)
+        for label, minutes in (("1m", 1), ("5m", 5), ("15m", 15), ("1h", 60))
+    }
+    journey: dict[str, Any] = {
+        "status": "VALID" if any(x["status"] == "VALID" for x in windows.values()) else "PARTIAL",
+        "current_price": current,
+        "current_price_reference": "CFD/Futures runtime quote",
+        "ohlc_price_reference": str((parsed.get("technical_context") or {}).get("symbol") or "XAU/USD"),
+        "as_of": as_of.isoformat() if as_of is not None else None,
+        "windows": windows,
+        "timeframes": {},
+    }
+    for tf in ("m5", "m15", "h1"):
+        bars = _confirmed_bars(parsed, tf)
+        if len(bars) < 2:
             continue
         closes = _close_series(bars)
         ranges = _range_series(bars)
-        if not closes:
-            continue
-        window = closes[-24:] if len(closes) >= 24 else closes
-        origin = window[0]
-        prior = window[-2] if len(window) >= 2 else window[0]
-        move = current - origin
-        direction = "UP" if move > 0 else "DOWN" if move < 0 else "FLAT"
+        window = bars[-24:]
+        origin = _n(window[0].get("open")) or closes[0]
+        prior = closes[-2] if len(closes) >= 2 else closes[-1]
+        end = closes[-1]
+        move = end - origin if origin is not None else None
         range_now = ranges[-1] if ranges else None
         baseline = median(ranges[-20:-1]) if len(ranges) >= 6 else None
         journey["timeframes"][tf] = {
             "origin_close": origin,
             "prior_close": prior,
-            "current_close": closes[-1],
+            "current_close": end,
             "move_from_origin": move,
-            "direction": direction,
+            "direction": "UP" if move is not None and move > 0 else "DOWN" if move is not None and move < 0 else "FLAT" if move is not None else "UNKNOWN",
             "range_now": range_now,
             "range_baseline": baseline,
-            "range_expansion": (
-                round(range_now / baseline, 3)
-                if range_now is not None and baseline not in (None, 0)
-                else None
-            ),
-            "recent_high": max(
-                [_n(x.get("high")) for x in bars[-24:] if _n(x.get("high")) is not None],
-                default=None,
-            ),
-            "recent_low": min(
-                [_n(x.get("low")) for x in bars[-24:] if _n(x.get("low")) is not None],
-                default=None,
-            ),
+            "range_expansion": round(range_now / baseline, 3) if range_now is not None and baseline not in (None, 0) else None,
+            "recent_high": max((_n(x.get("high")) for x in window if _n(x.get("high")) is not None), default=None),
+            "recent_low": min((_n(x.get("low")) for x in window if _n(x.get("low")) is not None), default=None),
+            "bars": len(bars),
+            "latest_bar_time": bars[-1]["_event_time"].isoformat(),
         }
     return journey
 
@@ -860,7 +970,7 @@ def _attach_wall_outcomes(parsed: dict[str, Any], wall_events: list[dict[str, An
     except Exception:
         return wall_events
 
-    series_by_tf = {"m5": _bars(parsed, "m5"), "m15": _bars(parsed, "m15")}
+    series_by_tf = {"m5": _confirmed_bars(parsed, "m5"), "m15": _confirmed_bars(parsed, "m15")}
     for event in wall_events:
         reaction = str(event.get("reaction") or "").upper()
         expected_direction = {
@@ -947,10 +1057,10 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
     # Wall events are calculated on M15 only. M5 remains a separate
     # execution/confirmation timeframe and must not be merged into the
     # structural wall-event stream.
-    m15_bars = _bars(parsed, "m15")
+    m15_bars = _confirmed_bars(parsed, "m15")
     wall_events = _recent_wall_interactions(m15_bars, walls)
     wall_events = _attach_wall_outcomes(parsed, wall_events)
-    wall_events, fresh_wall_events = _annotate_wall_event_freshness(wall_events, m15_bars)
+    wall_events, fresh_wall_events = _annotate_wall_event_freshness(\n        wall_events, m15_bars, as_of=_timestamp(parsed.get("observed_at") or parsed.get("retrieved_at"))\n    )
     positioning = _positioning_events(parsed, walls)
     squeeze = _squeeze_proxy(parsed, walls, journey)
     dealer = _dealer_hypothesis(parsed, walls, journey, squeeze)
