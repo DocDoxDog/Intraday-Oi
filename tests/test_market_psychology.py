@@ -270,10 +270,50 @@ def test_price_journey_marks_low_coverage_or_stale_m1_as_unavailable():
             "low": 99.0 + i,
             "close": 101.0 + i,
         }
-        for i in range(8)
+        for i in range(60, 68)
     ]
     journey = _price_journey(payload)
-    assert journey["windows"]["1h"]["status"] == "PARTIAL"
+    assert journey["windows"]["1h"]["status"] == "STALE"
+    assert journey["windows"]["1h"]["missing_bars"] > 0
+
+
+def test_price_journey_rejects_m1_windows_with_internal_gaps():
+    payload = _fixture()
+    base = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    payload["observed_at"] = (base + timedelta(minutes=120, seconds=30)).isoformat()
+    payload["technical_context"]["ohlcv"]["m1"] = [
+        {
+            "bar_time": _stamp(i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+        }
+        for i in range(60, 120)
+        if i != 90
+    ]
+
+    window = _price_journey(payload)["windows"]["1h"]
+    assert window["status"] == "PARTIAL"
+    assert window["coverage_pct"] < 100.0
+    assert window["reason"] == "MISSING_OR_GAPPED_M1_BARS"
+
+
+def test_price_journey_requires_an_as_of_clock_before_calling_m1_fresh():
+    payload = _fixture()
+    payload["technical_context"]["ohlcv"]["m1"] = [
+        {
+            "bar_time": _stamp(i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+        }
+        for i in range(120)
+    ]
+    window = _price_journey(payload)["windows"]["1m"]
+    assert window["status"] == "UNKNOWN"
+    assert window["reason"] == "AS_OF_TIME_MISSING"
 
 
 def test_positioning_intent_does_not_mix_cfd_and_futures_price_bases():
