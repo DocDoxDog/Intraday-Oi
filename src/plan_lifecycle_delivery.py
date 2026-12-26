@@ -5,6 +5,8 @@ Neither formatter owns plan state or outcome calculations.
 """
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any
 
 
@@ -16,7 +18,15 @@ def _fmt(value: Any) -> str:
 
 
 def _time_text(value: Any) -> str:
-    return str(value).strip() if value not in (None, "") else "ยังไม่มีเวลา Fill จาก Broker"
+    if value in (None, ""):
+        return "ยังไม่มีเวลา Fill จาก Broker"
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(ZoneInfo("Asia/Bangkok")).strftime("%Y-%m-%d %H:%M:%S ICT")
+    except (TypeError, ValueError):
+        pass
+    return str(value).strip()
 
 
 def _event(state: dict[str, Any]) -> dict[str, Any]:
@@ -157,6 +167,7 @@ def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
         "broker_position_id": state.get("broker_position_id"),
         "avg_fill_price": state.get("avg_fill_price"),
         "first_fill_at": state.get("first_fill_at"),
+        "first_fill_at_ict": _time_text(state.get("first_fill_at")),
         "filled_volume": state.get("filled_volume"),
         "initial_volume": state.get("initial_volume"),
         "open_volume": state.get("open_volume"),
@@ -164,7 +175,15 @@ def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
         "avg_entry_price": state.get("avg_entry_price"),
         "avg_exit_price": state.get("avg_exit_price"),
         "closed_by": state.get("closed_by"),
-        "executed_targets": state.get("executed_targets") or [],
+        "executed_targets": [
+            {
+                **row,
+                "first_executed_at_ict": _time_text(row.get("first_executed_at")),
+                "last_executed_at_ict": _time_text(row.get("last_executed_at")),
+            }
+            for row in (state.get("executed_targets") or [])
+            if isinstance(row, dict)
+        ],
         "realized_net_pnl": state.get("realized_net_pnl"),
         "realized_r_multiple": state.get("realized_r_multiple"),
         "floating_pnl": state.get("floating_pnl"),
