@@ -335,15 +335,17 @@ def backfill_market_news_m15_ranges(
 
         highs: list[float] = []
         lows: list[float] = []
-        for symbol in ("XAUUSD", "XAU/USD"):
+        for instrument in ("XAU/USD", "XAUUSD"):
             bars = (
-                db.table("market_ohlcv")
-                .select("ts_utc,high,low")
-                .eq("symbol", symbol)
+                db.table("market_bars")
+                .select("bar_time,high,low")
+                .eq("source", "twelve_data")
+                .eq("instrument", instrument)
                 .eq("timeframe", "m5")
-                .gte("ts_utc", published.isoformat())
-                .lt("ts_utc", (published + timedelta(minutes=15)).isoformat())
-                .order("ts_utc")
+                .eq("is_final", True)
+                .gte("bar_time", published.isoformat())
+                .lt("bar_time", (published + timedelta(minutes=15)).isoformat())
+                .order("bar_time")
                 .execute()
             ).data or []
             for bar in bars:
