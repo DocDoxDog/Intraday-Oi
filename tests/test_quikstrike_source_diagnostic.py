@@ -167,3 +167,50 @@ def test_diagnostic_exposes_product_selector_controls_without_session_urls():
     assert controls[1]["options"][2]["value"] == "CL"
     assert "qsid=" not in str(report)
     assert "insid=" not in str(report)
+
+
+
+def test_product_diagnostic_reports_si_and_cl_selection_without_session_state():
+    raw = {
+        "product_diagnostic": {
+            "status": "PARTIAL",
+            "products": {
+                "SI": {
+                    "requested_underlying": "SI",
+                    "status": "PRODUCT_AND_OI_CHART_VERIFIED",
+                    "selected_product_label": "Silver (SO|SI)",
+                    "page_heading": "Silver SOH7 (12.0 DTE) - Open Interest",
+                    "expiration_count": 4,
+                    "oi_chart": {
+                        "strike_row_count": 80,
+                        "legacy_chart_count": 0,
+                        "series_names": [],
+                        "point_count": 0,
+                    },
+                },
+                "CL": {
+                    "requested_underlying": "CL",
+                    "status": "PRODUCT_LABEL_NOT_FOUND",
+                    "product_group": "Energy",
+                    "available_products": [
+                        {"label": "WTI Crude Oil (LO|CL)", "selected": False}
+                    ],
+                },
+            },
+            "safety": {
+                "database_access": False,
+                "customer_messaging": False,
+                "order_routing": False,
+                "live_pipeline": False,
+                "session_persistence": False,
+            },
+        },
+    }
+
+    report = build_diagnostic_payload(raw)
+
+    assert report["product_diagnostic"]["products"]["SI"]["status"] == "PRODUCT_AND_OI_CHART_VERIFIED"
+    assert report["product_diagnostic"]["products"]["CL"]["status"] == "PRODUCT_LABEL_NOT_FOUND"
+    assert report["product_diagnostic"]["safety"]["session_persistence"] is False
+    assert "qsid=" not in str(report)
+    assert "insid=" not in str(report)
