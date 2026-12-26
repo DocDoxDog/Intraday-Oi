@@ -93,6 +93,7 @@ from src.cme_market import enrich_parsed_with_cme
 from src.json_safety import to_json_safe
 from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_failure
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
+from src.cme_options_analytics import enrich_parsed_with_cme_options_analytics
 from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics, build_conviction_score
 from src.github_trade_ledger import sync_trade_ledger
@@ -976,6 +977,33 @@ def run():
             )
     except Exception as e:
         print(f"⚠️  CME Volume/OI enrichment failed (analysis continues): {e}", file=sys.stderr)
+
+    print("[3.66/9] Fetching official CME Options Analytics Greeks/IV for SI and CL...")
+    try:
+        parsed = enrich_parsed_with_cme_options_analytics(parsed)
+        options_api = (parsed.get("raw_series") or {}).get("cme_options_analytics") or {}
+        print("    CME Options Analytics API status={}".format(options_api.get("status") or "UNKNOWN"))
+        for symbol in ("SI", "CL"):
+            packet = (options_api.get("products") or {}).get(symbol) or {}
+            print(
+                "    CME {} options Greeks/IV status={} business_date={} transact_time={} contracts={} option_rows={} two_sided={}".format(
+                    symbol,
+                    packet.get("status") or options_api.get("status") or "UNKNOWN",
+                    packet.get("business_date") or "UNKNOWN",
+                    packet.get("source_timestamp") or "UNKNOWN",
+                    packet.get("contract_count", 0),
+                    packet.get("option_row_count", 0),
+                    packet.get("two_sided_row_count", 0),
+                ),
+                flush=True,
+            )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["cme_options_analytics"] = {
+            "source": "CME_OPTIONS_ANALYTICS_REST",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  CME Options Analytics unavailable (supplemental only): {type(e).__name__}", file=sys.stderr)
 
     print("[3.7/9] Building hidden multi-timeframe technical confirmation...")
     if os.environ.get("TWELVEDATA_API_KEY"):
