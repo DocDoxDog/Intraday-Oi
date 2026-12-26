@@ -137,3 +137,116 @@ def test_stale_delivery_spot_is_not_marked_as_critical_freshness():
 
     assert "TWELVEDATA_PRICE_STALE" in out["issues"]
     assert out["critical_fields"]["price_timestamp"] is False
+
+def test_closed_market_uses_last_known_price_for_reporting_but_blocks_entries():
+    payload = _payload(
+        observed_at="2026-12-26T12:00:00+00:00",
+        price_timestamp="2026-12-25T21:57:00+00:00",
+        delivery_price_snapshot={
+            "source": "twelve_data",
+            "price": 3788.50,
+            "market_timestamp": "2026-12-25T21:57:00+00:00",
+            "quality_status": "STALE",
+        },
+        technical_context={
+            "ohlcv": {"m5": [{"datetime": "2026-12-25T21:55:00+00:00", "open": 3788, "high": 3789, "low": 3787, "close": 3788}]},
+            "data_quality": {
+                "status": "VALID",
+                "timeframes": {
+                    "m5": {"status": "VALID", "latest": "2026-12-25T21:55:00+00:00"},
+                    "m15": {"status": "VALID", "latest": "2026-12-25T21:45:00+00:00"},
+                    "h1": {"status": "VALID", "latest": "2026-12-25T21:00:00+00:00"},
+                    "h4": {"status": "VALID", "latest": "2026-12-25T20:00:00+00:00"},
+                },
+            },
+        },
+    )
+    out = audit_runtime_payload(
+        payload,
+        now=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+    )
+
+    assert out["status"] == "CLOSED"
+    assert out["market_price_status"] == "CLOSED_LAST_KNOWN"
+    assert out["source_freshness"]["PRICE"] == "CLOSED_LAST_KNOWN"
+    assert out["new_entries_allowed"] is False
+    assert out["delivery_allowed"] is True
+    assert "TWELVEDATA_PRICE_STALE" not in out["issues"]
+
+
+def test_stale_price_after_weekend_reopen_is_reopening_pending():
+    payload = _payload(
+        observed_at="2026-12-27T23:10:00+00:00",
+        price_timestamp="2026-12-25T21:57:00+00:00",
+        delivery_price_snapshot={
+            "source": "twelve_data",
+            "price": 3788.50,
+            "market_timestamp": "2026-12-25T21:57:00+00:00",
+            "quality_status": "STALE",
+        },
+        technical_context={
+            "ohlcv": {"m5": [{"datetime": "2026-12-25T21:55:00+00:00", "open": 3788, "high": 3789, "low": 3787, "close": 3788}]},
+            "data_quality": {
+                "status": "VALID",
+                "timeframes": {
+                    "m5": {"status": "VALID", "latest": "2026-12-25T21:55:00+00:00"},
+                    "m15": {"status": "VALID", "latest": "2026-12-25T21:45:00+00:00"},
+                    "h1": {"status": "VALID", "latest": "2026-12-25T21:00:00+00:00"},
+                    "h4": {"status": "VALID", "latest": "2026-12-25T20:00:00+00:00"},
+                },
+            },
+        },
+    )
+    out = audit_runtime_payload(
+        payload,
+        now=datetime(2026, 12, 27, 23, 10, tzinfo=timezone.utc),
+    )
+
+    assert out["market_status"] == "OPEN"
+    assert out["market_price_status"] == "REOPENING_PENDING"
+    assert out["new_entries_allowed"] is False
+    assert "TWELVEDATA_PRICE_REOPENING_PENDING" in out["issues"]
+
+
+def test_stale_quote_during_same_open_session_is_not_reopening():
+    payload = _payload(
+        observed_at="2026-12-04T10:30:00+00:00",
+        price_timestamp="2026-12-04T08:00:00+00:00",
+        delivery_price_snapshot={
+            "source": "twelve_data",
+            "price": 3788.50,
+            "market_timestamp": "2026-12-04T08:00:00+00:00",
+            "quality_status": "STALE",
+        },
+    )
+    out = audit_runtime_payload(
+        payload,
+        now=datetime(2026, 12, 4, 10, 30, tzinfo=timezone.utc),
+    )
+
+    assert out["market_status"] == "OPEN"
+    assert out["market_price_status"] == "STALE_MARKET_OPEN"
+    assert out["new_entries_allowed"] is False
+    assert "TWELVEDATA_PRICE_STALE" in out["issues"]
+
+
+def test_close_only_window_never_authorizes_a_new_entry():
+    payload = _payload(
+        observed_at="2026-12-09T23:00:45+00:00",
+        price_timestamp="2026-12-09T23:00:40+00:00",
+        delivery_price_snapshot={
+            "source": "twelve_data",
+            "price": 3788.50,
+            "market_timestamp": "2026-12-09T23:00:40+00:00",
+            "quality_status": "FRESH",
+        },
+    )
+    out = audit_runtime_payload(
+        payload,
+        now=datetime(2026, 12, 9, 23, 0, 45, tzinfo=timezone.utc),
+    )
+
+    assert out["status"] == "CLOSE_ONLY"
+    assert out["market_price_status"] == "LIVE"
+    assert out["new_entries_allowed"] is False
+
