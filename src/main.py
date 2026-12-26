@@ -917,6 +917,13 @@ def run():
             "source": "twelve_data",
             "reason": str(e),
         }
+        parsed["delivery_price_snapshot"] = {
+            "symbol": parsed.get("price_symbol") or "XAU/USD",
+            "source": "twelve_data",
+            "price": None,
+            "quality_status": "STALE" if "stale" in str(e).lower() else "INVALID",
+            "reason": str(e),
+        }
         parsed["price_conversion"] = {
             "status": "UNAVAILABLE",
             "basis_aligned": False,
@@ -927,7 +934,8 @@ def run():
                 "stale_futures": True,
             },
         }
-        parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(parsed["price_source_status"])
+        parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(parsed["delivery_price_snapshot"])
+        parsed["raw_series"]["delivery_price_snapshot"] = dict(parsed["delivery_price_snapshot"])
         print(
             f"🛑 Twelve Data canonical price unavailable; new trade decisions will be blocked: {e}",
             file=sys.stderr,
