@@ -672,6 +672,68 @@ def _read_secondary_oi_views(page) -> dict:
     return out
 
 
+
+def _inspect_product_selector(page) -> dict:
+    """Capture sanitized QuikStrike product-selector controls without changing state."""
+    try:
+        return page.evaluate(
+            """
+            () => {
+              const visible = (el) => {
+                const rect = el.getBoundingClientRect();
+                const style = window.getComputedStyle(el);
+                return rect.width > 0 && rect.height > 0 &&
+                       style.visibility !== 'hidden' && style.display !== 'none';
+              };
+              const nodes = [...document.querySelectorAll(
+                'select,button,a,input,[role],[class*="product" i],[id*="product" i],' +
+                '[class*="selector" i],[id*="selector" i],[class*="dropdown" i],[id*="dropdown" i]'
+              )];
+              const seen = new Set();
+              const controls = [];
+              for (const el of nodes) {
+                if (seen.has(el) || controls.length >= 100) continue;
+                seen.add(el);
+                const text = String(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+                const id = String(el.id || '');
+                const cls = String(el.className?.baseVal || el.className || '');
+                const aria = String(el.getAttribute('aria-label') || '');
+                const title = String(el.getAttribute('title') || '');
+                const hint = (id + ' ' + cls + ' ' + aria + ' ' + title + ' ' + text).toLowerCase();
+                if (!/product|group|gold|silver|crude|oil|energy|metal|selector|dropdown|expiration/.test(hint)) continue;
+                const row = {
+                  tag: el.tagName.toLowerCase(),
+                  id: id.slice(0, 160),
+                  class_name: cls.slice(0, 220),
+                  text: text.slice(0, 180),
+                  aria_label: aria.slice(0, 120),
+                  title: title.slice(0, 120),
+                  role: String(el.getAttribute('role') || '').slice(0, 60),
+                  visible: visible(el),
+                };
+                if (el.tagName === 'SELECT') {
+                  row.name = String(el.getAttribute('name') || '').slice(0, 120);
+                  row.options = [...el.options].slice(0, 80).map(option => ({
+                    text: String(option.textContent || '').trim().slice(0, 100),
+                    value: String(option.value || '').slice(0, 100),
+                    selected: option.selected,
+                  }));
+                }
+                controls.push(row);
+              }
+              const lines = String(document.body?.innerText || '').split('\\n')
+                .map(x => x.trim()).filter(Boolean)
+                .filter(x => /product|group|gold|silver|crude|oil|energy|metal|expiration/i.test(x))
+                .slice(0, 80);
+              return { control_count: controls.length, controls, matching_text_lines: lines };
+            }
+            """
+        )
+    except Exception as exc:
+        return {"status": "ERROR", "error": type(exc).__name__}
+
+
+
 def scrape(url: str | None = None) -> dict:
     url = url or os.environ.get("QUIKSTRIKE_URL", "")
     if not url:
@@ -744,6 +806,7 @@ def scrape(url: str | None = None) -> dict:
                     screenshot = None
 
             result = {
+                "product_selector_inspection": _inspect_product_selector(page),
                 "source": "quikstrike_open_interest_image_map"
                 if chart_data.get("strike_rows")
                 else "quikstrike_highcharts_fallback",
@@ -1244,6 +1307,7 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
                         _load_oi_chart(page)
 
                     snapshot = {
+                        "product_selector_inspection": _inspect_product_selector(page),
                         "source": (
                             "quikstrike_open_interest_image_map"
                             if chart_data.get("strike_rows")
