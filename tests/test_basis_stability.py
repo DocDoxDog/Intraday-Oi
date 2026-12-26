@@ -92,4 +92,9 @@ def test_enrich_keeps_cfd_consistent_with_locked_basis():
         },
         basis_history=[{"basis_diff": 5.0, "used_basis": 5.0}] * 6,
     )
-    assert out["future_price"] - out["cfd_price"] == pytest.approx(out["basis_diff"])
+    assert out["market_price"] == pytest.approx(94.0)
+    assert out["spot_price"] == pytest.approx(94.0)
+    assert out["cfd_price"] == pytest.approx(94.0)
+    assert out["basis_diff"] is None
+    assert out["price_conversion"]["basis_aligned"] is False
+    assert "strike_cfd" not in out["raw_series"]["strike_rows"][0]
