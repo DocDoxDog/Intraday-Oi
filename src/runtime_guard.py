@@ -30,44 +30,47 @@ def _ts(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None, max_age_minutes: float = 45.0, max_price_age_seconds: float = 180.0) -> dict[str, Any]:
-    """Return a customer-delivery gate plus machine-readable evidence."""
+    """Gate customer delivery and new entries on the single Twelve Data price feed."""
     reference_now = now or datetime.now(timezone.utc)
     if reference_now.tzinfo is None:
         reference_now = reference_now.replace(tzinfo=timezone.utc)
     reference_now = reference_now.astimezone(timezone.utc)
 
-    future = _num(parsed.get("future_price"))
-    cfd = _num(parsed.get("cfd_price"))
-    observed = _ts(parsed.get("observed_at") or parsed.get("retrieved_at"))
+    snapshot = parsed.get("delivery_price_snapshot") or (parsed.get("raw_series") or {}).get("delivery_price_snapshot") or {}
+    source_status = parsed.get("price_source_status") or {}
+    price = _num(parsed.get("market_price"))
+    if price is None:
+        price = _num(parsed.get("spot_price"))
+    if price is None:
+        price = _num(snapshot.get("price"))
+    source = str(parsed.get("price_source") or snapshot.get("source") or source_status.get("source") or "").strip().lower()
+    price_timestamp = _ts(
+        parsed.get("price_timestamp")
+        or snapshot.get("market_timestamp")
+        or snapshot.get("timestamp")
+        or source_status.get("timestamp")
+    )
+    price_age_seconds = (
+        max(0.0, (reference_now - price_timestamp).total_seconds())
+        if price_timestamp is not None else None
+    )
     issues: list[str] = []
     warnings: list[str] = []
 
-    if future is None:
-        issues.append("FUTURES_PRICE_MISSING")
-    if cfd is None:
-        issues.append("CFD_PRICE_MISSING")
+    if price is None or price <= 0:
+        issues.append("TWELVEDATA_PRICE_MISSING")
+    if source not in {"twelve_data", "twelvedata"}:
+        issues.append("PRICE_SOURCE_NOT_TWELVEDATA")
+    if str(source_status.get("status") or "").upper() in {"UNAVAILABLE", "ERROR", "STALE"}:
+        issues.append("TWELVEDATA_PRICE_UNAVAILABLE")
+    if price_timestamp is None:
+        issues.append("TWELVEDATA_PRICE_TIMESTAMP_MISSING")
+    elif price_age_seconds is not None and price_age_seconds > max_price_age_seconds:
+        issues.append("TWELVEDATA_PRICE_STALE")
+    elif str(snapshot.get("quality_status") or "").upper() == "STALE":
+        issues.append("TWELVEDATA_PRICE_STALE")
 
-    price_conversion = parsed.get("price_conversion") or {}
-    delivery_snapshot = parsed.get("delivery_price_snapshot") or (parsed.get("raw_series") or {}).get("delivery_price_snapshot") or {}
-    delivery_reference = price_conversion.get("delivery_reference") or {}
-    reference_quality = str(delivery_snapshot.get("quality_status") or "").upper()
-    price_timestamp = _ts(
-        delivery_snapshot.get("market_timestamp")
-        or delivery_reference.get("source_timestamp")
-        or price_conversion.get("source_timestamp")
-    )
-    price_age_seconds: float | None = None
-    if price_timestamp is not None:
-        price_age_seconds = max(0.0, (reference_now - price_timestamp).total_seconds())
-        if price_age_seconds > max_price_age_seconds or reference_quality in {"STALE", "INVALID"}:
-            warnings.append("DELIVERY_PRICE_STALE")
-        elif reference_quality == "MOVED_AFTER_ANALYSIS":
-            warnings.append("PRICE_MOVED_AFTER_ANALYSIS")
-    elif parsed.get("cfd_price") is not None:
-        warnings.append("DELIVERY_PRICE_SOURCE_TIMESTAMP_MISSING")
-    if delivery_snapshot and reference_quality in {"STALE", "INVALID"}:
-        warnings.append("SPOT_REFERENCE_NOT_CURRENT")
-
+    observed = _ts(parsed.get("observed_at") or parsed.get("retrieved_at"))
     age_minutes: float | None = None
     if observed is None:
         issues.append("OBSERVED_AT_MISSING_OR_INVALID")
@@ -86,41 +89,59 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
     gamma = state.get("gamma") or {}
     if _num(gamma.get("net_gex")) is None:
         warnings.append("GEX_MISSING")
+
     technical = parsed.get("technical_context") or {}
     ohlc_quality = technical.get("data_quality") or {}
     if not technical:
-        warnings.append("OHLC_CONTEXT_MISSING")
+        warnings.append("TWELVEDATA_OHLC_CONTEXT_MISSING")
     elif str(ohlc_quality.get("status") or "").upper() == "DEGRADED":
-        warnings.append("OHLC_DATA_QUALITY_DEGRADED")
+        warnings.append("TWELVEDATA_OHLC_DATA_QUALITY_DEGRADED")
     for timeframe in ("h4", "h1", "m15", "m5"):
         tf = (ohlc_quality.get("timeframes") or {}).get(timeframe) or {}
         if tf and str(tf.get("status") or "").upper() != "VALID":
-            warnings.append(f"OHLC_{timeframe.upper()}_DEGRADED")
+            warnings.append(f"TWELVEDATA_OHLC_{timeframe.upper()}_DEGRADED")
 
-    news_state = (raw.get("news_state") or (raw.get("news_intelligence") or {}).get("news_state") or {})
+    # Options freshness is tracked independently from spot-price freshness.
+    options_timestamp = _ts(parsed.get("options_observed_at") or parsed.get("observed_at") or parsed.get("retrieved_at"))
+    options_age = max(0.0, (reference_now - options_timestamp).total_seconds()) if options_timestamp else None
+    oi_available = bool((raw.get("totals") or {}) or (raw.get("oi") or {}))
+    gex_available = bool((raw.get("gex") or {}).get("rows")) or _num(gamma.get("net_gex")) is not None
+    if not oi_available:
+        warnings.append("QUIKSTRIKE_OI_MISSING")
+    if not gex_available:
+        warnings.append("QUIKSTRIKE_GEX_MISSING")
+    if options_age is not None and options_age > 900:
+        warnings.append("QUIKSTRIKE_OPTIONS_STALE")
+
+    news_state = raw.get("news_state") or (raw.get("news_intelligence") or {}).get("news_state") or {}
     if not (parsed.get("news_context") or raw.get("news_intelligence")):
         warnings.append("NEWS_CONTEXT_MISSING")
     elif news_state and not news_state.get("as_of"):
         warnings.append("NEWS_STATE_TIMESTAMP_MISSING")
 
+    status = "BLOCKED" if issues else "PASS"
     return {
-        "version": "runtime-quality-v1",
-        "status": "BLOCKED" if issues else "PASS",
+        "version": "runtime-quality-v2",
+        "status": status,
         "delivery_allowed": not issues,
-        "age_minutes": round(age_minutes, 2) if age_minutes is not None else None,
+        "new_entries_allowed": not issues,
+        "price_source": source or "UNKNOWN",
         "price_age_seconds": round(price_age_seconds, 1) if price_age_seconds is not None else None,
         "max_price_age_seconds": max_price_age_seconds,
+        "age_minutes": round(age_minutes, 2) if age_minutes is not None else None,
         "max_age_minutes": max_age_minutes,
+        "options_age_seconds": round(options_age, 1) if options_age is not None else None,
         "critical_fields": {
-            "future_price": future is not None,
-            "cfd_price": cfd is not None,
-            "spot_reference": (
-                reference_quality in {"FRESH", "MOVED_AFTER_ANALYSIS"}
-                and price_timestamp is not None
-                and price_age_seconds is not None
-                and price_age_seconds <= max_price_age_seconds
-            ) if delivery_snapshot else None,
+            "market_price": price is not None and price > 0,
+            "price_source": source in {"twelve_data", "twelvedata"},
+            "price_timestamp": price_timestamp is not None and price_age_seconds is not None and price_age_seconds <= max_price_age_seconds,
             "observed_at": observed is not None,
+        },
+        "source_freshness": {
+            "PRICE": "FRESH" if price is not None and source in {"twelve_data", "twelvedata"} and price_age_seconds is not None and price_age_seconds <= max_price_age_seconds else "STALE" if price is not None else "MISSING",
+            "OHLC": "AVAILABLE" if bool((technical.get("ohlcv") or {})) else "MISSING",
+            "OPTIONS_OI": "AVAILABLE" if oi_available else "MISSING",
+            "OPTIONS_GEX": "AVAILABLE" if gex_available else "MISSING",
         },
         "issues": issues,
         "warnings": warnings,
