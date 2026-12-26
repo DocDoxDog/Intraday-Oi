@@ -734,6 +734,295 @@ def _inspect_product_selector(page) -> dict:
 
 
 
+
+def _visible_product_menu_state(page) -> dict:
+    """Read current selector menu labels and selection state without mutating data."""
+    return page.evaluate(
+        """
+        () => {
+          const visible = (el) => {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 &&
+                   style.visibility !== 'hidden' && style.display !== 'none';
+          };
+          const root = document.querySelector('#ctl11_ucProductSelectorPopup_pnlProductSelectorPopup');
+          if (!root) return {present: false, visible: false};
+          const links = (selector) => [...root.querySelectorAll(selector)].map(el => ({
+            text: String(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim(),
+            title: String(el.getAttribute('title') || ''),
+            selected: el.classList.contains('selected') ||
+                      String(el.className || '').includes('selected'),
+            visible: visible(el)
+          })).filter(x => x.text).slice(0, 100);
+          const products = root.querySelector('.products.left');
+          return {
+            present: true,
+            visible: visible(root),
+            groups: links('.product-selector.group a'),
+            product_labels: products
+              ? [...products.querySelectorAll('a')].map(el => ({
+                  text: String(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim(),
+                  title: String(el.getAttribute('title') || ''),
+                  selected: el.classList.contains('selected'),
+                  visible: visible(el)
+                })).filter(x => x.text).slice(0, 100)
+              : [],
+            product_panel_text: products
+              ? String(products.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 1200)
+              : ''
+          };
+        }
+        """
+    )
+
+
+def diagnose_quikstrike_products(
+    url: str | None = None,
+    *,
+    targets: tuple[str, ...] = ("SI", "CL"),
+) -> dict:
+    """Read-only experiment of the QuikStrike product selector and OI chart.
+
+    The diagnostic never saves product selection, changes application data, or
+    calls the live pipeline. A product is only marked verified after the
+    selected product label and a corresponding option chart are both observed.
+    """
+    resolved_url = url or os.environ.get("QUIKSTRIKE_URL", "")
+    if not resolved_url:
+        raise ScrapeError("QUIKSTRIKE_URL_EMPTY")
+    requested = tuple(str(x).upper() for x in targets)
+    results: dict[str, dict] = {}
+
+    with sync_playwright() as p:
+        browser = _launch_browser(p)
+        context_options = {
+            "viewport": {"width": 1600, "height": 1000},
+            "device_scale_factor": 1,
+            "extra_http_headers": {"Referer": QUIKSTRIKE_REFERER},
+        }
+        if os.path.exists(QUIKSTRIKE_SESSION_STATE):
+            context_options["storage_state"] = QUIKSTRIKE_SESSION_STATE
+        context = browser.new_context(**context_options)
+        page = context.new_page()
+        try:
+            page.goto(resolved_url, wait_until="domcontentloaded", timeout=60_000)
+            page.wait_for_timeout(800)
+            selector = page.locator("#ctl11_hlProductText")
+            if not selector.count():
+                return {
+                    "status": "PRODUCT_SELECTOR_NOT_FOUND",
+                    "products": {
+                        symbol: {"status": "PRODUCT_SELECTOR_NOT_FOUND"}
+                        for symbol in requested
+                    },
+                }
+            selector.click(force=True, timeout=10_000)
+            page.wait_for_timeout(500)
+            root = page.locator("#ctl11_ucProductSelectorPopup_pnlProductSelectorPopup")
+            if not root.count():
+                return {
+                    "status": "PRODUCT_POPUP_NOT_FOUND",
+                    "products": {
+                        symbol: {"status": "PRODUCT_POPUP_NOT_FOUND"}
+                        for symbol in requested
+                    },
+                }
+
+            initial_menu = _visible_product_menu_state(page)
+            for symbol in requested:
+                record: dict = {
+                    "requested_underlying": symbol,
+                    "status": "UNRESOLVED",
+                    "initial_selector_visible": initial_menu.get("visible", False),
+                }
+                results[symbol] = record
+
+                if symbol == "SI":
+                    group = "Metals"
+                    expected_fragment = "Silver"
+                    expected_identity = re.compile(r"Silver\\s*\\(SO\\s*\\|\\s*SI\\)", re.I)
+                elif symbol == "CL":
+                    group = "Energy"
+                    expected_fragment = "Crude Oil"
+                    expected_identity = re.compile(
+                        r"Crude\\s*Oil\\s*\\([^)]*\\bCL\\b[^)]*\\)", re.I
+                    )
+                else:
+                    record["status"] = "UNSUPPORTED_DIAGNOSTIC_TARGET"
+                    continue
+
+                try:
+                    group_link = root.locator(".product-selector.group a").filter(
+                        has_text=re.compile(rf"^\\s*{re.escape(group)}\\s*$", re.I)
+                    )
+                    if not group_link.count():
+                        record["status"] = "PRODUCT_GROUP_NOT_FOUND"
+                        record["menu"] = _visible_product_menu_state(page)
+                        continue
+                    group_link.first.click(force=True, timeout=10_000)
+                    page.wait_for_timeout(500)
+
+                    menu = _visible_product_menu_state(page)
+                    record["product_group"] = group
+                    record["product_group_selected"] = any(
+                        item.get("selected") and item.get("text", "").lower() == group.lower()
+                        for item in menu.get("groups", [])
+                    )
+                    labels = menu.get("product_labels") or []
+                    record["available_products"] = [
+                        {
+                            "label": str(item.get("text") or "")[:120],
+                            "selected": bool(item.get("selected")),
+                        }
+                        for item in labels
+                    ][:40]
+
+                    matches = [
+                        item for item in labels
+                        if expected_identity.search(str(item.get("text") or ""))
+                    ]
+                    # If the exact label is unavailable, preserve candidate labels
+                    # for an operator rather than inferring from an underlying code.
+                    if len(matches) != 1:
+                        record["status"] = (
+                            "PRODUCT_LABEL_AMBIGUOUS" if matches
+                            else "PRODUCT_LABEL_NOT_FOUND"
+                        )
+                        continue
+
+                    target_label = str(matches[0].get("text") or "").strip()
+                    product_links = root.locator(".products.left a").filter(
+                        has_text=re.compile(rf"^\\s*{re.escape(target_label)}\\s*$", re.I)
+                    )
+                    if product_links.count() != 1:
+                        record["status"] = "PRODUCT_LINK_AMBIGUOUS"
+                        continue
+                    product_links.first.click(force=True, timeout=15_000)
+                    page.wait_for_timeout(2_000)
+
+                    heading_locator = page.locator(".viewheader-info h3")
+                    heading = (
+                        heading_locator.first.inner_text(timeout=3_000).strip()
+                        if heading_locator.count() else ""
+                    )
+                    active_menu = _visible_product_menu_state(page)
+                    current_selected = [
+                        str(item.get("text") or "").strip()
+                        for item in active_menu.get("product_labels") or []
+                        if item.get("selected")
+                    ]
+                    record["selected_product_label"] = target_label
+                    record["active_selected_labels"] = current_selected[:10]
+                    record["page_heading"] = heading[:240]
+                    identity_selected = any(
+                        target_label.lower() == value.lower()
+                        for value in current_selected
+                    )
+                    record["selector_identity_confirmed"] = identity_selected
+
+                    expiration_rows = []
+                    links = page.locator(EXPIRATION_LINK_SELECTOR)
+                    for idx in range(min(links.count(), 80)):
+                        link = links.nth(idx)
+                        try:
+                            text = (link.inner_text(timeout=1_500) or "").strip()
+                            title = (link.get_attribute("title") or "").strip()
+                            item_name = link.locator(".item-name")
+                            code = (
+                                (item_name.first.inner_text(timeout=1_000) or "").strip()
+                                if item_name.count() else ""
+                            )
+                            if not code:
+                                match = re.search(
+                                    r"Option Symbol:\\s*([A-Za-z0-9._-]+)",
+                                    title,
+                                    re.I,
+                                )
+                                code = match.group(1) if match else ""
+                            if text or code:
+                                expiration_rows.append({
+                                    "code": code[:60],
+                                    "text": text[:120],
+                                })
+                        except Exception:
+                            continue
+                    record["expiration_count"] = len(expiration_rows)
+                    record["expirations"] = expiration_rows[:30]
+
+                    # Verify the OI view after the product switch.
+                    _load_oi_chart(page)
+                    chart_data = page.evaluate(EXTRACT_INTRADAY_JS)
+                    if not chart_data.get("strike_rows"):
+                        chart_data = page.evaluate(EXTRACT_HIGHCHARTS_JS)
+                    legacy_charts = chart_data.get("charts") or []
+                    series_names = [
+                        str(series.get("name") or "")
+                        for chart in legacy_charts if isinstance(chart, dict)
+                        for series in (chart.get("series") or [])
+                        if isinstance(series, dict)
+                    ]
+                    strike_rows = chart_data.get("strike_rows") or []
+                    record["oi_chart"] = {
+                        "strike_row_count": len(strike_rows),
+                        "legacy_chart_count": len(legacy_charts),
+                        "series_names": series_names[:20],
+                        "point_count": sum(
+                            len(series.get("data") or [])
+                            for chart in legacy_charts if isinstance(chart, dict)
+                            for series in (chart.get("series") or [])
+                            if isinstance(series, dict)
+                        ),
+                    }
+                    heading_matches = (
+                        expected_fragment.lower() in heading.lower()
+                        or any(expected_fragment.lower() in value.lower() for value in current_selected)
+                    )
+                    has_chart = bool(strike_rows or record["oi_chart"]["point_count"])
+                    if identity_selected and heading_matches and has_chart:
+                        record["status"] = "PRODUCT_AND_OI_CHART_VERIFIED"
+                    elif not identity_selected:
+                        record["status"] = "PRODUCT_SELECTION_NOT_CONFIRMED"
+                    elif not has_chart:
+                        record["status"] = "OI_CHART_NOT_AVAILABLE"
+                    else:
+                        record["status"] = "PRODUCT_HEADING_MISMATCH"
+                except Exception as exc:
+                    record["status"] = "DIAGNOSTIC_ERROR"
+                    record["error_type"] = type(exc).__name__
+
+                # Re-open the product selector for the next independent target.
+                if symbol != requested[-1]:
+                    try:
+                        page.locator("#ctl11_hlProductText").click(force=True, timeout=5_000)
+                        page.wait_for_timeout(300)
+                    except Exception:
+                        pass
+
+            return {
+                "status": (
+                    "OK"
+                    if results and all(
+                        item.get("status") == "PRODUCT_AND_OI_CHART_VERIFIED"
+                        for item in results.values()
+                    )
+                    else "PARTIAL"
+                ),
+                "selector_initial_state": initial_menu,
+                "products": results,
+                "safety": {
+                    "database_access": False,
+                    "customer_messaging": False,
+                    "order_routing": False,
+                    "live_pipeline": False,
+                    "session_persistence": False,
+                },
+            }
+        finally:
+            browser.close()
+
+
+
 def scrape(url: str | None = None) -> dict:
     url = url or os.environ.get("QUIKSTRIKE_URL", "")
     if not url:
