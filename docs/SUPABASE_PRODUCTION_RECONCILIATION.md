@@ -116,3 +116,18 @@ A separate advisor warning was observed for the event-trigger function `public.r
 The 2026-12-26 recovery run completed as a GitHub Actions job but recorded missing-table errors and blocked customer delivery because no authorized Telegram recipients were available. A successful Actions conclusion is not proof that persistence or customer delivery succeeded. The runtime observability improvement merged in PR #234 makes future persistence failures visible by component.
 
 **No production migration, schema repair, RLS change, secret change, recipient change, or broker execution was performed as part of this audit.**
+
+
+## Additional audited access contracts (2026-12-27)
+
+### Delivery outbox is RPC-only
+
+The repository migration `20261215160000_delivery_outbox.sql` intentionally revokes direct table privileges on `public.delivery_outbox` from `anon`, `authenticated`, and `service_role`. The delivery worker uses the `service_role`-granted `claim_delivery_outbox`, `complete_delivery_outbox`, and `fail_delivery_outbox` SECURITY DEFINER functions. Do not classify a direct `SELECT` permission failure on this table as a failed outbox contract. The read-only Actions preflight (PR #237, merged) excludes this object from direct table probes and lists the RPC contract separately; it deliberately does not invoke state-changing claim/complete/fail functions as a health check.
+
+### RLS event function hardening is staged, not applied
+
+The live catalog audit found `public.rls_auto_enable()` is `SECURITY DEFINER` and executable by `PUBLIC`, `anon`, and `authenticated`. The enabled `ensure_rls` event trigger is attached to it. The forward-only migration under review revokes only `EXECUTE` from `PUBLIC`, `anon`, and `authenticated`; it preserves the function, event-trigger binding, owner, and `service_role` permission. The migration has **not** been applied to the live database. It still requires rehearsal on an isolated development project/branch and a post-change check that the event trigger operates correctly. Creating that isolated branch may incur Supabase usage charges and must be separately approved.
+
+### Operational visibility after delivery
+
+The merged read-only persistence preflight checks direct table visibility using `SELECT * LIMIT 0` and is non-blocking before the live analysis/delivery path. A final Actions gate records core persistence degradation only after delivery attempts and durable runtime-state preservation. This means an Actions run may conclude with failure after a safe delivery attempt; that is intentional observability, not a rollback of delivery. RPC-only delivery objects are documented separately and are never probed by executing state-changing RPCs.
