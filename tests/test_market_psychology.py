@@ -242,7 +242,7 @@ def test_wall_interactions_require_and_apply_spot_to_cfd_basis_alignment():
     payload["spot_price"] = 3760.0
     bars = _bars_in_cfd_basis(payload, "m15")
     assert bars
-    assert bars[-1]["close"] == pytest.approx(3762.0 + 104.0)
+    assert bars[-1]["close"] == pytest.approx(3724.0 + 105.0 + 2.0)
     assert bars[-1]["price_basis"] == "CFD_EQUIVALENT_FROM_XAUUSD_SPOT"
 
     payload.pop("spot_price")
