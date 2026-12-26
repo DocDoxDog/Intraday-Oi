@@ -5,6 +5,10 @@ def _snapshot(captured_at, future, put, call, gex=-100.0, vol=20.0):
     return {
         "captured_at": captured_at,
         "future_price": future,
+        "market_price": future - 3,
+        "spot_price": future - 3,
+        "cfd_price": future - 3,
+        "basis_diff": 3.0,
         "price_conversion": {"basis_aligned": True, "source_age_seconds": 0, "basis_filter": {"outlier": False, "stale_futures": False}},
         "vol": vol,
         "raw_series": {
@@ -308,6 +312,8 @@ def test_market_state_exposes_evidence_contract_and_data_health():
     result = enrich_market_state(parsed, {})
     state = result["raw_series"]["market_state"]
     assert state["version"] == "market-state-v2"
-    assert state["data_health"]["overall"] in {"HEALTHY", "DEGRADED"}
+    assert state["data_health"]["overall"] == "BLOCKED"
+    assert state["data_health"]["fail_closed"] is True
+    assert state["data_health"]["new_entries_allowed"] is False
     assert state["evidence_contract"]["DERIVED"]
     assert "dealer_gex_sign_convention" in state["evidence_contract"]["MODEL_ASSUMPTION"]
