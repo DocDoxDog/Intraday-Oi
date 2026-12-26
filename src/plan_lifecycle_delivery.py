@@ -24,6 +24,27 @@ def _event(state: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _target_lines(targets: Any) -> list[str]:
+    if not isinstance(targets, list):
+        return []
+    lines = []
+    for target in sorted(
+        (item for item in targets if isinstance(item, dict)),
+        key=lambda item: int(item.get("target_index") or 999),
+    ):
+        index = target.get("target_index")
+        price = target.get("avg_executed_price")
+        volume = target.get("executed_volume")
+        when = target.get("first_executed_at") or target.get("last_executed_at")
+        deals = target.get("deal_count")
+        if index is None:
+            continue
+        lines.append(
+            f"TP{index}: {_fmt(price)} · ปิด {volume} lot · {deals or 1} deal · {_time_text(when)}"
+        )
+    return lines
+
+
 def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
     event = _event(state)
     evidence = event.get("evidence") if isinstance(event.get("evidence"), dict) else {}
@@ -38,8 +59,6 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
     status = str(state.get("status") or "UNKNOWN").upper()
     side = str(state.get("side") or "").upper()
     current = _fmt(state.get("current_price"))
-    r_value = state.get("r_multiple")
-    r_text = _fmt(r_value) if r_value is not None and broker_confirmed else "ยังไม่ใช่ Realized R"
 
     paper_labels = {
         "ENTRY_CONFIRMED": "ราคาเดินถึง Entry ตาม OHLC — ยังไม่ยืนยัน Fill",
@@ -67,35 +86,66 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
         "EXPIRED": "คำสั่งหมดอายุ",
         "PLAN_CLOSED": "ปิดแผน",
     }
-    labels = broker_labels if broker_confirmed else paper_labels
-    headline = labels.get(event_type, event_type)
+    headline = (broker_labels if broker_confirmed else paper_labels).get(event_type, event_type)
+    executed_targets = state.get("executed_targets") or []
+    target_indices = {
+        int(row.get("target_index"))
+        for row in executed_targets
+        if isinstance(row, dict) and row.get("target_index") is not None
+    }
+    if broker_confirmed and event_type.startswith("TP") and event_type.endswith("_HIT"):
+        try:
+            required_target = int(event_type[2:event_type.index("_")])
+        except (TypeError, ValueError):
+            required_target = None
+        if required_target is not None and required_target not in target_indices:
+            headline = "Broker ยืนยันการปิดบางส่วน แต่ยังจับคู่กับ TP ตามแผนไม่ได้"
+    if broker_confirmed and event_type == "SL_HIT" and str(state.get("closed_by") or "").upper() != "SL":
+        headline = "Broker มีการเปลี่ยนสถานะ แต่ยังไม่มีหลักฐานยืนยันว่าออกด้วย Stop Loss"
+
     if broker_confirmed:
-        fill_time = str(state.get("first_fill_at") or state.get("entry_hit_at") or "ไม่ระบุเวลา")
-        fill_price = _fmt(state.get("avg_fill_price") or state.get("avg_entry_price"))
         order_id = str(state.get("broker_order_id") or "ไม่ระบุ")
         position_id = str(state.get("broker_position_id") or "ไม่ระบุ")
-        volume = _fmt(state.get("filled_volume") or state.get("initial_volume"))
-        proof = f"Fill {fill_price} · เวลา {fill_time} · Volume {volume}"
+        entry_price = _fmt(state.get("avg_fill_price") or state.get("avg_entry_price"))
+        fill_time = _time_text(state.get("first_fill_at"))
+        filled_volume = state.get("filled_volume") or state.get("initial_volume")
+        proof = f"ราคา Fill เฉลี่ย {entry_price} · Fill แรก {fill_time} · รับจริง {filled_volume} lot"
         refs = f"Order {order_id} · Position {position_id}"
+        volume_line = (
+            f"ปิดสะสม {state.get('closed_volume', '—')} lot · "
+            f"คงเหลือ {state.get('open_volume', '—')} lot"
+        )
+        pnl = state.get("realized_net_pnl")
+        currency = str(state.get("currency") or "")
+        pnl_line = f"Realized Net P&L {_fmt(pnl)} {currency}".strip() if pnl is not None else "Realized P&L ยังไม่มีข้อมูลจาก Deal ครบ"
+        floating = state.get("floating_pnl")
+        if floating is not None:
+            pnl_line += f" · Floating {_fmt(floating)} {currency}".rstrip()
+        target_lines = _target_lines(executed_targets)
         mode_line = "Execution Source: BROKER_CONFIRMED"
-        price_line = f"ราคาอ้างอิงล่าสุด {_fmt(current)} · Realized R={r_text}"
+        price_line = f"ราคาล่าสุด {_fmt(current)} · Realized R={state.get('realized_r_multiple', 'ยังไม่คำนวณ')}"
     else:
         plan_entry = _fmt(state.get("entry"))
         proof = f"Entry ตามแผน {plan_entry} · เวลา OHLC แตะ {_time_text(state.get('entry_hit_at'))}"
         refs = "ไม่มี Broker Order ID / Position ID ที่ยืนยันได้"
+        volume_line = "ยังไม่มีปริมาณ Fill หรือปิดสถานะจริง"
+        pnl_line = "Realized P&L ยังไม่ทราบ"
+        target_lines = [f"OHLC target touches: {state.get('hit_tps') or []} — ไม่ใช่การปิดจริง"]
         mode_line = "PAPER PATH ONLY — ไม่ใช่การยืนยันว่ามีออเดอร์จริง"
-        price_line = f"ราคาล่าสุด {_fmt(current)} · Realized P&L ยังไม่ทราบ"
+        price_line = f"ราคาล่าสุด {_fmt(current)}"
 
     return "\n".join([
         f"🔎 PLAN MONITOR — {headline}",
         f"Plan …{plan_id} | {side or 'UNKNOWN'} | state={status}",
         proof,
         refs,
+        volume_line,
+        pnl_line,
+        *target_lines,
         price_line,
         mode_line,
         "การแตะระดับราคาไม่ถือเป็น Broker Fill หรือการปิดสถานะ",
     ])
-
 
 def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
     event = _event(state)
@@ -108,6 +158,18 @@ def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
         "avg_fill_price": state.get("avg_fill_price"),
         "first_fill_at": state.get("first_fill_at"),
         "filled_volume": state.get("filled_volume"),
+        "initial_volume": state.get("initial_volume"),
+        "open_volume": state.get("open_volume"),
+        "closed_volume": state.get("closed_volume"),
+        "avg_entry_price": state.get("avg_entry_price"),
+        "avg_exit_price": state.get("avg_exit_price"),
+        "closed_by": state.get("closed_by"),
+        "executed_targets": state.get("executed_targets") or [],
+        "realized_net_pnl": state.get("realized_net_pnl"),
+        "realized_r_multiple": state.get("realized_r_multiple"),
+        "floating_pnl": state.get("floating_pnl"),
+        "currency": state.get("currency"),
+        "reconciliation_flags": state.get("reconciliation_flags") or [],
         "event_key": event.get("event_key"),
         "event_type": event.get("event_type"),
         "previous_status": event.get("previous_status"),
