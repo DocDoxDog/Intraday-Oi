@@ -23,11 +23,13 @@ create table if not exists public.trade_execution_events (
     deal_entry text check (deal_entry is null or deal_entry in ('IN','OUT','OUT_BY','INOUT')),
     order_type text,
     order_status text,
+    position_status text,
     requested_volume numeric,
     volume numeric,
     position_volume numeric,
     price numeric,
     avg_entry_price numeric,
+    first_fill_at timestamptz,
     stop_loss numeric,
     take_profit numeric,
     floating_pnl numeric,
@@ -69,7 +71,8 @@ create table if not exists public.trade_execution_orders (
     order_type text,
     status text not null default 'UNKNOWN' check (status in (
         'UNKNOWN','SUBMITTED','WORKING','PARTIALLY_FILLED','FILLED',
-        'REJECTED','CANCELLED','EXPIRED'
+        'PARTIALLY_FILLED_REJECTED','PARTIALLY_FILLED_CANCELLED',
+        'PARTIALLY_FILLED_EXPIRED','REJECTED','CANCELLED','EXPIRED'
     )),
     requested_volume numeric,
     filled_volume numeric not null default 0,
