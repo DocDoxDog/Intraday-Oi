@@ -848,8 +848,8 @@ def diagnose_quikstrike_products(
                     if initial_menu.get("visible"):
                         break
                 except Exception as exc:
-                    detail = re.sub(r"https?://\\S+", "[url]", str(exc))
-                    detail = re.sub(r"(?i)(qsid|insid)=\\S+", r"\\1=[redacted]", detail)
+                    detail = re.sub(r"https?://\S+", "[url]", str(exc))
+                    detail = re.sub(r"(?i)(qsid|insid)=\S+", r"\1=[redacted]", detail)
                     open_attempts.append({"trigger": trigger_selector, "status": "ERROR", "error_type": type(exc).__name__, "error": detail[:200]})
             initial_menu["open_attempts"] = open_attempts
             if not initial_menu.get("visible"):
@@ -1071,8 +1071,8 @@ def diagnose_quikstrike_products(
                     else:
                         record["status"] = "PRODUCT_HEADING_MISMATCH"
                 except Exception as exc:
-                    detail = re.sub(r"https?://\\S+", "[url]", str(exc))
-                    detail = re.sub(r"(?i)(qsid|insid)=\\S+", r"\\1=[redacted]", detail)
+                    detail = re.sub(r"https?://\S+", "[url]", str(exc))
+                    detail = re.sub(r"(?i)(qsid|insid)=\S+", r"\1=[redacted]", detail)
                     record["status"] = "DIAGNOSTIC_ERROR"
                     record["error_type"] = type(exc).__name__
                     record["error"] = detail[:300]
