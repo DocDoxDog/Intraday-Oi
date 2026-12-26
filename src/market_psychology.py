@@ -1156,6 +1156,7 @@ def _dealer_hypothesis(parsed: dict[str, Any], walls: dict[str, float | None], j
 
 def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build the full deterministic psychology evidence packet."""
+    raw = parsed.get("raw_series") or {}
     walls = _wall_levels(parsed)
     journey = _price_journey(parsed)
     structure = _structure_events(parsed)
