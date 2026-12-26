@@ -1,0 +1,118 @@
+# Supabase production schema reconciliation
+
+**Audit snapshot:** 2026-12-27  
+**Scope:** Repository migration history and the Supabase project inspected through the connected Supabase integration.  
+**Change type:** Documentation only. This runbook does not apply, repair, or roll back any database migration.
+
+## Executive finding
+
+The connected Supabase project is not aligned with the schema expected by the current application. Its `public` schema contains only:
+
+- `market_news_reactions`
+- `market_news_revisions`
+- `quant_forecast_scores`
+- `quant_trade_reviews`
+
+The remote `supabase_migrations.schema_migrations` history contains only two records:
+
+| Remote version | Remote name | Repository migration |
+|---|---|---|
+| `20261222040015` | `quality_tracking` | `20261222130000_quality_tracking.sql` |
+| `20261222040927` | `news_revision_event_time` | `20261222140000_news_revision_event_time.sql` |
+
+These version values do not match the prefixes in the corresponding repository filenames. Treat this as migration-history drift until the project is reconciled; do not infer that the rest of the repository migrations were applied.
+
+Runtime logs from the production recovery run on 2026-12-26 confirm that PostgREST could not find several required tables, including `market_bars`, `market_ohlcv`, `options_flow_snapshots`, `market_news`, `trade_plan_journal`, `analyst_thesis_memory`, `news_announcements`, and `signal_plan_ledger`.
+
+Before making a migration plan, verify that the GitHub Actions `SUPABASE_URL` secret points to the same project inspected during this audit. The secret value itself is not readable through the repository integration.
+
+## Why a blind migration push is unsafe
+
+The repository contains 37 SQL migration files. The migration README says applied files are immutable and specifically records a duplicate historical `011_` prefix:
+
+- `011_gamma_table_full.sql`
+- `011_news_announcements.sql`
+
+Do not rename or reorder these files. Confirm how the installed Supabase CLI interprets their versions before attempting to replay the legacy sequence.
+
+There are also unresolved dependencies:
+
+1. `20261204185500_customer_access_lockdown.sql` alters `public.user_entitlements` and `public.delivery_events`. The repository migration inventory does not create these tables.
+2. `20261204190000_delivery_event_observability.sql` alters `public.delivery_events`, but no in-repository migration creates that table.
+3. `20261205120500_harden_news_bot_rls_initplan.sql` assumes the `news_bot` schema and its `deduped_digests`, `raw_events`, and `sent_log` tables already exist. No repository migration creates them, and the inspected database catalog did not contain a `news_bot` schema.
+4. Several later migrations alter earlier tables and assume those earlier migrations have been applied in the correct state. The remote migration history does not establish that prerequisite state.
+
+These are migration-graph blockers, not reasons to bypass the migrations or create placeholder tables. Identify the owning subsystem and its canonical DDL first.
+
+## Preserve the two OHLCV contracts
+
+Do not merge `market_bars` and `market_ohlcv` into one table merely because both contain candles.
+
+- `market_bars` is the instrument/timeframe/bar-time series with source and provenance fields. It supports event and forward-outcome research.
+- `market_ohlcv` is the symbol/timeframe/UTC-timestamp warehouse, including the XAUUSD/GC basis and closed-bar state used by lifecycle and plan reconciliation.
+
+They represent different contracts and are both referenced by the application. Reconcile each against its writer, reader, indexes, uniqueness keys, and retention requirements.
+
+## Required reconciliation sequence
+
+### 1. Confirm project identity and preserve evidence
+
+- Confirm the project reference embedded in the GitHub Actions `SUPABASE_URL` matches the project being inspected.
+- Take a restorable database backup or export before any DDL.
+- Export the complete remote schema: objects, columns, constraints, indexes, functions, triggers, grants, RLS flags and policies, extensions, schemas, and migration history.
+- Save the exact repository commit and SHA-256 hashes of all migration files used in the reconciliation.
+
+### 2. Build an explicit migration dependency graph
+
+For every migration, record:
+
+- tables, views, sequences, types, schemas, functions, triggers, and extensions it creates or changes;
+- every referenced object that must already exist;
+- grants, revokes, RLS policies, and security-definer/search-path changes;
+- whether the operation is additive, data-transforming, or destructive;
+- the evidence that the remote database already has the expected result.
+
+Do not treat a migration as applied merely because a table with a similar name exists. Compare the actual columns, types, nullability, defaults, constraints, indexes, policies, grants, and function definitions.
+
+### 3. Rehearse on an isolated development database
+
+Use a disposable Supabase development branch or separate project. Rehearse the migration graph there and stop on the first missing dependency, duplicate version, unsafe privilege change, or data transformation that lacks a verified backfill.
+
+The development branch is usage-billed. Obtain explicit project-owner approval before creating one.
+
+### 4. Choose a history-repair strategy only after the rehearsal
+
+Possible outcomes include:
+
+- replaying verified unapplied migrations in dependency order;
+- recording a migration as already applied only when the complete resulting schema is independently verified;
+- introducing a new forward-only migration for a missing object or safe correction;
+- replacing obsolete migration assumptions with a documented baseline on a newly provisioned project.
+
+Do not edit or rename already-applied migration files. Do not run `supabase db push`, `migration repair`, or ad hoc DDL on production until the exact sequence and expected object diffs have been reviewed.
+
+### 5. Verify runtime contracts before production release
+
+At minimum, verify service-role access and expected write/read behavior for:
+
+- Twelve Data OHLC bars in `market_bars` and `market_ohlcv`;
+- QuikStrike options-flow snapshots in `options_flow_snapshots`;
+- market-news upserts and stage claims in `market_news`;
+- append-only `signal_plan_ledger` and the trade-plan lifecycle/journal tables;
+- analyst thesis memory and event history;
+- recipient-scoped delivery outbox and delivery receipts;
+- broker-confirmed execution event tables, without granting order-placement permissions.
+
+Run the application integration tests against the rehearsed schema. Confirm RLS blocks `anon` and `authenticated` access while the service-role path works as intended. Then take a final backup, apply the reviewed forward-only migration set, and run post-deployment smoke checks.
+
+## Security notes
+
+The inspected project has RLS enabled on the four observed public tables. Their server-side/service-role access model must be preserved; do not add broad `anon` or `authenticated` policies to make the bot work.
+
+A separate advisor warning was observed for the event-trigger function `public.rls_auto_enable()`, which is marked `SECURITY DEFINER` and executable by client roles. Inspect its function body, trigger binding, owner, and ACL before deciding whether to revoke direct execution. Do not change it as part of the schema bootstrap without validating that the event trigger continues to operate.
+
+## Current operational boundary
+
+The 2026-12-26 recovery run completed as a GitHub Actions job but recorded missing-table errors and blocked customer delivery because no authorized Telegram recipients were available. A successful Actions conclusion is not proof that persistence or customer delivery succeeded. The runtime observability improvement merged in PR #234 makes future persistence failures visible by component.
+
+**No production migration, schema repair, RLS change, secret change, recipient change, or broker execution was performed as part of this audit.**
