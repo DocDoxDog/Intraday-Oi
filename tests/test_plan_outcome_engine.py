@@ -169,8 +169,8 @@ def test_entry_bar_stop_without_target_remains_excluded_as_ambiguous():
 
 
 def test_market_ohlcv_symbol_matches_persisted_warehouse_keys():
-    assert _market_ohlcv_symbol("XAU/USD") == "XAUUSD"
-    assert _market_ohlcv_symbol("XAUUSDm") == "XAUUSD"
+    assert _market_ohlcv_symbol("XAU/USD") == "XAU/USD"
+    assert _market_ohlcv_symbol("XAUUSDm") == "XAU/USD"
     assert _market_ohlcv_symbol("GCZ6") == "GC"
 
 
@@ -294,7 +294,7 @@ def test_evaluate_open_counts_only_filled_closures(monkeypatch):
                 if self.payload:
                     written.append(self.payload)
                 return type("Response", (), {"data": []})()
-            if self.table_name == "market_ohlcv":
+            if self.table_name == "market_bars":
                 return type("Response", (), {"data": []})()
             raise AssertionError(self.table_name)
 
