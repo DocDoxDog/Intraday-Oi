@@ -2699,7 +2699,6 @@ def run():
                     remember_sent_event(action, sent_news_event_keys, when=detected_at)
                     try:
                         if not mark_market_news_stage(action):
-                            persistence_failures.add("market_news_stage_ledger")
                             print(
                                 f"⚠️  market_news stage claim returned false for "
                                 f"{action.get('headline') or action.get('external_id')}",
@@ -2824,7 +2823,6 @@ def run():
                 remember_sent_event(action, sent_news_event_keys)
                 try:
                     if not mark_market_news_stage(action):
-                        persistence_failures.add("market_news_stage_ledger")
                         print(
                             f"⚠️  market_news stage mark returned false for "
                             f"{action.get('headline') or action.get('external_id')}",
