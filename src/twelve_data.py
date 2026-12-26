@@ -1,4 +1,4 @@
-"""Twelve Data spot enrichment and Futures-to-CFD level conversion."""
+"""Canonical Twelve Data spot-price authority; options references stay unconverted."""
 
 from __future__ import annotations
 
@@ -595,80 +595,9 @@ def stabilize_basis(
     }
 
 def enrich_with_basis(
-    parsed: dict,
-    spot_data: dict,
+    parsed: dict[str, Any],
+    spot_data: dict[str, Any],
     basis_history: list[dict[str, Any]] | None = None,
-) -> dict:
-    """Add spot/basis and CFD equivalents while preserving the raw observation."""
-    futures = parsed.get("future_price")
-    spot = spot_data.get("spot_price")
-    if futures is None or spot is None:
-        raise TwelveDataError("ขาด future_price หรือ spot_price สำหรับคำนวณ diff")
-    futures = float(futures)
-    spot = float(spot)
-    raw_diff = round(futures - spot, 5)
-    basis_state = stabilize_basis(
-        raw_diff,
-        basis_history,
-        contract=parsed.get("contract"),
-        current_futures=futures,
-        observed_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
-    )
-    diff = float(basis_state["used_basis"])
-    parsed["spot_price"] = spot
-    parsed["basis_observed_diff"] = raw_diff
-    parsed["basis_diff"] = diff
-    cfd_price = round(futures - diff, 5)
-    parsed["cfd_price"] = cfd_price
-    parsed["price_conversion"] = {
-        "formula": "CFD = Futures level - stabilized basis anchor",
-        "futures_price": futures,
-        "spot_price": spot,
-        "raw_diff": raw_diff,
-        "diff": diff,
-        "basis_anchor": diff,
-        "used_diff": diff,
-        "basis_filter": basis_state,
-        "cfd_price": cfd_price,
-        "cfd_source": "futures_minus_stabilized_basis",
-        "source": spot_data,
-        "source_name": "twelve_data",
-        "source_symbol": spot_data.get("symbol") or os.environ.get("TWELVEDATA_SYMBOL", DEFAULT_SYMBOL),
-        "source_timestamp": spot_data.get("timestamp"),
-        "source_age_seconds": spot_data.get("age_seconds"),
-    }
-
-    raw = parsed.get("raw_series")
-    if not isinstance(raw, dict):
-        return parsed
-
-    rows = raw.get("strike_rows") or []
-    for row in rows:
-        row["strike_cfd"] = _convert(row.get("strike"), diff)
-    for item in raw.get("expected_ranges") or []:
-        item["lower_cfd"] = _convert(item.get("lower"), diff)
-        item["upper_cfd"] = _convert(item.get("upper"), diff)
-    for marker in raw.get("delta_markers") or []:
-        marker["strike_cfd"] = _convert(marker.get("strike"), diff)
-    raw["cfd_conversion"] = parsed["price_conversion"]
-    raw["cfd_strike_rows"] = [
-        {
-            "strike_cfd": row.get("strike_cfd"),
-            "oiPut": row.get("oiPut"),
-            "oiCall": row.get("oiCall"),
-            "oiTotal": row.get("oiTotal"),
-            "ivolumePut": row.get("ivolumePut"),
-            "ivolumeCall": row.get("ivolumeCall"),
-        }
-        for row in rows
-    ]
-    raw["cfd_expected_ranges"] = [
-        {
-            "title": item.get("title"),
-            "lower_cfd": item.get("lower_cfd"),
-            "upper_cfd": item.get("upper_cfd"),
-            "percent": item.get("percent"),
-        }
-        for item in raw.get("expected_ranges") or []
-    ]
-    return parsed
+) -> dict[str, Any]:
+    """Deprecated compatibility alias; never derive a cross-provider price basis."""
+    return enrich_with_canonical_price(parsed, spot_data)
