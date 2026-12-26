@@ -132,6 +132,9 @@ def evaluate_active_trade_state(
 
     result = {
         "version": "active-order-v1",
+        "execution_mode": "OHLC_TRIGGER_PROXY",
+        "execution_source": "MARKET_OHLC_RECONCILIATION",
+        "broker_confirmed": False,
         "plan_id": str(plan.get("plan_id") or ""),
         "status": status,
         "lifecycle_state": status,
@@ -287,6 +290,8 @@ def apply_active_trade_state(
     order = {
         "role": "PRIMARY",
         "active": True,
+        "execution_mode": active_trade_state.get("execution_mode") or "OHLC_TRIGGER_PROXY",
+        "broker_confirmed": bool(active_trade_state.get("broker_confirmed")),
         "status": status,
         "state": status,
         "side": active_trade_state.get("side"),
