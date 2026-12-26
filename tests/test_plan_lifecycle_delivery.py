@@ -1,4 +1,8 @@
-from src.plan_lifecycle_delivery import render_telegram_lifecycle_update, build_discord_lifecycle_payload
+from src.plan_lifecycle_delivery import (
+    render_telegram_lifecycle_update,
+    render_discord_lifecycle_update,
+    build_discord_lifecycle_payload,
+)
 
 
 def test_paper_path_lifecycle_never_claims_a_broker_fill_or_tp_close():
@@ -139,3 +143,65 @@ def test_broker_tp_message_shows_confirmed_deal_and_remaining_volume():
     assert "ปิด 0.25 lot" in message
     assert "คงเหลือ 0.75 lot" in message
     assert payload["executed_targets"][0]["broker_deal_ids"] == ["deal-tp1"]
+
+
+
+def test_discord_renderer_distinguishes_broker_order_ack_without_fill():
+    state = {
+        "plan_id": "plan-order-123456",
+        "status": "WORKING",
+        "execution_mode": "BROKER_CONFIRMED",
+        "broker_confirmed": False,
+        "broker_order_reported": True,
+        "broker_order_id": "order-7001",
+        "client_order_id": "client-plan-1",
+        "requested_volume": 0.5,
+        "filled_volume": 0.0,
+        "remaining_volume": 0.5,
+        "lifecycle_event": {
+            "plan_id": "plan-order-123456",
+            "event_type": "ORDER_ACCEPTED",
+            "event_key": "ORDER_ACCEPTED:7001",
+            "previous_status": "SUBMITTED",
+            "new_status": "WORKING",
+            "evidence": {"execution_mode": "BROKER_CONFIRMED", "broker_confirmed": False},
+        },
+    }
+    message = render_discord_lifecycle_update(state)
+    assert "BROKER ORDER REPORTED" in message
+    assert "Awaiting Fill" in message
+    assert "order-7001" in message
+    assert "Filled: 0.0" in message
+    assert "PAPER PATH ONLY" not in message
+    assert "Position Fill: NOT CONFIRMED" in message
+
+
+def test_discord_renderer_does_not_claim_tp_without_matching_deal():
+    state = {
+        "plan_id": "plan-order-123456",
+        "status": "PARTIALLY_CLOSED",
+        "execution_mode": "BROKER_CONFIRMED",
+        "broker_confirmed": True,
+        "broker_order_id": "order-7002",
+        "broker_position_id": "position-8001",
+        "avg_entry_price": 2650.0,
+        "initial_volume": 1.0,
+        "closed_volume": 0.25,
+        "open_volume": 0.75,
+        "realized_net_pnl": 21.5,
+        "currency": "USD",
+        "executed_targets": [],
+        "lifecycle_event": {
+            "plan_id": "plan-order-123456",
+            "event_type": "TP1_HIT",
+            "event_key": "TP1_HIT:unmatched",
+            "previous_status": "OPEN",
+            "new_status": "PARTIALLY_CLOSED",
+            "evidence": {"execution_mode": "BROKER_CONFIRMED", "broker_confirmed": True},
+        },
+    }
+    message = render_discord_lifecycle_update(state)
+    assert "Could not match planned TP" in message
+    assert "order-7002" in message
+    assert "position-8001" in message
+    assert "Realized net P&L: 21.5 USD" in message
