@@ -809,7 +809,8 @@ def diagnose_quikstrike_products(
             page.goto(resolved_url, wait_until="domcontentloaded", timeout=60_000)
             page.wait_for_timeout(800)
             selector = page.locator("#ctl11_hlProductText")
-            if not selector.count():
+            arrow = page.locator("#ctl11_hlProductArrow")
+            if not selector.count() and not arrow.count():
                 return {
                     "status": "PRODUCT_SELECTOR_NOT_FOUND",
                     "products": {
@@ -817,8 +818,6 @@ def diagnose_quikstrike_products(
                         for symbol in requested
                     },
                 }
-            selector.click(force=True, timeout=10_000)
-            page.wait_for_timeout(500)
             root = page.locator("#ctl11_ucProductSelectorPopup_pnlProductSelectorPopup")
             if not root.count():
                 return {
@@ -828,13 +827,54 @@ def diagnose_quikstrike_products(
                         for symbol in requested
                     },
                 }
-
-            initial_menu = _visible_product_menu_state(page)
+            open_attempts = []
+            initial_menu = {"visible": False}
+            for trigger_selector in ("#ctl11_hlProductText", "#ctl11_hlProductArrow"):
+                trigger = page.locator(trigger_selector)
+                if not trigger.count() or not trigger.is_visible():
+                    open_attempts.append({"trigger": trigger_selector, "status": "NOT_VISIBLE"})
+                    continue
+                try:
+                    trigger.click(force=True, timeout=5_000)
+                    page.wait_for_timeout(500)
+                    initial_menu = _visible_product_menu_state(page)
+                    open_attempts.append({"trigger": trigger_selector, "status": "CLICKED", "visible": initial_menu.get("visible")})
+                    if initial_menu.get("visible"):
+                        break
+                    trigger.hover(timeout=2_000)
+                    page.wait_for_timeout(300)
+                    initial_menu = _visible_product_menu_state(page)
+                    open_attempts.append({"trigger": trigger_selector, "status": "HOVERED", "visible": initial_menu.get("visible")})
+                    if initial_menu.get("visible"):
+                        break
+                except Exception as exc:
+                    detail = re.sub(r"https?://\\S+", "[url]", str(exc))
+                    detail = re.sub(r"(?i)(qsid|insid)=\\S+", r"\\1=[redacted]", detail)
+                    open_attempts.append({"trigger": trigger_selector, "status": "ERROR", "error_type": type(exc).__name__, "error": detail[:200]})
+            initial_menu["open_attempts"] = open_attempts
+            if not initial_menu.get("visible"):
+                return {
+                    "status": "PRODUCT_MENU_NOT_OPEN",
+                    "selector_button_visible": bool(selector.count() and selector.is_visible()),
+                    "selector_arrow_visible": bool(arrow.count() and arrow.is_visible()),
+                    "menu": initial_menu,
+                    "products": {
+                        symbol: {"status": "PRODUCT_MENU_NOT_OPEN"}
+                        for symbol in requested
+                    },
+                    "safety": {
+                        "database_access": False,
+                        "customer_messaging": False,
+                        "order_routing": False,
+                        "live_pipeline": False,
+                        "session_persistence": False,
+                    },
+                }
             for symbol in requested:
                 record: dict = {
                     "requested_underlying": symbol,
                     "status": "UNRESOLVED",
-                    "initial_selector_visible": initial_menu.get("visible", False),
+                    "initial_menu_visible": initial_menu.get("visible", False),
                 }
                 results[symbol] = record
 
@@ -1031,8 +1071,11 @@ def diagnose_quikstrike_products(
                     else:
                         record["status"] = "PRODUCT_HEADING_MISMATCH"
                 except Exception as exc:
+                    detail = re.sub(r"https?://\\S+", "[url]", str(exc))
+                    detail = re.sub(r"(?i)(qsid|insid)=\\S+", r"\\1=[redacted]", detail)
                     record["status"] = "DIAGNOSTIC_ERROR"
                     record["error_type"] = type(exc).__name__
+                    record["error"] = detail[:300]
 
                 # Re-open the product selector for the next independent target.
                 if symbol != requested[-1]:
