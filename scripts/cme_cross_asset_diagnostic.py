@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.cme_market import fetch_cme_product_snapshot
-from src.cme_products import get_cme_product
-from src.cme_volume_oi import fetch_cme_product_volume_oi
+from src.cme_market import fetch_cme_product_snapshot  # noqa: E402
+from src.cme_products import get_cme_product  # noqa: E402
+from src.cme_volume_oi import fetch_cme_product_volume_oi  # noqa: E402
 
 
 def _contract_summary(value: Any, *, volume_oi: bool = False) -> dict[str, Any] | None:
