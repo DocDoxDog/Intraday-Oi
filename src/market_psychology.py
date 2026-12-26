@@ -402,7 +402,22 @@ def _window_from_m1(
     status = "VALID"
     reason = "CONTIGUOUS_CLOSED_BARS"
     if count == 0:
-        status, reason = "NO_DATA", "NO_BARS_IN_WINDOW"
+        latest_any = max(
+            (row["_event_time"] for row in bars if isinstance(row.get("_event_time"), datetime)),
+            default=None,
+        )
+        latest_any_age = (
+            max(0.0, (as_of - (latest_any + timedelta(minutes=1))).total_seconds())
+            if latest_any is not None else None
+        )
+        if latest_any is None:
+            status, reason = "NO_DATA", "NO_BARS_IN_WINDOW"
+        elif latest_any_age is not None and latest_any_age > 180:
+            status, reason = "STALE", "LATEST_CLOSED_M1_BAR_TOO_OLD"
+            age = latest_any_age
+            latest_time = latest_any
+        else:
+            status, reason = "NO_DATA", "NO_BARS_IN_WINDOW"
     elif count != expected:
         status, reason = "PARTIAL", "MISSING_OR_GAPPED_M1_BARS"
     elif age is None or age > 180:
