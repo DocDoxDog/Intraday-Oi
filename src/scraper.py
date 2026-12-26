@@ -870,7 +870,20 @@ def diagnose_quikstrike_products(
                         "session_persistence": False,
                     },
                 }
-            for symbol in requested:
+            for target_index, symbol in enumerate(requested):
+                if target_index > 0:
+                    # Probe each product from a fresh QuikStrike page/session view.
+                    page.goto(resolved_url, wait_until="domcontentloaded", timeout=60_000)
+                    page.wait_for_timeout(800)
+                    initial_menu = _open_product_selector_menu(page)
+                    if not initial_menu.get("visible"):
+                        results[symbol] = {
+                            "requested_underlying": symbol,
+                            "status": "PRODUCT_MENU_NOT_OPEN",
+                            "menu": initial_menu,
+                        }
+                        continue
+
                 record: dict = {
                     "requested_underlying": symbol,
                     "status": "UNRESOLVED",
