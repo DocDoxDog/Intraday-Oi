@@ -643,7 +643,7 @@ def load_trade_statistics(client: Any, instrument: str = "XAU/USD") -> dict[str,
     }
 
 def _bar_time(row: dict[str, Any]) -> datetime | None:
-    raw = row.get("ts_utc") or row.get("datetime") or row.get("time")
+    raw = row.get("ts_utc") or row.get("bar_time") or row.get("datetime") or row.get("time")
     if raw is None:
         return None
     try:
@@ -685,16 +685,29 @@ def _load_lifecycle_bars(
                 )
 
         try:
+            instrument = (
+                ((parsed.get("technical_context") or {}).get("symbol"))
+                or parsed.get("symbol")
+                or "XAU/USD"
+            )
             result = (
-                client.table("market_ohlcv")
-                .select("ts_utc,open,high,low,close,volume,is_closed")
-                .eq("symbol", "XAUUSD")
+                client.table("market_bars")
+                .select("bar_time,open,high,low,close,volume,is_final")
+                .eq("source", "twelve_data")
+                .eq("instrument", instrument)
                 .eq("timeframe", timeframe)
-                .order("ts_utc", desc=False)
+                .order("bar_time", desc=False)
                 .limit(2000)
                 .execute()
             )
-            rows = result.data or []
+            rows = [
+                {
+                    **row,
+                    "ts_utc": row.get("bar_time"),
+                    "is_closed": bool(row.get("is_final", True)),
+                }
+                for row in (result.data or [])
+            ]
             filtered = [row for row in rows if _is_after_start(row)]
             if filtered:
                 return sorted(
