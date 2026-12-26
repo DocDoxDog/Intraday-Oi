@@ -29,21 +29,30 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
     technical = parsed.get("technical_context") or {}
     ohlcv = technical.get("ohlcv") or {}
     ohlc_quality = technical.get("data_quality") or {}
-    ohlc_times = [
-        ts(((ohlc_quality.get("timeframes") or {}).get(tf) or {}).get("as_of"))
-        for tf in ("m1", "m5", "m15", "h1", "h4")
-    ]
-    for bars in ohlcv.values():
-        if isinstance(bars, list):
-            for bar in bars:
-                if isinstance(bar, dict):
-                    stamp = ts(bar.get("bar_time") or bar.get("datetime"))
-                    if stamp is not None:
-                        ohlc_times.append(stamp)
-    ohlc_times = [stamp for stamp in ohlc_times if stamp is not None]
-    ohlc_at = max(ohlc_times) if ohlc_times else price_at
-    ohlc_age = max(0.0, (now - ohlc_at).total_seconds()) if ohlc_at else None
-    ohlc_ok = bool(ohlcv) and ohlc_at is not None and (ohlc_age is not None and ohlc_age <= 180) and str(ohlc_quality.get("status") or "OK").upper() != "DEGRADED"
+    timeframe_limits = {"m5": 480.0, "m15": 1080.0, "h1": 3780.0, "h4": 14580.0}
+    quality_timeframes = ohlc_quality.get("timeframes") or {}
+    required_timeframes = ohlc_quality.get("required_timeframes") or quality_timeframes
+    ohlc_ages: list[float] = []
+    ohlc_timeframes_ok = True
+    for timeframe, maximum_age in timeframe_limits.items():
+        tf = required_timeframes.get(timeframe) or quality_timeframes.get(timeframe) or {}
+        if not tf or str(tf.get("status") or "").upper() != "VALID":
+            ohlc_timeframes_ok = False
+            continue
+        stamp = ts(tf.get("latest") or tf.get("as_of"))
+        if stamp is None:
+            bars = ohlcv.get(timeframe) or []
+            stamps = [ts(row.get("datetime") or row.get("bar_time")) for row in bars if isinstance(row, dict)]
+            stamp = max((value for value in stamps if value is not None), default=None)
+        if stamp is None:
+            ohlc_timeframes_ok = False
+            continue
+        age = max(0.0, (now - stamp).total_seconds())
+        ohlc_ages.append(age)
+        if age > maximum_age:
+            ohlc_timeframes_ok = False
+    ohlc_age = max(ohlc_ages) if ohlc_ages else None
+    ohlc_ok = bool(ohlcv) and ohlc_timeframes_ok and str(ohlc_quality.get("status") or "OK").upper() != "DEGRADED"
 
     options_at = ts(parsed.get("options_observed_at") or parsed.get("observed_at") or parsed.get("retrieved_at"))
     options_age = max(0.0, (now - options_at).total_seconds()) if options_at else None
