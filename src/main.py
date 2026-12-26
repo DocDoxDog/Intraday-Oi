@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import time
+import traceback
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 
@@ -62,7 +63,7 @@ from src.thesis_memory import persist_thesis_memory
 from src.data_hygiene import inspect_ohlcv
 from src.edge_shadow import build_shadow_context, red_team
 from src.direction_gate import enforce_red_team
-from src.market_calendar import is_market_open
+from src.market_calendar import is_market_open, market_status, is_bar_open
 from src.continuous_improvement import tuning_advice
 from src.quality_tracking import (
     calibration_report, record_forecasts, record_news_reactions, record_news_revisions,
@@ -110,7 +111,6 @@ from intelligence.news.news_store import (
     filter_market_news_actions,
     mark_market_news_stage,
 )
-from src.ohlcv_store import upsert_market_ohlcv
 
 
 def _render_market_story_with_fallback(
@@ -625,6 +625,98 @@ def _skip_closed_market(now: datetime) -> bool:
     return market_status(now) == "CLOSED"
 
 
+
+
+def _attach_last_known_twelve_data_ohlc(
+    parsed: dict,
+    *,
+    market_state: str,
+    now: datetime | None = None,
+) -> bool:
+    """Attach a completed Twelve Data bar close for reporting only.
+
+    This is not a live quote. The runtime gate marks it stale or closed-last-known,
+    so it cannot authorize a new entry.
+    """
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    current = current.astimezone(timezone.utc)
+    technical = parsed.get("technical_context") or {}
+    ohlcv = technical.get("ohlcv") or {}
+    durations = {"m5": 5, "m15": 15, "h1": 60, "h4": 240}
+    candidates: list[tuple[datetime, str, float]] = []
+
+    for timeframe, duration in durations.items():
+        rows = ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            raw_stamp = row.get("datetime") or row.get("bar_time") or row.get("ts_utc")
+            try:
+                stamp = datetime.fromisoformat(str(raw_stamp).replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                stamp = stamp.astimezone(timezone.utc)
+                close = float(row.get("close"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if close <= 0 or close == float("inf") or close != close:
+                continue
+            if stamp + timedelta(minutes=duration) > current:
+                continue
+            if not is_bar_open(stamp, timeframe, "EXNESS_XAUUSD"):
+                continue
+            candidates.append((stamp, timeframe, close))
+
+    if not candidates:
+        return False
+
+    stamp, timeframe, close = max(candidates, key=lambda item: item[0])
+    timestamp = stamp.isoformat()
+    age = max(0.0, (current - stamp).total_seconds())
+    quality = "CLOSED_LAST_KNOWN" if market_state == "CLOSED" else "STALE"
+    snapshot = {
+        "snapshot_id": f"twelve-data-ohlc:{timeframe}:{timestamp}",
+        "symbol": "XAU/USD",
+        "source": "twelve_data",
+        "price": close,
+        "market_timestamp": timestamp,
+        "timestamp": timestamp,
+        "quality_status": quality,
+        "price_role": "LAST_KNOWN_OHLC_CLOSE_NOT_LIVE_EXECUTION_PRICE",
+        "source_timeframe": timeframe,
+        "age_seconds": age,
+    }
+    parsed["market_price"] = close
+    parsed["spot_price"] = close
+    parsed["cfd_price"] = close
+    parsed["price_source"] = "twelve_data"
+    parsed["price_symbol"] = "XAU/USD"
+    parsed["price_timestamp"] = timestamp
+    parsed["price_age_seconds"] = age
+    parsed["price_source_status"] = {
+        "status": quality,
+        "source": "twelve_data",
+        "symbol": "XAU/USD",
+        "price": close,
+        "timestamp": timestamp,
+        "age_seconds": age,
+        "last_known_only": True,
+        "source_timeframe": timeframe,
+    }
+    parsed["delivery_price_snapshot"] = snapshot
+    parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(snapshot)
+    parsed["raw_series"]["delivery_price_snapshot"] = dict(snapshot)
+    parsed.setdefault("price_conversion", {}).update({
+        "status": "LAST_KNOWN_ONLY",
+        "basis_diff": None,
+        "basis_aligned": False,
+        "reason": "Completed Twelve Data OHLC close is for reporting only; not a live execution quote.",
+    })
+    return True
+
+
 def run():
     # Snapshot, market and outcome persistence remains best-effort. Duplicate-
     # sensitive lifecycle news is the exception: it must claim a durable
@@ -890,20 +982,12 @@ def run():
         print(f"⚠️  Expiry intelligence failed (analysis continues): {e}", file=sys.stderr)
 
     print("[3.5/9] Fetching the sole canonical XAU/USD price from Twelve Data...")
-    try:
-        spot_data = fetch_spot(max_age_seconds=180)
-        parsed = enrich_with_canonical_price(parsed, spot_data)
-        print(
-            "    Twelve Data price={} symbol={} timestamp={} age={}s; "
-            "QuikStrike Futures reference is options-context only".format(
-                parsed.get("market_price"),
-                parsed.get("price_symbol"),
-                parsed.get("price_timestamp"),
-                parsed.get("price_age_seconds"),
-            )
-        )
-    except TwelveDataError as e:
-        # Never substitute the QuikStrike Futures print or another provider.
+    initial_spot_market_status = market_status(
+        datetime.now(timezone.utc), "EXNESS_XAUUSD"
+    )
+    if initial_spot_market_status != "OPEN":
+        # Do not poll a closed/close-only spot market. A Twelve Data OHLC close
+        # may be attached later as report-only last-known evidence.
         parsed["market_price"] = None
         parsed["spot_price"] = None
         parsed["cfd_price"] = None
@@ -913,33 +997,66 @@ def run():
         parsed["price_timestamp"] = None
         parsed["price_age_seconds"] = None
         parsed["price_source_status"] = {
-            "status": "UNAVAILABLE",
+            "status": "CLOSED_LAST_KNOWN" if initial_spot_market_status == "CLOSED" else "CLOSE_ONLY",
             "source": "twelve_data",
-            "reason": str(e),
+            "market_status": initial_spot_market_status,
         }
         parsed["delivery_price_snapshot"] = {
             "symbol": parsed.get("price_symbol") or "XAU/USD",
             "source": "twelve_data",
             "price": None,
-            "quality_status": "STALE" if "stale" in str(e).lower() else "INVALID",
-            "reason": str(e),
+            "quality_status": initial_spot_market_status,
+            "price_role": "LAST_KNOWN_ONLY_NOT_EXECUTION_PRICE",
         }
-        parsed["price_conversion"] = {
-            "status": "UNAVAILABLE",
-            "basis_aligned": False,
-            "reason": "Twelve Data canonical price unavailable; no alternate price provider is permitted",
-            "basis_filter": {
-                "status": "UNAVAILABLE",
-                "outlier": True,
-                "stale_futures": True,
-            },
-        }
-        parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(parsed["delivery_price_snapshot"])
-        parsed["raw_series"]["delivery_price_snapshot"] = dict(parsed["delivery_price_snapshot"])
-        print(
-            f"🛑 Twelve Data canonical price unavailable; new trade decisions will be blocked: {e}",
-            file=sys.stderr,
+        parsed.setdefault("raw_series", {})["delivery_price_snapshot"] = dict(
+            parsed["delivery_price_snapshot"]
         )
+        print(
+            f"    ⏸️ Spot quote skipped: XAU/USD market status={initial_spot_market_status}",
+            flush=True,
+        )
+    else:
+        try:
+            spot_data = fetch_spot(max_age_seconds=180)
+            parsed = enrich_with_canonical_price(parsed, spot_data)
+            print(
+                "    Twelve Data price={} symbol={} timestamp={} age={}s; "
+                "QuikStrike Futures reference is options-context only".format(
+                    parsed.get("market_price"),
+                    parsed.get("price_symbol"),
+                    parsed.get("price_timestamp"),
+                    parsed.get("price_age_seconds"),
+                )
+            )
+        except TwelveDataError as e:
+            # Never substitute the QuikStrike Futures print or another provider.
+            parsed["market_price"] = None
+            parsed["spot_price"] = None
+            parsed["cfd_price"] = None
+            parsed["basis_diff"] = None
+            parsed["basis_observed_diff"] = None
+            parsed["price_source"] = "twelve_data"
+            parsed["price_timestamp"] = None
+            parsed["price_age_seconds"] = None
+            parsed["price_source_status"] = {
+                "status": "UNAVAILABLE",
+                "source": "twelve_data",
+                "reason": str(e),
+            }
+            parsed["delivery_price_snapshot"] = {
+                "symbol": parsed.get("price_symbol") or "XAU/USD",
+                "source": "twelve_data",
+                "price": None,
+                "quality_status": "STALE" if "stale" in str(e).lower() else "INVALID",
+                "reason": str(e),
+                "price_role": "LAST_KNOWN_ONLY_NOT_EXECUTION_PRICE",
+            }
+            parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(parsed["delivery_price_snapshot"])
+            parsed["raw_series"]["delivery_price_snapshot"] = dict(parsed["delivery_price_snapshot"])
+            print(
+                f"🛑 Twelve Data canonical price unavailable; new trade decisions will be blocked: {e}",
+                file=sys.stderr,
+            )
     print("[3.6/9] Fetching CME Gold reference snapshot...")
     try:
         parsed = enrich_parsed_with_cme(parsed)
@@ -992,6 +1109,31 @@ def run():
             print(f"⚠️  Technical confirmation failed (AI will use Options data only): {e}", file=sys.stderr)
     else:
         print("    ⏭️  ข้าม technical confirmation (ไม่มี Twelve Data key)")
+
+    # Preserve the latest completed Twelve Data candle as report-only context.
+    # It is never a live quote; the market-aware final gate keeps entries blocked.
+    try:
+        spot_status_now = market_status(datetime.now(timezone.utc), "EXNESS_XAUUSD")
+        current_price_status = str((parsed.get("price_source_status") or {}).get("status") or "").upper()
+        if (
+            spot_status_now != "OPEN"
+            or parsed.get("market_price") is None
+            or current_price_status in {"UNAVAILABLE", "ERROR", "FAILED", "STALE"}
+        ):
+            attached = _attach_last_known_twelve_data_ohlc(
+                parsed, market_state=spot_status_now
+            )
+            if attached:
+                print(
+                    "    ℹ️ Last-known Twelve Data OHLC close attached for reporting only; "
+                    "no live entry authority",
+                    flush=True,
+                )
+    except Exception as last_known_error:
+        print(
+            f"⚠️ Last-known Twelve Data OHLC fallback skipped: {type(last_known_error).__name__}: {last_known_error}",
+            file=sys.stderr,
+        )
 
     print("[4/9] Preparing Gamma Table + OI screenshot assets...")
     # Gamma rendering waits until history is available so the image header can
@@ -2198,7 +2340,7 @@ def run():
             parsed.setdefault("raw_series", {})["edge_shadow"] = shadow
             print("    [edge-shadow] " + json.dumps(shadow, ensure_ascii=False, default=str), flush=True)
         except Exception as e:  # research context must never stop delivery
-            print(f"⚠️  edge shadow skipped: {type(e).__name__}", file=sys.stderr)
+            print(f"⚠️  edge shadow skipped: {type(e).__name__}: {e}\\n{traceback.format_exc()}", file=sys.stderr)
 
     try:
         thesis_memory = persist_thesis_memory(get_client(), parsed, ai_result)
@@ -2252,16 +2394,8 @@ def run():
                 print("⚠️  [data-hygiene] " + json.dumps(hygiene), file=sys.stderr, flush=True)
     except Exception as e:  # a detector must never stop delivery
         print(f"⚠️  data hygiene check skipped: {type(e).__name__}", file=sys.stderr)
-    try:
-        upsert_market_ohlcv(
-            get_client(),
-            parsed.get("technical_context") or {},
-            symbol="XAUUSD",
-            futures_symbol="GC",
-            basis=parsed.get("basis_diff"),
-        )
-    except Exception as e:
-        print(f"⚠️  Persistent OHLCV warehouse update unavailable: {e}", file=sys.stderr)
+    # Canonical OHLC persistence is performed once to public.market_bars after delivery.
+
 
     market_story_bytes, m15_renderer = _render_market_story_with_fallback(
         parsed, "m15", ai_result=ai_result
