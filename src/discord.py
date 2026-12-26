@@ -781,51 +781,9 @@ def send_event_updates(
     lifecycle_key = str(lifecycle_event.get("event_key") or "").strip()
     if lifecycle_key and lifecycle_key not in state["sent"]:
         try:
-            from src.plan_lifecycle_delivery import build_discord_lifecycle_payload
+            from src.plan_lifecycle_delivery import render_discord_lifecycle_update
 
-            payload = build_discord_lifecycle_payload(lifecycle_state or {})
-            event_type = str(payload.get("event_type") or "PLAN_UPDATE")
-            broker_confirmed = bool(payload.get("broker_confirmed")) and str(payload.get("execution_mode") or "").upper() == "BROKER_CONFIRMED"
-            if broker_confirmed:
-                execution_line = "BROKER CONFIRMED — แสดงจาก event ของโบรกเกอร์"
-                fill_line = f"Avg Entry: `{payload.get('avg_entry_price') or payload.get('avg_fill_price')}` | First Fill: `{payload.get('first_fill_at')}`"
-                id_line = f"Order: `{payload.get('broker_order_id')}` | Position: `{payload.get('broker_position_id')}`"
-                volume_line = f"Closed: `{payload.get('closed_volume')}` | Remaining: `{payload.get('open_volume')}`"
-                pnl_line = f"Realized Net P&L: `{payload.get('realized_net_pnl')}` {payload.get('currency') or ''} | Floating: `{payload.get('floating_pnl')}`"
-                tp_lines = [
-                    f"TP{row.get('target_index')}: `{row.get('avg_executed_price')}` · `{row.get('executed_volume')}` lot · deals={row.get('deal_count')} · {row.get('first_executed_at')}"
-                    for row in payload.get("executed_targets") or []
-                    if isinstance(row, dict)
-                ]
-                reconciliation = payload.get("reconciliation_flags") or []
-                reconciliation_line = f"Reconciliation: `{reconciliation}`" if reconciliation else "Reconciliation: OK"
-                outcome_line = f"Realized R: `{payload.get('realized_r_multiple') or 'ยังไม่คำนวณ'}`"
-            else:
-                execution_line = "PAPER PATH ONLY — OHLC แตะระดับ ไม่ใช่หลักฐานว่าเกิด Fill หรือปิดสถานะจริง"
-                fill_line = "Broker Fill: NOT CONFIRMED"
-                id_line = "Broker Order/Position ID: NOT AVAILABLE"
-                volume_line = "Actual closed/open volume: UNKNOWN"
-                pnl_line = "Actual realized/floating P&L: UNKNOWN"
-                tp_lines = [f"Paper OHLC target touches: `{payload.get('hit_tps') or []}`"]
-                reconciliation_line = "No broker reconciliation"
-                outcome_line = "Paper outcome only; not realized R"
-            text = "\n".join([
-                "**🔄 Trade-plan lifecycle update**",
-                execution_line,
-                f"Event: `{event_type}`",
-                f"Plan: `{payload.get('plan_id')}`",
-                f"State: `{payload.get('previous_status')}` → `{payload.get('new_status')}`",
-                f"Route: `{payload.get('route')}` | Side: `{payload.get('side')}`",
-                fill_line,
-                id_line,
-                volume_line,
-                pnl_line,
-                *tp_lines,
-                reconciliation_line,
-                outcome_line,
-                f"Entry plan: `{payload.get('entry')}` | Current: `{payload.get('current_price')}`",
-                f"Evidence: `{payload.get('evidence')}`",
-            ])
+            text = render_discord_lifecycle_update(lifecycle_state or {})
             _post_webhook(_to_discord_markdown(text))
             state["sent"][lifecycle_key] = now.astimezone(UTC).isoformat()
             print(f"✅ Discord lifecycle delivered: {lifecycle_key}", flush=True)
