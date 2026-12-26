@@ -149,6 +149,7 @@ def test_invalid_price_keeps_snapshot_analysis_but_blocks_trade_levels(monkeypat
     parsed = {
         "cfd_price": 4330.0,
         "future_price": 4340.0,
+        "price_conversion": {"basis_aligned": True},
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "raw_series": {
             "data_truth": "INVALID",
