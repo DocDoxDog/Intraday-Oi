@@ -80,53 +80,69 @@ def upsert_market_ohlcv(
     client: Any,
     technical_context: dict[str, Any],
     *,
-    symbol: str = "XAUUSD",
+    symbol: str = "XAU/USD",
     futures_symbol: str = "GC",
     basis: float | None = None,
 ) -> int:
+    """Compatibility wrapper writing Twelve Data spot bars to canonical market_bars.
+
+    Futures OHLC is ignored unless an explicit source is supplied. QuikStrike
+    options references are not promoted into price bars.
+    """
     ohlcv = (technical_context or {}).get("ohlcv") or {}
     rows: list[dict[str, Any]] = []
     for timeframe in SUPPORTED_TIMEFRAMES:
         cleaned = clean_ohlcv_rows(
             ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or [],
             timeframe=timeframe,
-            market_profile="GOLD_COMPOSITE",
+            market_profile="EXNESS_XAUUSD",
         )
         for row in cleaned:
             rows.append({
-                "symbol": symbol,
+                "source": "twelve_data",
+                "instrument": symbol,
                 "timeframe": timeframe,
-                **row,
-                "basis": basis,
+                "bar_time": row["ts_utc"],
+                "open": row["open"],
+                "high": row["high"],
+                "low": row["low"],
+                "close": row["close"],
+                "volume": row.get("volume"),
+                "is_final": bool(row.get("is_closed", True)),
+                "timezone": "UTC",
+                "provenance": {
+                    "source": "twelve_data",
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "quality": "validated_ohlc",
+                    "basis_reference": basis,
+                },
             })
 
-    futures = (technical_context or {}).get("futures_ohlcv") or {}
-    for timeframe in SUPPORTED_TIMEFRAMES:
-        cleaned = clean_ohlcv_rows(
-            futures.get(timeframe) or futures.get(timeframe.upper()) or [],
-            timeframe=timeframe,
-            market_profile="CME_GC",
-        )
-        for row in cleaned:
-            rows.append({
-                "symbol": futures_symbol,
-                "timeframe": timeframe,
-                **row,
-                "basis": basis,
-            })
-
+    # Do not persist an un-attributed futures series. The canonical spot
+    # warehouse is source-tagged and must remain Twelve Data only.
     if not rows:
         return 0
-    # Keep batches small to avoid large PostgREST payloads.
-    written = 0
-    for start in range(0, len(rows), 500):
-        payload = rows[start:start + 500]
-        result = (
-            client.table("market_ohlcv")
-            .upsert(payload, on_conflict="symbol,timeframe,ts_utc")
-            .execute()
+
+    unique_rows: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for row in rows:
+        key = (
+            row["source"],
+            row["instrument"],
+            row["timeframe"],
+            row["bar_time"],
         )
-        written += len(result.data or payload)
+        unique_rows[key] = row
+
+    payload = list(unique_rows.values())
+    written = 0
+    for offset in range(0, len(payload), 500):
+        batch = payload[offset:offset + 500]
+        result = client.table("market_bars").upsert(
+            batch,
+            on_conflict="source,instrument,timeframe,bar_time",
+        ).execute()
+        written += len(result.data or batch)
     return written
 
 
@@ -139,20 +155,38 @@ def load_market_ohlcv(
     end_utc: datetime | None = None,
     limit: int = 5000,
 ) -> list[dict[str, Any]]:
+    """Read the canonical market_bars table using the legacy result shape."""
     query = (
-        client.table("market_ohlcv")
-        .select("symbol,timeframe,ts_utc,open,high,low,close,volume,basis,is_closed")
-        .eq("symbol", symbol)
+        client.table("market_bars")
+        .select("instrument,timeframe,bar_time,open,high,low,close,volume,is_final")
+        .eq("source", "twelve_data")
+        .eq("instrument", symbol)
         .eq("timeframe", timeframe.lower())
-        .order("ts_utc", desc=True)
+        .order("bar_time", desc=True)
         .limit(max(1, min(int(limit), 20000)))
     )
     if start_utc is not None:
-        query = query.gte("ts_utc", start_utc.astimezone(timezone.utc).isoformat())
+        query = query.gte("bar_time", start_utc.astimezone(timezone.utc).isoformat())
     if end_utc is not None:
-        query = query.lte("ts_utc", end_utc.astimezone(timezone.utc).isoformat())
+        query = query.lte("bar_time", end_utc.astimezone(timezone.utc).isoformat())
     result = query.execute()
-    return list(reversed(result.data or []))
+    rows = result.data or []
+    normalized = [
+        {
+            "symbol": row.get("instrument"),
+            "timeframe": row.get("timeframe"),
+            "ts_utc": row.get("bar_time"),
+            "open": row.get("open"),
+            "high": row.get("high"),
+            "low": row.get("low"),
+            "close": row.get("close"),
+            "volume": row.get("volume"),
+            "basis": (row.get("provenance") or {}).get("basis_reference"),
+            "is_closed": bool(row.get("is_final", True)),
+        }
+        for row in rows
+    ]
+    return list(reversed(normalized))
 
 
 def export_monthly_csv_gz(
