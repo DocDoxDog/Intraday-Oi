@@ -53,7 +53,7 @@ def test_cfd_levels_are_normalized_from_futures():
 
 def test_missing_cfd_never_reuses_futures_levels():
     parsed = _snapshot("2026-10-02T13:00:00+00:00", 4300, 100, 200)
-    parsed.update({"cfd_price": None, "basis_diff": None, "observed_at": "2026-10-02T13:00:00+00:00"})
+    parsed.update({"market_price": None, "spot_price": None, "cfd_price": None, "basis_diff": None, "observed_at": "2026-10-02T13:00:00+00:00"})
     enrich_market_state(parsed, {})
     levels = parsed["raw_series"]["market_state"]["levels"]
     assert all(value is None for value in levels.values())
