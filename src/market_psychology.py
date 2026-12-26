@@ -73,7 +73,7 @@ def _bars_in_cfd_basis(
         return []
 
     source_age = _n(conversion.get("source_age_seconds"))
-    if source_age is not None and source_age > 180:
+    if source_age is None or source_age > 180:
         return []
 
     shift = cfd - spot
@@ -397,7 +397,7 @@ def _window_from_m1(
         status, reason = "NO_DATA", "NO_BARS_IN_WINDOW"
     elif count != expected:
         status, reason = "PARTIAL", "MISSING_OR_GAPPED_M1_BARS"
-    if age is None or age > 180:
+    elif age is None or age > 180:
         status, reason = "STALE", "LATEST_CLOSED_M1_BAR_TOO_OLD"
 
     return {
