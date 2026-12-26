@@ -260,9 +260,14 @@ def render_discord_lifecycle_update(state: dict[str, Any]) -> str:
         headline = "BROKER ORDER REPORTED — Awaiting Fill"
         fill = "Position Fill: NOT CONFIRMED"
         ids = f"Broker order: {payload.get('broker_order_id')} | Client order: {payload.get('client_order_id') or 'not supplied'}"
+        filled_value = payload.get("filled_volume")
+        try:
+            filled_text = f"{float(filled_value):.1f}" if filled_value is not None else "0.0"
+        except (TypeError, ValueError):
+            filled_text = str(filled_value)
         volume = (
             f"Order status: {payload.get('order_status')} | Requested: {payload.get('requested_volume')} | "
-            f"Filled: {payload.get('filled_volume') or 0} | Remaining: {payload.get('remaining_volume') or '—'}"
+            f"Filled: {filled_text} | Remaining: {payload.get('remaining_volume') or '—'}"
         )
         pnl = "Position / realized P&L: NOT AVAILABLE — no confirmed entry deal"
         tp_lines = []
