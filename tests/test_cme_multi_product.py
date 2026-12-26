@@ -59,6 +59,7 @@ def test_cme_quotes_fetch_silver_by_si_contract_code_and_url():
     assert data["dominant_contract"]["volume"] == 12000
     assert data["curve_regime"] == "CONTANGO"
     assert data["role"] == "SUPPLEMENTAL_CME_CROSS_ASSET_REFERENCE"
+    assert data["market_data_delay"] == "DELAYED_AT_LEAST_10_MINUTES"
 
 
 def test_cme_quotes_fetch_wti_by_cl_contract_code_and_url():
