@@ -72,7 +72,7 @@ create table if not exists public.trade_execution_orders (
     status text not null default 'UNKNOWN' check (status in (
         'UNKNOWN','SUBMITTED','WORKING','PARTIALLY_FILLED','FILLED',
         'PARTIALLY_FILLED_REJECTED','PARTIALLY_FILLED_CANCELLED',
-        'PARTIALLY_FILLED_EXPIRED','REJECTED','CANCELLED','EXPIRED'
+        'PARTIALLY_FILLED_EXPIRED','FILL_REPORTED_TOTAL_UNKNOWN','REJECTED','CANCELLED','EXPIRED'
     )),
     requested_volume numeric,
     filled_volume numeric not null default 0,
@@ -130,6 +130,8 @@ create table if not exists public.trade_execution_positions (
     current_stop_loss numeric,
     current_take_profit numeric,
     executed_targets jsonb not null default '[]'::jsonb,
+    exit_reason_counts jsonb not null default '{}'::jsonb,
+    closed_by text,
     reconciliation_flags jsonb not null default '[]'::jsonb,
     last_event_at timestamptz,
     event_count integer not null default 0,
