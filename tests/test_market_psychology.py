@@ -11,10 +11,13 @@ def _stamp(minutes: int) -> str:
 
 def _fixture():
     return {
+        "market_price": 3760.0,
         "cfd_price": 3760.0,
         "spot_price": 3760.0,
         "future_price": 3780.0,
+        "basis_diff": 20.0,
         "price_conversion": {
+            "basis_aligned": True,
             "source_age_seconds": 0,
             "basis_filter": {"outlier": False, "stale_futures": False},
         },
@@ -86,6 +89,10 @@ def test_rejected_wall_measures_outcome_in_reversal_direction():
     from src.market_psychology import _attach_wall_outcomes
 
     parsed = {
+        "market_price": 100.0,
+        "spot_price": 100.0,
+        "cfd_price": 100.0,
+        "price_conversion": {"basis_aligned": True, "source_age_seconds": 0, "basis_filter": {"outlier": False, "stale_futures": False}},
         "technical_context": {
             "ohlcv": {
                 "m5": [
@@ -232,6 +239,16 @@ def test_zero_net_gex_is_neutral_not_negative_gamma():
 
     assert out["dealer"]["regime"] == "NEAR_ZERO_GAMMA"
     assert out["positioning_intent"]["strongest"]["dealer_regime"] == "NEAR_ZERO_GAMMA"
+
+
+def test_unaligned_options_walls_are_not_overlaid_on_twelve_data_spot():
+    payload = _fixture()
+    payload["price_conversion"]["basis_aligned"] = False
+    payload["price_conversion"]["basis_filter"]["outlier"] = True
+    out = build_market_psychology(payload)
+    assert out["walls"] == {"call_wall": None, "put_wall": None, "gamma_flip": None}
+    assert out["wall_events"] == []
+    assert out["options_wall_reference"]["used_for_spot_interaction"] is False
 
 
 def test_wall_interactions_require_and_apply_spot_to_cfd_basis_alignment():
