@@ -1,0 +1,435 @@
+"""Broker-confirmed execution event contract and deterministic projections.
+
+This module is deliberately separate from the OHLC paper-path evaluator.
+It never submits, modifies, or closes orders. A position is called broker
+confirmed only when events carry broker order/deal/position identifiers.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+from typing import Any, Iterable
+
+
+EVENT_TYPES = frozenset({
+    "ORDER_SUBMITTED",
+    "ORDER_ACCEPTED",
+    "ORDER_REJECTED",
+    "ORDER_CANCELLED",
+    "ORDER_EXPIRED",
+    "DEAL",
+    "POSITION_SNAPSHOT",
+    "SLTP_CHANGED",
+})
+DEAL_ENTRY_TYPES = frozenset({"IN", "OUT", "OUT_BY", "INOUT"})
+ORDER_TERMINAL = frozenset({"ORDER_REJECTED", "ORDER_CANCELLED", "ORDER_EXPIRED"})
+
+
+class ExecutionEventError(ValueError):
+    """Raised when an incoming broker event is incomplete or ambiguous."""
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _number(value: Any, field: str, *, required: bool = False, positive: bool = False) -> float | None:
+    if value in (None, ""):
+        if required:
+            raise ExecutionEventError(f"{field} is required")
+        return None
+    if isinstance(value, bool):
+        raise ExecutionEventError(f"{field} must be numeric")
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        raise ExecutionEventError(f"{field} must be numeric") from None
+    if not math.isfinite(result):
+        raise ExecutionEventError(f"{field} must be finite")
+    if positive and result <= 0:
+        raise ExecutionEventError(f"{field} must be greater than zero")
+    return result
+
+
+def _utc(value: Any, field: str = "occurred_at") -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(_text(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            raise ExecutionEventError(f"{field} must be ISO-8601 with timezone") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ExecutionEventError(f"{field} must include an explicit timezone offset")
+    return parsed.astimezone(timezone.utc)
+
+
+def _canonical_hash(payload: dict[str, Any]) -> str:
+    stable = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(stable.encode("utf-8")).hexdigest()
+
+
+def normalize_execution_event(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate one normalized broker event; raw credentials/account numbers are never copied."""
+    if not isinstance(payload, dict):
+        raise ExecutionEventError("event payload must be an object")
+
+    broker = _text(payload.get("broker")).upper()
+    account_alias = _text(payload.get("account_alias"))
+    broker_event_id = _text(payload.get("broker_event_id") or payload.get("event_id"))
+    event_type = _text(payload.get("event_type")).upper()
+    instrument = _text(payload.get("instrument")).upper()
+    if not broker:
+        raise ExecutionEventError("broker is required")
+    if not account_alias:
+        raise ExecutionEventError("account_alias is required; use a non-sensitive alias")
+    if not broker_event_id:
+        raise ExecutionEventError("broker_event_id is required for idempotency")
+    if event_type not in EVENT_TYPES:
+        raise ExecutionEventError(f"unsupported event_type: {event_type or 'EMPTY'}")
+    if not instrument:
+        raise ExecutionEventError("instrument is required")
+
+    occurred_at = _utc(payload.get("occurred_at"))
+    side = _text(payload.get("side")).upper() or None
+    if side not in {None, "LONG", "SHORT"}:
+        raise ExecutionEventError("side must be LONG or SHORT")
+
+    event = {
+        "schema_version": "broker-execution-v1",
+        "broker": broker,
+        "account_alias": account_alias,
+        "broker_event_id": broker_event_id,
+        "event_type": event_type,
+        "occurred_at": occurred_at.isoformat(),
+        "plan_id": _text(payload.get("plan_id")) or None,
+        "client_order_id": _text(payload.get("client_order_id")) or None,
+        "broker_order_id": _text(payload.get("broker_order_id")) or None,
+        "broker_position_id": _text(payload.get("broker_position_id")) or None,
+        "broker_deal_id": _text(payload.get("broker_deal_id")) or None,
+        "instrument": instrument,
+        "side": side,
+        "deal_side": _text(payload.get("deal_side")).upper() or None,
+        "deal_entry": _text(payload.get("deal_entry")).upper() or None,
+        "order_type": _text(payload.get("order_type")).upper() or None,
+        "order_status": _text(payload.get("order_status")).upper() or None,
+        "volume": _number(payload.get("volume"), "volume"),
+        "position_volume": _number(payload.get("position_volume"), "position_volume"),
+        "price": _number(payload.get("price"), "price"),
+        "avg_entry_price": _number(payload.get("avg_entry_price"), "avg_entry_price"),
+        "stop_loss": _number(payload.get("stop_loss"), "stop_loss"),
+        "take_profit": _number(payload.get("take_profit"), "take_profit"),
+        "floating_pnl": _number(payload.get("floating_pnl"), "floating_pnl"),
+        "realized_profit": _number(payload.get("realized_profit"), "realized_profit") or 0.0,
+        "commission": _number(payload.get("commission"), "commission") or 0.0,
+        "swap": _number(payload.get("swap"), "swap") or 0.0,
+        "fee": _number(payload.get("fee"), "fee") or 0.0,
+        "currency": _text(payload.get("currency")).upper() or None,
+        "reason": _text(payload.get("reason")).upper() or None,
+        "source": _text(payload.get("source")).upper() or "BROKER_ADAPTER",
+    }
+
+    if event_type.startswith("ORDER_") and not event["broker_order_id"]:
+        raise ExecutionEventError(f"{event_type} requires broker_order_id")
+    if event_type == "DEAL":
+        if not event["broker_deal_id"]:
+            raise ExecutionEventError("DEAL requires broker_deal_id")
+        if not event["broker_position_id"]:
+            raise ExecutionEventError("DEAL requires broker_position_id")
+        if not event["broker_order_id"]:
+            raise ExecutionEventError("DEAL requires broker_order_id")
+        if side not in {"LONG", "SHORT"}:
+            raise ExecutionEventError("DEAL requires position side LONG or SHORT")
+        if event["deal_entry"] not in DEAL_ENTRY_TYPES:
+            raise ExecutionEventError("DEAL requires deal_entry IN, OUT, OUT_BY or INOUT")
+        event["volume"] = _number(payload.get("volume"), "volume", required=True, positive=True)
+        event["price"] = _number(payload.get("price"), "price", required=True, positive=True)
+    elif event_type == "POSITION_SNAPSHOT":
+        if not event["broker_position_id"]:
+            raise ExecutionEventError("POSITION_SNAPSHOT requires broker_position_id")
+        if side not in {"LONG", "SHORT"}:
+            raise ExecutionEventError("POSITION_SNAPSHOT requires side LONG or SHORT")
+        event["position_volume"] = _number(payload.get("position_volume"), "position_volume", required=True)
+        if event["position_volume"] > 0:
+            event["avg_entry_price"] = _number(payload.get("avg_entry_price"), "avg_entry_price", required=True, positive=True)
+    elif event_type == "SLTP_CHANGED":
+        if not event["broker_position_id"]:
+            raise ExecutionEventError("SLTP_CHANGED requires broker_position_id")
+
+    # Do not persist arbitrary broker payloads. Keep an allow-listed evidence subset.
+    event["event_key"] = f"{broker}:{account_alias}:{broker_event_id}"
+    return event
+
+
+def _target_index(
+    price: float,
+    side: str,
+    targets: Iterable[float],
+    *,
+    tick_size: float | None,
+) -> int | None:
+    levels = [float(value) for value in targets if _number(value, "target") is not None]
+    tolerance = max((tick_size or 0.01) * 1.5, abs(price) * 1e-7)
+    matches = [
+        (abs(price - level), index)
+        for index, level in enumerate(levels, start=1)
+        if abs(price - level) <= tolerance
+        and ((side == "LONG" and price > 0) or (side == "SHORT" and price > 0))
+    ]
+    return min(matches)[1] if matches else None
+
+
+def aggregate_order_events(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Build one broker order projection from immutable order/deal events."""
+    rows = sorted(
+        (normalize_execution_event(row) for row in events),
+        key=lambda row: row["occurred_at"],
+    )
+    if not rows:
+        return {"status": "UNKNOWN", "execution_mode": "BROKER_CONFIRMED", "broker_confirmed": False}
+    first = rows[0]
+    key = (first["broker"], first["account_alias"], first["broker_order_id"])
+    if any((row["broker"], row["account_alias"], row["broker_order_id"]) != key for row in rows):
+        raise ExecutionEventError("order aggregation received mixed broker/account/order IDs")
+
+    requested = None
+    filled = 0.0
+    fill_notional = 0.0
+    first_fill_at = None
+    last_fill_at = None
+    status = "UNKNOWN"
+    order_type = None
+    plan_id = first.get("plan_id")
+    client_order_id = first.get("client_order_id")
+    side = first.get("side")
+    for row in rows:
+        requested = row.get("position_volume") or requested
+        order_type = row.get("order_type") or order_type
+        plan_id = row.get("plan_id") or plan_id
+        client_order_id = row.get("client_order_id") or client_order_id
+        side = row.get("side") or side
+        if row["event_type"] == "ORDER_SUBMITTED":
+            status = "SUBMITTED"
+        elif row["event_type"] == "ORDER_ACCEPTED":
+            status = "WORKING"
+        elif row["event_type"] == "ORDER_REJECTED":
+            status = "REJECTED"
+        elif row["event_type"] == "ORDER_CANCELLED":
+            status = "CANCELLED"
+        elif row["event_type"] == "ORDER_EXPIRED":
+            status = "EXPIRED"
+        elif row["event_type"] == "DEAL" and row["deal_entry"] == "IN":
+            volume, price = float(row["volume"]), float(row["price"])
+            filled += volume
+            fill_notional += volume * price
+            first_fill_at = first_fill_at or row["occurred_at"]
+            last_fill_at = row["occurred_at"]
+
+    average_fill = fill_notional / filled if filled > 0 else None
+    if filled > 0 and requested is not None and filled + 1e-9 >= float(requested):
+        status = "FILLED"
+    elif filled > 0:
+        status = "PARTIALLY_FILLED"
+    elif status == "UNKNOWN":
+        status = "UNKNOWN"
+
+    return {
+        "broker": first["broker"],
+        "account_alias": first["account_alias"],
+        "broker_order_id": first["broker_order_id"],
+        "client_order_id": client_order_id,
+        "plan_id": plan_id,
+        "instrument": first["instrument"],
+        "side": side,
+        "order_type": order_type,
+        "requested_volume": requested,
+        "filled_volume": round(filled, 8),
+        "remaining_volume": round(max(0.0, float(requested) - filled), 8) if requested is not None else None,
+        "avg_fill_price": round(average_fill, 8) if average_fill is not None else None,
+        "first_fill_at": first_fill_at,
+        "last_fill_at": last_fill_at,
+        "status": status,
+        "execution_mode": "BROKER_CONFIRMED",
+        "broker_confirmed": filled > 0 or status in {"REJECTED", "CANCELLED", "EXPIRED", "WORKING", "SUBMITTED"},
+        "last_event_at": rows[-1]["occurred_at"],
+        "event_count": len(rows),
+    }
+
+
+def aggregate_position_events(
+    events: Iterable[dict[str, Any]],
+    *,
+    targets: Iterable[float] = (),
+    tick_size: float | None = None,
+) -> dict[str, Any]:
+    """Aggregate actual entry/exit deals and broker snapshots into one position view."""
+    rows = sorted(
+        (normalize_execution_event(row) for row in events),
+        key=lambda row: row["occurred_at"],
+    )
+    if not rows:
+        return {"status": "UNKNOWN", "execution_mode": "BROKER_CONFIRMED", "broker_confirmed": False}
+    first = rows[0]
+    key = (first["broker"], first["account_alias"], first["broker_position_id"])
+    if not first["broker_position_id"] or any(
+        (row["broker"], row["account_alias"], row["broker_position_id"]) != key
+        for row in rows
+    ):
+        raise ExecutionEventError("position aggregation requires one broker/account/position ID")
+
+    entry_volume = 0.0
+    exit_volume = 0.0
+    entry_notional = 0.0
+    exit_notional = 0.0
+    first_fill_at = None
+    last_fill_at = None
+    realized = commission = swap = fee = 0.0
+    target_hits: dict[int, dict[str, Any]] = {}
+    reconciliation = []
+    latest_snapshot = None
+    side = first.get("side")
+    plan_id = first.get("plan_id")
+    currency = first.get("currency")
+
+    for row in rows:
+        plan_id = row.get("plan_id") or plan_id
+        currency = row.get("currency") or currency
+        side = row.get("side") or side
+        if row["event_type"] == "POSITION_SNAPSHOT":
+            latest_snapshot = row
+        if row["event_type"] != "DEAL":
+            continue
+
+        volume = float(row["volume"])
+        price = float(row["price"])
+        realized += float(row.get("realized_profit") or 0.0)
+        commission += float(row.get("commission") or 0.0)
+        swap += float(row.get("swap") or 0.0)
+        fee += float(row.get("fee") or 0.0)
+        first_fill_at = first_fill_at or row["occurred_at"]
+        last_fill_at = row["occurred_at"]
+
+        deal_entry = row["deal_entry"]
+        if deal_entry == "IN":
+            entry_volume += volume
+            entry_notional += volume * price
+        elif deal_entry in {"OUT", "OUT_BY"}:
+            exit_volume += volume
+            exit_notional += volume * price
+            if exit_volume > entry_volume + 1e-8:
+                reconciliation.append("EXIT_VOLUME_EXCEEDS_RECORDED_ENTRY_VOLUME")
+            if row.get("reason") == "TP":
+                target_index = _target_index(price, side or "", targets, tick_size=tick_size)
+                if target_index is not None:
+                    target_hits[target_index] = {
+                        "target_index": target_index,
+                        "executed_at": row["occurred_at"],
+                        "executed_price": price,
+                        "executed_volume": volume,
+                        "broker_deal_id": row["broker_deal_id"],
+                    }
+                else:
+                    reconciliation.append("BROKER_TP_REASON_DOES_NOT_MATCH_PLAN_TARGET")
+        elif deal_entry == "INOUT":
+            reconciliation.append("INOUT_REVERSAL_REQUIRES_SEPARATE_POSITION_RECONCILIATION")
+
+    avg_entry = entry_notional / entry_volume if entry_volume > 0 else None
+    avg_exit = exit_notional / exit_volume if exit_volume > 0 else None
+    open_volume = max(0.0, entry_volume - exit_volume)
+    initial_volume = entry_volume
+
+    floating_pnl = None
+    current_stop = current_target = None
+    if latest_snapshot:
+        snapshot_volume = float(latest_snapshot.get("position_volume") or 0.0)
+        if entry_volume == 0 and snapshot_volume > 0:
+            initial_volume = snapshot_volume
+            entry_volume = snapshot_volume
+            open_volume = snapshot_volume
+            avg_entry = latest_snapshot.get("avg_entry_price")
+            first_fill_at = latest_snapshot.get("occurred_at")
+        elif abs(snapshot_volume - open_volume) > 1e-6:
+            reconciliation.append("BROKER_SNAPSHOT_VOLUME_DIFFERS_FROM_DEAL_LEDGER")
+        floating_pnl = latest_snapshot.get("floating_pnl")
+        current_stop = latest_snapshot.get("stop_loss")
+        current_target = latest_snapshot.get("take_profit")
+        side = latest_snapshot.get("side") or side
+
+    if latest_snapshot and float(latest_snapshot.get("position_volume") or 0.0) <= 1e-9:
+        open_volume = 0.0
+    status = (
+        "CLOSED" if open_volume <= 1e-9 and (entry_volume > 0 or latest_snapshot)
+        else "PARTIALLY_CLOSED" if exit_volume > 0 and open_volume > 0
+        else "OPEN" if open_volume > 0
+        else "UNKNOWN"
+    )
+    target_list = sorted(target_hits)
+    return {
+        "broker": first["broker"],
+        "account_alias": first["account_alias"],
+        "broker_position_id": first["broker_position_id"],
+        "plan_id": plan_id,
+        "instrument": first["instrument"],
+        "side": side,
+        "status": status,
+        "initial_volume": round(initial_volume, 8),
+        "open_volume": round(open_volume, 8),
+        "closed_volume": round(min(exit_volume, initial_volume), 8),
+        "avg_entry_price": round(avg_entry, 8) if avg_entry is not None else None,
+        "avg_exit_price": round(avg_exit, 8) if avg_exit is not None else None,
+        "first_fill_at": first_fill_at,
+        "last_fill_at": last_fill_at,
+        "floating_pnl": floating_pnl,
+        "realized_profit": round(realized, 8),
+        "commission": round(commission, 8),
+        "swap": round(swap, 8),
+        "fee": round(fee, 8),
+        "realized_net_pnl": round(realized + commission + swap + fee, 8),
+        "currency": currency,
+        "current_stop_loss": current_stop,
+        "current_take_profit": current_target,
+        "executed_targets": [target_hits[index] for index in target_list],
+        "reconciliation_flags": sorted(set(reconciliation)),
+        "execution_mode": "BROKER_CONFIRMED",
+        "broker_confirmed": entry_volume > 0 or latest_snapshot is not None,
+        "last_event_at": rows[-1]["occurred_at"],
+        "event_count": len(rows),
+    }
+
+
+def persist_execution_event(client: Any, payload: dict[str, Any]) -> bool:
+    """Append one broker event; duplicate broker event IDs are ignored."""
+    event = normalize_execution_event(payload)
+    result = client.table("trade_execution_events").upsert(
+        event,
+        on_conflict="broker,account_alias,broker_event_id",
+        ignore_duplicates=True,
+    ).execute()
+    return bool(result.data)
+
+
+def load_position_events(client: Any, broker: str, account_alias: str, position_id: str) -> list[dict[str, Any]]:
+    result = (
+        client.table("trade_execution_events")
+        .select("*")
+        .eq("broker", broker.upper())
+        .eq("account_alias", account_alias)
+        .eq("broker_position_id", position_id)
+        .order("occurred_at", desc=False)
+        .limit(2000)
+        .execute()
+    )
+    return list(result.data or [])
+
+
+__all__ = [
+    "EVENT_TYPES",
+    "ExecutionEventError",
+    "aggregate_order_events",
+    "aggregate_position_events",
+    "load_position_events",
+    "normalize_execution_event",
+    "persist_execution_event",
+]
