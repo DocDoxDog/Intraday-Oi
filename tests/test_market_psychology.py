@@ -378,5 +378,5 @@ def test_positioning_intent_does_not_mix_cfd_and_futures_price_bases():
 
     out = build_market_psychology(payload, history=history)
 
-    assert out["positioning_intent"]["price_reference"] == "CFD"
+    assert out["positioning_intent"]["price_reference"] == "TWELVE_DATA_XAU_USD"
     assert out["positioning_intent"]["market_game"]["price_change"] == 10.0
