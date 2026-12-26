@@ -1,0 +1,134 @@
+"""Read-only CME Silver/WTI public-page diagnostic.
+
+This script fetches only public CME quote and Volume/OI pages. It does not
+connect to Supabase, send notifications, invoke the live trading pipeline, or
+place orders. The report contains sanitized market fields, never raw HTML.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from typing import Any
+
+from src.cme_market import fetch_cme_product_snapshot
+from src.cme_products import get_cme_product
+from src.cme_volume_oi import fetch_cme_product_volume_oi
+
+
+def _contract_summary(value: Any, *, volume_oi: bool = False) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    fields = ("month", "open_interest", "oi_change") if volume_oi else (
+        "symbol", "last", "change", "change_pct", "volume", "updated_at"
+    )
+    return {key: value.get(key) for key in fields}
+
+
+def build_report(timeout_seconds: int = 12) -> dict[str, Any]:
+    checked_at = datetime.now(timezone.utc).isoformat()
+    products: dict[str, Any] = {}
+    for symbol in ("SI", "CL"):
+        product = get_cme_product(symbol)
+        record: dict[str, Any] = {
+            "symbol": symbol,
+            "alias": "XAG" if symbol == "SI" else "OIL",
+            "name": product["name"],
+            "exchange": product["exchange"],
+            "quote": {"status": "ERROR"},
+            "volume_oi": {"status": "ERROR"},
+        }
+
+        try:
+            quote = fetch_cme_product_snapshot(symbol, timeout_seconds=timeout_seconds)
+            record["quote"] = {
+                "status": "OK",
+                "product_symbol": quote.get("product_symbol"),
+                "page_updated_at": quote.get("page_updated_at"),
+                "dominant_contract": _contract_summary(quote.get("dominant_contract")),
+                "curve_regime": quote.get("curve_regime"),
+                "curve_delta": quote.get("curve_delta"),
+                "cvol": quote.get("cvol"),
+                "cvol_change": quote.get("cvol_change"),
+                "price_unit": quote.get("price_unit"),
+                "role": quote.get("role"),
+            }
+        except Exception as exc:
+            record["quote"] = {
+                "status": "ERROR",
+                "error": type(exc).__name__,
+            }
+
+        try:
+            volume_oi = fetch_cme_product_volume_oi(
+                symbol, timeout_seconds=timeout_seconds
+            )
+            record["volume_oi"] = {
+                "status": "OK",
+                "data_status": volume_oi.get("data_status"),
+                "trade_date": volume_oi.get("trade_date"),
+                "page_updated_at": volume_oi.get("page_updated_at"),
+                "total_volume": volume_oi.get("total_volume"),
+                "total_open_interest": volume_oi.get("total_open_interest"),
+                "total_open_interest_change": volume_oi.get("total_open_interest_change"),
+                "dominant_contract": _contract_summary(
+                    volume_oi.get("dominant_contract"), volume_oi=True
+                ),
+                "role": volume_oi.get("role"),
+            }
+        except Exception as exc:
+            record["volume_oi"] = {
+                "status": "ERROR",
+                "error": type(exc).__name__,
+            }
+
+        record["status"] = (
+            "OK"
+            if record["quote"]["status"] == "OK"
+            and record["volume_oi"]["status"] == "OK"
+            else "PARTIAL"
+        )
+        products[symbol] = record
+
+    statuses = [item["status"] for item in products.values()]
+    status = "OK" if all(item == "OK" for item in statuses) else "PARTIAL"
+    return {
+        "version": "cme-cross-asset-diagnostic-v1",
+        "checked_at": checked_at,
+        "mode": "READ_ONLY",
+        "status": status,
+        "products": products,
+        "safety": {
+            "supabase_access": False,
+            "customer_notifications": False,
+            "live_pipeline": False,
+            "order_routing": False,
+            "raw_html_included": False,
+        },
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--output",
+        default="artifacts/cme-cross-asset-diagnostic.json",
+        help="Path for the sanitized JSON diagnostic report",
+    )
+    parser.add_argument("--timeout", type=int, default=12)
+    args = parser.parse_args()
+
+    report = build_report(timeout_seconds=max(5, min(30, args.timeout)))
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["status"] == "OK" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
