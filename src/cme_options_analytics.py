@@ -271,6 +271,8 @@ def _normalize_instrument(
 def normalize_cme_options_analytics(
     payloads: list[dict[str, Any]],
     product_symbols: tuple[str, ...] = ("SI", "CL"),
+    *,
+    max_rows_per_product: int = 2500,
 ) -> dict[str, dict[str, Any]]:
     """Normalize actual CME latest responses into independent SI/CL packets."""
     requested = tuple(get_cme_product(symbol)["symbol"] for symbol in product_symbols)
@@ -287,6 +289,7 @@ def normalize_cme_options_analytics(
             "option_row_count": 0,
             "two_sided_row_count": 0,
             "rows": [],
+            "rows_truncated": False,
         }
         for symbol in requested
     }
@@ -312,8 +315,11 @@ def normalize_cme_options_analytics(
                 transact_time=transact_time,
             )
             if rows:
+                remaining = max(0, int(max_rows_per_product) - len(packet["rows"]))
                 packet["contract_count"] += 1
-                packet["rows"].extend(rows)
+                packet["rows"].extend(rows[:remaining])
+                if len(rows) > remaining:
+                    packet["rows_truncated"] = True
 
     for symbol, packet in output.items():
         rows = packet["rows"]
@@ -328,7 +334,8 @@ def normalize_cme_options_analytics(
         elif packet["business_date"]:
             packet["timestamp_status"] = "DATE_ONLY"
         if rows:
-            packet["status"] = "OK"
+            packet["status"] = "PARTIAL" if packet["rows_truncated"] else "OK"
+        packet["data_cadence"] = "FIVE_MINUTE_SNAPSHOT"
         packet["strike_count"] = len({row["strike"] for row in rows if row["strike"] is not None})
         packet["call_count"] = sum(row["put_call"] == "C" for row in rows)
         packet["put_count"] = sum(row["put_call"] == "P" for row in rows)
@@ -368,7 +375,8 @@ def fetch_cme_options_analytics(
     api_id: str | None = None,
     api_password: str | None = None,
     session: Any | None = None,
-    max_pages: int = 20,
+    max_pages: int = 5,
+    max_rows_per_product: int = 2500,
 ) -> dict[str, Any]:
     """Fetch entitled latest options Greeks/IV; never fabricate absent values."""
     requested = tuple(get_cme_product(symbol)["symbol"] for symbol in product_symbols)
@@ -403,7 +411,11 @@ def fetch_cme_options_analytics(
             {"undlyProductCodes": ",".join(requested), "pageSize": 2000},
             max_pages=max_pages,
         )
-        products = normalize_cme_options_analytics(latest_pages, requested)
+        products = normalize_cme_options_analytics(
+            latest_pages,
+            requested,
+            max_rows_per_product=max_rows_per_product,
+        )
         entitled_symbols: set[str] = set()
         for page in entitled_pages:
             entitled_symbols.update(_extract_product_codes(page).intersection(requested))
@@ -411,19 +423,27 @@ def fetch_cme_options_analytics(
             # If CME returned option records, entitlement is proven by data.
             if packet["option_row_count"] > 0:
                 packet["entitlement_status"] = "CONFIRMED_BY_DATA"
+            elif symbol in entitled_symbols:
+                packet["entitlement_status"] = "ENTITLED_NO_CURRENT_DATA"
             elif entitled_symbols:
-                packet["entitlement_status"] = (
-                    "ENTITLED" if symbol in entitled_symbols else "NOT_LISTED"
-                )
+                packet["entitlement_status"] = "NOT_LISTED"
             else:
                 packet["entitlement_status"] = "UNKNOWN"
+        product_statuses = [packet["status"] for packet in products.values()]
+        if product_statuses and all(value == "OK" for value in product_statuses):
+            overall_status = "OK"
+        elif any(value in {"OK", "PARTIAL"} for value in product_statuses):
+            overall_status = "PARTIAL"
+        else:
+            overall_status = "NO_DATA"
         return {
             "source": "CME_OPTIONS_ANALYTICS_REST",
-            "status": "OK" if any(x["status"] == "OK" for x in products.values()) else "NO_DATA",
+            "status": overall_status,
             "products": products,
             "entitlement_response_pages": len(entitled_pages),
             "latest_response_pages": len(latest_pages),
             "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "data_cadence": "FIVE_MINUTE_SNAPSHOT",
             "role": "SUPPLEMENTAL_OPTIONS_GREEKS_IV",
             "data_limitations": [
                 "OPTIONS_GREEKS_AND_IV_ONLY",
