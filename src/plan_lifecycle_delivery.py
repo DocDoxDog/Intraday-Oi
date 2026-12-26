@@ -15,6 +15,10 @@ def _fmt(value: Any) -> str:
         return "n/a"
 
 
+def _time_text(value: Any) -> str:
+    return str(value).strip() if value not in (None, "") else "ยังไม่มีเวลา Fill จาก Broker"
+
+
 def _event(state: dict[str, Any]) -> dict[str, Any]:
     value = state.get("lifecycle_event") or {}
     return value if isinstance(value, dict) else {}
@@ -77,7 +81,7 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
         price_line = f"ราคาอ้างอิงล่าสุด {_fmt(current)} · Realized R={r_text}"
     else:
         plan_entry = _fmt(state.get("entry"))
-        proof = f"Entry ตามแผน {plan_entry} · เวลาที่ OHLC แตะ {_fmt(state.get('entry_hit_at'))}"
+        proof = f"Entry ตามแผน {plan_entry} · เวลา OHLC แตะ {_time_text(state.get('entry_hit_at'))}"
         refs = "ไม่มี Broker Order ID / Position ID ที่ยืนยันได้"
         mode_line = "PAPER PATH ONLY — ไม่ใช่การยืนยันว่ามีออเดอร์จริง"
         price_line = f"ราคาล่าสุด {_fmt(current)} · Realized P&L ยังไม่ทราบ"
