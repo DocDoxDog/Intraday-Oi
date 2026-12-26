@@ -120,6 +120,48 @@ def test_order_with_partial_fill_then_cancel_keeps_partial_cancel_state():
     assert state["remaining_volume"] == pytest.approx(0.6)
 
 
+def test_order_submission_can_be_recorded_before_broker_assigns_order_id():
+    event = _event(
+        "submit-client-only",
+        "ORDER_SUBMITTED",
+        client_order_id="client-plan-77",
+        requested_volume=0.25,
+        side="LONG",
+        order_type="BUY_LIMIT",
+    )
+    assert event["broker_order_id"] is None
+    assert event["client_order_id"] == "client-plan-77"
+    assert event["event_type"] == "ORDER_SUBMITTED"
+
+
+def test_order_acceptance_still_requires_a_broker_order_id():
+    with pytest.raises(ExecutionEventError, match="requires broker_order_id"):
+        _event(
+            "accepted-without-id",
+            "ORDER_ACCEPTED",
+            client_order_id="client-plan-77",
+            requested_volume=0.25,
+            side="LONG",
+        )
+
+
+def test_stop_out_reason_is_not_mislabeled_as_planned_stop_loss():
+    event = _event(
+        "deal-stop-out",
+        "DEAL",
+        broker_order_id="4001",
+        broker_position_id="9001",
+        broker_deal_id="deal-so",
+        side="LONG",
+        deal_side="SELL",
+        deal_entry="OUT",
+        volume=0.25,
+        price=2600.0,
+        reason="SO",
+    )
+    assert event["reason"] == "STOP_OUT"
+
+
 def test_fill_without_requested_total_does_not_claim_partial_or_full():
     events = [
         _event("deal-unknown-total", "DEAL", broker_order_id="2002", broker_position_id="6002", broker_deal_id="p1",
