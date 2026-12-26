@@ -909,6 +909,17 @@ def run():
             )
         )
     except TwelveDataError as e:
+        # A stale first quote immediately after reopening is a distinct
+        # operational state: hold until a fresh Twelve Data tick arrives.
+        try:
+            failure_market_status = market_status(
+                datetime.now(timezone.utc), "EXNESS_XAUUSD"
+            )
+        except Exception:
+            failure_market_status = "UNKNOWN"
+        reopening_pending = (
+            failure_market_status == "OPEN" and "stale" in str(e).lower()
+        )
         # Never substitute the QuikStrike Futures print or another provider.
         parsed["market_price"] = None
         parsed["spot_price"] = None
@@ -919,7 +930,7 @@ def run():
         parsed["price_timestamp"] = None
         parsed["price_age_seconds"] = None
         parsed["price_source_status"] = {
-            "status": "UNAVAILABLE",
+            "status": "REOPENING_PENDING" if reopening_pending else "UNAVAILABLE",
             "source": "twelve_data",
             "reason": str(e),
         }
