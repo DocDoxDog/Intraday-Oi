@@ -2,6 +2,7 @@ from scripts.supabase_schema_preflight import (
     CORE_REQUIRED_TABLES,
     OPTIONAL_TABLES,
     REQUIRED_TABLES,
+    RPC_ONLY_OBJECTS,
     inspect_table_contract,
 )
 
@@ -137,3 +138,19 @@ def test_core_and_optional_contracts_have_no_duplicates():
     assert len(CORE_REQUIRED_TABLES) == len(set(CORE_REQUIRED_TABLES))
     assert len(OPTIONAL_TABLES) == len(set(OPTIONAL_TABLES))
     assert set(CORE_REQUIRED_TABLES).isdisjoint(OPTIONAL_TABLES)
+
+
+def test_delivery_outbox_is_rpc_only_and_not_directly_probed():
+    client = _Client()
+    result = inspect_table_contract(client)
+
+    assert "delivery_outbox" not in REQUIRED_TABLES
+    assert "delivery_outbox" not in result["checked_tables"]
+    assert "delivery_outbox" not in [call[0] for call in client.calls]
+    assert result["rpc_only_objects"] == list(RPC_ONLY_OBJECTS)
+    assert result["status"] == "HEALTHY"
+
+
+def test_rpc_only_objects_are_separate_from_selectable_table_contract():
+    assert set(RPC_ONLY_OBJECTS).isdisjoint(REQUIRED_TABLES)
+    assert "delivery_outbox" in RPC_ONLY_OBJECTS
