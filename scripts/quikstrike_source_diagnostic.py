@@ -118,6 +118,11 @@ def build_diagnostic_payload(raw: dict[str, Any], *, captured_at: str | None = N
             if isinstance(raw.get("product_selector_inspection"), dict)
             else {}
         ),
+        "product_diagnostic": (
+            raw.get("product_diagnostic")
+            if isinstance(raw.get("product_diagnostic"), dict)
+            else {"status": "NOT_RUN", "products": {}}
+        ),
         "secondary_views": sorted(
             str(key) for key in (raw.get("secondary_views") or {}).keys()
         ) if isinstance(raw.get("secondary_views"), dict) else [],
@@ -149,7 +154,7 @@ def main() -> int:
         "QUIKSTRIKE_SESSION_STATE",
         "/tmp/quikstrike-source-diagnostic-storage-state.json",
     )
-    from src.scraper import scrape
+    from src.scraper import diagnose_quikstrike_products, scrape
     from src.url_manager import UrlManager
 
     output_path = os.environ.get(
@@ -172,6 +177,10 @@ def main() -> int:
         stage = "QUIKSTRIKE_SCRAPE"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             raw = scrape(session_url)
+            raw["product_diagnostic"] = diagnose_quikstrike_products(
+                session_url,
+                targets=("SI", "CL"),
+            )
         report = build_diagnostic_payload(raw)
     except Exception as exc:
         report = {
