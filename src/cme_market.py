@@ -206,11 +206,11 @@ def fetch_cme_product_snapshot(
     response.raise_for_status()
     html = str(getattr(response, "text", "") or "")
     if len(html) < 200:
-        raise ValueError(f"CME_{symbol}_PAGE_TOO_SHORT")
+        raise ValueError("CME_PAGE_TOO_SHORT" if symbol == "GC" else f"CME_{symbol}_PAGE_TOO_SHORT")
 
     contracts = _parse_rows(html, product_symbol=symbol)
     if not contracts:
-        raise ValueError(f"CME_{symbol}_CONTRACT_ROWS_NOT_FOUND")
+        raise ValueError("CME_GOLD_CONTRACT_ROWS_NOT_FOUND" if symbol == "GC" else f"CME_{symbol}_CONTRACT_ROWS_NOT_FOUND")
 
     with_volume = [c for c in contracts if (c.volume or 0) > 0]
     nearest = with_volume[0] if with_volume else contracts[0]
