@@ -1116,13 +1116,6 @@ def diagnose_quikstrike_products(
                     record["error_type"] = type(exc).__name__
                     record["error"] = detail[:300]
 
-                # Re-open the product selector for the next independent target.
-                if symbol != requested[-1]:
-                    try:
-                        page.locator("#ctl11_hlProductText").click(force=True, timeout=5_000)
-                        page.wait_for_timeout(300)
-                    except Exception:
-                        pass
 
             return {
                 "status": (
