@@ -722,10 +722,10 @@ def _positioning_flow_matrix(
     """Describe OI change in context of price/IV movement, without aggressor claims."""
     raw = parsed.get("raw_series") or {}
     totals = raw.get("totals") or {}
-    price_now = _n(parsed.get("market_price")) or _n(parsed.get("spot_price"))
+    price_now = _n(parsed.get("market_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("cfd_price"))
     iv_now = _n(parsed.get("vol"))
     baseline = history.get("hour_ago") if isinstance(history, dict) else None
-    price_old = _n((baseline or {}).get("market_price")) or _n((baseline or {}).get("spot_price"))
+    price_old = _n((baseline or {}).get("market_price")) or _n((baseline or {}).get("spot_price")) or _n((baseline or {}).get("cfd_price")) or _n((baseline or {}).get("cfd_price"))
     iv_old = _n((baseline or {}).get("vol"))
 
     dp = _n(totals.get("oi_delta_put"))
@@ -781,7 +781,7 @@ def _positioning_intent_hypotheses(
     gamma = state.get("gamma") or {}
     volatility = state.get("volatility") or {}
 
-    current_spot = _n(parsed.get("market_price")) or _n(parsed.get("spot_price"))
+    current_spot = _n(parsed.get("market_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("cfd_price"))
     price_reference = "TWELVE_DATA_XAU_USD" if current_spot is not None else "UNAVAILABLE"
     price_now = current_spot
     iv_now = _n(parsed.get("vol")) or _n(volatility.get("iv"))
