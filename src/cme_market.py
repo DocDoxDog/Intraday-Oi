@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 import requests
 
-from .cme_products import get_cme_product, normalize_cme_product_symbol
+from .cme_products import get_cme_product
 
 CME_GOLD_QUOTES_URL = "https://www.cmegroup.com/markets/metals/precious/gold/quotes"
 
@@ -111,7 +111,7 @@ def _parse_rows(html: str, product_symbol: str = "GC") -> list[CmeGoldContract]:
         if len(row) < 10:
             continue
         first = row[0].strip().upper()
-        symbol_match = re.search(r"GC[A-Z]\d", first)
+        symbol_match = re.search(rf"{re.escape(product_symbol)}[A-Z]\d", first)
         if not symbol_match:
             continue
         last = _num(row[3])
