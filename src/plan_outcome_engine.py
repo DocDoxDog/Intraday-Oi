@@ -124,7 +124,7 @@ def _market_ohlcv_symbol(instrument: str) -> str:
     raw = str(instrument or "").strip()
     normalized = raw.upper().replace("/", "").replace("-", "")
     if normalized in {"XAUUSD", "XAUUSDM"}:
-        return "XAUUSD"
+        return "XAU/USD"
     if normalized.startswith("GC"):
         return "GC"
     return raw
@@ -865,14 +865,15 @@ def evaluate_open_trade_plans(
 
         def build_bar_query():
             return (
-                client.table("market_ohlcv")
-                .select("ts_utc,open,high,low,close,is_closed")
-                .eq("symbol", symbol)
+                client.table("market_bars")
+                .select("bar_time,open,high,low,close,is_final")
+                .eq("source", "twelve_data")
+                .eq("instrument", symbol)
                 .eq("timeframe", "m5")
-                .eq("is_closed", True)
-                .gte("ts_utc", start.isoformat())
-                .lte("ts_utc", now_dt.isoformat())
-                .order("ts_utc", desc=False)
+                .eq("is_final", True)
+                .gte("bar_time", start.isoformat())
+                .lte("bar_time", now_dt.isoformat())
+                .order("bar_time", desc=False)
             )
 
         stored_bars, bars_truncated = _fetch_paged_rows(
@@ -884,9 +885,9 @@ def evaluate_open_trade_plans(
         diagnostics["bars_fetched_by_instrument"][plan_instrument] = len(stored_bars)
         diagnostics["bars_truncated_by_instrument"][plan_instrument] = bars_truncated
         bars = [
-            {**row, "bar_time": row.get("ts_utc")}
+            {**row}
             for row in stored_bars
-            if isinstance(row, dict) and row.get("is_closed") is True
+            if isinstance(row, dict) and row.get("is_final") is True
         ]
 
         for signal in group:
