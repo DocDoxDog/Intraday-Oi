@@ -138,6 +138,9 @@ create table if not exists public.trade_execution_positions (
     last_event_at timestamptz,
     event_count integer not null default 0,
     broker_confirmed boolean not null default false,
+    fill_deal_confirmed boolean not null default false,
+    snapshot_confirmed boolean not null default false,
+    fill_time_status text not null default 'UNKNOWN',
     execution_mode text not null default 'BROKER_CONFIRMED'
         check (execution_mode = 'BROKER_CONFIRMED'),
     updated_at timestamptz not null default now(),
