@@ -113,6 +113,11 @@ def build_diagnostic_payload(raw: dict[str, Any], *, captured_at: str | None = N
         },
         "chart_row_count": len(chart_data.get("strike_rows") or []),
         "chart_schema": chart_schema,
+        "product_selector_inspection": (
+            raw.get("product_selector_inspection")
+            if isinstance(raw.get("product_selector_inspection"), dict)
+            else {}
+        ),
         "secondary_views": sorted(
             str(key) for key in (raw.get("secondary_views") or {}).keys()
         ) if isinstance(raw.get("secondary_views"), dict) else [],
