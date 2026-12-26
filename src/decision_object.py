@@ -926,7 +926,11 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     net_gex = _n(gamma.get("net_gex"))
     gamma_flip = _n(gamma.get("gamma_flip"))
     call_wall, put_wall, walls_combined = _validated_walls(parsed, cfd, fut, gamma)
-    low, high = _range_from_state(state, cfd)
+    low, high = (
+        _range_from_state(state, cfd)
+        if (parsed.get("price_conversion") or {}).get("basis_aligned") is True
+        else (None, None)
+    )
 
     active = raw.get("active_trade_state") or {}
     if not isinstance(active, dict):
