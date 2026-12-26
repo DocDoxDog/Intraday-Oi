@@ -165,6 +165,7 @@ def test_market_closed_allows_last_known_evidence_for_reporting_but_never_entrie
     assert out["new_entries_allowed"] is False
     assert "TWELVEDATA_PRICE_STALE" not in out["issues"]
     assert "TWELVEDATA_PRICE_LAST_KNOWN" in out["warnings"]
+    assert out["source_freshness"]["OHLC"] == "LAST_KNOWN"
 
 
 def test_market_closed_does_not_allow_missing_price_or_missing_ohlc():
@@ -179,6 +180,7 @@ def test_market_closed_does_not_allow_missing_price_or_missing_ohlc():
             "quality_status": "STALE",
         },
         price_source_status={"status": "STALE", "source": "twelve_data"},
+        technical_context={},
         observed_at=now.isoformat(),
     )
 
@@ -188,6 +190,7 @@ def test_market_closed_does_not_allow_missing_price_or_missing_ohlc():
     assert out["delivery_allowed"] is False
     assert out["new_entries_allowed"] is False
     assert "TWELVEDATA_PRICE_MISSING" in out["issues"]
+    assert "TWELVEDATA_OHLC_UNAVAILABLE" in out["issues"]
 
 
 
@@ -212,3 +215,40 @@ def test_stale_quote_after_reopen_is_explicitly_reopening_pending():
     assert out["status"] == "BLOCKED"
     assert out["delivery_allowed"] is False
     assert out["new_entries_allowed"] is False
+
+
+
+def test_unknown_market_calendar_fails_closed(monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("calendar unavailable")
+
+    monkeypatch.setattr("src.runtime_guard.market_status", unavailable)
+    now = datetime(2026, 12, 4, 10, 30, tzinfo=timezone.utc)
+
+    out = audit_runtime_payload(_payload(), now=now)
+
+    assert out["status"] == "BLOCKED"
+    assert out["delivery_allowed"] is False
+    assert out["new_entries_allowed"] is False
+    assert "MARKET_STATUS_UNKNOWN" in out["issues"]
+
+
+def test_open_market_stale_price_does_not_get_mislabelled_as_unknown_market():
+    now = datetime(2026, 12, 4, 10, 30, tzinfo=timezone.utc)
+    payload = _payload(
+        delivery_price_snapshot={
+            "source": "twelve_data",
+            "price": 3788.50,
+            "market_timestamp": "2026-12-04T09:00:00+00:00",
+            "quality_status": "STALE",
+        },
+        price_source_status={"status": "STALE", "source": "twelve_data"},
+        price_timestamp="2026-12-04T09:00:00+00:00",
+        observed_at=now.isoformat(),
+    )
+
+    out = audit_runtime_payload(payload, now=now)
+
+    assert out["freshness_state"] == "STALE_MARKET_OPEN"
+    assert "TWELVEDATA_PRICE_STALE" in out["issues"]
+    assert "MARKET_STATUS_UNKNOWN_PRICE_FRESHNESS" not in out["issues"]
