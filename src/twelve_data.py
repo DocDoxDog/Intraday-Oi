@@ -215,6 +215,76 @@ def fetch_spot(symbol: str | None = None, api_key: str | None = None, *, max_age
     raise TwelveDataError(" | ".join(errors) or "Twelve Data ไม่คืนค่า spot")
 
 
+
+def enrich_with_canonical_price(parsed: dict[str, Any], price_data: dict[str, Any]) -> dict[str, Any]:
+    """Attach Twelve Data as the only live decision-price authority.
+
+    QuikStrike may still supply options positioning and contract reference
+    metadata, but its displayed Futures quote is not used to create a second
+    live price, a synthetic CFD price, or a cross-provider basis.
+    """
+    if not isinstance(price_data, dict):
+        raise TwelveDataError("Twelve Data price payload is missing")
+    try:
+        price = float(price_data.get("spot_price"))
+    except (TypeError, ValueError) as exc:
+        raise TwelveDataError("Twelve Data returned an invalid canonical price") from exc
+    timestamp = _parse_timestamp(price_data.get("timestamp"))
+    if timestamp is None or price <= 0:
+        raise TwelveDataError("Twelve Data canonical price or timestamp is invalid")
+
+    age_seconds = price_data.get("age_seconds")
+    try:
+        age_seconds = max(0.0, float(age_seconds))
+    except (TypeError, ValueError):
+        age_seconds = max(0.0, (datetime.now(timezone.utc) - timestamp).total_seconds())
+
+    # Compatibility alias: cfd_price is the canonical XAU/USD decision
+    # coordinate for legacy consumers, not a second CFD quote/provider.
+    parsed["market_price"] = price
+    parsed["spot_price"] = price
+    parsed["cfd_price"] = price
+    parsed["price_source"] = "twelve_data"
+    parsed["price_timestamp"] = timestamp.isoformat()
+    parsed["price_age_seconds"] = round(age_seconds, 1)
+    parsed["price_symbol"] = price_data.get("symbol") or os.environ.get("TWELVEDATA_SYMBOL", DEFAULT_SYMBOL)
+    parsed["price_source_status"] = {
+        "status": "LIVE",
+        "source": "twelve_data",
+        "symbol": parsed["price_symbol"],
+        "price": price,
+        "timestamp": timestamp.isoformat(),
+        "age_seconds": round(age_seconds, 1),
+        "max_age_seconds": price_data.get("max_age_seconds"),
+        "endpoint": price_data.get("source_endpoint"),
+    }
+
+    # Do not derive futures-to-spot basis from a QuikStrike price. Options
+    # levels remain in their native strike coordinate until a same-source,
+    # independently verified mapping is available.
+    parsed["basis_diff"] = None
+    parsed["basis_observed_diff"] = None
+    parsed["options_reference_price"] = parsed.get("future_price")
+    parsed["future_price_role"] = "OPTIONS_CONTEXT_ONLY_NOT_DECISION_PRICE"
+    parsed["price_conversion"] = {
+        "status": "UNALIGNED",
+        "method": "single_source_twelve_data_spot",
+        "basis_aligned": False,
+        "reason": "Cross-provider Futures-to-Spot basis disabled; QuikStrike is not a decision-price source",
+        "source_name": "twelve_data",
+        "source_symbol": parsed["price_symbol"],
+        "source_timestamp": timestamp.isoformat(),
+        "source_age_seconds": round(age_seconds, 1),
+        "basis_filter": {
+            "status": "UNALIGNED_NO_CROSS_PROVIDER_BASIS",
+            "outlier": True,
+            "stale_futures": True,
+        },
+    }
+    parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(parsed["price_source_status"])
+    return parsed
+
+
 def _convert(value: Any, diff: float) -> float | None:
     if value is None:
         return None
