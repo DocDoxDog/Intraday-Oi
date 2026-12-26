@@ -25,7 +25,7 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
         and price_at is not None
         and price_age is not None and price_age <= 180
         and str(price_status.get("status") or "LIVE").upper() == "LIVE"
-        and str(snapshot.get("quality_status") or "FRESH").upper() not in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS"}
+        and str(snapshot.get("quality_status") or "FRESH").upper() not in {"STALE", "INVALID", "UNAVAILABLE"}
     )
 
     technical = parsed.get("technical_context") or {}
