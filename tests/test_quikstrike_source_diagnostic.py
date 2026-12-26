@@ -131,3 +131,39 @@ def test_diagnostic_exposes_response_coverage_without_raw_body_or_query_strings(
     assert report["heartbeat"]["transport_content_type_counts"]["application/json"] == 2
     assert "body" not in report
     assert "?" not in str(report)
+
+
+
+def test_diagnostic_exposes_product_selector_controls_without_session_urls():
+    raw = {
+        "product_selector_inspection": {
+            "control_count": 2,
+            "controls": [
+                {
+                    "tag": "button",
+                    "id": "productGroupSelector",
+                    "text": "Metals",
+                    "visible": True,
+                },
+                {
+                    "tag": "select",
+                    "id": "productSelector",
+                    "options": [
+                        {"text": "Gold", "value": "GC", "selected": True},
+                        {"text": "Silver", "value": "SI", "selected": False},
+                        {"text": "WTI Crude Oil", "value": "CL", "selected": False},
+                    ],
+                },
+            ],
+            "matching_text_lines": ["Product Group", "Metals", "Gold"],
+        },
+    }
+
+    report = build_diagnostic_payload(raw)
+
+    assert report["product_selector_inspection"]["control_count"] == 2
+    controls = report["product_selector_inspection"]["controls"]
+    assert controls[1]["options"][1]["value"] == "SI"
+    assert controls[1]["options"][2]["value"] == "CL"
+    assert "qsid=" not in str(report)
+    assert "insid=" not in str(report)
