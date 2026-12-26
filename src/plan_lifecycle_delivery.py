@@ -177,6 +177,88 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
         "การแตะระดับราคาไม่ถือเป็น Broker Fill หรือการปิดสถานะ",
     ])
 
+def render_discord_lifecycle_update(state: dict[str, Any]) -> str:
+    payload = build_discord_lifecycle_payload(state)
+    event_type = str(payload.get("event_type") or "PLAN_UPDATE")
+    broker_mode = str(payload.get("execution_mode") or "").upper() == "BROKER_CONFIRMED"
+    broker_confirmed = broker_mode and bool(payload.get("broker_confirmed"))
+    broker_order_reported = broker_mode and bool(payload.get("broker_order_reported"))
+
+    if broker_confirmed:
+        headline = "BROKER CONFIRMED — Position Fill / Deal Evidence"
+        tp_rows = payload.get("executed_targets") or []
+        target_indices = {
+            int(row.get("target_index"))
+            for row in tp_rows if isinstance(row, dict) and row.get("target_index") is not None
+        }
+        if event_type.startswith("TP") and event_type.endswith("_HIT"):
+            try:
+                required_target = int(event_type[2:event_type.index("_")])
+            except (TypeError, ValueError):
+                required_target = None
+            if required_target is not None and required_target not in target_indices:
+                headline = "BROKER PARTIAL CLOSE — Could not match planned TP"
+        if event_type == "SL_HIT" and str(payload.get("closed_by") or "").upper() != "SL":
+            headline = "BROKER POSITION UPDATE — SL reason not confirmed"
+
+        fill = (
+            f"Avg entry: {payload.get('avg_entry_price') or payload.get('avg_fill_price')} "
+            f"| first fill: {payload.get('first_fill_at_ict') or _time_text(payload.get('first_fill_at'))}"
+        )
+        ids = f"Order: {payload.get('broker_order_id')} | Position: {payload.get('broker_position_id')}"
+        volume = f"Closed: {payload.get('closed_volume')} | Remaining: {payload.get('open_volume')}"
+        currency = str(payload.get("currency") or "")
+        pnl = f"Realized net P&L: {payload.get('realized_net_pnl')} {currency}".strip()
+        if payload.get("floating_pnl") is not None:
+            pnl += f" | Floating: {payload.get('floating_pnl')} {currency}".rstrip()
+        tp_lines = [
+            f"TP{row.get('target_index')}: {row.get('avg_executed_price')} | "
+            f"{row.get('executed_volume')} lot | deals={row.get('deal_count')} | "
+            f"{row.get('first_executed_at_ict') or row.get('first_executed_at')}"
+            for row in tp_rows if isinstance(row, dict)
+        ]
+        reconciliation = payload.get("reconciliation_flags") or []
+        reconciliation_line = f"Reconciliation flags: {reconciliation}" if reconciliation else "Reconciliation: OK"
+        result_line = f"Realized R: {payload.get('realized_r_multiple') or 'ยังไม่คำนวณ'}"
+    elif broker_order_reported:
+        headline = "BROKER ORDER REPORTED — Awaiting Fill"
+        fill = "Position Fill: NOT CONFIRMED"
+        ids = f"Broker order: {payload.get('broker_order_id')} | Client order: {payload.get('client_order_id') or 'not supplied'}"
+        volume = (
+            f"Order status: {payload.get('order_status')} | Requested: {payload.get('requested_volume')} | "
+            f"Filled: {payload.get('filled_volume') or 0} | Remaining: {payload.get('remaining_volume') or '—'}"
+        )
+        pnl = "Position / realized P&L: NOT AVAILABLE — no confirmed entry deal"
+        tp_lines = []
+        reconciliation_line = "Reconciliation: order event only; no position fill to reconcile"
+        result_line = "Not a realized trade outcome"
+    else:
+        headline = "PAPER PATH ONLY — OHLC level touch, not broker execution"
+        fill = "Broker Fill: NOT CONFIRMED"
+        ids = "Broker Order / Position ID: NOT AVAILABLE"
+        volume = "Actual closed / remaining volume: UNKNOWN"
+        pnl = "Actual realized / floating P&L: UNKNOWN"
+        tp_lines = [f"Paper OHLC target touches: {payload.get('hit_tps') or []}"]
+        reconciliation_line = "No broker reconciliation"
+        result_line = "Paper outcome only; not realized R"
+
+    return "\n".join([
+        f"**TRADE PLAN LIFECYCLE — {headline}**",
+        f"Event: {event_type} | Plan: {payload.get('plan_id')}",
+        f"State: {payload.get('previous_status')} → {payload.get('new_status')}",
+        f"Route / Side: {payload.get('route')} / {payload.get('side')}",
+        fill,
+        ids,
+        volume,
+        pnl,
+        *tp_lines,
+        reconciliation_line,
+        result_line,
+        f"Entry plan: {payload.get('entry')} | Current price: {payload.get('current_price')}",
+        f"Evidence: {payload.get('evidence')}",
+    ])
+
+
 def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
     event = _event(state)
     return {
@@ -188,10 +270,12 @@ def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
         "client_order_id": state.get("client_order_id"),
         "order_status": state.get("status"),
         "requested_volume": state.get("requested_volume"),
+        "requested_volume": state.get("requested_volume"),
         "remaining_volume": state.get("remaining_volume"),
         "broker_position_id": state.get("broker_position_id"),
         "avg_fill_price": state.get("avg_fill_price"),
         "first_fill_at": state.get("first_fill_at"),
+        "first_fill_at_ict": _time_text(state.get("first_fill_at")),
         "first_fill_at_ict": _time_text(state.get("first_fill_at")),
         "filled_volume": state.get("filled_volume"),
         "initial_volume": state.get("initial_volume"),
@@ -231,4 +315,4 @@ def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-__all__ = ["build_discord_lifecycle_payload", "render_telegram_lifecycle_update"]
+__all__ = ["build_discord_lifecycle_payload", "render_discord_lifecycle_update", "render_telegram_lifecycle_update"]
