@@ -561,10 +561,12 @@ def _decision_framework(
         "history": history_state,
         "price": {
             "market": _num(parsed.get("market_price")) or _num(parsed.get("spot_price")),
+            "cfd": _num(parsed.get("market_price")) or _num(parsed.get("spot_price")),
             "source": parsed.get("price_source"),
             "timestamp": parsed.get("price_timestamp"),
             "options_reference": _num(parsed.get("options_reference_price") or parsed.get("future_price")),
             "basis": _num(parsed.get("basis_diff")),
+            "basis_aligned": (parsed.get("price_conversion") or {}).get("basis_aligned") is True,
             "dte": _num(parsed.get("dte")),
         },
         "technical": {
@@ -702,6 +704,7 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
     levels_state = _levels(parsed)
 
     raw["market_state"] = {
+        "price_conversion": dict(parsed.get("price_conversion") or {}),
         "flow": {
             "oi_put": current["put"],
             "oi_call": current["call"],
@@ -772,18 +775,20 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
         ],
         "price": {
             "market": _num(parsed.get("market_price")) or _num(parsed.get("spot_price")),
+            "cfd": _num(parsed.get("market_price")) or _num(parsed.get("spot_price")),
             "source": parsed.get("price_source"),
             "timestamp": parsed.get("price_timestamp"),
             "options_reference": _num(parsed.get("options_reference_price") or parsed.get("future_price")),
             "basis": _num(parsed.get("basis_diff")),
+            "basis_aligned": (parsed.get("price_conversion") or {}).get("basis_aligned") is True,
             "dte": _num(parsed.get("dte")),
         },
         "levels": levels_state,
         "cfd_complete": (
-            _num(parsed.get("future_price")) is not None
-            and _num(parsed.get("cfd_price")) is not None
-            and _num(parsed.get("basis_diff")) is not None
+            _num(parsed.get("market_price")) is not None
+            and str(parsed.get("price_source") or "").lower() == "twelve_data"
         ),
+        "options_price_basis_aligned": (parsed.get("price_conversion") or {}).get("basis_aligned") is True,
     }
     # Compose the next-generation deterministic engines without changing the
     # existing canonical OI/GEX calculations.
