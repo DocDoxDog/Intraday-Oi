@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
 from src.cme_market import fetch_cme_product_snapshot  # noqa: E402
 from src.cme_products import get_cme_product  # noqa: E402
 from src.cme_volume_oi import fetch_cme_product_volume_oi  # noqa: E402
+from src.cme_options_analytics import fetch_cme_options_analytics  # noqa: E402
 
 
 def _contract_summary(value: Any, *, volume_oi: bool = False) -> dict[str, Any] | None:
@@ -100,6 +101,21 @@ def build_report(timeout_seconds: int = 12) -> dict[str, Any]:
         )
         products[symbol] = record
 
+    options_api = fetch_cme_options_analytics(product_symbols=("SI", "CL"), max_pages=5)
+    for symbol in ("SI", "CL"):
+        api_packet = (options_api.get("products") or {}).get(symbol) or {}
+        products[symbol]["options_analytics"] = {
+            "status": api_packet.get("status") or options_api.get("status") or "UNKNOWN",
+            "entitlement_status": api_packet.get("entitlement_status") or "UNKNOWN",
+            "business_date": api_packet.get("business_date"),
+            "source_timestamp": api_packet.get("source_timestamp"),
+            "timestamp_status": api_packet.get("timestamp_status"),
+            "contract_count": api_packet.get("contract_count", 0),
+            "option_row_count": api_packet.get("option_row_count", 0),
+            "two_sided_row_count": api_packet.get("two_sided_row_count", 0),
+            "rows_truncated": api_packet.get("rows_truncated", False),
+        }
+
     statuses = [item["status"] for item in products.values()]
     status = "OK" if all(item == "OK" for item in statuses) else "PARTIAL"
     return {
@@ -107,6 +123,13 @@ def build_report(timeout_seconds: int = 12) -> dict[str, Any]:
         "checked_at": checked_at,
         "mode": "READ_ONLY",
         "status": status,
+        "options_api": {
+            "status": options_api.get("status") or "UNKNOWN",
+            "fetched_at": options_api.get("fetched_at"),
+            "entitlement_response_pages": options_api.get("entitlement_response_pages"),
+            "latest_response_pages": options_api.get("latest_response_pages"),
+            "data_limitations": options_api.get("data_limitations") or [],
+        },
         "products": products,
         "safety": {
             "supabase_access": False,
