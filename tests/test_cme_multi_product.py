@@ -7,7 +7,7 @@ QUOTE_FIXTURES = {
     "SI": """
     <table>
     <tr><th>Month</th><th>Options</th><th>Chart</th><th>Last</th><th>Change</th><th>PriorSettle</th><th>Open</th><th>High</th><th>Low</th><th>Volume</th><th>Updated</th></tr>
-    <tr><td>DEC 2026SI Z6</td><td></td><td></td><td>72.10</td><td>+1.00 (+1.40%)</td><td>-</td><td>71.10</td><td>72.20</td><td>70.90</td><td>100</td><td>09:00:00 CT 26 Dec 2026</td></tr>
+    <tr><td>DEC 2026SIZ6</td><td></td><td></td><td>72.10</td><td>+1.00 (+1.40%)</td><td>-</td><td>71.10</td><td>72.20</td><td>70.90</td><td>100</td><td>09:00:00 CT 26 Dec 2026</td></tr>
     <tr><td>MAR 2027SIH7</td><td></td><td></td><td>73.10</td><td>+1.10 (+1.50%)</td><td>-</td><td>72.00</td><td>73.20</td><td>71.80</td><td>12000</td><td>09:00:00 CT 26 Dec 2026</td></tr>
     <tr><td>MAY 2027SIK7</td><td></td><td></td><td>74.00</td><td>+1.00 (+1.40%)</td><td>-</td><td>73.00</td><td>74.10</td><td>72.80</td><td>3000</td><td>09:00:00 CT 26 Dec 2026</td></tr>
     </table>
