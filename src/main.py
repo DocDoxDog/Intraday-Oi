@@ -906,7 +906,7 @@ def run():
     else:
         print("    ⏭️  ข้าม Twelve Data (ไม่ได้ตั้งค่า TWELVEDATA_API_KEY) — CFD/Basis remain UNKNOWN")
 
-    print("[3.6/9] Fetching CME Gold reference snapshot...")
+    print("[3.6/9] Fetching CME Gold, Silver (XAG/SI) and WTI Oil (OIL/CL) quote references...")
     try:
         parsed = enrich_parsed_with_cme(parsed)
         cme = (parsed.get("raw_series") or {}).get("cme_gold") or {}
@@ -921,10 +921,25 @@ def run():
                 cme.get("anchor_diff") if cme.get("anchor_diff") is not None else "UNKNOWN",
             )
         )
+        for symbol in ("SI", "CL"):
+            related = ((parsed.get("raw_series") or {}).get("cme_related_products") or {}).get(symbol) or {}
+            related_dominant = related.get("dominant_contract") or {}
+            print(
+                "    CME {} {} dominant={} last={} change={} volume={} status={}".format(
+                    symbol,
+                    related.get("product_name") or "",
+                    related_dominant.get("symbol") or "UNKNOWN",
+                    related_dominant.get("last") if related_dominant.get("last") is not None else "UNKNOWN",
+                    related_dominant.get("change") if related_dominant.get("change") is not None else "UNKNOWN",
+                    related_dominant.get("volume") if related_dominant.get("volume") is not None else "UNKNOWN",
+                    related.get("status") or "UNKNOWN",
+                ),
+                flush=True,
+            )
     except Exception as e:
         print(f"⚠️  CME enrichment failed (analysis continues): {e}", file=sys.stderr)
 
-    print("[3.65/9] Fetching CME Gold daily Volume/OI reference...")
+    print("[3.65/9] Fetching CME Gold, Silver and WTI daily Volume/OI references...")
     try:
         parsed = enrich_parsed_with_cme_volume_oi(parsed)
         cme_voi = (parsed.get("raw_series") or {}).get("cme_gold_volume_oi") or {}
@@ -941,6 +956,24 @@ def run():
                 voi_dominant.get("oi_change") if voi_dominant.get("oi_change") is not None else "UNKNOWN",
             )
         )
+        related_products = (parsed.get("raw_series") or {}).get("cme_related_products") or {}
+        for symbol in ("SI", "CL"):
+            related = related_products.get(symbol) or {}
+            related_oi = related.get("dominant_contract") or {}
+            print(
+                "    CME {} VOI trade_date={} status={} total_vol={} total_OI={} ΔOI={} dominant={} dom_OI={} dom_ΔOI={}".format(
+                    symbol,
+                    related.get("trade_date") or "UNKNOWN",
+                    related.get("data_status") or related.get("volume_oi_status") or "UNKNOWN",
+                    related.get("total_volume") if related.get("total_volume") is not None else "UNKNOWN",
+                    related.get("total_open_interest") if related.get("total_open_interest") is not None else "UNKNOWN",
+                    related.get("total_open_interest_change") if related.get("total_open_interest_change") is not None else "UNKNOWN",
+                    related_oi.get("month") or "UNKNOWN",
+                    related_oi.get("open_interest") if related_oi.get("open_interest") is not None else "UNKNOWN",
+                    related_oi.get("oi_change") if related_oi.get("oi_change") is not None else "UNKNOWN",
+                ),
+                flush=True,
+            )
     except Exception as e:
         print(f"⚠️  CME Volume/OI enrichment failed (analysis continues): {e}", file=sys.stderr)
 
