@@ -288,43 +288,79 @@ def _window_from_m1(
     *,
     as_of: datetime | None,
 ) -> dict[str, Any]:
-    selected = bars[-minutes:]
+    """Measure an exact clock window; a sparse 60-row sample is not a 60-minute path."""
     expected = minutes
+    if as_of is None:
+        return {
+            "status": "UNKNOWN",
+            "minutes": minutes,
+            "bars": 0,
+            "expected_bars": expected,
+            "coverage_pct": 0.0,
+            "reason": "AS_OF_TIME_MISSING",
+        }
+
+    window_end = as_of.replace(second=0, microsecond=0) - timedelta(minutes=1)
+    window_start = window_end - timedelta(minutes=minutes - 1)
+    by_time = {
+        row.get("_event_time"): row
+        for row in bars
+        if isinstance(row.get("_event_time"), datetime)
+        and window_start <= row["_event_time"] <= window_end
+    }
+    expected_times = [
+        window_start + timedelta(minutes=index)
+        for index in range(expected)
+    ]
+    selected = [by_time[stamp] for stamp in expected_times if stamp in by_time]
     count = len(selected)
     coverage = round(100.0 * count / expected, 1)
+    missing = [stamp for stamp in expected_times if stamp not in by_time]
     latest = selected[-1] if selected else None
     latest_time = latest.get("_event_time") if latest else None
     age = (
         max(0.0, (as_of - (latest_time + timedelta(minutes=1))).total_seconds())
-        if as_of is not None and latest_time is not None else None
+        if latest_time is not None else None
     )
-    starts = [x for x in selected if _n(x.get("open")) is not None]
-    closes = [x for x in selected if _n(x.get("close")) is not None]
-    highs = [_n(x.get("high")) for x in selected if _n(x.get("high")) is not None]
-    lows = [_n(x.get("low")) for x in selected if _n(x.get("low")) is not None]
+    starts = [row for row in selected if _n(row.get("open")) is not None]
+    closes = [row for row in selected if _n(row.get("close")) is not None]
+    highs = [_n(row.get("high")) for row in selected if _n(row.get("high")) is not None]
+    lows = [_n(row.get("low")) for row in selected if _n(row.get("low")) is not None]
     start = _n(starts[0].get("open")) if starts else None
     end = _n(closes[-1].get("close")) if closes else None
     move = end - start if start is not None and end is not None else None
-    recent_baseline = [
-        float(_n(x.get("high")) - _n(x.get("low")))
-        for x in bars[-21:-1]
-        if _n(x.get("high")) is not None and _n(x.get("low")) is not None
+
+    prior_bars = [
+        row for row in bars
+        if isinstance(row.get("_event_time"), datetime) and row["_event_time"] < window_start
+    ][-20:]
+    prior_ranges = [
+        float(_n(row.get("high")) - _n(row.get("low")))
+        for row in prior_bars
+        if _n(row.get("high")) is not None and _n(row.get("low")) is not None
     ]
-    baseline = median(recent_baseline) if len(recent_baseline) >= 6 else None
+    baseline = median(prior_ranges) if len(prior_ranges) >= 10 else None
     latest_range = (
         float(_n(latest.get("high")) - _n(latest.get("low")))
         if latest is not None else None
     )
-    status = "NO_DATA" if not selected else "VALID"
-    if count < max(1, int(expected * 0.8)):
-        status = "PARTIAL"
-    if age is not None and age > 180:
-        status = "STALE"
+
+    status = "VALID"
+    reason = "CONTIGUOUS_CLOSED_BARS"
+    if count == 0:
+        status, reason = "NO_DATA", "NO_BARS_IN_WINDOW"
+    elif count != expected:
+        status, reason = "PARTIAL", "MISSING_OR_GAPPED_M1_BARS"
+    if age is None or age > 180:
+        status, reason = "STALE", "LATEST_CLOSED_M1_BAR_TOO_OLD"
+
     return {
         "status": status,
+        "reason": reason,
         "minutes": minutes,
         "bars": count,
         "expected_bars": expected,
+        "missing_bars": len(missing),
         "coverage_pct": coverage,
         "start_price": start,
         "end_price": end,
@@ -1109,7 +1145,7 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         "wall_migration": wall_migration,
         "evidence_contract": {
             "observable": [
-                "OHLC M5/M15 path",
+                "OHLC M1/M5/M15/H1 path",
                 "wall levels / gamma regime",
                 "per-strike OI change",
                 "acceptance/rejection/sweep structure",
