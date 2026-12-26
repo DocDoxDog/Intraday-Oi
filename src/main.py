@@ -626,10 +626,21 @@ def _skip_closed_market(now: datetime) -> bool:
     return market_status(now) == "CLOSED"
 
 
+def _format_persistence_failures(components) -> str:
+    """Return stable, deduplicated names for failed persistence components."""
+    values = {
+        str(value).strip()
+        for value in components
+        if value is not None and str(value).strip()
+    }
+    return ", ".join(sorted(values))
+
+
 def run():
     # Snapshot, market and outcome persistence remains best-effort. Duplicate-
     # sensitive lifecycle news is the exception: it must claim a durable
     # channel/recipient/event/phase outbox lease before contacting a customer.
+    persistence_failures: set[str] = set()
     pending_delivery_events: list[dict] = []
     pending_notified: dict[str, set[str]] = {"telegram": set(), "line": set()}
     sent_news_event_keys = load_sent_event_keys()
@@ -1294,8 +1305,10 @@ def run():
             try:
                 print(f"    news revisions recorded={record_news_revisions(get_client(), market_news_items)}")
             except Exception as revision_error:
+                persistence_failures.add("market_news_revisions")
                 print(f"⚠️  news revision history skipped: {type(revision_error).__name__}", file=sys.stderr)
         except Exception as news_store_error:
+            persistence_failures.add("market_news")
             print(
                 f"⚠️  market_news warehouse unavailable; live news continues: "
                 f"{type(news_store_error).__name__}: {news_store_error}",
@@ -1350,6 +1363,7 @@ def run():
         try:
             market_news_stages = load_market_news_stages(stage_uids)
         except Exception as stage_error:
+            persistence_failures.add("market_news_stage_ledger")
             market_news_stages = {}
             print(
                 f"⚠️  market_news stage read unavailable; local dedupe remains active: "
@@ -1410,6 +1424,7 @@ def run():
                     file=sys.stderr,
                 )
         except Exception as backfill_error:
+            persistence_failures.add("market_news_m15_backfill")
             print(
                 f"⚠️  market_news m15 impact backfill skipped: "
                 f"{type(backfill_error).__name__}: {backfill_error}",
@@ -2232,6 +2247,7 @@ def run():
             )
         )
     except Exception as thesis_error:
+        persistence_failures.add("analyst_thesis_memory")
         print(f"⚠️  Analyst thesis memory unavailable; live path continues: {thesis_error}", file=sys.stderr)
 
     # Compact Git quant archive: structured evidence only, never PNG images.
@@ -2282,6 +2298,7 @@ def run():
             basis=parsed.get("basis_diff"),
         )
     except Exception as e:
+        persistence_failures.add("market_ohlcv")
         print(f"⚠️  Persistent OHLCV warehouse update unavailable: {e}", file=sys.stderr)
 
     market_story_bytes, m15_renderer = _render_market_story_with_fallback(
@@ -2405,6 +2422,7 @@ def run():
                 get_client(), parsed, build_decision_object(parsed, ai_result)
             )
         except Exception as e:
+            persistence_failures.add("bias_journal")
             # Missing table or a DB outage must never stop delivery.
             print(f"🟠 Bias journal unavailable: {type(e).__name__}", file=sys.stderr)
     emergency_delivery_enabled = bool(policy.notify and _emergency_delivery_enabled())
@@ -2687,6 +2705,7 @@ def run():
                                 file=sys.stderr,
                             )
                     except Exception as stage_error:
+                        persistence_failures.add("market_news_stage_ledger")
                         print(
                             f"⚠️  market_news stage mark failed after customer-news delivery: "
                             f"{type(stage_error).__name__}",
@@ -2810,6 +2829,7 @@ def run():
                             file=sys.stderr,
                         )
                 except Exception as stage_error:
+                    persistence_failures.add("market_news_stage_ledger")
                     print(
                         f"⚠️  market_news stage mark failed after customer-news delivery: "
                         f"{type(stage_error).__name__}",
@@ -2849,7 +2869,6 @@ def run():
     print("[10/10] Persisting run to Supabase (best effort)...")
     import json
 
-    persistence_degraded = False
     snapshot_id = None
 
     # Archive images only now, after Telegram has already received the bytes.
@@ -2898,6 +2917,7 @@ def run():
             persisted_bars = upsert_market_bars(parsed["technical_context"])
             print(f"    ✅ Twelve Data OHLC persisted: {persisted_bars}")
         except Exception as e:
+            persistence_failures.add("market_bars")
             print(f"⚠️  OHLC persistence failed: {e}", file=sys.stderr)
 
     # News ledger is non-critical and is intentionally flushed last.
@@ -2907,6 +2927,7 @@ def run():
             changed_rows = insert_news_announcements(news_dicts)
             print(f"    ✅ News ledger persisted rows={len(changed_rows)}")
     except Exception as e:
+        persistence_failures.add("news_announcements")
         print(f"⚠️  News ledger persistence failed: {e}", file=sys.stderr)
 
     # Main snapshot and all dependent Supabase tables.
@@ -2924,7 +2945,7 @@ def run():
         snapshot_id = row.get("id")
         print(f"    ✅ Snapshot persisted row_id={snapshot_id}")
     except Exception as e:
-        persistence_degraded = True
+        persistence_failures.add("options_flow_snapshots")
         row = {}
         print(f"⚠️  Supabase snapshot persistence unavailable: {e}", file=sys.stderr)
 
@@ -2953,8 +2974,10 @@ def run():
             )
             record_forecasts(get_client(), signals)
         except Exception as forecast_error:
+            persistence_failures.add("quant_forecast_scores")
             print(f"⚠️  forecast scoring skipped: {type(forecast_error).__name__}", file=sys.stderr)
     except Exception as signal_error:
+        persistence_failures.add("signal_plan_ledger")
         print(f"⚠️  Signal ledger persistence failed: {signal_error}", file=sys.stderr)
 
     if snapshot_id:
@@ -2969,6 +2992,7 @@ def run():
                 )
             )
         except Exception as e:
+            persistence_failures.add("flow_intelligence")
             print(f"⚠️  Flow persistence failed: {e}", file=sys.stderr)
 
         try:
@@ -2977,12 +3001,14 @@ def run():
             )
             print(f"    ✅ Trade plan journal persisted: {journal_count}")
         except Exception as e:
+            persistence_failures.add("trade_plan_journal")
             print(f"⚠️  Trade plan journal persistence failed: {e}", file=sys.stderr)
 
         try:
             insert_oi_intelligence(parsed, snapshot_id=snapshot_id)
             print("    ✅ Structured OI intelligence persisted")
         except Exception as e:
+            persistence_failures.add("oi_intelligence")
             print(f"⚠️  Structured OI persistence failed: {e}", file=sys.stderr)
 
         if policy.persist_chain and parsed.get("expiration_snapshots"):
@@ -2990,6 +3016,7 @@ def run():
                 written = insert_multi_expiry_options(parsed, snapshot_id=snapshot_id)
                 print(f"    ✅ Option-strike rows persisted: {written}")
             except Exception as e:
+                persistence_failures.add("multi_expiry_options")
                 print(f"⚠️  Option-chain persistence failed: {e}", file=sys.stderr)
 
     try:
@@ -2999,6 +3026,7 @@ def run():
                    .order("reviewed_at", desc=True).limit(50).execute().data or [])
         print(f"    tuning={json.dumps(tuning_advice(reviews))}")
     except Exception as quality_error:
+        persistence_failures.add("quality_tracking")
         print(f"⚠️  quality tracking skipped: {type(quality_error).__name__}", file=sys.stderr)
 
     # Grade the append-only Signal Ledger independently of snapshot persistence.
@@ -3031,6 +3059,7 @@ def run():
             )
         )
     except Exception as outcome_error:
+        persistence_failures.add("plan_outcomes")
         print(
             f"⚠️  Trade-plan outcome research skipped: {outcome_error}",
             file=sys.stderr,
@@ -3103,7 +3132,7 @@ def run():
                         try:
                             mark_notified("line")
                         except Exception as notify_error:
-                            persistence_degraded = True
+                            persistence_failures.add("line_delivery_state")
                             print(f"⚠️  LINE notified-state persistence failed: {notify_error}", file=sys.stderr)
                         print("✅ Sent to LINE")
                     except Exception as e:
@@ -3131,18 +3160,22 @@ def run():
         try:
             record_delivery_event(**event)
         except Exception as e:
-            persistence_degraded = True
+            persistence_failures.add("delivery_event_audit")
             print(f"⚠️  Delivery audit persistence failed: {e}", file=sys.stderr)
 
     for recipient_id in sorted(pending_notified.get("telegram") or set()):
         try:
             mark_notified("telegram", recipient_id=recipient_id)
         except Exception as e:
-            persistence_degraded = True
+            persistence_failures.add("telegram_delivery_state")
             print(f"⚠️  Telegram notified-state persistence failed for {recipient_id}: {e}", file=sys.stderr)
 
-    if persistence_degraded:
-        print("    🟠 LIVE DELIVERY COMPLETED; SUPABASE PERSISTENCE PARTIALLY DEGRADED")
+    if persistence_failures:
+        failed_components = _format_persistence_failures(persistence_failures)
+        print(
+            "    🟠 LIVE DELIVERY COMPLETED; SUPABASE PERSISTENCE PARTIALLY DEGRADED "
+            f"(failed_components={failed_components})"
+        )
     else:
         print("    ✅ Final persistence completed")
 

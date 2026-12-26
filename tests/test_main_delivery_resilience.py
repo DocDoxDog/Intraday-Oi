@@ -80,3 +80,18 @@ def test_h1_chart_failure_does_not_affect_m15_call_path(monkeypatch):
     assert (m15, m15_renderer) == (b"m15", "tv_chart")
     assert (h1, h1_renderer) == (b"h1-fallback", "volatility_profile_fallback")
     assert calls == [("tv", "m15", True), ("tv", "h1", True), ("fallback", "h1")]
+
+
+
+def test_persistence_failure_summary_is_sorted_and_deduplicated():
+    from src import main
+
+    assert main._format_persistence_failures(
+        {"trade_plan_journal", "market_ohlcv", "trade_plan_journal"}
+    ) == "market_ohlcv, trade_plan_journal"
+
+
+def test_persistence_failure_summary_is_empty_when_all_writes_succeed():
+    from src import main
+
+    assert main._format_persistence_failures(set()) == ""
