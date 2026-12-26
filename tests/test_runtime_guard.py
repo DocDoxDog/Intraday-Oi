@@ -188,3 +188,27 @@ def test_market_closed_does_not_allow_missing_price_or_missing_ohlc():
     assert out["delivery_allowed"] is False
     assert out["new_entries_allowed"] is False
     assert "TWELVEDATA_PRICE_MISSING" in out["issues"]
+
+
+
+def test_stale_quote_after_reopen_is_explicitly_reopening_pending():
+    now = datetime(2026, 12, 4, 10, 30, tzinfo=timezone.utc)
+    payload = _payload(
+        market_price=None,
+        spot_price=None,
+        delivery_price_snapshot={
+            "source": "twelve_data",
+            "price": None,
+            "market_timestamp": None,
+            "quality_status": "STALE",
+        },
+        price_source_status={"status": "REOPENING_PENDING", "source": "twelve_data"},
+        observed_at=now.isoformat(),
+    )
+
+    out = audit_runtime_payload(payload, now=now)
+
+    assert out["freshness_state"] == "REOPENING_PENDING"
+    assert out["status"] == "BLOCKED"
+    assert out["delivery_allowed"] is False
+    assert out["new_entries_allowed"] is False
