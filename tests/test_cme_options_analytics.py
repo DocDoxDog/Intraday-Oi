@@ -257,3 +257,17 @@ def test_cme_401_is_reported_as_auth_or_entitlement_failure():
     assert result["status"] == "API_NOT_ENTITLED_OR_AUTH_FAILED"
     assert result["products"]["SI"]["status"] == "API_NOT_ENTITLED_OR_AUTH_FAILED"
     assert result["products"]["CL"]["status"] == "API_NOT_ENTITLED_OR_AUTH_FAILED"
+
+
+
+def test_normalizer_caps_rows_and_marks_incomplete_product_as_partial():
+    normalized = normalize_cme_options_analytics(
+        [_latest_fixture()],
+        max_rows_per_product=1,
+    )
+
+    assert normalized["SI"]["option_row_count"] == 1
+    assert normalized["SI"]["rows_truncated"] is True
+    assert normalized["SI"]["status"] == "PARTIAL"
+    assert normalized["CL"]["option_row_count"] == 1
+    assert normalized["CL"]["status"] == "OK"
