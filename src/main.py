@@ -6,6 +6,7 @@ Orchestrate: scrape -> parse -> analyze -> insert
 """
 
 import sys
+import traceback
 import hashlib
 import json
 import os
@@ -2198,7 +2199,11 @@ def run():
             parsed.setdefault("raw_series", {})["edge_shadow"] = shadow
             print("    [edge-shadow] " + json.dumps(shadow, ensure_ascii=False, default=str), flush=True)
         except Exception as e:  # research context must never stop delivery
-            print(f"⚠️  edge shadow skipped: {type(e).__name__}", file=sys.stderr)
+            print(
+                f"⚠️  edge shadow skipped: {type(e).__name__}: {e}",
+                file=sys.stderr,
+            )
+            traceback.print_exc(file=sys.stderr)
 
     try:
         thesis_memory = persist_thesis_memory(get_client(), parsed, ai_result)
