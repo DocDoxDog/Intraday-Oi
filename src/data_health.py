@@ -32,10 +32,17 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
         ts(((ohlc_quality.get("timeframes") or {}).get(tf) or {}).get("as_of"))
         for tf in ("m1", "m5", "m15", "h1", "h4")
     ]
+    for bars in ohlcv.values():
+        if isinstance(bars, list) and bars:
+            latest_bar = bars[-1]
+            if isinstance(latest_bar, dict):
+                stamp = ts(latest_bar.get("bar_time") or latest_bar.get("datetime"))
+                if stamp is not None:
+                    ohlc_times.append(stamp)
     ohlc_times = [stamp for stamp in ohlc_times if stamp is not None]
     ohlc_at = max(ohlc_times) if ohlc_times else price_at
     ohlc_age = max(0.0, (now - ohlc_at).total_seconds()) if ohlc_at else None
-    ohlc_ok = bool(ohlcv) and (ohlc_age is None or ohlc_age <= 300) and str(ohlc_quality.get("status") or "OK").upper() != "DEGRADED"
+    ohlc_ok = bool(ohlcv) and ohlc_at is not None and (ohlc_age is not None and ohlc_age <= 180) and str(ohlc_quality.get("status") or "OK").upper() != "DEGRADED"
 
     options_at = ts(parsed.get("options_observed_at") or parsed.get("observed_at") or parsed.get("retrieved_at"))
     options_age = max(0.0, (now - options_at).total_seconds()) if options_at else None
@@ -49,7 +56,7 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
         {"name": "OPTIONS_GEX", "status": "LIVE" if gex_ok and (options_age is None or options_age <= 900) else "STALE" if gex_ok else "MISSING", "source": "QuikStrike", "age_seconds": round(options_age, 1) if options_age is not None else None, "detail": "options gamma and wall data only"},
     ]
     statuses = [item["status"] for item in checks]
-    overall = "BLOCKED" if not price_ok else "DEGRADED" if any(item != "LIVE" for item in statuses) else "HEALTHY"
+    overall = "BLOCKED" if not price_ok or not ohlc_ok else "DEGRADED" if any(item != "LIVE" for item in statuses) else "HEALTHY"
     return {
         "version": "data-health-v2",
         "overall": overall,
@@ -58,6 +65,6 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
         "checks": checks,
         "missing": [item["name"] for item in checks if item["status"] == "MISSING"],
         "stale": [item["name"] for item in checks if item["status"] == "STALE"],
-        "fail_closed": not price_ok,
-        "new_entries_allowed": price_ok,
+        "fail_closed": not (price_ok and ohlc_ok),
+        "new_entries_allowed": price_ok and ohlc_ok,
     }
