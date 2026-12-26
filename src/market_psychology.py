@@ -59,6 +59,8 @@ def _bars_in_cfd_basis(
     conversion; comparing raw spot candles with CFD option walls is invalid.
     """
     conversion = parsed.get("price_conversion") or {}
+    if conversion.get("basis_aligned") is not True:
+        return []
     basis_filter = conversion.get("basis_filter") if isinstance(conversion, dict) else {}
     if not isinstance(basis_filter, dict):
         basis_filter = {}
@@ -97,6 +99,9 @@ def _bars_in_cfd_basis(
 def _wall_levels(parsed: dict[str, Any]) -> dict[str, float | None]:
     """Return walls in the canonical CFD coordinate."""
     raw = parsed.get("raw_series") or {}
+    conversion = parsed.get("price_conversion") or {}
+    if conversion.get("basis_aligned") is not True:
+        return {"call_wall": None, "put_wall": None, "gamma_flip": None}
     gamma = ((raw.get("market_state") or {}).get("gamma") or {})
     if any(_n(gamma.get(k)) is not None for k in ("call_wall", "put_wall", "gamma_flip")):
         return {
@@ -147,8 +152,11 @@ def _strike(row: dict[str, Any], parsed: dict[str, Any]) -> float | None:
             break
     if raw is None:
         return None
+    conversion = parsed.get("price_conversion") or {}
+    if conversion.get("basis_aligned") is not True:
+        return None
     basis = _n(parsed.get("basis_diff"))
-    return raw - basis if basis is not None else raw
+    return raw - basis if basis is not None else None
 
 
 def _recent_wall_interactions(
@@ -430,7 +438,7 @@ def _price_journey(parsed: dict[str, Any]) -> dict[str, Any]:
     The M1 series stays in its own XAU/USD source basis; it is not silently
     mixed with the current CFD quote or futures basis.
     """
-    current = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    current = _n(parsed.get("market_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("cfd_price"))
     if current is None:
         return {"status": "UNKNOWN", "windows": {}, "timeframes": {}}
 
@@ -443,7 +451,7 @@ def _price_journey(parsed: dict[str, Any]) -> dict[str, Any]:
     journey: dict[str, Any] = {
         "status": "VALID" if any(x["status"] == "VALID" for x in windows.values()) else "PARTIAL",
         "current_price": current,
-        "current_price_reference": "CFD/Futures runtime quote",
+        "current_price_reference": "Twelve Data XAU/USD",
         "ohlc_price_reference": str((parsed.get("technical_context") or {}).get("symbol") or "XAU/USD"),
         "as_of": as_of.isoformat() if as_of is not None else None,
         "windows": windows,
@@ -487,7 +495,7 @@ def _squeeze_proxy(parsed: dict[str, Any], walls: dict[str, float | None], journ
     technical = parsed.get("technical_context") or {}
     m5 = technical.get("m5") or {}
     m15 = technical.get("m15") or {}
-    price = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    price = _n(parsed.get("market_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("cfd_price"))
 
     score = 0
     reasons: list[str] = []
@@ -570,7 +578,7 @@ def _squeeze_proxy(parsed: dict[str, Any], walls: dict[str, float | None], journ
 def _positioning_events(parsed: dict[str, Any], walls: dict[str, float | None]) -> list[dict[str, Any]]:
     raw = parsed.get("raw_series") or {}
     rows = raw.get("strike_rows") or raw.get("oi_positioning_rows") or []
-    price = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    price = _n(parsed.get("market_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("cfd_price"))
     events: list[dict[str, Any]] = []
 
     distances = []
@@ -699,10 +707,10 @@ def _positioning_flow_matrix(
     """Describe OI change in context of price/IV movement, without aggressor claims."""
     raw = parsed.get("raw_series") or {}
     totals = raw.get("totals") or {}
-    price_now = _n(parsed.get("future_price"))
+    price_now = _n(parsed.get("market_price")) or _n(parsed.get("spot_price"))
     iv_now = _n(parsed.get("vol"))
     baseline = history.get("hour_ago") if isinstance(history, dict) else None
-    price_old = _n((baseline or {}).get("future_price"))
+    price_old = _n((baseline or {}).get("market_price")) or _n((baseline or {}).get("spot_price"))
     iv_old = _n((baseline or {}).get("vol"))
 
     dp = _n(totals.get("oi_delta_put"))
@@ -758,12 +766,12 @@ def _positioning_intent_hypotheses(
     gamma = state.get("gamma") or {}
     volatility = state.get("volatility") or {}
 
-    current_cfd = _n(parsed.get("cfd_price"))
-    price_reference = "CFD" if current_cfd is not None else "FUTURES"
-    price_now = current_cfd if current_cfd is not None else _n(parsed.get("future_price"))
+    current_spot = _n(parsed.get("market_price")) or _n(parsed.get("spot_price"))
+    price_reference = "TWELVE_DATA_XAU_USD" if current_spot is not None else "UNAVAILABLE"
+    price_now = current_spot
     iv_now = _n(parsed.get("vol")) or _n(volatility.get("iv"))
     baseline = history.get("hour_ago") if isinstance(history, dict) else None
-    price_old = _n((baseline or {}).get("cfd_price")) if price_reference == "CFD" else _n((baseline or {}).get("future_price"))
+    price_old = _n((baseline or {}).get("market_price")) or _n((baseline or {}).get("spot_price"))
     iv_old = _n((baseline or {}).get("vol"))
     price_change = price_now - price_old if price_now is not None and price_old is not None else None
     iv_change = iv_now - iv_old if iv_now is not None and iv_old is not None else None
@@ -1100,7 +1108,7 @@ def _dealer_hypothesis(parsed: dict[str, Any], walls: dict[str, float | None], j
     raw = parsed.get("raw_series") or {}
     gamma = ((raw.get("market_state") or {}).get("gamma") or {})
     net_gex = _n(gamma.get("net_gex"))
-    price = _n(parsed.get("cfd_price")) or _n(parsed.get("future_price"))
+    price = _n(parsed.get("market_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("cfd_price"))
     near_wall = None
     for name in ("call_wall", "put_wall", "gamma_flip"):
         level = walls.get(name)
@@ -1182,6 +1190,14 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         "wall_events": wall_events[-12:],
         "fresh_wall_events": fresh_wall_events[-12:],
         "wall_event_freshness_m15_bars": 3,
+        "options_wall_reference": {
+            "basis": "OPTIONS_FUTURES_STRIKE",
+            "status": "UNALIGNED_TO_TWELVE_DATA_SPOT",
+            "call_wall": _n(((raw.get("gex") or {}).get("call_wall"))),
+            "put_wall": _n(((raw.get("gex") or {}).get("put_wall"))),
+            "gamma_flip": _n(((raw.get("gex") or {}).get("gamma_flip"))),
+            "used_for_spot_interaction": False,
+        },
         "positioning_events": positioning,
         "dealer": dealer,
         "players": players,
