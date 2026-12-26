@@ -339,6 +339,29 @@ def normalize_cme_options_analytics(
     return output
 
 
+
+def _extract_product_codes(value: Any) -> set[str]:
+    """Collect product symbols from the CME /products nested response."""
+    found: set[str] = set()
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in {"sym", "symbol", "prodCode", "productCode", "undlyProdCode"}:
+                if isinstance(item, str):
+                    found.add(item.upper())
+                elif isinstance(item, list):
+                    for child in item:
+                        found.update(_extract_product_codes(child))
+                elif isinstance(item, dict):
+                    found.update(_extract_product_codes(item))
+            else:
+                found.update(_extract_product_codes(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.update(_extract_product_codes(item))
+    return found
+
+
+
 def fetch_cme_options_analytics(
     *,
     product_symbols: tuple[str, ...] = ("SI", "CL"),
@@ -383,15 +406,7 @@ def fetch_cme_options_analytics(
         products = normalize_cme_options_analytics(latest_pages, requested)
         entitled_symbols: set[str] = set()
         for page in entitled_pages:
-            for instrument in _extract_instruments(page):
-                value = str(
-                    instrument.get("undlyProdCode")
-                    or instrument.get("prodCode")
-                    or instrument.get("sym")
-                    or ""
-                ).upper()
-                if value in requested:
-                    entitled_symbols.add(value)
+            entitled_symbols.update(_extract_product_codes(page).intersection(requested))
         for symbol, packet in products.items():
             # If CME returned option records, entitlement is proven by data.
             if packet["option_row_count"] > 0:
