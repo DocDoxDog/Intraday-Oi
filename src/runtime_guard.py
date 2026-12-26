@@ -102,10 +102,28 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         issues.append("TWELVEDATA_OHLC_UNAVAILABLE")
     elif ohlc_state == "DEGRADED":
         issues.append("TWELVEDATA_OHLC_DEGRADED")
-    for timeframe in ("h4", "h1", "m15", "m5"):
-        tf = (ohlc_quality.get("timeframes") or {}).get(timeframe) or {}
-        if tf and str(tf.get("status") or "").upper() not in {"VALID", "AVAILABLE"}:
+    timeframe_limits = {"m5": 480.0, "m15": 1080.0, "h1": 3780.0, "h4": 14580.0}
+    quality_timeframes = ohlc_quality.get("timeframes") or {}
+    required_timeframes = ohlc_quality.get("required_timeframes") or quality_timeframes
+    ohlc_ages: list[float] = []
+    for timeframe, maximum_age in timeframe_limits.items():
+        tf = required_timeframes.get(timeframe) or quality_timeframes.get(timeframe) or {}
+        if not tf or str(tf.get("status") or "").upper() != "VALID":
             issues.append(f"TWELVEDATA_OHLC_{timeframe.upper()}_DEGRADED")
+            continue
+        stamp = _ts(tf.get("latest") or tf.get("as_of"))
+        if stamp is None:
+            bars = ohlcv.get(timeframe) or []
+            stamps = [_ts(row.get("datetime") or row.get("bar_time")) for row in bars if isinstance(row, dict)]
+            stamp = max((value for value in stamps if value is not None), default=None)
+        if stamp is None:
+            issues.append(f"TWELVEDATA_OHLC_{timeframe.upper()}_TIMESTAMP_MISSING")
+            continue
+        age = max(0.0, (reference_now - stamp).total_seconds())
+        ohlc_ages.append(age)
+        if age > maximum_age:
+            issues.append(f"TWELVEDATA_OHLC_{timeframe.upper()}_STALE")
+    ohlc_age_seconds = max(ohlc_ages) if ohlc_ages else None
 
     # Options freshness is tracked independently from spot-price freshness.
     options_timestamp = _ts(parsed.get("options_observed_at") or parsed.get("observed_at") or parsed.get("retrieved_at"))
@@ -137,6 +155,7 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         "age_minutes": round(age_minutes, 2) if age_minutes is not None else None,
         "max_age_minutes": max_age_minutes,
         "options_age_seconds": round(options_age, 1) if options_age is not None else None,
+        "ohlc_age_seconds": round(ohlc_age_seconds, 1) if ohlc_age_seconds is not None else None,
         "critical_fields": {
             "market_price": price is not None and price > 0,
             "price_source": source in {"twelve_data", "twelvedata"},
@@ -145,7 +164,7 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         },
         "source_freshness": {
             "PRICE": "FRESH" if price is not None and source in {"twelve_data", "twelvedata"} and price_age_seconds is not None and price_age_seconds <= max_price_age_seconds else "STALE" if price is not None else "MISSING",
-            "OHLC": "FRESH" if bool(ohlcv) and ohlc_state in {"VALID", "OK", ""} else "STALE" if bool(ohlcv) else "MISSING",
+            "OHLC": "FRESH" if bool(ohlcv) and ohlc_age_seconds is not None and not any(issue.startswith("TWELVEDATA_OHLC_") for issue in issues) else "STALE" if bool(ohlcv) else "MISSING",
             "OPTIONS_OI": "AVAILABLE" if oi_available else "MISSING",
             "OPTIONS_GEX": "AVAILABLE" if gex_available else "MISSING",
         },
