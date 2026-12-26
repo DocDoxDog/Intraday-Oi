@@ -67,6 +67,8 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         warnings.append("MARKET_CALENDAR_UNAVAILABLE")
     market_open = session_status == "OPEN"
     market_closed = session_status in {"CLOSED", "CLOSE_ONLY"}
+    if session_status == "UNKNOWN":
+        issues.append("MARKET_STATUS_UNKNOWN")
 
     if price is None or price <= 0:
         issues.append("TWELVEDATA_PRICE_MISSING")
@@ -89,8 +91,9 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         else:
             issues.append("MARKET_STATUS_UNKNOWN_PRICE_FRESHNESS")
     if snapshot_quality == "STALE":
-        if market_open and "TWELVEDATA_PRICE_STALE" not in issues:
-            issues.append("TWELVEDATA_PRICE_STALE")
+        if market_open:
+            if "TWELVEDATA_PRICE_STALE" not in issues:
+                issues.append("TWELVEDATA_PRICE_STALE")
         elif market_closed:
             warnings.append("TWELVEDATA_PRICE_LAST_KNOWN")
         else:
