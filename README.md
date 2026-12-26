@@ -109,6 +109,12 @@ Payload:
 ไม่ต้องส่ง `slot` และไม่ต้องส่ง `persist_chain` ในการใช้งานปกติ. Runtime จะสร้าง rolling 15-minute heartbeat เอง และเลือก **daily OI checkpoint** อัตโนมัติในรอบประมาณ 23:30 ICT.
 
 ใช้ GitHub token ใน header ของ Cron provider เท่านั้น ห้ามใส่ token ใน repository หรือ URL query string.
+## Product Manager Handover — December 2026
+
+A product and technical handover package covering the current system inventory, Supabase analytics data-platform blueprint, research metrics, roadmap, data dictionary, and verified open-work register is available in [docs/product_handover/README.md](docs/product_handover/README.md).
+
+The package distinguishes live Supabase facts from repository code, open Draft PRs, and proposed architecture. It is design documentation only; it does not apply production database changes.
+
 ## Setup
 
 ```bash
