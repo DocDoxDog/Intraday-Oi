@@ -50,6 +50,18 @@ Workflow `QuikStrike Source Diagnostic (read-only)` ใช้ bootstrap session 
 
 ก่อน scrape ระบบจะเปิด expiration selector และเลือก Gold Options Friday series รหัส `OG<number><month><year>` ที่มี DTE เป็นบวกน้อยที่สุด โดยไม่เลือก Gold Futures daily series รหัส `G...`. ในสัปดาห์สุดท้ายของเดือน ระบบจะเลือก standard monthly options รหัส `OG<month><year>` ของเดือนปัจจุบันแทน weekly. ค่า `dte` ใช้ fractional DTE จาก expiration selector เช่น `3.27` แทนค่าในหัวกราฟที่อาจปัดลงเป็น `3 DTE`; รายละเอียด selection ถูกเก็บใน `raw_series.expiration_selection`
 
+## CME cross-asset reference: XAG/SI และ OIL/CL
+
+CME quote และ daily Volume/Open Interest collector รองรับ 3 products แยกตาม exchange contract:
+
+- `GC` — Gold Futures (COMEX), หน่วยราคา USD/troy oz.
+- `SI` — Silver Futures (COMEX), alias ที่ใช้ในระบบคือ `XAG` / `XAGUSD`; ราคาเป็น USD/troy oz และ contract size 5,000 troy oz.
+- `CL` — WTI Light Sweet Crude Oil Futures (NYMEX), alias ที่ใช้ในระบบคือ `OIL` / `WTI`; ราคาเป็น USD/barrel และ contract size 1,000 barrels.
+
+CME quote pages และ Volume & Open Interest pages ถูกดึงแยกตาม product URL. ข้อมูล Silver/WTI ถูกเก็บใน `raw_series.cme_related_products.SI` และ `raw_series.cme_related_products.CL` พร้อม contract, volume, curve, trade date และสถานะของแต่ละ feed. หากดึง product ใดไม่สำเร็จ จะบันทึก error ของ product/feed นั้นแยกต่างหาก โดยไม่ทำให้ Gold reference หรือ pipeline หลักหยุด.
+
+**ขอบเขต:** SI/CL เป็น supplemental cross-asset futures references เท่านั้น ไม่ใช่ spot XAGUSD/USOIL quote, ไม่ถูกแปลงด้วย Gold CFD basis และไม่ถูกนำไปใช้คำนวณ Gold OI/GEX หรือ Gold trade plan. Source time ของ daily Volume/OI เป็น Trade Date/Final-or-Preliminary status ตาม CME; `fetched_at` และหน้า Quotes Last Updated เป็น metadata ของการดึง/หน้าเว็บ ไม่ใช่หลักฐานแทน trade date.
+
 ## Twelve Data Futures-to-CFD conversion
 
 เมื่อมี `TWELVEDATA_API_KEY` ระบบจะดึงราคาปิด XAU/USD ล่าสุดจาก Twelve Data แล้วคำนวณ basis จาก snapshot เดียวกันดังนี้: `diff = Futures price - Spot price` และ `CFD level = Futures level - diff`. ค่า Futures จาก QuikStrike จะไม่ถูกเขียนทับ. ระบบเก็บ `spot_price`, `basis_diff`, `cfd_price`, `raw_series.cfd_strike_rows` และ `raw_series.cfd_expected_ranges` เพิ่มเติม เพื่อให้รายงานใช้ระดับ OI และ Expected Range ในหน่วย CFD ได้. ต้องเพิ่ม `TWELVEDATA_API_KEY` ใน GitHub Actions Secrets; หากไม่มี key ระบบจะใช้ระดับ Futures แบบเดิมและไม่ทำให้ pipeline ล้มเหลว
