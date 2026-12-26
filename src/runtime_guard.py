@@ -95,15 +95,17 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         warnings.append("GEX_MISSING")
 
     technical = parsed.get("technical_context") or {}
+    ohlcv = technical.get("ohlcv") or {}
     ohlc_quality = technical.get("data_quality") or {}
-    if not technical:
-        warnings.append("TWELVEDATA_OHLC_CONTEXT_MISSING")
-    elif str(ohlc_quality.get("status") or "").upper() == "DEGRADED":
-        warnings.append("TWELVEDATA_OHLC_DATA_QUALITY_DEGRADED")
+    ohlc_state = str(ohlc_quality.get("status") or "").upper()
+    if not technical or not ohlcv:
+        issues.append("TWELVEDATA_OHLC_UNAVAILABLE")
+    elif ohlc_state == "DEGRADED":
+        issues.append("TWELVEDATA_OHLC_DEGRADED")
     for timeframe in ("h4", "h1", "m15", "m5"):
         tf = (ohlc_quality.get("timeframes") or {}).get(timeframe) or {}
-        if tf and str(tf.get("status") or "").upper() != "VALID":
-            warnings.append(f"TWELVEDATA_OHLC_{timeframe.upper()}_DEGRADED")
+        if tf and str(tf.get("status") or "").upper() not in {"VALID", "AVAILABLE"}:
+            issues.append(f"TWELVEDATA_OHLC_{timeframe.upper()}_DEGRADED")
 
     # Options freshness is tracked independently from spot-price freshness.
     options_timestamp = _ts(parsed.get("options_observed_at") or parsed.get("observed_at") or parsed.get("retrieved_at"))
@@ -143,7 +145,7 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         },
         "source_freshness": {
             "PRICE": "FRESH" if price is not None and source in {"twelve_data", "twelvedata"} and price_age_seconds is not None and price_age_seconds <= max_price_age_seconds else "STALE" if price is not None else "MISSING",
-            "OHLC": "AVAILABLE" if bool((technical.get("ohlcv") or {})) else "MISSING",
+            "OHLC": "FRESH" if bool(ohlcv) and ohlc_state in {"VALID", "OK", ""} else "STALE" if bool(ohlcv) else "MISSING",
             "OPTIONS_OI": "AVAILABLE" if oi_available else "MISSING",
             "OPTIONS_GEX": "AVAILABLE" if gex_available else "MISSING",
         },
