@@ -1060,7 +1060,11 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
     m15_bars = _confirmed_bars(parsed, "m15")
     wall_events = _recent_wall_interactions(m15_bars, walls)
     wall_events = _attach_wall_outcomes(parsed, wall_events)
-    wall_events, fresh_wall_events = _annotate_wall_event_freshness(\n        wall_events, m15_bars, as_of=_timestamp(parsed.get("observed_at") or parsed.get("retrieved_at"))\n    )
+    wall_events, fresh_wall_events = _annotate_wall_event_freshness(
+        wall_events,
+        m15_bars,
+        as_of=_timestamp(parsed.get("observed_at") or parsed.get("retrieved_at")),
+    )
     positioning = _positioning_events(parsed, walls)
     squeeze = _squeeze_proxy(parsed, walls, journey)
     dealer = _dealer_hypothesis(parsed, walls, journey, squeeze)
