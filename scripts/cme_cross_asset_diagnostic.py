@@ -60,9 +60,11 @@ def build_report(timeout_seconds: int = 12) -> dict[str, Any]:
                 "role": quote.get("role"),
             }
         except Exception as exc:
+            response = getattr(exc, "response", None)
             record["quote"] = {
                 "status": "ERROR",
                 "error": type(exc).__name__,
+                "http_status": getattr(response, "status_code", None),
             }
 
         try:
@@ -83,9 +85,11 @@ def build_report(timeout_seconds: int = 12) -> dict[str, Any]:
                 "role": volume_oi.get("role"),
             }
         except Exception as exc:
+            response = getattr(exc, "response", None)
             record["volume_oi"] = {
                 "status": "ERROR",
                 "error": type(exc).__name__,
+                "http_status": getattr(response, "status_code", None),
             }
 
         record["status"] = (
