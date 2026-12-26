@@ -1,8 +1,7 @@
 """Canonical point-in-time market snapshot utilities.
 
-One coordinate system for every customer-facing artifact:
-Futures is the source coordinate for option strikes; CFD is the customer
-coordinate. Basis is locked only for the lifetime of one snapshot.
+Twelve Data owns XAU/USD Spot and OHLC. QuikStrike strike levels remain
+in their native options coordinate unless a validated same-basis mapping exists.
 """
 from __future__ import annotations
 from datetime import datetime, timezone, timedelta
@@ -40,20 +39,34 @@ def session_clock(observed_at: Any)->dict[str,Any]:
 def build_snapshot(parsed:dict[str,Any], *, utility:dict[str,Any]|None=None)->dict[str,Any]:
     raw=parsed.get("raw_series") or {}
     state=raw.get("market_state") or {}
-    future=num(parsed.get("future_price")); cfd=num(parsed.get("cfd_price"))
-    basis=num(parsed.get("basis_diff"))
-    if basis is None and future is not None and cfd is not None: basis=future-cfd
+    delivery=parsed.get("delivery_price_snapshot") or raw.get("delivery_price_snapshot") or {}
+    source=str(delivery.get("source") or parsed.get("price_source") or "").lower()
+    price=num(delivery.get("price"))
+    if price is None: price=num(parsed.get("market_price"))
+    if price is None: price=num(parsed.get("spot_price"))
+    timestamp=delivery.get("market_timestamp") or delivery.get("timestamp") or parsed.get("price_timestamp")
+    options_reference=num(parsed.get("options_reference_price"))
+    if options_reference is None: options_reference=num(parsed.get("future_price"))
+    conversion=parsed.get("price_conversion") or {}
+    basis_aligned=conversion.get("basis_aligned") is True
+    basis=num(parsed.get("basis_diff")) if basis_aligned else None
     observed=parsed.get("observed_at") or parsed.get("retrieved_at")
     return {
         "version":VERSION,
-        "as_of":observed,
+        "as_of":timestamp or observed,
         "coordinate":{
-            "source":"FUTURES",
-            "customer":"CFD",
-            "futures":future,"cfd":cfd,
+            "source":"TWELVE_DATA" if source in {"twelve_data","twelvedata"} else "UNAVAILABLE",
+            "customer":"XAU/USD_SPOT",
+            "market_price":price,
+            "spot":price,
+            "cfd":price,  # compatibility alias for the same canonical spot value
+            "options_reference":options_reference,
             "basis":basis,
-            "formula":"CFD = Futures - Basis",
-            "scope":"SAME_SNAPSHOT",
+            "basis_aligned":basis_aligned,
+            "formula":"NO_CROSS_PROVIDER_CONVERSION",
+            "scope":"SINGLE_TWELVE_DATA_SNAPSHOT",
+            "timestamp":timestamp,
+            "quality_status":delivery.get("quality_status") or (parsed.get("price_source_status") or {}).get("status") or "UNKNOWN",
         },
         "volatility":state.get("volatility") or {"iv":num(parsed.get("vol"))},
         "gamma":state.get("gamma") or raw.get("gex") or {},
@@ -68,9 +81,11 @@ def build_snapshot(parsed:dict[str,Any], *, utility:dict[str,Any]|None=None)->di
     }
 
 def futures_to_cfd(level:Any, snapshot:dict[str,Any])->float|None:
-    x=num(level); b=num(((snapshot.get("coordinate") or {}).get("basis")))
-    return round(x-b,5) if x is not None and b is not None else None
+    coordinate=snapshot.get("coordinate") or {}
+    x=num(level); b=num(coordinate.get("basis"))
+    return round(x-b,5) if coordinate.get("basis_aligned") is True and x is not None and b is not None else None
 
 def cfd_to_futures(level:Any, snapshot:dict[str,Any])->float|None:
-    x=num(level); b=num(((snapshot.get("coordinate") or {}).get("basis")))
-    return round(x+b,5) if x is not None and b is not None else None
+    coordinate=snapshot.get("coordinate") or {}
+    x=num(level); b=num(coordinate.get("basis"))
+    return round(x+b,5) if coordinate.get("basis_aligned") is True and x is not None and b is not None else None

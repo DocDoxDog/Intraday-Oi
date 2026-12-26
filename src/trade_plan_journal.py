@@ -479,6 +479,9 @@ def _persist_reconciliation_transition(
             price=_num(state.get("exit_price") or state.get("current_price")),
             evidence={
                 "source": "active_trade_reconciliation",
+                "execution_mode": state.get("execution_mode") or "OHLC_TRIGGER_PROXY",
+                "broker_confirmed": bool(state.get("broker_confirmed")),
+                "monitor_model": "OHLC_TRIGGER_PROXY_V2",
                 "legacy_status": state.get("status"),
                 "early_exit": state.get("early_exit"),
                 "early_exit_reason": state.get("early_exit_reason"),

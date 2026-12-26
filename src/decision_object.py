@@ -14,6 +14,7 @@ import re
 
 from src.market_state import desk_note_schedule, _validated_option_walls
 from src.desk_voice import playbook_routes, render_desk_note, render_news, render_playbook, voice_inputs
+from src.customer_news import select_customer_news
 
 
 TRUTH_VALUES = {"FRESH", "STALE", "PARTIAL", "INVALID"}
@@ -175,6 +176,8 @@ def _wall_fallback(
     call_wall: float | None,
     put_wall: float | None,
 ) -> tuple[float | None, float | None]:
+    if (parsed.get("price_conversion") or {}).get("basis_aligned") is not True:
+        return None, None
     call, put, _call_source, _put_source = _validated_option_walls(
         parsed,
         cfd=cfd,
@@ -191,6 +194,8 @@ def _validated_walls(
     fut: float | None,
     gamma: dict[str, Any],
 ) -> tuple[float | None, float | None, bool]:
+    if (parsed.get("price_conversion") or {}).get("basis_aligned") is not True:
+        return None, None, False
     call = _n(gamma.get("call_wall"))
     put = _n(gamma.get("put_wall"))
     call, put = _wall_fallback(parsed, cfd, fut, call, put)
@@ -208,6 +213,8 @@ def _validated_walls(
 
 def _range_from_state(state: dict[str, Any], spot: float | None = None) -> tuple[float | None, float | None]:
     """Resolve an intraday range without promoting a distant macro wall."""
+    if (state.get("price_conversion") or {}).get("basis_aligned") is False:
+        return None, None
     levels = state.get("levels") or {}
     range_data = state.get("range") or state.get("price_range") or {}
     low = _n(state.get("range_low"))
@@ -803,10 +810,60 @@ def _option_detail(parsed: dict[str, Any], state: dict[str, Any], *, forward: fl
 
 
 def _catalyst(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
-    raw = parsed.get("raw_series") or {}
-    event = raw.get("news_event") or {}
-    actions = event.get("customer_card_alert_actions") or event.get("alert_actions") or []
-    news = [x for x in (parsed.get("news_context") or []) if isinstance(x, dict)]
+    selection = select_customer_news(parsed, limit=5)
+    status = str(selection.get("status") or "UNKNOWN").upper()
+    pipeline_status = str(selection.get("pipeline_status") or "UNKNOWN").upper()
+    items = []
+    for item in selection.get("items") or []:
+        headline = str(item.get("headline") or item.get("title") or "").strip()
+        if not headline:
+            continue
+        actual = item.get("actual")
+        forecast = item.get("forecast")
+        previous = item.get("previous")
+        actual_forecast = ""
+        if actual not in (None, "") and forecast not in (None, ""):
+            actual_forecast = f"Actual {actual} เทียบ Forecast {forecast}"
+            if previous not in (None, ""):
+                actual_forecast += f" · Previous {previous}"
+        elif forecast not in (None, ""):
+            actual_forecast = f"Forecast {forecast}"
+            if previous not in (None, ""):
+                actual_forecast += f" · Previous {previous}"
+        items.append({
+            "headline": headline,
+            "source": item.get("source"),
+            "published_at": item.get("published_at"),
+            "event_time": item.get("event_time"),
+            "event_phase": item.get("event_phase") or item.get("phase"),
+            "impact": str(item.get("impact_tier") or "MEDIUM").upper(),
+            "gold_bias": item.get("gold_bias"),
+            "gold_channel": item.get("gold_channel"),
+            "surprise": item.get("surprise"),
+            "actual_forecast": actual_forecast,
+        })
+
+    cross = bool(
+        (state.get("multi_domain") or {}).get("cross_market_conflict")
+        or state.get("cross_market_conflict")
+    )
+    incomplete = status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status != "OK"
+    if items:
+        summary = (
+            f"พบข่าวหรือเหตุการณ์ที่ผ่านเกณฑ์ freshness {len(items)} รายการ "
+            "โดยแยกเวลาประกาศออกจากเวลาเผยแพร่"
+        )
+        if incomplete:
+            summary += " แต่สถานะ feed/ขั้นตอนประมวลผลยังไม่สมบูรณ์ จึงอาจมีรายการตกหล่น"
+    elif status == "NO_NEWS" and pipeline_status == "OK":
+        summary = "ตรวจสอบ feed สำเร็จแล้ว และไม่พบข่าวหรือเหตุการณ์ USD/Gold ที่ผ่านเกณฑ์"
+    elif incomplete:
+        summary = "ยังยืนยันไม่ได้ว่าไม่มีข่าว เพราะ feed หรือขั้นตอนประมวลผลไม่ครบ/ไม่ทราบสถานะ"
+    else:
+        summary = "ไม่พบข่าวระดับกลางขึ้นไปในช่วงเวลาที่ตรวจสอบ"
+
+    if cross:
+        summary += " และข้อมูลตลาดเกี่ยวเนื่องยังขัดกัน"
     observed_raw = parsed.get("observed_at") or parsed.get("retrieved_at")
     observed_date = None
     try:
@@ -818,87 +875,15 @@ def _catalyst(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         pass
 
-    fresh_news = []
-    for item in news:
-        freshness = str(item.get("freshness") or item.get("novelty") or "").upper()
-        impact = str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "").upper()
-        if freshness in {"STALE", "EXPIRED", "OLD"} or impact not in {"HIGH", "CRITICAL"}:
-            continue
-        published = item.get("published_at") or item.get("published_at_utc") or item.get("event_time")
-        if observed_date and published:
-            try:
-                published_dt = datetime.fromisoformat(str(published).replace("Z", "+00:00"))
-                if published_dt.tzinfo is None:
-                    published_dt = published_dt.replace(tzinfo=timezone.utc)
-                from datetime import timedelta
-                local_date = (published_dt.astimezone(timezone.utc) + timedelta(hours=7)).date().isoformat()
-                if local_date != observed_date:
-                    continue
-            except (TypeError, ValueError):
-                pass
-        fresh_news.append(item)
-
-    fresh_news.sort(
-        key=lambda item: (
-            1 if str(item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "").upper() == "CRITICAL" else 0,
-            _n(item.get("news_score")) or 0.0,
-        ),
-        reverse=True,
-    )
-    items = []
-    for item in fresh_news[:3]:
-        headline = str(item.get("headline") or item.get("title") or "").strip()
-        if not headline:
-            continue
-        actual = item.get("actual")
-        forecast = item.get("forecast")
-        previous = item.get("previous")
-        delta_text = ""
-        if actual not in (None, "") and forecast not in (None, ""):
-            delta_text = f"Actual {actual} เทียบ Forecast {forecast}"
-            if previous not in (None, ""):
-                delta_text += f" · Previous {previous}"
-        items.append({
-            "headline": headline,
-            "source": item.get("source"),
-            "published_at": item.get("published_at") or item.get("published_at_utc") or item.get("event_time"),
-            "impact": str(item.get("impact_tier") or item.get("impact") or "HIGH").upper(),
-            "gold_bias": item.get("gold_bias"),
-            "gold_channel": item.get("gold_channel"),
-            "surprise": item.get("surprise"),
-            "actual_forecast": delta_text,
-        })
-
-    if not items and actions:
-        for action in actions[:3]:
-            headline = str(action.get("headline") or action.get("title") or "").strip() if isinstance(action, dict) else ""
-            if headline:
-                items.append({
-                    "headline": headline,
-                    "source": (action.get("source") if isinstance(action, dict) else None),
-                    "published_at": (action.get("published_at") if isinstance(action, dict) else None),
-                    "impact": "HIGH",
-                    "gold_bias": (action.get("gold_bias") if isinstance(action, dict) else None),
-                    "actual_forecast": "",
-                })
-    has_new = bool(items or actions)
-    cross = bool((state.get("multi_domain") or {}).get("cross_market_conflict") or state.get("cross_market_conflict"))
-    if items:
-        summary = f"พบข่าวสำคัญที่ผ่าน freshness gate {len(items)} รายการ; ประเมินผลผ่าน Actual/Forecast และการตอบสนองของราคา"
-    elif actions:
-        summary = "มี event alert ที่ผ่านเกณฑ์ระบบ แต่ไม่มี headline ที่ยืนยันซ้ำใน news context"
-    else:
-        summary = "ไม่พบข่าววันนี้ระดับสูงที่ผ่านการตรวจสอบและมีข้อมูลเพียงพอจะเปลี่ยนภาพทองคำ"
-    if cross:
-        summary += " และข้อมูลตลาดเกี่ยวเนื่องยังขัดกัน"
     return {
-        "has_new_catalyst": has_new,
+        "has_new_catalyst": bool(items),
         "cross_market_conflict": cross,
         "summary": summary,
         "items": items,
         "observed_date_ict": observed_date,
+        "news_status": status,
+        "news_pipeline_status": pipeline_status,
     }
-
 
 def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | None = None) -> DecisionObject:
     ai_result = ai_result or {}
@@ -908,6 +893,15 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     if not isinstance(snapshot, dict):
         snapshot = {}
     price_reference = dict(snapshot)
+    if not price_reference and _n(parsed.get("market_price")) is not None:
+        price_reference = {
+            "price": _n(parsed.get("market_price")),
+            "symbol": parsed.get("price_symbol") or "XAU/USD",
+            "source": parsed.get("price_source") or "twelve_data",
+            "market_timestamp": parsed.get("price_timestamp"),
+            "quality_status": "FRESH" if str((parsed.get("price_source_status") or {}).get("status") or "").upper() == "LIVE" else "STALE",
+            "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE",
+        }
     if not price_reference and str(refresh_result.get("status") or "").upper() == "FAILED":
         price_reference = {
             "price": None,
@@ -922,8 +916,8 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     execution = _execution(parsed, ai_result)
     truth, freshness = _truth(parsed)
 
-    cfd = _n(parsed.get("cfd_price"))
-    fut = _n(parsed.get("future_price"))
+    cfd = _n(parsed.get("market_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("cfd_price"))
+    fut = _n(parsed.get("options_reference_price") or parsed.get("future_price"))
     basis = _n(parsed.get("basis_diff"))
     iv = _n(parsed.get("vol")) or _n((state.get("volatility") or {}).get("iv"))
     dte = _n(parsed.get("dte"))
@@ -932,7 +926,11 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     net_gex = _n(gamma.get("net_gex"))
     gamma_flip = _n(gamma.get("gamma_flip"))
     call_wall, put_wall, walls_combined = _validated_walls(parsed, cfd, fut, gamma)
-    low, high = _range_from_state(state, cfd)
+    low, high = (
+        _range_from_state(state, cfd)
+        if (parsed.get("price_conversion") or {}).get("basis_aligned") is True
+        else (None, None)
+    )
 
     active = raw.get("active_trade_state") or {}
     if not isinstance(active, dict):
@@ -1007,6 +1005,19 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         wall_summary = f"Call Wall {_fmt(call_wall)}"
 
     option_summary = ". ".join(x for x in (gamma_summary, wall_summary) if x)
+    if str(gamma.get("options_level_basis") or "").startswith("UNALIGNED"):
+        raw_call_wall = _n(gamma.get("call_wall_options_basis"))
+        raw_put_wall = _n(gamma.get("put_wall_options_basis"))
+        native_wall_text = " · ".join(
+            item for item in (
+                f"Call Wall {_fmt(raw_call_wall)}" if raw_call_wall is not None else "",
+                f"Put Wall {_fmt(raw_put_wall)}" if raw_put_wall is not None else "",
+            ) if item
+        )
+        if native_wall_text:
+            option_summary += (". " if option_summary else "") + (
+                f"{native_wall_text} ใน Options/Futures strike basis; ยังไม่ overlay กับ Twelve Data Spot"
+            )
     if gamma_flip is not None:
         option_summary += (
             (". " if option_summary else "")
@@ -1028,8 +1039,9 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
 
     nearby_rows = raw.get("oi_positioning_rows") or raw.get("strike_rows") or []
     nearby: list[str] = []
+    basis_aligned = (parsed.get("price_conversion") or {}).get("basis_aligned") is True
     for row in nearby_rows if isinstance(nearby_rows, list) else []:
-        if not isinstance(row, dict) or cfd is None or fut is None:
+        if not basis_aligned or not isinstance(row, dict) or cfd is None or fut is None:
             continue
         strike = _n(row.get("strike"))
         if strike is None:
@@ -1231,8 +1243,20 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     )
 
     source_freshness = dict(freshness)
-    source_freshness.setdefault("price", truth)
-    source_freshness.setdefault("options", truth)
+    runtime_sources = (raw.get("runtime_quality") or {}).get("source_freshness") or {}
+    price_health = str(runtime_sources.get("PRICE") or price_reference_quality or truth).upper()
+    ohlc_health = str(runtime_sources.get("OHLC") or "UNKNOWN").upper()
+    oi_health = str(runtime_sources.get("OPTIONS_OI") or "UNKNOWN").upper()
+    gex_health = str(runtime_sources.get("OPTIONS_GEX") or "UNKNOWN").upper()
+    source_freshness["price"] = price_health
+    source_freshness["ohlc"] = ohlc_health
+    source_freshness["options_oi"] = oi_health
+    source_freshness["options_gex"] = gex_health
+    source_freshness["options"] = (
+        "FRESH" if oi_health in {"AVAILABLE", "LIVE", "FRESH"} and gex_health in {"AVAILABLE", "LIVE", "FRESH"}
+        else "STALE" if "STALE" in {oi_health, gex_health}
+        else "PARTIAL"
+    )
     source_freshness.setdefault("news", truth)
     if price_reference:
         source_freshness["spot_reference"] = price_reference_quality
@@ -1264,6 +1288,10 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
             "gamma_flip_relation": _level_relation(gamma_flip, cfd),
             "call_wall": call_wall,
             "put_wall": put_wall,
+            "call_wall_options_basis": gamma.get("call_wall_options_basis"),
+            "put_wall_options_basis": gamma.get("put_wall_options_basis"),
+            "gamma_flip_options_basis": gamma.get("gamma_flip_options_basis"),
+            "wall_price_basis": gamma.get("options_level_basis"),
             "walls_combined": walls_combined,
             "summary": option_summary,
         },

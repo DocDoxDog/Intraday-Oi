@@ -32,6 +32,7 @@ def _parsed(*, truth: str | None = None) -> dict:
             "data_health": {"status": "OK"},
             "analysis_audit": {"status": "PASS"},
         },
+        "price_conversion": {"basis_aligned": True},
         "canonical_execution_plan": {
             "state": "WAIT",
             "trade_permission": "WAIT_CONFIRMATION",
@@ -50,6 +51,7 @@ def _parsed(*, truth: str | None = None) -> dict:
         raw["data_truth"] = truth
     return {
         "observed_at": "2026-12-09T17:04:00+00:00",
+        "price_conversion": {"basis_aligned": True},
         "cfd_price": 3785.53,
         "future_price": 3809.20,
         "basis_diff": 23.67,
@@ -690,7 +692,7 @@ def test_options_card_exposes_greeks_moneyness_max_pain_and_same_day_news():
             "source": "Archive",
             "impact_tier": "CRITICAL",
             "freshness": "FRESH",
-            "published_at": "2026-12-09T12:30:00+00:00",
+            "published_at": "2026-12-08T12:30:00+00:00",
         },
     ]
 

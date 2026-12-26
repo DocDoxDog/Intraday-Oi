@@ -5,7 +5,7 @@ from src import discord
 
 def _parsed():
     return {
-        "observed_at": "2026-12-09T10:34:00+00:00",
+        "observed_at": "2026-12-09T08:20:00+00:00",
         "cfd_price": 3782.39,
         "future_price": 3806.30,
         "basis_diff": 23.91,
@@ -15,7 +15,7 @@ def _parsed():
     }
 
 
-def test_discord_required_bundle_includes_h1_chart(monkeypatch):
+def test_discord_session_deep_dive_includes_h1_chart_bundle(monkeypatch):
     monkeypatch.setenv("V4_DISCORD", "1")
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/webhook")
     captured = []

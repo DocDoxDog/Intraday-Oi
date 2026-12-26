@@ -7,6 +7,7 @@ from src.trade_plan_engine import build_trade_execution_plan
 def _parsed():
     return {
         "observed_at": "2026-12-09T06:30:00+00:00",
+        "price_conversion": {"basis_aligned": True},
         "cfd_price": 3754.40,
         "future_price": 3779.50,
         "basis_diff": 25.10,

@@ -115,6 +115,38 @@ def test_fetch_spot_rejects_stale_quote_and_uses_timestamped_series(monkeypatch)
     assert calls == [td.QUOTE_URL, td.API_URL]
 
 
+def test_enrich_with_canonical_price_uses_twelve_data_only_and_keeps_options_reference():
+    parsed = {"future_price": 4200.0, "cfd_price": 1.0, "basis_diff": 99.0, "raw_series": {}}
+    timestamp = _stamp()
+    out = td.enrich_with_canonical_price(parsed, {
+        "spot_price": 4188.25,
+        "timestamp": timestamp,
+        "age_seconds": 5,
+        "max_age_seconds": 180,
+        "symbol": "XAU/USD",
+        "source_endpoint": "quote",
+    })
+    assert out["market_price"] == 4188.25
+    assert out["spot_price"] == 4188.25
+    assert out["cfd_price"] == 4188.25
+    assert out["price_source"] == "twelve_data"
+    assert out["basis_diff"] is None
+    assert out["options_reference_price"] == 4200.0
+    assert out["price_conversion"]["basis_aligned"] is False
+    assert out["delivery_price_snapshot"]["source"] == "twelve_data"
+
+
+def test_enrich_with_canonical_price_rejects_stale_twelve_data_snapshot():
+    parsed = {"future_price": 4200.0}
+    with pytest.raises(td.TwelveDataError, match="stale"):
+        td.enrich_with_canonical_price(parsed, {
+            "spot_price": 4188.25,
+            "timestamp": _stamp(600),
+            "age_seconds": 600,
+            "max_age_seconds": 180,
+        })
+
+
 def test_fetch_spot_reports_all_provider_failures(monkeypatch):
     monkeypatch.setattr(
         td.requests,

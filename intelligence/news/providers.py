@@ -353,10 +353,13 @@ def fetch_forex_factory_calendar(
         actual, actual_key = _calendar_alias(e, "actual")
         forecast, forecast_key = _calendar_alias(e, "forecast", "consensus", "estimate")
         previous, previous_key = _calendar_alias(e, "previous", "prev")
-        raw_events.append(e)
         if country != "USD":
             continue
 
+        # Keep the HTML-enrichment payload index-aligned with the USD-only
+        # output rows. Including EUR/GBP events here shifts the subsequent zip
+        # and can attach another country's Actual/Forecast to a USD release.
+        raw_events.append(e)
         out.append({
             "headline": f"{country} — {title}",
             "source": "Forex Factory",

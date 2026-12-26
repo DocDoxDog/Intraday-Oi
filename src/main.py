@@ -23,7 +23,7 @@ if __package__ in {None, ""}:
 from src.scraper import scrape, scrape_multi_expiration, ScrapeError
 from src.parser import parse, ParseError
 from src.analyze import analyze
-from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
+from src.twelve_data import fetch_spot, enrich_with_canonical_price, TwelveDataError
 from src.basis_memory import load_basis_memory, append_basis_observation
 from src.recipient_memory import clean_chat_ids, load_cached_chat_ids, save_authorized_chat_ids
 from src.technical_analysis import build_context
@@ -70,7 +70,8 @@ from src.quality_tracking import (
 from src.plan_lifecycle_delivery import render_telegram_lifecycle_update, build_discord_lifecycle_payload
 from src.expiry_intelligence import build_expiry_intelligence
 from src.plan_outcome_engine import evaluate_open_trade_plans
-from intelligence.news.free_feed import collect_free_news
+from intelligence.news.free_feed import collect_free_news_with_health
+from intelligence.news.health import combine_news_source_health, mark_news_pipeline_failure
 from intelligence.news.ranking import build_news_intelligence, rank_news, build_news_state
 from intelligence.news.event_clock import select_event_actions, build_event_state, select_customer_news_card_actions
 from src.news_event import format_news_event_alert
@@ -411,6 +412,36 @@ def _send_line_event_with_outbox(
     return set(audit.sent_recipients)
 
 
+def _send_line_plan_lifecycle_with_outbox(
+    active_trade_state: dict,
+    *,
+    recipient_ids: list[str],
+    audit_sink: list[dict],
+) -> set[str]:
+    """Deliver one active-plan lifecycle transition to authorized LINE recipients."""
+    lifecycle_event = (active_trade_state or {}).get("lifecycle_event") or {}
+    event_key = str(lifecycle_event.get("event_key") or "").strip()
+    if not event_key or not recipient_ids:
+        return set()
+    plan_id = str(
+        (active_trade_state or {}).get("plan_id")
+        or lifecycle_event.get("plan_id")
+        or "unknown"
+    )
+    event_id = f"plan-lifecycle:{plan_id}:{event_key}"
+    message = render_telegram_lifecycle_update(active_trade_state or {})
+    if not str(message or "").strip():
+        return set()
+    return _send_line_event_with_outbox(
+        message,
+        recipient_ids=recipient_ids,
+        event_id=event_id,
+        phase="PLAN_LIFECYCLE",
+        source="line_plan_lifecycle",
+        audit_sink=audit_sink,
+    )
+
+
 def _filter_telegram_recipients(
     chat_ids: list[str],
     cooldown_minutes: int,
@@ -531,10 +562,10 @@ def _runtime_degraded_alert(parsed: dict, runtime_quality: dict) -> str:
     issues = [str(item) for item in (runtime_quality.get("issues") or []) if str(item).strip()]
     warnings = [str(item) for item in (runtime_quality.get("warnings") or []) if str(item).strip()]
     observed = parsed.get("observed_at") or parsed.get("retrieved_at") or "UNKNOWN"
-    futures = parsed.get("future_price")
-    futures_text = "UNKNOWN"
+    canonical_price = parsed.get("market_price")
+    price_text = "UNKNOWN"
     try:
-        futures_text = f"{float(futures):,.2f}"
+        price_text = f"{float(canonical_price):,.2f}"
     except (TypeError, ValueError):
         pass
     issue_text = ", ".join(issues) or "RUNTIME_QUALITY_BLOCKED"
@@ -543,10 +574,10 @@ def _runtime_degraded_alert(parsed: dict, runtime_quality: dict) -> str:
         "🚨 GOLD BOT — DATA DEGRADED\n"
         f"เวลา: {observed}\n"
         "สถานะ: หยุดส่ง Customer Analysis / Trade Plan ชั่วคราว\n"
-        f"FUT: {futures_text} · CFD: UNKNOWN\n"
+        f"XAU/USD (Twelve Data): {price_text}\n"
         f"สาเหตุหลัก: {issue_text}\n"
         f"คำเตือน: {warning_text}\n"
-        "การป้องกัน: ระบบไม่สร้างราคา CFD หรือระดับเข้า-ออกขึ้นมาเอง\n"
+        "การป้องกัน: ระบบไม่สร้างหรือใช้ราคาแทนจาก provider อื่น\n"
         "เส้นทางฉุกเฉิน: แจ้งเฉพาะ owner/admin เพื่อให้ตรวจ data provider และ heartbeat"
     )
 
@@ -793,7 +824,7 @@ def run():
                 f"⚠️  Multi-expiry gamma build failed; continuing without term-structure layer: {e}",
                 file=sys.stderr,
             )
-    print(f"    product={parsed.get('product_symbol') or 'UNKNOWN'} contract={parsed['contract']} future={parsed['future_price']} "
+    print(f"    product={parsed.get('product_symbol') or 'UNKNOWN'} contract={parsed['contract']} options_reference={parsed.get('future_price')} "
           f"dte={parsed.get('dte')} retrieved_at={parsed['retrieved_at']}")
     if parsed.get("dte_low_confidence"):
         print("    ⚠️  DTE จับได้จาก fallback pattern เท่านั้น (ไม่เจอ 'vs <price>' ต่อท้าย) "
@@ -858,49 +889,57 @@ def run():
         }
         print(f"⚠️  Expiry intelligence failed (analysis continues): {e}", file=sys.stderr)
 
-    print("[3.5/9] Fetching XAU/USD spot and converting Futures levels to CFD...")
-    if os.environ.get("TWELVEDATA_API_KEY"):
-        try:
-            spot_data = fetch_spot()
-            local_basis_memory = load_basis_memory(contract=parsed.get("contract"))
-            # Basis is an instrument relationship, not an OI snapshot. When a
-            # QuikStrike contract label rolls/changes, keep using the recent
-            # durable basis history rather than resetting to raw Futures-Spot.
-            if not local_basis_memory:
-                local_basis_memory = load_basis_memory()
-            remote_basis_history = hist_context.get("option_series") or []
-            basis_history = local_basis_memory or remote_basis_history
-            enrich_with_basis(
-                parsed,
-                spot_data,
-                basis_history=basis_history,
+    print("[3.5/9] Fetching the sole canonical XAU/USD price from Twelve Data...")
+    try:
+        spot_data = fetch_spot(max_age_seconds=180)
+        parsed = enrich_with_canonical_price(parsed, spot_data)
+        print(
+            "    Twelve Data price={} symbol={} timestamp={} age={}s; "
+            "QuikStrike Futures reference is options-context only".format(
+                parsed.get("market_price"),
+                parsed.get("price_symbol"),
+                parsed.get("price_timestamp"),
+                parsed.get("price_age_seconds"),
             )
-            basis_filter = (parsed.get("price_conversion") or {}).get("basis_filter") or {}
-            try:
-                append_basis_observation(
-                    parsed.get("basis_observed_diff"),
-                    used_basis=parsed.get("basis_diff"),
-                    captured_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
-                    contract=parsed.get("contract"),
-                    future_price=parsed.get("future_price"),
-                    spot_price=parsed.get("spot_price"),
-                )
-            except Exception as memory_error:
-                print(f"⚠️  Basis memory save skipped: {memory_error}", file=sys.stderr)
-            print(
-                "    basis observed={} used={} filter={} history_n={} local_memory={}".format(
-                    parsed.get("basis_observed_diff", "UNKNOWN"),
-                    parsed.get("basis_diff", "UNKNOWN"),
-                    basis_filter.get("status", "UNKNOWN"),
-                    basis_filter.get("history_count", 0),
-                    max(0, len(basis_history) - 1),
-                )
-            )
-        except TwelveDataError as e:
-            print(f"⚠️  Twelve Data enrichment failed; CFD/Basis remain UNKNOWN and CFD levels will not be fabricated: {e}", file=sys.stderr)
-    else:
-        print("    ⏭️  ข้าม Twelve Data (ไม่ได้ตั้งค่า TWELVEDATA_API_KEY) — CFD/Basis remain UNKNOWN")
-
+        )
+    except TwelveDataError as e:
+        # Never substitute the QuikStrike Futures print or another provider.
+        parsed["market_price"] = None
+        parsed["spot_price"] = None
+        parsed["cfd_price"] = None
+        parsed["basis_diff"] = None
+        parsed["basis_observed_diff"] = None
+        parsed["price_source"] = "twelve_data"
+        parsed["price_timestamp"] = None
+        parsed["price_age_seconds"] = None
+        parsed["price_source_status"] = {
+            "status": "UNAVAILABLE",
+            "source": "twelve_data",
+            "reason": str(e),
+        }
+        parsed["delivery_price_snapshot"] = {
+            "symbol": parsed.get("price_symbol") or "XAU/USD",
+            "source": "twelve_data",
+            "price": None,
+            "quality_status": "STALE" if "stale" in str(e).lower() else "INVALID",
+            "reason": str(e),
+        }
+        parsed["price_conversion"] = {
+            "status": "UNAVAILABLE",
+            "basis_aligned": False,
+            "reason": "Twelve Data canonical price unavailable; no alternate price provider is permitted",
+            "basis_filter": {
+                "status": "UNAVAILABLE",
+                "outlier": True,
+                "stale_futures": True,
+            },
+        }
+        parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(parsed["delivery_price_snapshot"])
+        parsed["raw_series"]["delivery_price_snapshot"] = dict(parsed["delivery_price_snapshot"])
+        print(
+            f"🛑 Twelve Data canonical price unavailable; new trade decisions will be blocked: {e}",
+            file=sys.stderr,
+        )
     print("[3.6/9] Fetching CME Gold reference snapshot...")
     try:
         parsed = enrich_parsed_with_cme(parsed)
@@ -1135,8 +1174,15 @@ def run():
             "checked_at_utc": detected_at.astimezone(timezone.utc).isoformat(),
         }
         parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
-        free_items, _free_clusters = collect_free_news(detected_at=detected_at)
+        free_result = collect_free_news_with_health(detected_at=detected_at)
+        free_items = free_result.items
+        parsed.setdefault("raw_series", {})["free_news_source_health"] = free_result.health_dict()
         ff_breaking_rows = collect_new_ff_breaking(now=detected_at)
+        news_source_health = combine_news_source_health(
+            {"official": news_source_health, "discovery": free_result.health_dict()},
+            checked_at_utc=detected_at.astimezone(timezone.utc).isoformat(),
+        )
+        parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
 
         # Keep the governed feeds plus free calendar/geopolitical discovery.
         # News delivery is intentionally decided from the live ranked payload
@@ -1438,6 +1484,8 @@ def run():
             "count": 0,
             "error": type(e).__name__,
         }
+        news_source_health = mark_news_pipeline_failure(news_source_health, e)
+        parsed.setdefault("raw_series", {})["news_source_health"] = news_source_health
         if "news_context" not in parsed:
             parsed["news_context"] = []
         parsed["raw_series"]["news_context"] = parsed.get("news_context") or []
@@ -2004,18 +2052,17 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
-    # Last-mile XAU/USD spot reference: the multi-expiry scrape and analysis can take minutes.
-    # Keep the CFD-equivalent basis immutable; render the fresh spot reference separately.
+    # Last-mile Twelve Data refresh: freeze one canonical XAU/USD price snapshot for every delivery renderer.
+    # Revalidate the conditional plan against this exact market price before customer delivery.
     try:
         price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=120)
         from src.data_clock import apply_data_clock
         apply_data_clock(parsed)
         print(
-            "    [latency] delivery spot status={} spot_ref={} cfd_equiv={} age={}s move={} "
+            "    [latency] canonical Twelve Data price status={} price={} age={}s move={} "
             "new_entries_allowed={}".format(
                 price_refresh.get("status"),
-                parsed.get("spot_reference_price"),
-                parsed.get("cfd_price"),
+                parsed.get("market_price"),
                 price_refresh.get("age_seconds", "UNKNOWN"),
                 price_refresh.get("move_points", "UNKNOWN"),
                 price_refresh.get("new_entries_allowed"),
@@ -2036,6 +2083,34 @@ def run():
             f"🟠 Last-mile price refresh failed; new entries blocked: {price_refresh_error}",
             file=sys.stderr,
         )
+
+    # Re-run the authoritative gate against the exact final delivery snapshot.
+    # The early analysis-time gate cannot authorize a later, different snapshot.
+    try:
+        from src.runtime_guard import audit_runtime_payload
+        from src.data_health import build_data_health
+        from src.live_price_refresh import _block_new_entries
+        final_runtime_quality = audit_runtime_payload(parsed)
+        raw = parsed.setdefault("raw_series", {})
+        raw["runtime_quality"] = final_runtime_quality
+        ai_result["runtime_quality"] = final_runtime_quality
+        market_state = raw.setdefault("market_state", {})
+        market_state["runtime_quality"] = final_runtime_quality
+        market_state["data_health"] = build_data_health(parsed)
+        if not final_runtime_quality.get("new_entries_allowed", False):
+            issues = final_runtime_quality.get("issues") or []
+            reason = "PRICE_REFRESH_UNAVAILABLE" if any("PRICE" in item for item in issues) else "TWELVEDATA_OHLC_UNAVAILABLE"
+            _block_new_entries(ai_result, reason)
+            print("    🛑 Final Twelve Data gate blocked new entries: " + ", ".join(issues), file=sys.stderr)
+    except Exception as final_gate_error:
+        from src.live_price_refresh import _block_new_entries
+        _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
+        parsed.setdefault("raw_series", {})["runtime_quality"] = {
+            "version": "runtime-quality-v2", "status": "BLOCKED",
+            "delivery_allowed": False, "new_entries_allowed": False,
+            "issues": ["FINAL_RUNTIME_GUARD_EXCEPTION"], "warnings": [type(final_gate_error).__name__],
+        }
+        print(f"🛑 Final delivery gate failed closed: {final_gate_error}", file=sys.stderr)
 
     # Canonical delivery contract: after normalization/audit and live quote refresh,
     # freeze the exact execution plan consumed by every customer renderer and chart.
@@ -2390,6 +2465,31 @@ def run():
                 file=sys.stderr,
             )
 
+    # Active-plan transitions are immediate on LINE too. This uses LINE's own
+    # recipient-scoped outbox claims and is independent of the analyst cooldown.
+    if (
+        delivery_enabled
+        and lifecycle_event_key
+        and os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
+    ):
+        try:
+            lifecycle_line_ids = sorted({str(value).strip() for value in get_active_line_user_ids() if str(value).strip()})
+            if lifecycle_line_ids:
+                line_lifecycle_sent = _send_line_plan_lifecycle_with_outbox(
+                    active_trade_state or {},
+                    recipient_ids=lifecycle_line_ids,
+                    audit_sink=pending_delivery_events,
+                )
+                print(
+                    f"✅ Lifecycle LINE update delivered to {len(line_lifecycle_sent)} recipient(s)"
+                )
+        except Exception as line_lifecycle_error:
+            print(
+                f"⚠️  LINE lifecycle update failed; will retry from outbox: "
+                f"{type(line_lifecycle_error).__name__}",
+                file=sys.stderr,
+            )
+
     if delivery_enabled and chat_ids and daily_news_brief:
         brief_kind, brief_text = daily_news_brief
         try:
@@ -2435,12 +2535,12 @@ def run():
     try:
         cooldown_minutes = max(
             0,
-            int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")),
+            int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "50")),
         )
     except (TypeError, ValueError):
-        cooldown_minutes = 30
+        cooldown_minutes = 50
         print(
-            "🟠 Invalid OI_BOT_NOTIFICATION_COOLDOWN_MINUTES; using 30 minutes",
+            "🟠 Invalid OI_BOT_NOTIFICATION_COOLDOWN_MINUTES; using 50 minutes",
             file=sys.stderr,
         )
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}
@@ -2929,7 +3029,8 @@ def run():
                 line_remaining = None
                 print(f"⚠️  LINE cooldown state unavailable: {e}", file=sys.stderr)
     
-            if force_notify or line_allowed:
+            line_daily_mode = policy.mode == "daily_plan"
+            if force_notify or line_allowed or line_daily_mode:
                 try:
                     line_user_ids = get_active_line_user_ids()
                 except Exception as e:
@@ -2940,22 +3041,43 @@ def run():
                 group_broadcast = os.environ.get("OI_LINE_GROUP_BROADCAST", "0").strip().lower() in {"1", "true", "yes", "on"}
                 group_id = os.environ.get("LINE_GROUP_ID", "").strip() if group_broadcast else None
     
-                if line_user_ids or (public_broadcast and not line_user_ids):
+                if line_user_ids or (public_broadcast and not line_user_ids) or group_id:
                     try:
-                        line.send(
-                            parsed,
-                            ai_result,
-                            screenshot_url=screenshot_url,
-                            gamma_table_url=gamma_table_url,
-                            gamma_table_full_url=gamma_table_full_url,
-                            recipient_ids=line_user_ids,
-                            public_broadcast=public_broadcast,
-                            group_id=group_id,
-                            audit_callback=_make_delivery_audit(
-                                parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
-                                "line",
-                            ),
-                        )
+                        as_of = parsed.get("observed_at") or parsed.get("retrieved_at")
+                        if line_daily_mode:
+                            line_daily_plan = build_daily_market_plan(
+                                parsed,
+                                ai_result,
+                                parsed.get("news_context") or [],
+                                now=datetime.fromisoformat(str(as_of).replace("Z", "+00:00")) if as_of else None,
+                            )
+                            line.send_daily_plan(
+                                line_daily_plan,
+                                parsed=parsed,
+                                ai_result=ai_result,
+                                recipient_ids=line_user_ids,
+                                public_broadcast=public_broadcast,
+                                group_id=group_id,
+                                audit_callback=_make_delivery_audit(
+                                    as_of or "unknown",
+                                    "line_daily",
+                                ),
+                            )
+                        else:
+                            line.send(
+                                parsed,
+                                ai_result,
+                                screenshot_url=screenshot_url,
+                                gamma_table_url=gamma_table_url,
+                                gamma_table_full_url=gamma_table_full_url,
+                                recipient_ids=line_user_ids,
+                                public_broadcast=public_broadcast,
+                                group_id=group_id,
+                                audit_callback=_make_delivery_audit(
+                                    as_of or "unknown",
+                                    "line",
+                                ),
+                            )
                         try:
                             mark_notified("line")
                         except Exception as notify_error:

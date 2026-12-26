@@ -1,12 +1,18 @@
 from src.runtime_guard import audit_runtime_payload
 
 
-def test_runtime_guard_warns_when_ohlc_quality_degraded():
+def test_runtime_guard_blocks_degraded_twelve_data_ohlc():
     payload = {
         "future_price": 100,
+        "market_price": 99,
+        "spot_price": 99,
+        "price_source": "twelve_data",
+        "price_timestamp": "2026-12-04T12:00:00+00:00",
+        "price_source_status": {"status": "LIVE", "source": "twelve_data"},
         "cfd_price": 99,
         "observed_at": "2026-12-04T12:00:00+00:00",
         "technical_context": {
+            "ohlcv": {"m5": [{"datetime": "2026-12-04T12:00:00+00:00", "open": 98, "high": 100, "low": 97, "close": 99}]},
             "data_quality": {
                 "status": "DEGRADED",
                 "timeframes": {
@@ -24,6 +30,5 @@ def test_runtime_guard_warns_when_ohlc_quality_degraded():
         payload,
         now=__import__("datetime").datetime(2026, 12, 4, 12, 1, tzinfo=__import__("datetime").timezone.utc),
     )
-    assert result["status"] == "PASS"
-    assert "OHLC_DATA_QUALITY_DEGRADED" in result["warnings"]
-    assert "OHLC_H1_DEGRADED" in result["warnings"]
+    assert result["status"] == "BLOCKED"
+    assert "TWELVEDATA_OHLC_DEGRADED" in result["issues"]
