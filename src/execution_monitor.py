@@ -235,6 +235,12 @@ def aggregate_order_events(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
     average_fill = fill_notional / filled if filled > 0 else None
     if filled > 0 and requested is not None and filled + 1e-9 >= float(requested):
         status = "FILLED"
+    elif filled > 0 and status == "CANCELLED":
+        status = "PARTIALLY_FILLED_CANCELLED"
+    elif filled > 0 and status == "EXPIRED":
+        status = "PARTIALLY_FILLED_EXPIRED"
+    elif filled > 0 and status == "REJECTED":
+        status = "PARTIALLY_FILLED_REJECTED"
     elif filled > 0:
         status = "PARTIALLY_FILLED"
     elif status == "UNKNOWN":
@@ -407,17 +413,6 @@ def aggregate_position_events(
     }
 
 
-def persist_execution_event(client: Any, payload: dict[str, Any]) -> bool:
-    """Append one broker event; duplicate broker event IDs are ignored."""
-    event = normalize_execution_event(payload)
-    result = client.table("trade_execution_events").upsert(
-        event,
-        on_conflict="broker,account_alias,broker_event_id",
-        ignore_duplicates=True,
-    ).execute()
-    return bool(result.data)
-
-
 def load_position_events(client: Any, broker: str, account_alias: str, position_id: str) -> list[dict[str, Any]]:
     result = (
         client.table("trade_execution_events")
@@ -432,12 +427,106 @@ def load_position_events(client: Any, broker: str, account_alias: str, position_
     return list(result.data or [])
 
 
+def load_order_events(client: Any, broker: str, account_alias: str, order_id: str) -> list[dict[str, Any]]:
+    result = (
+        client.table("trade_execution_events")
+        .select("*")
+        .eq("broker", broker.upper())
+        .eq("account_alias", account_alias)
+        .eq("broker_order_id", order_id)
+        .order("occurred_at", desc=False)
+        .limit(2000)
+        .execute()
+    )
+    return list(result.data or [])
+
+
+def refresh_execution_projections(
+    client: Any,
+    event: dict[str, Any],
+    *,
+    tick_size: float | None = None,
+) -> dict[str, Any]:
+    """Rebuild order/position projections from the immutable event ledger."""
+    updated: dict[str, Any] = {}
+    broker, alias = event["broker"], event["account_alias"]
+    order_id, position_id = event.get("broker_order_id"), event.get("broker_position_id")
+
+    if order_id:
+        rows = load_order_events(client, broker, alias, order_id)
+        order = aggregate_order_events(rows)
+        order["updated_at"] = datetime.now(timezone.utc).isoformat()
+        client.table("trade_execution_orders").upsert(
+            order,
+            on_conflict="broker,account_alias,broker_order_id",
+        ).execute()
+        updated["order"] = order
+
+    if position_id:
+        rows = load_position_events(client, broker, alias, position_id)
+        targets: list[float] = []
+        plan_id = event.get("plan_id")
+        if plan_id:
+            try:
+                plan_result = (
+                    client.table("trade_plan_journal")
+                    .select("targets")
+                    .eq("plan_id", plan_id)
+                    .limit(1)
+                    .execute()
+                )
+                plan_rows = plan_result.data or []
+                if plan_rows:
+                    raw_targets = plan_rows[0].get("targets") or []
+                    if isinstance(raw_targets, list):
+                        targets = [float(value) for value in raw_targets if _number(value, "target") is not None]
+            except Exception:
+                # Missing legacy journal schema must not discard broker events.
+                targets = []
+        position = aggregate_position_events(rows, targets=targets, tick_size=tick_size)
+        position["closed_at"] = (
+            position.get("last_event_at") if position.get("status") == "CLOSED" else None
+        )
+        position["updated_at"] = datetime.now(timezone.utc).isoformat()
+        client.table("trade_execution_positions").upsert(
+            position,
+            on_conflict="broker,account_alias,broker_position_id",
+        ).execute()
+        updated["position"] = position
+    return updated
+
+
+def persist_execution_event(client: Any, payload: dict[str, Any]) -> bool:
+    """Append one broker event, then rebuild projections; duplicate IDs are no-ops."""
+    event = normalize_execution_event(payload)
+    row = {key: value for key, value in event.items() if key != "event_key"}
+    row["event_payload"] = {
+        key: event.get(key)
+        for key in (
+            "schema_version", "event_type", "broker_order_id", "broker_position_id",
+            "broker_deal_id", "deal_entry", "reason", "source",
+        )
+        if event.get(key) is not None
+    }
+    result = client.table("trade_execution_events").upsert(
+        row,
+        on_conflict="broker,account_alias,broker_event_id",
+        ignore_duplicates=True,
+    ).execute()
+    inserted = bool(result.data)
+    if inserted:
+        refresh_execution_projections(client, event)
+    return inserted
+
+
 __all__ = [
     "EVENT_TYPES",
     "ExecutionEventError",
     "aggregate_order_events",
     "aggregate_position_events",
+    "load_order_events",
     "load_position_events",
     "normalize_execution_event",
+    "refresh_execution_projections",
     "persist_execution_event",
 ]
