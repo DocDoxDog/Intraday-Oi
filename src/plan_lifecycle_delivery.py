@@ -65,6 +65,11 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
     ).upper()
     broker_fill_confirmed = execution_mode == "BROKER_CONFIRMED" and bool(state.get("broker_confirmed", False))
     broker_order_reported = execution_mode == "BROKER_CONFIRMED" and bool(state.get("broker_order_reported", False))
+    snapshot_only = (
+        broker_fill_confirmed
+        and bool(state.get("snapshot_confirmed"))
+        and not bool(state.get("fill_deal_confirmed"))
+    )
     broker_event_confirmed = broker_fill_confirmed or broker_order_reported
     plan_id = str(state.get("plan_id") or event.get("plan_id") or "")[-8:]
     event_type = str(event.get("event_type") or state.get("lifecycle_status") or "UPDATE").upper()
@@ -104,6 +109,8 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
         "ORDER_EXPIRED": "คำสั่งหมดอายุที่ Broker",
     }
     headline = (broker_labels if broker_event_confirmed else paper_labels).get(event_type, event_type)
+    if snapshot_only:
+        headline = "Broker Snapshot ยืนยัน Position เปิดอยู่ — ยังไม่มีเวลา Fill จาก Deal"
     executed_targets = state.get("executed_targets") or []
     target_indices = {
         int(row.get("target_index"))
@@ -138,8 +145,14 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
         entry_price = _fmt(state.get("avg_fill_price") or state.get("avg_entry_price"))
         fill_time = _time_text(state.get("first_fill_at"))
         filled_volume = state.get("filled_volume") or state.get("initial_volume")
-        proof = f"ราคา Fill เฉลี่ย {entry_price} · Fill แรก {fill_time} · รับจริง {filled_volume} lot"
-        refs = f"Order {order_id} · Position {position_id}"
+        if snapshot_only:
+            proof = (
+                f"Broker Position Snapshot · Average Entry {entry_price} · "
+                "ไม่พบประวัติ Deal เข้า จึงไม่มีเวลา Fill แรกที่ยืนยันได้"
+            )
+        else:
+            proof = f"ราคา Fill เฉลี่ย {entry_price} · Fill แรก {fill_time} · รับจริง {filled_volume} lot"
+        refs = f"Order {order_id} · Position {position_id}" if not snapshot_only else f"Position {position_id} · Order ID ไม่อยู่ใน Snapshot"
         volume_line = (
             f"ปิดสะสม {state.get('closed_volume', '—')} lot · "
             f"คงเหลือ {state.get('open_volume', '—')} lot"
@@ -183,9 +196,17 @@ def render_discord_lifecycle_update(state: dict[str, Any]) -> str:
     broker_mode = str(payload.get("execution_mode") or "").upper() == "BROKER_CONFIRMED"
     broker_confirmed = broker_mode and bool(payload.get("broker_confirmed"))
     broker_order_reported = broker_mode and bool(payload.get("broker_order_reported"))
+    snapshot_only = (
+        broker_confirmed
+        and bool(payload.get("snapshot_confirmed"))
+        and not bool(payload.get("fill_deal_confirmed"))
+    )
 
     if broker_confirmed:
-        headline = "BROKER CONFIRMED — Position Fill / Deal Evidence"
+        headline = (
+            "BROKER SNAPSHOT CONFIRMED — Open Position; Fill Time Not Available"
+            if snapshot_only else "BROKER CONFIRMED — Position Fill / Deal Evidence"
+        )
         tp_rows = payload.get("executed_targets") or []
         target_indices = {
             int(row.get("target_index"))
@@ -201,25 +222,40 @@ def render_discord_lifecycle_update(state: dict[str, Any]) -> str:
         if event_type == "SL_HIT" and str(payload.get("closed_by") or "").upper() != "SL":
             headline = "BROKER POSITION UPDATE — SL reason not confirmed"
 
-        fill = (
-            f"Avg entry: {payload.get('avg_entry_price') or payload.get('avg_fill_price')} "
-            f"| first fill: {payload.get('first_fill_at_ict') or _time_text(payload.get('first_fill_at'))}"
-        )
-        ids = f"Order: {payload.get('broker_order_id')} | Position: {payload.get('broker_position_id')}"
+        if snapshot_only:
+            fill = (
+                f"Broker-reported average entry: {payload.get('avg_entry_price') or payload.get('avg_fill_price')} "
+                "| first deal fill: NOT IN EVENT HISTORY"
+            )
+            ids = f"Position: {payload.get('broker_position_id')} | order id: not present in snapshot"
+        else:
+            fill = (
+                f"Avg entry: {payload.get('avg_entry_price') or payload.get('avg_fill_price')} "
+                f"| first fill: {payload.get('first_fill_at_ict') or _time_text(payload.get('first_fill_at'))}"
+            )
+            ids = f"Order: {payload.get('broker_order_id')} | Position: {payload.get('broker_position_id')}"
         volume = f"Closed: {payload.get('closed_volume')} | Remaining: {payload.get('open_volume')}"
         currency = str(payload.get("currency") or "")
         pnl = f"Realized net P&L: {payload.get('realized_net_pnl')} {currency}".strip()
         if payload.get("floating_pnl") is not None:
             pnl += f" | Floating: {payload.get('floating_pnl')} {currency}".rstrip()
-        tp_lines = [
+        tp_lines = [] if snapshot_only else [
             f"TP{row.get('target_index')}: {row.get('avg_executed_price')} | "
             f"{row.get('executed_volume')} lot | deals={row.get('deal_count')} | "
             f"{row.get('first_executed_at_ict') or row.get('first_executed_at')}"
             for row in tp_rows if isinstance(row, dict)
         ]
         reconciliation = payload.get("reconciliation_flags") or []
-        reconciliation_line = f"Reconciliation flags: {reconciliation}" if reconciliation else "Reconciliation: OK"
-        result_line = f"Realized R: {payload.get('realized_r_multiple') or 'ยังไม่คำนวณ'}"
+        reconciliation_line = (
+            "Snapshot only; historical entry/TP deal history unavailable"
+            if snapshot_only else
+            f"Reconciliation flags: {reconciliation}" if reconciliation else "Reconciliation: OK"
+        )
+        result_line = (
+            "Position snapshot only; no realized trade outcome inferred"
+            if snapshot_only else
+            f"Realized R: {payload.get('realized_r_multiple') or 'ยังไม่คำนวณ'}"
+        )
     elif broker_order_reported:
         headline = "BROKER ORDER REPORTED — Awaiting Fill"
         fill = "Position Fill: NOT CONFIRMED"
@@ -273,12 +309,10 @@ def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
         "client_order_id": state.get("client_order_id"),
         "order_status": state.get("status"),
         "requested_volume": state.get("requested_volume"),
-        "requested_volume": state.get("requested_volume"),
         "remaining_volume": state.get("remaining_volume"),
         "broker_position_id": state.get("broker_position_id"),
         "avg_fill_price": state.get("avg_fill_price"),
         "first_fill_at": state.get("first_fill_at"),
-        "first_fill_at_ict": _time_text(state.get("first_fill_at")),
         "first_fill_at_ict": _time_text(state.get("first_fill_at")),
         "filled_volume": state.get("filled_volume"),
         "initial_volume": state.get("initial_volume"),
