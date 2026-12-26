@@ -137,3 +137,54 @@ def test_stale_delivery_spot_is_not_marked_as_critical_freshness():
 
     assert "TWELVEDATA_PRICE_STALE" in out["issues"]
     assert out["critical_fields"]["price_timestamp"] is False
+
+
+
+def test_market_closed_allows_last_known_evidence_for_reporting_but_never_entries():
+    now = datetime(2026, 12, 6, 0, 0, tzinfo=timezone.utc)  # Saturday in New York
+    payload = _payload(
+        delivery_price_snapshot={
+            "snapshot_id": "closed-last-known",
+            "symbol": "XAU/USD",
+            "source": "twelve_data",
+            "price": 3788.50,
+            "market_timestamp": "2026-12-04T10:29:00+00:00",
+            "quality_status": "STALE",
+        },
+        price_source_status={"status": "STALE", "source": "twelve_data"},
+        price_timestamp="2026-12-04T10:29:00+00:00",
+        observed_at=now.isoformat(),
+    )
+
+    out = audit_runtime_payload(payload, now=now)
+
+    assert out["status"] == "CLOSED_LAST_KNOWN"
+    assert out["freshness_state"] == "CLOSED_LAST_KNOWN"
+    assert out["market_status"] == "CLOSED"
+    assert out["delivery_allowed"] is True
+    assert out["new_entries_allowed"] is False
+    assert "TWELVEDATA_PRICE_STALE" not in out["issues"]
+    assert "TWELVEDATA_PRICE_LAST_KNOWN" in out["warnings"]
+
+
+def test_market_closed_does_not_allow_missing_price_or_missing_ohlc():
+    now = datetime(2026, 12, 6, 0, 0, tzinfo=timezone.utc)
+    payload = _payload(
+        market_price=None,
+        spot_price=None,
+        delivery_price_snapshot={
+            "source": "twelve_data",
+            "price": None,
+            "market_timestamp": "2026-12-04T10:29:00+00:00",
+            "quality_status": "STALE",
+        },
+        price_source_status={"status": "STALE", "source": "twelve_data"},
+        observed_at=now.isoformat(),
+    )
+
+    out = audit_runtime_payload(payload, now=now)
+
+    assert out["status"] == "BLOCKED"
+    assert out["delivery_allowed"] is False
+    assert out["new_entries_allowed"] is False
+    assert "TWELVEDATA_PRICE_MISSING" in out["issues"]
