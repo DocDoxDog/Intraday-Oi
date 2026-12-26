@@ -177,10 +177,29 @@ def main() -> int:
         stage = "QUIKSTRIKE_SCRAPE"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             raw = scrape(session_url)
-            raw["product_diagnostic"] = diagnose_quikstrike_products(
-                session_url,
-                targets=("SI", "CL"),
-            )
+        stage = "QUIKSTRIKE_PRODUCT_DIAGNOSTIC"
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                raw["product_diagnostic"] = diagnose_quikstrike_products(
+                    session_url,
+                    targets=("SI", "CL"),
+                )
+        except Exception as probe_error:
+            detail = re.sub(r"https?://\S+", "[url]", str(probe_error))
+            detail = re.sub(r"(?i)(qsid|insid)=\S+", r"\1=[redacted]", detail)
+            raw["product_diagnostic"] = {
+                "status": "FAILED",
+                "error_type": type(probe_error).__name__,
+                "error": detail[:300],
+                "products": {},
+                "safety": {
+                    "database_access": False,
+                    "customer_messaging": False,
+                    "order_routing": False,
+                    "live_pipeline": False,
+                    "session_persistence": False,
+                },
+            }
         report = build_diagnostic_payload(raw)
     except Exception as exc:
         report = {
