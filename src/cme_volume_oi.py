@@ -170,7 +170,7 @@ def fetch_cme_product_volume_oi(
     response.raise_for_status()
     html = str(getattr(response, "text", "") or "")
     if len(html) < 200:
-        raise ValueError(f"CME_{symbol}_VOLUME_OI_PAGE_TOO_SHORT")
+        raise ValueError("CME_VOLUME_OI_PAGE_TOO_SHORT" if symbol == "GC" else f"CME_{symbol}_VOLUME_OI_PAGE_TOO_SHORT")
 
     text = re.sub(r"<[^>]+>", " ", html)
     text = " ".join(text.split())
@@ -179,7 +179,7 @@ def fetch_cme_product_volume_oi(
 
     months = _parse_month_rows(parser.rows)
     if not months:
-        raise ValueError(f"CME_{symbol}_VOLUME_OI_ROWS_NOT_FOUND")
+        raise ValueError("CME_GOLD_VOLUME_OI_ROWS_NOT_FOUND" if symbol == "GC" else f"CME_{symbol}_VOLUME_OI_ROWS_NOT_FOUND")
 
     totals_match = re.search(
         r"Totals\s+Globex\s+Open\s*Outcry\s+PNT/?\s*ClearPort\s+Total\s*Volume.*?"
