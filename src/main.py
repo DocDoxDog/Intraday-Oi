@@ -2052,8 +2052,8 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
-    # Last-mile XAU/USD spot reference: the multi-expiry scrape and analysis can take minutes.
-    # Keep the CFD-equivalent basis immutable; render the fresh spot reference separately.
+    # Last-mile Twelve Data refresh: freeze one canonical XAU/USD price snapshot for every delivery renderer.
+    # Revalidate the conditional plan against this exact market price before customer delivery.
     try:
         price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=120)
         from src.data_clock import apply_data_clock
@@ -2062,8 +2062,7 @@ def run():
             "    [latency] delivery spot status={} spot_ref={} cfd_equiv={} age={}s move={} "
             "new_entries_allowed={}".format(
                 price_refresh.get("status"),
-                parsed.get("spot_reference_price"),
-                parsed.get("cfd_price"),
+                parsed.get("market_price"),
                 price_refresh.get("age_seconds", "UNKNOWN"),
                 price_refresh.get("move_points", "UNKNOWN"),
                 price_refresh.get("new_entries_allowed"),
