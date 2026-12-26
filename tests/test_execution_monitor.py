@@ -115,4 +115,4 @@ def test_exit_volume_over_recorded_entry_is_flagged_not_silently_clamped_as_vali
     ]
     state = aggregate_position_events(events)
     assert "EXIT_VOLUME_EXCEEDS_RECORDED_ENTRY_VOLUME" in state["reconciliation_flags"]
-    assert state["status"] == "CLOSED"
+    assert state["status"] == "RECONCILIATION_REQUIRED"
