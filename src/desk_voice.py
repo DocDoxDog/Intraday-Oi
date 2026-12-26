@@ -269,7 +269,7 @@ def render_stale_snapshot_context(decision: Any) -> list[str]:
         "BOTH": "ยังสองทาง / ยังไม่มีฝั่งนำชัด",
     }.get(bias["side"], "ยังสรุปทิศทางไม่ได้")
     lines.append(
-        f"อ่านจาก trend/OI/IV ใน snapshot: {side_text}; ไม่ใช่สัญญาณสด"
+        f"อ่านจาก trend ใน snapshot: {side_text}; OI เป็นยอดคงค้างอ้างอิง ไม่ใช่ข้อมูล aggressor และไม่ใช่สัญญาณสด"
     )
     if bias["reads"]:
         lines.append("<b>หลักฐาน OI/IV ใน snapshot</b>")
