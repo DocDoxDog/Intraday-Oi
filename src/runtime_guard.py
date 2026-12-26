@@ -38,12 +38,12 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
 
     snapshot = parsed.get("delivery_price_snapshot") or (parsed.get("raw_series") or {}).get("delivery_price_snapshot") or {}
     source_status = parsed.get("price_source_status") or {}
-    price = _num(parsed.get("market_price"))
+    price = _num(snapshot.get("price"))
+    if price is None:
+        price = _num(parsed.get("market_price"))
     if price is None:
         price = _num(parsed.get("spot_price"))
-    if price is None:
-        price = _num(snapshot.get("price"))
-    source = str(parsed.get("price_source") or snapshot.get("source") or source_status.get("source") or "").strip().lower()
+    source = str(snapshot.get("source") or parsed.get("price_source") or source_status.get("source") or "").strip().lower()
     price_timestamp = _ts(
         snapshot.get("market_timestamp")
         or snapshot.get("timestamp")
