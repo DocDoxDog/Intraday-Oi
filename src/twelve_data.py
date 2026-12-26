@@ -238,6 +238,14 @@ def enrich_with_canonical_price(parsed: dict[str, Any], price_data: dict[str, An
         age_seconds = max(0.0, float(age_seconds))
     except (TypeError, ValueError):
         age_seconds = max(0.0, (datetime.now(timezone.utc) - timestamp).total_seconds())
+    try:
+        max_age_seconds = float(price_data.get("max_age_seconds", 180))
+    except (TypeError, ValueError):
+        max_age_seconds = 180.0
+    if age_seconds > max_age_seconds:
+        raise TwelveDataError(
+            f"Twelve Data canonical price is stale ({age_seconds:.1f}s > {max_age_seconds:.1f}s)"
+        )
 
     # Compatibility alias: cfd_price is the canonical XAU/USD decision
     # coordinate for legacy consumers, not a second CFD quote/provider.
@@ -281,7 +289,17 @@ def enrich_with_canonical_price(parsed: dict[str, Any], price_data: dict[str, An
             "stale_futures": True,
         },
     }
-    parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(parsed["price_source_status"])
+    canonical_snapshot = {
+        **parsed["price_source_status"],
+        "price": price,
+        "market_timestamp": timestamp.isoformat(),
+        "quality_status": "FRESH",
+        "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE",
+    }
+    parsed["delivery_price_snapshot"] = canonical_snapshot
+    raw = parsed.setdefault("raw_series", {})
+    raw["market_price_snapshot"] = dict(canonical_snapshot)
+    raw["delivery_price_snapshot"] = dict(canonical_snapshot)
     return parsed
 
 
