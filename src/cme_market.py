@@ -264,6 +264,7 @@ def fetch_cme_product_snapshot(
         "role": "SUPPLEMENTAL_CME_CROSS_ASSET_REFERENCE",
         "fetched_at": fetched_at,
         "page_updated_at": _page_updated(page_text),
+        "market_data_delay": "DELAYED_AT_LEAST_10_MINUTES",
         "nearest_contract": asdict(nearest) if nearest else None,
         "dominant_contract": asdict(dominant) if dominant else None,
         "cvol": cvol,
