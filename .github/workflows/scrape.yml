@@ -57,6 +57,9 @@ jobs:
       run_live: ${{ steps.guard.outputs.run_live }}
       scheduler_state: ${{ steps.guard.outputs.scheduler_state }}
     steps:
+      - name: Checkout scheduler watchdog
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@v4
       - name: Check external cronjob.org heartbeat
         id: guard
         env:
