@@ -841,12 +841,12 @@ def diagnose_quikstrike_products(
                 if symbol == "SI":
                     group = "Metals"
                     expected_fragment = "Silver"
-                    expected_identity = re.compile(r"Silver\\s*\\(SO\\s*\\|\\s*SI\\)", re.I)
+                    expected_identity = re.compile(r"Silver\s*\(SO\s*\|\s*SI\)", re.I)
                 elif symbol == "CL":
                     group = "Energy"
                     expected_fragment = "Crude Oil"
                     expected_identity = re.compile(
-                        r"Crude\\s*Oil\\s*\\([^)]*\\bCL\\b[^)]*\\)", re.I
+                        r"Crude\s*Oil\s*\([^)]*\bCL\b[^)]*\)", re.I
                     )
                 else:
                     record["status"] = "UNSUPPORTED_DIAGNOSTIC_TARGET"
@@ -854,7 +854,7 @@ def diagnose_quikstrike_products(
 
                 try:
                     group_link = root.locator(".product-selector.group a").filter(
-                        has_text=re.compile(rf"^\\s*{re.escape(group)}\\s*$", re.I)
+                        has_text=re.compile(rf"^\s*{re.escape(group)}\s*$", re.I)
                     )
                     if not group_link.count():
                         record["status"] = "PRODUCT_GROUP_NOT_FOUND"
@@ -893,7 +893,7 @@ def diagnose_quikstrike_products(
 
                     target_label = str(matches[0].get("text") or "").strip()
                     product_links = root.locator(".products.left a").filter(
-                        has_text=re.compile(rf"^\\s*{re.escape(target_label)}\\s*$", re.I)
+                        has_text=re.compile(rf"^\s*{re.escape(target_label)}\s*$", re.I)
                     )
                     if product_links.count() != 1:
                         record["status"] = "PRODUCT_LINK_AMBIGUOUS"
@@ -935,7 +935,7 @@ def diagnose_quikstrike_products(
                             )
                             if not code:
                                 match = re.search(
-                                    r"Option Symbol:\\s*([A-Za-z0-9._-]+)",
+                                    r"Option Symbol:\s*([A-Za-z0-9._-]+)",
                                     title,
                                     re.I,
                                 )
