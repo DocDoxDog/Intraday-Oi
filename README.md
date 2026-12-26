@@ -62,6 +62,20 @@ CME quote pages (public quote pages ระบุว่าข้อมูลล�
 
 **ขอบเขต:** SI/CL เป็น supplemental cross-asset futures references เท่านั้น ไม่ใช่ spot XAGUSD/USOIL quote, ไม่ถูกแปลงด้วย Gold CFD basis และไม่ถูกนำไปใช้คำนวณ Gold OI/GEX หรือ Gold trade plan. Source time ของ daily Volume/OI เป็น Trade Date/Final-or-Preliminary status ตาม CME; `fetched_at` และหน้า Quotes Last Updated เป็น metadata ของการดึง/หน้าเว็บ ไม่ใช่หลักฐานแทน trade date.
 
+## CME Options Analytics API: XAG/SI และ OIL/CL
+
+นอกจาก CME public Quote/Volume/OI references แล้ว ระบบรองรับ CME Group Options Analytics REST API อย่างเป็นทางการสำหรับ **Greeks และ Implied Volatility แบบ five-minute snapshot** ของ product ที่ API ID ได้รับ entitlement. Product List ของ CME มีทั้ง Silver `SI` และ Crude Oil `CL`; endpoint `/products` ใช้ตรวจ product ที่ account มีสิทธิ์ และ `/latest` ดึง underlying price, expiration/DTE, strike, call/put, IV, Delta, Gamma, Theta, Vega และ Rho พร้อม `businessDt` และ `transactTime`.
+
+ตั้งค่า GitHub Secrets หรือ environment:
+- `CME_OAUTH_API_ID`
+- `CME_OAUTH_API_PASSWORD`
+
+การขอ token ใช้ OAuth 2.0 Client Credentials ที่ CME OAuth endpoint และเรียก `https://markets.api.cmegroup.com/greeks/v1` ด้วย Bearer token. CME กำหนดให้ API ID ต้องถูก entitled สำหรับ service/product ที่เรียก; ถ้าไม่มี credentials ระบบจะแสดง `CONFIG_MISSING`, ถ้า CME ไม่อนุญาตจะแยกสถานะ auth/entitlement และไม่สร้างข้อมูลขึ้นเอง.
+
+ผลลัพธ์ถูกเก็บแยกที่ `raw_series.cme_options_analytics.products.SI` และ `.CL` เป็น supplemental context เท่านั้น ไม่เปลี่ยน Gold decision freshness authority.
+
+**ข้อจำกัดสำคัญ:** CME ระบุว่า Options Analytics API นี้ไม่ส่ง Options Open Interest, Volume หรือ Settlement. จึงใช้เติม Greeks/IV เท่านั้น; Open Interest ราย strike ยังต้องมาจาก QuikStrike Open Interest Profile/Vol2Vol หรือ CME DataMine/market-data dataset ที่ได้รับสิทธิ์. Snapshot จะไม่ถือว่า fresh หากไม่มี source timestamp ที่ timezone-aware.
+
 ## Twelve Data Futures-to-CFD conversion
 
 เมื่อมี `TWELVEDATA_API_KEY` ระบบจะดึงราคาปิด XAU/USD ล่าสุดจาก Twelve Data แล้วคำนวณ basis จาก snapshot เดียวกันดังนี้: `diff = Futures price - Spot price` และ `CFD level = Futures level - diff`. ค่า Futures จาก QuikStrike จะไม่ถูกเขียนทับ. ระบบเก็บ `spot_price`, `basis_diff`, `cfd_price`, `raw_series.cfd_strike_rows` และ `raw_series.cfd_expected_ranges` เพิ่มเติม เพื่อให้รายงานใช้ระดับ OI และ Expected Range ในหน่วย CFD ได้. ต้องเพิ่ม `TWELVEDATA_API_KEY` ใน GitHub Actions Secrets; หากไม่มี key ระบบจะใช้ระดับ Futures แบบเดิมและไม่ทำให้ pipeline ล้มเหลว
