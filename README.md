@@ -58,7 +58,7 @@ CME quote และ daily Volume/Open Interest collector รองรับ 3 pr
 - `SI` — Silver Futures (COMEX), alias ที่ใช้ในระบบคือ `XAG` / `XAGUSD`; ราคาเป็น USD/troy oz และ contract size 5,000 troy oz.
 - `CL` — WTI Light Sweet Crude Oil Futures (NYMEX), alias ที่ใช้ในระบบคือ `OIL` / `WTI`; ราคาเป็น USD/barrel และ contract size 1,000 barrels.
 
-CME quote pages และ Volume & Open Interest pages ถูกดึงแยกตาม product URL. ข้อมูล Silver/WTI ถูกเก็บใน `raw_series.cme_related_products.SI` และ `raw_series.cme_related_products.CL` พร้อม contract, volume, curve, trade date และสถานะของแต่ละ feed. หากดึง product ใดไม่สำเร็จ จะบันทึก error ของ product/feed นั้นแยกต่างหาก โดยไม่ทำให้ Gold reference หรือ pipeline หลักหยุด.
+CME quote pages (public quote pages ระบุว่าข้อมูลล่าช้าอย่างน้อย 10 นาที) และ Volume & Open Interest pages ถูกดึงแยกตาม product URL. ข้อมูล Silver/WTI ถูกเก็บใน `raw_series.cme_related_products.SI` และ `raw_series.cme_related_products.CL` พร้อม contract, volume, curve, trade date และสถานะของแต่ละ feed. หากดึง product ใดไม่สำเร็จ จะบันทึก error ของ product/feed นั้นแยกต่างหาก โดยไม่ทำให้ Gold reference หรือ pipeline หลักหยุด.
 
 **ขอบเขต:** SI/CL เป็น supplemental cross-asset futures references เท่านั้น ไม่ใช่ spot XAGUSD/USOIL quote, ไม่ถูกแปลงด้วย Gold CFD basis และไม่ถูกนำไปใช้คำนวณ Gold OI/GEX หรือ Gold trade plan. Source time ของ daily Volume/OI เป็น Trade Date/Final-or-Preliminary status ตาม CME; `fetched_at` และหน้า Quotes Last Updated เป็น metadata ของการดึง/หน้าเว็บ ไม่ใช่หลักฐานแทน trade date.
 
