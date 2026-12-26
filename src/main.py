@@ -2059,7 +2059,7 @@ def run():
         from src.data_clock import apply_data_clock
         apply_data_clock(parsed)
         print(
-            "    [latency] delivery spot status={} spot_ref={} cfd_equiv={} age={}s move={} "
+            "    [latency] canonical Twelve Data price status={} price={} age={}s move={} "
             "new_entries_allowed={}".format(
                 price_refresh.get("status"),
                 parsed.get("market_price"),
@@ -2083,6 +2083,34 @@ def run():
             f"🟠 Last-mile price refresh failed; new entries blocked: {price_refresh_error}",
             file=sys.stderr,
         )
+
+    # Re-run the authoritative gate against the exact final delivery snapshot.
+    # The early analysis-time gate cannot authorize a later, different snapshot.
+    try:
+        from src.runtime_guard import audit_runtime_payload
+        from src.data_health import build_data_health
+        from src.live_price_refresh import _block_new_entries
+        final_runtime_quality = audit_runtime_payload(parsed)
+        raw = parsed.setdefault("raw_series", {})
+        raw["runtime_quality"] = final_runtime_quality
+        ai_result["runtime_quality"] = final_runtime_quality
+        market_state = raw.setdefault("market_state", {})
+        market_state["runtime_quality"] = final_runtime_quality
+        market_state["data_health"] = build_data_health(parsed)
+        if not final_runtime_quality.get("new_entries_allowed", False):
+            issues = final_runtime_quality.get("issues") or []
+            reason = "PRICE_REFRESH_UNAVAILABLE" if any("PRICE" in item for item in issues) else "TWELVEDATA_OHLC_UNAVAILABLE"
+            _block_new_entries(ai_result, reason)
+            print("    🛑 Final Twelve Data gate blocked new entries: " + ", ".join(issues), file=sys.stderr)
+    except Exception as final_gate_error:
+        from src.live_price_refresh import _block_new_entries
+        _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
+        parsed.setdefault("raw_series", {})["runtime_quality"] = {
+            "version": "runtime-quality-v2", "status": "BLOCKED",
+            "delivery_allowed": False, "new_entries_allowed": False,
+            "issues": ["FINAL_RUNTIME_GUARD_EXCEPTION"], "warnings": [type(final_gate_error).__name__],
+        }
+        print(f"🛑 Final delivery gate failed closed: {final_gate_error}", file=sys.stderr)
 
     # Canonical delivery contract: after normalization/audit and live quote refresh,
     # freeze the exact execution plan consumed by every customer renderer and chart.
