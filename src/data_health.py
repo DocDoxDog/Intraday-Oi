@@ -13,8 +13,10 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
     raw = parsed.get("raw_series") or {}
     snapshot = parsed.get("delivery_price_snapshot") or raw.get("delivery_price_snapshot") or {}
     price_status = parsed.get("price_source_status") or {}
-    price_source = str(parsed.get("price_source") or snapshot.get("source") or price_status.get("source") or "").lower()
-    price_value = num(parsed.get("market_price")) or num(parsed.get("spot_price"))
+    price_source = str(snapshot.get("source") or parsed.get("price_source") or price_status.get("source") or "").lower()
+    price_value = num(snapshot.get("price"))
+    if price_value is None:
+        price_value = num(parsed.get("market_price")) or num(parsed.get("spot_price"))
     price_at = ts(snapshot.get("market_timestamp") or snapshot.get("timestamp") or parsed.get("price_timestamp") or price_status.get("timestamp"))
     price_age = max(0.0, (now - price_at).total_seconds()) if price_at else None
     price_ok = bool(
