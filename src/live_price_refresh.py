@@ -101,16 +101,17 @@ def _build_snapshot(
     ).hexdigest()[:20]
     return {
         "snapshot_id": snapshot_id,
-        "instrument": "XAUUSD_SPOT_REFERENCE",
+        "instrument": "XAUUSD_CANONICAL_MARKET_PRICE",
         "symbol": symbol,
         "source": source,
         "source_endpoint": quote.get("source_endpoint"),
         "price": price,
+        "analysis_market_price": analysis_cfd_price,
         "analysis_cfd_price": analysis_cfd_price,
         "market_timestamp": timestamp,
         "received_at": received_at,
         "quality_status": "FRESH",
-        "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+        "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE",
     }
 
 
@@ -174,7 +175,7 @@ def refresh_delivery_price(
     QuikStrike snapshot. A moved/failed live quote blocks execution but keeps
     the original conditional roadmap visible for context.
     """
-    old_price = _number(parsed.get("cfd_price"))
+    old_price = _number(parsed.get("market_price")) or _number(parsed.get("spot_price")) or _number(parsed.get("cfd_price"))
     if fetcher is None:
         from src.twelve_data import fetch_spot
         fetcher = fetch_spot
@@ -183,7 +184,9 @@ def refresh_delivery_price(
         new_price = _number(quote.get("spot_price"))
         timestamp = quote.get("timestamp")
         age = _number(quote.get("age_seconds"))
-        if new_price is None or not timestamp:
+        if str(quote.get("source") or "").strip().lower() not in {"twelve_data", "twelvedata"}:
+            raise ValueError("PRICE_SOURCE_NOT_TWELVEDATA")
+        if new_price is None or new_price <= 0 or not timestamp:
             raise ValueError("QUOTE_PRICE_OR_TIMESTAMP_MISSING")
         if age is None or age > max_age_seconds:
             raise ValueError("QUOTE_SOURCE_STALE")
@@ -201,14 +204,27 @@ def refresh_delivery_price(
         atr = _m15_atr(parsed)
         tolerance = max((atr or 0.0) * drift_atr_multiple, minimum_drift_points)
 
-        # Keep the CFD-equivalent price and its stabilized basis immutable.
-        # The fresh XAU/USD quote is a separate spot reference, not an Exness
-        # XAUUSDm execution quote and not a replacement for the basis anchor.
+        # One canonical Twelve Data observation drives all price-facing consumers.
+        # Preserve the pre-refresh value only as audit metadata.
+        parsed["market_price"] = new_price
         parsed["spot_price"] = new_price
+        parsed["cfd_price"] = new_price  # compatibility alias, not a second quote
         parsed["spot_reference_price"] = new_price
-        parsed["spot_source"] = snapshot["source"]
+        parsed["spot_source"] = "twelve_data"
+        parsed["price_source"] = "twelve_data"
+        parsed["price_symbol"] = snapshot["symbol"]
+        parsed["price_timestamp"] = timestamp
+        parsed["price_age_seconds"] = age
+        parsed["price_source_status"] = {
+            "status": "LIVE", "source": "twelve_data", "symbol": snapshot["symbol"],
+            "price": new_price, "timestamp": timestamp, "age_seconds": age,
+            "max_age_seconds": max_age_seconds, "endpoint": quote.get("source_endpoint"),
+        }
         parsed["delivery_price_snapshot"] = snapshot
         conversion = parsed.setdefault("price_conversion", {})
+        conversion["basis_diff"] = None
+        conversion["basis_aligned"] = False
+        conversion["status"] = "UNALIGNED"
         conversion["delivery_reference"] = {
             "source_timestamp": timestamp,
             "age_seconds": age,
@@ -219,6 +235,17 @@ def refresh_delivery_price(
             "instrument": snapshot["instrument"],
             "price_role": snapshot["price_role"],
         }
+        raw = parsed.setdefault("raw_series", {})
+        raw["market_price_snapshot"] = dict(snapshot)
+        raw["delivery_price_snapshot"] = dict(snapshot)
+        market_state = raw.get("market_state") or {}
+        if isinstance(market_state.get("price"), dict):
+            market_state["price"].update({
+                "market": new_price, "cfd": new_price, "source": "twelve_data",
+                "timestamp": timestamp, "basis": None, "basis_aligned": False,
+            })
+        if isinstance(market_state, dict):
+            market_state["price_conversion"] = dict(conversion)
 
         status = "REFRESHED"
         reason = None
@@ -273,6 +300,15 @@ def refresh_delivery_price(
         else:
             previous_snapshot["quality_status"] = "STALE"
         parsed["spot_reference_quality"] = "STALE"
+        parsed["price_source"] = "twelve_data"
+        parsed["price_source_status"] = {
+            "status": "STALE", "source": "twelve_data",
+            "symbol": previous_snapshot.get("symbol") or "XAU/USD",
+            "timestamp": previous_snapshot.get("market_timestamp"),
+            "reason": "PRICE_REFRESH_UNAVAILABLE",
+        }
+        parsed.setdefault("raw_series", {})["market_price_snapshot"] = dict(previous_snapshot)
+        parsed["raw_series"]["delivery_price_snapshot"] = dict(previous_snapshot)
         result = {
             "version": "delivery-price-v2",
             "status": "FAILED",
