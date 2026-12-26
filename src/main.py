@@ -63,7 +63,7 @@ from src.thesis_memory import persist_thesis_memory
 from src.data_hygiene import inspect_ohlcv
 from src.edge_shadow import build_shadow_context, red_team
 from src.direction_gate import enforce_red_team
-from src.market_calendar import is_market_open
+from src.market_calendar import is_market_open, market_status
 from src.continuous_improvement import tuning_advice
 from src.quality_tracking import (
     calibration_report, record_forecasts, record_news_reactions, record_news_revisions,
@@ -895,8 +895,9 @@ def run():
         # During a confirmed closed session, accept a timestamped last-known
         # Twelve Data quote for reporting only. The runtime guard marks it
         # CLOSED_LAST_KNOWN and disables new entries; open sessions stay strict.
-        market_is_open = is_market_open(datetime.now(timezone.utc), "EXNESS_XAUUSD")
-        spot_data = fetch_spot(max_age_seconds=180, allow_stale=not market_is_open)
+        market_session_status = market_status(datetime.now(timezone.utc), "EXNESS_XAUUSD")
+        allow_last_known = market_session_status in {"CLOSED", "CLOSE_ONLY"}
+        spot_data = fetch_spot(max_age_seconds=180, allow_stale=allow_last_known)
         parsed = enrich_with_canonical_price(parsed, spot_data)
         print(
             "    Twelve Data price={} symbol={} timestamp={} age={}s; "
