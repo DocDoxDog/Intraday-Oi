@@ -45,9 +45,9 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         price = _num(snapshot.get("price"))
     source = str(parsed.get("price_source") or snapshot.get("source") or source_status.get("source") or "").strip().lower()
     price_timestamp = _ts(
-        parsed.get("price_timestamp")
-        or snapshot.get("market_timestamp")
+        snapshot.get("market_timestamp")
         or snapshot.get("timestamp")
+        or parsed.get("price_timestamp")
         or source_status.get("timestamp")
     )
     price_age_seconds = (
@@ -63,12 +63,16 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         issues.append("PRICE_SOURCE_NOT_TWELVEDATA")
     if str(source_status.get("status") or "").upper() in {"UNAVAILABLE", "ERROR", "STALE"}:
         issues.append("TWELVEDATA_PRICE_UNAVAILABLE")
+    snapshot_quality = str(snapshot.get("quality_status") or "").upper()
     if price_timestamp is None:
         issues.append("TWELVEDATA_PRICE_TIMESTAMP_MISSING")
     elif price_age_seconds is not None and price_age_seconds > max_price_age_seconds:
         issues.append("TWELVEDATA_PRICE_STALE")
-    elif str(snapshot.get("quality_status") or "").upper() == "STALE":
-        issues.append("TWELVEDATA_PRICE_STALE")
+    if snapshot_quality == "STALE":
+        if "TWELVEDATA_PRICE_STALE" not in issues:
+            issues.append("TWELVEDATA_PRICE_STALE")
+    elif snapshot_quality == "MOVED_AFTER_ANALYSIS":
+        warnings.append("PRICE_MOVED_AFTER_ANALYSIS")
 
     observed = _ts(parsed.get("observed_at") or parsed.get("retrieved_at"))
     age_minutes: float | None = None
