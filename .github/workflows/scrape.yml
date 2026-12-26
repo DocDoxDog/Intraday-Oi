@@ -55,8 +55,12 @@ jobs:
     timeout-minutes: 2
     outputs:
       run_live: ${{ steps.guard.outputs.run_live }}
+      scheduler_state: ${{ steps.guard.outputs.scheduler_state }}
     steps:
-      - name: Skip fallback when cronjob.org is healthy
+      - name: Checkout scheduler watchdog
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@v4
+      - name: Check external cronjob.org heartbeat
         id: guard
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,6 +70,7 @@ jobs:
         run: |
           if [ "$EVENT_NAME" != "schedule" ]; then
             echo "run_live=true" >> "$GITHUB_OUTPUT"
+            echo "scheduler_state=DISPATCHED" >> "$GITHUB_OUTPUT"
             echo "External/manual dispatch accepted"
             exit 0
           fi
@@ -76,38 +81,7 @@ jobs:
             "$API_URL/repos/$REPOSITORY/actions/workflows/scrape.yml/runs?event=repository_dispatch&per_page=1" \
             -o /tmp/recent-dispatch.json
 
-          python - <<'PY'
-          import json
-          import os
-          from datetime import datetime, timezone
-
-          with open("/tmp/recent-dispatch.json", encoding="utf-8") as handle:
-              payload = json.load(handle)
-          runs = payload.get("workflow_runs") or []
-          latest = runs[0] if runs else None
-          if latest:
-              created = datetime.fromisoformat(
-                  latest["created_at"].replace("Z", "+00:00")
-              )
-              age_minutes = (
-                  datetime.now(timezone.utc) - created
-              ).total_seconds() / 60
-              print(
-                  f"Latest external repository_dispatch age={age_minutes:.1f}m "
-                  f"conclusion={latest.get('conclusion')}"
-              )
-              # The external scheduler should dispatch every 15 minutes.
-              # A 20-minute grace period avoids duplicate fallback reports.
-              run_live = age_minutes > 20
-          else:
-              print("No external repository_dispatch history; enabling recovery heartbeat")
-              run_live = True
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"run_live={str(run_live).lower()}\n")
-          print("Recovery heartbeat:", "RUN" if run_live else "SKIP")
-          PY
-
+          python -m scripts.check_external_scheduler_heartbeat /tmp/recent-dispatch.json
   scrape:
     needs: heartbeat
     if: needs.heartbeat.outputs.run_live == 'true'
