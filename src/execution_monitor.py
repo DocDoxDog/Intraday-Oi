@@ -472,6 +472,13 @@ def aggregate_position_events(
         ),
         "reconciliation_flags": sorted(set(reconciliation)),
         "execution_mode": "BROKER_CONFIRMED",
+        "fill_deal_confirmed": entry_volume > 0 and first_fill_at is not None,
+        "snapshot_confirmed": bool(latest_snapshot and float(latest_snapshot.get("position_volume") or 0.0) > 0),
+        "fill_time_status": (
+            "BROKER_DEAL_TIME_CONFIRMED" if first_fill_at is not None
+            else "POSITION_SNAPSHOT_ONLY" if latest_snapshot and float(latest_snapshot.get("position_volume") or 0.0) > 0
+            else "UNKNOWN"
+        ),
         "broker_confirmed": entry_volume > 0 or bool(latest_snapshot and float(latest_snapshot.get("position_volume") or 0.0) > 0),
         "last_event_at": rows[-1]["occurred_at"],
         "event_count": len(rows),
