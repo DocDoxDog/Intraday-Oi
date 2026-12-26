@@ -106,6 +106,51 @@ def test_position_snapshot_is_broker_evidence_but_does_not_invent_fill_time():
     assert state["first_fill_at"] is None
 
 
+def test_order_with_partial_fill_then_cancel_keeps_partial_cancel_state():
+    events = [
+        _event("accepted", "ORDER_ACCEPTED", broker_order_id="2001", requested_volume=1.0, side="LONG"),
+        _event("partial-in", "DEAL", broker_order_id="2001", broker_position_id="6001", broker_deal_id="p1",
+               side="LONG", deal_side="BUY", deal_entry="IN", volume=0.4, price=2650.0),
+        _event("cancel", "ORDER_CANCELLED", broker_order_id="2001", requested_volume=1.0, side="LONG",
+               occurred_at="2026-12-26T10:02:00+07:00"),
+    ]
+    state = aggregate_order_events(events)
+    assert state["status"] == "PARTIALLY_FILLED_CANCELLED"
+    assert state["filled_volume"] == pytest.approx(0.4)
+    assert state["remaining_volume"] == pytest.approx(0.6)
+
+
+def test_fill_without_requested_total_does_not_claim_partial_or_full():
+    events = [
+        _event("deal-unknown-total", "DEAL", broker_order_id="2002", broker_position_id="6002", broker_deal_id="p1",
+               side="LONG", deal_side="BUY", deal_entry="IN", volume=0.4, price=2650.0),
+    ]
+    state = aggregate_order_events(events)
+    assert state["status"] == "FILL_REPORTED_TOTAL_UNKNOWN"
+    assert state["filled_volume"] == pytest.approx(0.4)
+    assert state["remaining_volume"] is None
+
+
+def test_multiple_broker_tp_deals_aggregate_one_target_without_losing_deal_count():
+    events = [
+        _event("in", "DEAL", broker_order_id="3001", broker_position_id="7001", broker_deal_id="in",
+               side="LONG", deal_side="BUY", deal_entry="IN", volume=1.0, price=2650.0),
+        _event("tp-a", "DEAL", broker_order_id="3002", broker_position_id="7001", broker_deal_id="out-a",
+               side="LONG", deal_side="SELL", deal_entry="OUT", volume=0.2, price=2660.0,
+               reason="TAKE_PROFIT", realized_profit=20.0),
+        _event("tp-b", "DEAL", broker_order_id="3003", broker_position_id="7001", broker_deal_id="out-b",
+               side="LONG", deal_side="SELL", deal_entry="OUT", volume=0.3, price=2660.01,
+               reason="DEAL_REASON_TP", realized_profit=30.0,
+               occurred_at="2026-12-26T10:02:00+07:00"),
+    ]
+    state = aggregate_position_events(events, targets=[2660.0, 2670.0], tick_size=0.01)
+    tp1 = state["executed_targets"][0]
+    assert tp1["target_index"] == 1
+    assert tp1["executed_volume"] == pytest.approx(0.5)
+    assert tp1["deal_count"] == 2
+    assert tp1["broker_deal_ids"] == ["out-a", "out-b"]
+
+
 def test_exit_volume_over_recorded_entry_is_flagged_not_silently_clamped_as_valid():
     events = [
         _event("d-in", "DEAL", broker_order_id="1001", broker_position_id="5001", broker_deal_id="in",
