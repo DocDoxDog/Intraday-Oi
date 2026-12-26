@@ -10,6 +10,8 @@ from typing import Any
 import html
 import re
 
+from src.customer_news import select_customer_news
+
 
 def _n(value: Any) -> float | None:
     if value in (None, "") or isinstance(value, bool):
@@ -752,51 +754,42 @@ def _normalize_news_number(value: Any, headline: str) -> str:
 
 
 def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
-    """Turn current high-impact events into a short, connected market article."""
-    event_state = ((parsed.get("raw_series") or {}).get("news_event") or {})
-    action_rows = [
-        item for item in (event_state.get("customer_card_alert_actions") or [])
+    """Render the same validated customer event set used by Telegram and Discord."""
+    selection = select_customer_news(parsed, limit=5)
+    rows = [
+        item for item in (selection.get("items") or [])
         if isinstance(item, dict)
     ]
-    source_rows = action_rows or [
-        item for item in (parsed.get("news_context") or [])
-        if isinstance(item, dict)
-    ]
+    status = str(selection.get("status") or "UNKNOWN").upper()
+    pipeline_status = str(selection.get("pipeline_status") or "UNKNOWN").upper()
 
-    rows = []
-    seen_news: set[tuple[str, str]] = set()
-    for item in source_rows:
-        impact = str(
-            item.get("impact_tier") or item.get("impact") or item.get("event_priority") or ""
-        ).upper()
-        if impact not in {"HIGH", "MEDIUM", "CRITICAL"}:
-            continue
-        if not action_rows and not _news_fresh(item):
-            continue
-        currency = str(
-            item.get("currency") or item.get("ccy") or item.get("country") or ""
-        ).strip().upper()
-        headline = str(item.get("headline") or item.get("title") or "").strip()
-        normalized_headline = re.sub(r"[^a-z0-9ก-๙]+", " ", headline.lower()).strip()
-        news_key = (currency, normalized_headline)
-        if not normalized_headline or news_key in seen_news:
-            continue
-        seen_news.add(news_key)
-        rows.append(item)
-        if len(rows) >= 5:
-            break
     if not rows:
-        return ""
+        if status == "NO_NEWS" and pipeline_status == "OK":
+            return (
+                "📰 ข่าวเศรษฐกิจสหรัฐฯ ที่ควรติดตาม\n"
+                "ตรวจสอบ feed สำเร็จแล้วและไม่พบข่าวระดับกลางขึ้นไปในช่วงเวลาที่กำหนด"
+            )
+        if status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status != "OK":
+            return (
+                "📰 ข่าวเศรษฐกิจสหรัฐฯ ที่ควรติดตาม\n"
+                "⚠️ รอบนี้ยังยืนยันไม่ได้ว่าไม่มีข่าว เนื่องจาก feed หรือขั้นตอนประมวลผลไม่สมบูรณ์"
+            )
+        return (
+            "📰 ข่าวเศรษฐกิจสหรัฐฯ ที่ควรติดตาม\n"
+            "ไม่พบข่าวระดับกลางขึ้นไปในช่วงเวลาที่กำหนดจาก feed ที่ตรวจสอบได้"
+        )
 
     impact_labels = {"CRITICAL": "สำคัญมาก", "HIGH": "สูง", "MEDIUM": "ปานกลาง"}
     stage_labels = {
         "NEW": "เป็นข่าวใหม่",
         "PRE_EVENT": "ใกล้ถึงกำหนดประกาศ",
+        "PRE_T15": "ใกล้ถึงกำหนดประกาศ",
         "RELEASED": "ประกาศแล้ว",
+        "POST_T5": "ประกาศแล้ว",
     }
     paragraphs = ["📰 ข่าวเศรษฐกิจสหรัฐฯ ที่อาจส่งผลต่อทองคำ"]
     for item in rows:
-        headline = str(item.get("headline") or item.get("title") or "ข่าวเศรษฐกิจสหรัฐฯ").strip()
+        headline = str(item.get("headline") or item.get("title") or "ข่าวเศรษฐกิจ").strip()
         impact = str(
             item.get("impact_tier") or item.get("impact") or item.get("event_priority") or "MEDIUM"
         ).upper()
@@ -867,12 +860,20 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
 
         stage = stage_labels.get(phase, "")
         impact_label = impact_labels.get(impact, "ติดตาม")
+        event_time = str(item.get("event_time") or "").strip()
+        time_note = f" (กำหนดการ {event_time})" if event_time else ""
         paragraphs.append(
             f"{headline} เป็นข่าวระดับ{impact_label}"
             + (f" และ{stage}" if stage else "")
+            + time_note
             + f" {data_text}. {implication}"
         )
 
+    if status in {"PARTIAL", "FAILED", "UNKNOWN"} or pipeline_status != "OK":
+        paragraphs.append(
+            "⚠️ รายการที่แสดงเป็นข้อมูลบางส่วนหรือยังยืนยันสถานะ feed ไม่ได้ "
+            "จึงอาจมีเหตุการณ์อื่นที่ยังไม่ถูกดึงเข้ามา"
+        )
     paragraphs.append(
         "ในภาพรวม ควรหลีกเลี่ยงการเปิดสถานะระหว่างช่วงประกาศข่าว "
         "และรอให้ราคาแสดงการยืนเหนือหรือใต้ระดับสำคัญ พร้อมดูทิศทาง USD และ Treasury yields ก่อนใช้แผน"

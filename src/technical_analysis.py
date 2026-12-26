@@ -429,8 +429,19 @@ def _fetch(symbol: str, interval: str, key: str, outputsize: int = 800) -> list[
     return out
 
 
+def _m1_refresh_mode() -> str:
+    """Return the M1 refresh policy; invalid values fail to the useful default."""
+    mode = str(os.environ.get("TWELVEDATA_M1_REFRESH_MODE", "every_heartbeat") or "").strip().lower()
+    return mode if mode in {"every_heartbeat", "hourly", "off"} else "every_heartbeat"
+
+
 def _timeframes_for_refresh(now: datetime | None = None) -> tuple[str, ...]:
-    """Select fresh OHLC timeframes without wasting the 15-minute API budget."""
+    """Refresh M1 with each 15-minute heartbeat so the report can explain the path into send time.
+
+    M1 remains optional for overall data health: an M1 outage must not suppress
+    valid H4/H1/M15/M5 structure. Set TWELVEDATA_M1_REFRESH_MODE=hourly or off
+    to conserve provider credits on constrained plans.
+    """
     if os.environ.get("TWELVEDATA_REFRESH_OPTIONAL", "").strip().lower() in {
         "1", "true", "yes", "on"
     }:
@@ -440,8 +451,11 @@ def _timeframes_for_refresh(now: datetime | None = None) -> tuple[str, ...]:
     selected = list(REQUIRED_TIMEFRAMES)
     if now.minute % 30 == 0:
         selected.append("m30")
-    if now.minute == 0:
+
+    m1_mode = _m1_refresh_mode()
+    if m1_mode == "every_heartbeat" or (m1_mode == "hourly" and now.minute == 0):
         selected.append("m1")
+
     if now.hour == 0 and now.minute == 15:
         selected.append("d1")
     return tuple(selected)
@@ -513,6 +527,7 @@ def build_context(api_key: str | None = None, symbol: str | None = None) -> dict
     result["refresh_policy"] = {
         "required": list(REQUIRED_TIMEFRAMES),
         "optional": list(OPTIONAL_TIMEFRAMES),
+        "m1_mode": _m1_refresh_mode(),
         "requested": list(refresh_timeframes),
         "skipped": [name for name in TIMEFRAME_INTERVALS if name not in refresh_timeframes],
     }

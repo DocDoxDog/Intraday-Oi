@@ -7,6 +7,7 @@ def _base_state():
         "future_price": 3790.0,
         "cfd_price": 3766.0,
         "basis_diff": 24.0,
+        "price_conversion": {"basis_aligned": True},
         "news_context": [{"headline": "test", "relevance": "MEDIUM"}],
         "raw_series": {
             "gex": {

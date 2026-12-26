@@ -85,10 +85,30 @@ def test_timeframe_refresh_policy_limits_optional_calls(monkeypatch):
     hourly = ta._timeframes_for_refresh(datetime(2026, 12, 10, 7, 0, tzinfo=timezone.utc))
     daily = ta._timeframes_for_refresh(datetime(2026, 12, 10, 0, 15, tzinfo=timezone.utc))
 
-    assert regular == ("h4", "h1", "m15", "m5")
-    assert half_hour == ("h4", "h1", "m15", "m5", "m30")
+    assert regular == ("h4", "h1", "m15", "m5", "m1")
+    assert half_hour == ("h4", "h1", "m15", "m5", "m30", "m1")
     assert hourly == ("h4", "h1", "m15", "m5", "m30", "m1")
-    assert daily == ("h4", "h1", "m15", "m5", "d1")
+    assert daily == ("h4", "h1", "m15", "m5", "m1", "d1")
+
+
+def test_timeframe_refresh_policy_can_reduce_m1_calls(monkeypatch):
+    from datetime import datetime, timezone
+    from src import technical_analysis as ta
+
+    monkeypatch.delenv("TWELVEDATA_REFRESH_OPTIONAL", raising=False)
+    now = datetime(2026, 12, 10, 7, 44, tzinfo=timezone.utc)
+
+    monkeypatch.setenv("TWELVEDATA_M1_REFRESH_MODE", "hourly")
+    assert "m1" not in ta._timeframes_for_refresh(now)
+    assert "m1" in ta._timeframes_for_refresh(now.replace(minute=0))
+
+    monkeypatch.setenv("TWELVEDATA_M1_REFRESH_MODE", "off")
+    assert "m1" not in ta._timeframes_for_refresh(now)
+    assert ta._m1_refresh_mode() == "off"
+
+    monkeypatch.setenv("TWELVEDATA_M1_REFRESH_MODE", "unsupported")
+    assert ta._m1_refresh_mode() == "every_heartbeat"
+    assert "m1" in ta._timeframes_for_refresh(now)
 
 
 def test_timeframe_refresh_policy_can_force_full_refresh(monkeypatch):

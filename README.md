@@ -29,9 +29,13 @@ LLM ใน repository นี้เป็น downstream adapter เท่าน�
 
 ก่อน scrape ระบบจะเปิด expiration selector และเลือก Gold Options Friday series รหัส `OG<number><month><year>` ที่มี DTE เป็นบวกน้อยที่สุด โดยไม่เลือก Gold Futures daily series รหัส `G...`. ในสัปดาห์สุดท้ายของเดือน ระบบจะเลือก standard monthly options รหัส `OG<month><year>` ของเดือนปัจจุบันแทน weekly. ค่า `dte` ใช้ fractional DTE จาก expiration selector เช่น `3.27` แทนค่าในหัวกราฟที่อาจปัดลงเป็น `3 DTE`; รายละเอียด selection ถูกเก็บใน `raw_series.expiration_selection`
 
-## Twelve Data Futures-to-CFD conversion
+## Twelve Data single-source price architecture
 
-เมื่อมี `TWELVEDATA_API_KEY` ระบบจะดึงราคาปิด XAU/USD ล่าสุดจาก Twelve Data แล้วคำนวณ basis จาก snapshot เดียวกันดังนี้: `diff = Futures price - Spot price` และ `CFD level = Futures level - diff`. ค่า Futures จาก QuikStrike จะไม่ถูกเขียนทับ. ระบบเก็บ `spot_price`, `basis_diff`, `cfd_price`, `raw_series.cfd_strike_rows` และ `raw_series.cfd_expected_ranges` เพิ่มเติม เพื่อให้รายงานใช้ระดับ OI และ Expected Range ในหน่วย CFD ได้. ต้องเพิ่ม `TWELVEDATA_API_KEY` ใน GitHub Actions Secrets; หากไม่มี key ระบบจะใช้ระดับ Futures แบบเดิมและไม่ทำให้ pipeline ล้มเหลว
+`Twelve Data` เป็นแหล่งข้อมูลราคาเพียงแหล่งเดียวสำหรับ XAU/USD Spot, canonical market price และ OHLC ทุก timeframe (M1/M5/M15/M30/H1/H4/D1). Runtime เก็บ provider, symbol, market timestamp และ source age ไว้ใน Market Snapshot เดียวกัน; snapshot ที่เกิน 180 วินาทีหรือไม่มี timestamp จะเป็น `STALE/UNAVAILABLE` และ fail-closed สำหรับ Customer Analysis/Trade Plan รอบนั้น โดยห้าม fallback ไปใช้ QuikStrike, CME หรือ provider ราคาอื่น.
+
+`QuikStrike` ใช้เฉพาะ Options OI, strike positioning, Call/Put Wall และ GEX. Futures reference ที่แสดงใน Options page เป็น options-contract context เท่านั้น ไม่ใช่ decision price. ระบบจะไม่คำนวณ Futures-to-Spot/CFD basis ข้าม provider; Call/Put Wall และ gamma levels จะแสดงเป็น `UNALIGNED_OPTIONS_STRIKE_COORDINATE` และจะไม่ถูก overlay กับ Twelve Data Spot จนกว่าจะมี mapping ที่ตรวจสอบได้จากแหล่ง/สัญญาเดียวกัน. ค่า compatibility `cfd_price` หมายถึง Twelve Data XAU/USD canonical price เท่านั้น ไม่ใช่ CFD quote จาก provider อื่น.
+
+ต้องกำหนด `TWELVEDATA_API_KEY` ใน GitHub Actions Secrets. หากไม่มี key, price timestamp, หรือ snapshot freshness ไม่ผ่านเกณฑ์ ระบบแสดง `UNAVAILABLE/STALE` และไม่สร้างราคาแทน.
 
 เมื่อมี key เดียวกัน ระบบยังดึง OHLC ของ `H4`, `H1`, `M15`, `M5` และ `M1` เพื่อคำนวณ EMA50/EMA200, trend, liquidity sweep, BOS, FVG และ Fibonacci ภายใน `technical_context`. ข้อมูลนี้ส่งให้ AI ใช้ยืนยันหรือหักล้าง Bias และคัดกรอง Entry/SL/TP/RR แต่ไม่แสดงเป็นหัวข้อ indicator ในรายงานปกติของผู้รับ
 
@@ -75,7 +79,7 @@ GitHub Actions / src.main
         ↓
 Canonical Market State
         ↓
-OI + Gamma + IV + Futures/CFD + News + Structure
+Twelve Data Spot + Twelve Data OHLC + Options OI/GEX + News + Structure
         ↓
 Evidence → Scenario → Risk Gate → Narrative
         ↓
@@ -86,7 +90,7 @@ Telegram / LINE
 - `desk`: heartbeat วิเคราะห์ทุก 15 นาที ไม่เก็บ full option-chain ลง `option_strike_observations` และไม่ archive รูปโดยค่าเริ่มต้น
 - `reconcile`: โหมดสำหรับ operator; รอบปกติไม่ต้องตั้ง Cron แยก เพราะ runtime จะเลือก daily OI checkpoint อัตโนมัติจาก heartbeat
 - `manual`: สำหรับ operator/test run โดย override policy ผ่าน environment ได้
-- OI ถูกปฏิบัติเป็น **daily dimension**; intraday ใช้ price, futures/CFD basis, IV, gamma และ structure เป็นหลักจนกว่าจะมีหลักฐานว่าการเปลี่ยน OI intraday จาก source นั้นน่าเชื่อถือ
+- OI ถูกปฏิบัติเป็น **daily dimension**; intraday ใช้ Twelve Data Spot/OHLC, IV, options gamma และ structure เป็นหลักจนกว่าจะมีหลักฐานว่าการเปลี่ยน OI intraday จาก source นั้นน่าเชื่อถือ
 - Supabase ใช้เป็น serving/read model; รูปและ full chain ไม่ถูกเขียนซ้ำทุก analyst run
 
 ### Cronjob.org schedule

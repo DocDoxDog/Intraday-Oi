@@ -7,6 +7,7 @@ from src.decision_object import build_decision_object, render_market_analysis_ca
 def _decision():
     return build_decision_object({
         "cfd_price": 3658.01, "future_price": 3679.20,
+        "price_conversion": {"basis_aligned": True},
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "raw_series": {"market_state": {
             "technical": {"h4": {"trend": "bearish"}, "h1": {"trend": "bearish"}},

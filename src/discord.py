@@ -1,8 +1,8 @@
-"""Discord webhook delivery for event-based market analysis.
+"""Low-noise Discord delivery for scheduled gold-market deep dives.
 
-Telegram remains the 15-minute live feed. Discord is deliberately event-driven:
-session opens, pre/post high-impact news, and material market-state changes.
-The analysis text is the same deterministic customer narrative used by Telegram.
+The 15-minute engine heartbeat is not a Discord notification cadence. London
+and New York receive full research packets; Asia, high-impact news and material
+structure changes receive compact text-only pulses.
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from src.decision_object import (
     render_trade_plan_card,
 )
 from src.customer_briefing import render_macro_news
+from src.market_calendar import is_holiday_closed
 
 
 def build_customer_narrative(parsed: dict[str, Any], ai_result: dict[str, Any]) -> dict[str, Any]:
@@ -76,6 +77,7 @@ def _load_state() -> dict[str, Any]:
     return {
         "sent": payload.get("sent") if isinstance(payload.get("sent"), dict) else {},
         "last_signature": payload.get("last_signature"),
+        "last_structure_alert_at": payload.get("last_structure_alert_at"),
     }
 
 
@@ -124,24 +126,37 @@ def _now_from_parsed(parsed: dict[str, Any]) -> datetime:
     )
 
 
-def _session_due(now: datetime, tz: ZoneInfo, hour: int, minute: int) -> bool:
+def _session_due(
+    now: datetime,
+    tz: ZoneInfo,
+    hour: int,
+    minute: int,
+    *,
+    report_delay_minutes: int = 15,
+) -> bool:
+    """Fire once in a wide heartbeat window, 15 minutes after the local open."""
     local = now.astimezone(tz)
+    if local.weekday() >= 5:
+        return False
     opened = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    elapsed = (local - opened).total_seconds() / 60.0
+    report_at = opened + timedelta(minutes=report_delay_minutes)
+    elapsed = (local - report_at).total_seconds() / 60.0
     return 0.0 <= elapsed < 30.0
 
 
 def _session_events(now: datetime) -> list[dict[str, str]]:
     events: list[dict[str, str]] = []
-    # Tokyo 09:00 JST = 07:00 ICT.
+    if is_holiday_closed(now):
+        return events
+    # Tokyo 09:00 JST. Send a compact Asia pulse after the first 15 minutes.
     if _session_due(now, TOKYO, 9, 0):
-        events.append({"kind": "session", "name": "ASIA", "label": "🌏 ASIA OPEN"})
-    # London 08:00 local; zoneinfo handles DST.
+        events.append({"kind": "session", "name": "ASIA", "label": "🌏 ASIA SESSION PULSE"})
+    # London 08:00 local; the full deep dive is timed for 08:15 local.
     if _session_due(now, LONDON, 8, 0):
-        events.append({"kind": "session", "name": "LONDON", "label": "🇬🇧 LONDON OPEN"})
-    # New York cash/futures session reference: 09:30 local; zoneinfo handles DST.
+        events.append({"kind": "session", "name": "LONDON", "label": "🇬🇧 LONDON DEEP-DIVE"})
+    # New York 09:30 local; the full deep dive is timed for 09:45 local.
     if _session_due(now, NEW_YORK, 9, 30):
-        events.append({"kind": "session", "name": "NEW_YORK", "label": "🇺🇸 NEW YORK OPEN"})
+        events.append({"kind": "session", "name": "NEW_YORK", "label": "🇺🇸 NEW YORK DEEP-DIVE"})
     return events
 
 
@@ -279,13 +294,41 @@ def build_event_plan(
 
     signature = _market_signature(parsed, ai_result)
     previous = memory.get("last_signature")
-    if _is_material_structure_change(previous, signature):
-        local_date = current.astimezone(ICT).date().isoformat()
+    local_date = current.astimezone(ICT).date().isoformat()
+    sent = memory.get("sent") if isinstance(memory.get("sent"), dict) else {}
+    today_structure = [
+        (key, value)
+        for key, value in sent.items()
+        if str(key).startswith(f"structure:{local_date}:")
+    ]
+    try:
+        cooldown_minutes = int(os.environ.get("OI_DISCORD_STRUCTURE_COOLDOWN_MINUTES", "240"))
+    except (TypeError, ValueError):
+        cooldown_minutes = 240
+    cooldown_minutes = min(720, max(60, cooldown_minutes))
+    last_structure = _dt(memory.get("last_structure_alert_at"))
+    if last_structure is None:
+        sent_times = [_dt(value) for _, value in sent.items() if str(_).startswith("structure:")]
+        valid_times = [value for value in sent_times if value is not None]
+        last_structure = max(valid_times) if valid_times else None
+    cooldown_clear = (
+        last_structure is None
+        or (current - last_structure).total_seconds() >= cooldown_minutes * 60
+    )
+    # Keep Discord useful, not noisy: at most two text-only structure changes
+    # per Bangkok calendar day, with a four-hour default cooldown. If a deep
+    # dive succeeds in this heartbeat, its full report will coalesce the pulse.
+    if (
+        _is_material_structure_change(previous, signature)
+        and cooldown_clear
+        and len(today_structure) < 2
+    ):
         plan.append(
             {
                 "key": f"structure:{local_date}:{signature}",
                 "title": "🚨 MARKET STRUCTURE CHANGE",
                 "context": "STRUCTURE_CHANGE",
+                "signature": signature,
             }
         )
     return plan
@@ -317,6 +360,95 @@ def _context_note(item: dict[str, Any]) -> str:
         }.get(phase, phase.replace("_", " ").lower())
         parts.append(f"ขณะนี้อยู่ในช่วง{phase_label}")
     return " โดย" + " และ".join(parts) + "."
+
+
+def _compact_event_text(
+    parsed: dict[str, Any],
+    item: dict[str, Any],
+    decision: Any | None = None,
+) -> str:
+    """One-message text pulse for Asia, critical news and structure changes."""
+    context = str(item.get("context") or "").upper()
+    telemetry = getattr(decision, "telemetry", {}) or {}
+    action_name = str(getattr(decision, "action", "") or "").upper()
+    confidence = str(getattr(decision, "confidence", "") or "").upper()
+    truth = str(getattr(decision, "data_truth", "") or "").upper()
+    spot = telemetry.get("cfd") if isinstance(telemetry, dict) else None
+    futures = telemetry.get("fut") if isinstance(telemetry, dict) else None
+    spot = parsed.get("cfd_price") if spot is None else spot
+    futures = parsed.get("future_price") if futures is None else futures
+    price_line = (
+        f"CFD {_fmt_price(spot)} · Futures {_fmt_price(futures)}"
+        if spot is not None or futures is not None else "ราคาอ้างอิงยังไม่พร้อม"
+    )
+
+    if context in {"PRE_T15", "POST_T5", "BREAKING"}:
+        event = item.get("action") or {}
+        headline = str(event.get("headline") or event.get("title") or "ข่าวสำคัญ").strip()
+        phase = str(event.get("event_phase") or context).upper()
+        currency = str(event.get("currency") or event.get("ccy") or "").strip().upper()
+        source = str(event.get("source") or "").strip()
+        event_time = str(
+            event.get("event_time")
+            or event.get("scheduled_at_utc")
+            or event.get("scheduled_time")
+            or ""
+        ).strip()
+        calendar = event.get("calendar") if isinstance(event.get("calendar"), dict) else {}
+        values = []
+        for label, key in (("Actual", "actual"), ("Forecast", "forecast"), ("Previous", "previous")):
+            value = event.get(key)
+            if value in (None, ""):
+                value = calendar.get(key)
+            if value not in (None, ""):
+                values.append(f"{label} {value}")
+        phase_label = {
+            "PRE_T15": "ก่อนประกาศประมาณ 15 นาที",
+            "POST_T5": "หลังประกาศประมาณ 5 นาที",
+            "BREAKING": "ข่าวด่วน",
+        }.get(phase, phase)
+        lines = [
+            f"**{item.get('title') or '📰 IMPORTANT NEWS'}**",
+            f"**{headline}**" + (f" · {currency}" if currency else ""),
+            f"ระดับผลกระทบ: {str(event.get('impact_tier') or event.get('impact') or 'CRITICAL').upper()} · {phase_label}",
+        ]
+        if event_time:
+            lines.append(f"กำหนดการ: {event_time}")
+        if values:
+            lines.append(" · ".join(values))
+        if source:
+            lines.append(f"แหล่งข้อมูล: {source}")
+        gold_bias = str(event.get("gold_bias") or "").strip()
+        if gold_bias:
+            lines.append(f"มุมมองทองจาก metadata: {gold_bias}")
+        lines.extend([price_line, f"ข้อมูลตลาด: {truth or 'ไม่ระบุ'} · คำสั่งระบบ: {action_name or 'ไม่ระบุ'} · ความเชื่อมั่น: {confidence or 'ไม่ระบุ'}"])
+        lines.append("หมายเหตุ: ข่าวเป็น catalyst; รอการยืนยันจากราคา, USD และ Treasury yields ก่อนใช้แผน")
+        return "\n".join(lines)
+
+    if context == "STRUCTURE_CHANGE":
+        parts = str(item.get("signature") or "").split("|")
+        names = ("Structural bias", "Plan direction", "Price zone", "Gamma regime", "Liquidity", "Squeeze")
+        lines = [f"**{item.get('title') or '🚨 MARKET STRUCTURE CHANGE'}**"]
+        for name, value in zip(names, parts):
+            lines.append(f"{name}: {value}")
+        lines.extend([price_line, f"Data truth: {truth or 'UNKNOWN'} · Action: {action_name or 'WAIT'} · Confidence: {confidence or 'LOW'}"])
+        lines.append("นี่คือการเปลี่ยนสถานะที่มีนัยสำคัญ ไม่ใช่สัญญาณให้เปิดออเดอร์ทันที")
+        return "\n".join(lines)
+
+    # Asia is intentionally a short pulse; it does not carry the six-chart bundle.
+    decision_state = str(getattr(decision, "market_state", "") or "").strip()
+    option_state = getattr(decision, "options", {}) or {}
+    option_summary = option_state.get("summary") if isinstance(option_state, dict) else ""
+    lines = [
+        f"**{item.get('title') or '🌏 ASIA SESSION PULSE'}**",
+        price_line,
+        f"Market state: {decision_state or 'ยังไม่มีข้อสรุป'}",
+        f"Data truth: {truth or 'UNKNOWN'} · Action: {action_name or 'WAIT'} · Confidence: {confidence or 'LOW'}",
+    ]
+    if option_summary:
+        lines.append(str(option_summary))
+    lines.append("Full research packet จะส่งในรอบ London และ New York")
+    return "\n".join(lines)
 
 DISCORD_MESSAGE_LIMIT = 1900          # webhook hard limit is 2000 chars; keep headroom
 DISCORD_MAX_FILES = 10                # Discord allows up to 10 attachments per message
@@ -649,20 +781,9 @@ def send_event_updates(
     lifecycle_key = str(lifecycle_event.get("event_key") or "").strip()
     if lifecycle_key and lifecycle_key not in state["sent"]:
         try:
-            from src.plan_lifecycle_delivery import build_discord_lifecycle_payload
+            from src.plan_lifecycle_delivery import render_discord_lifecycle_update
 
-            payload = build_discord_lifecycle_payload(lifecycle_state or {})
-            event_type = str(payload.get("event_type") or "PLAN_UPDATE")
-            text = "\n".join([
-                "**🔄 Trade-plan lifecycle update**",
-                f"Event: `{event_type}`",
-                f"Plan: `{payload.get('plan_id')}`",
-                f"State: `{payload.get('previous_status')}` → `{payload.get('new_status')}`",
-                f"Route: `{payload.get('route')}` | Side: `{payload.get('side')}`",
-                f"Entry: `{payload.get('entry')}` | Current: `{payload.get('current_price')}`",
-                f"Hit TPs: `{payload.get('hit_tps')}` | R: `{payload.get('r_multiple')}`",
-                f"Evidence: `{payload.get('evidence')}`",
-            ])
+            text = render_discord_lifecycle_update(lifecycle_state or {})
             _post_webhook(_to_discord_markdown(text))
             state["sent"][lifecycle_key] = now.astimezone(UTC).isoformat()
             print(f"✅ Discord lifecycle delivered: {lifecycle_key}", flush=True)
@@ -677,6 +798,7 @@ def send_event_updates(
     )
     delivered: list[str] = []
 
+    decision = None
     try:
         # Build the canonical DecisionObject once; all customer cards consume it.
         decision = build_decision_object(parsed, ai_result)
@@ -740,27 +862,43 @@ def send_event_updates(
         key = str(item["key"])
         if key in state["sent"]:
             continue
-        if attach and require_bundle and missing_images:
-            # Do not acknowledge an event when its required chart package is
-            # incomplete. The next 15-minute heartbeat can retry the same event
-            # after rendering/data recovery.
-            continue
-        context = str(item["title"])
-        parts = [_format_header(parsed, context)]
-        note = _context_note(item)
-        if note:
-            parts.append(note)
-
-        for card_name, card_text in cards:
-            if not str(card_text or "").strip():
+        context = str(item.get("context") or "").upper()
+        if context == "STRUCTURE_CHANGE":
+            # Coalesce only when a full deep-dive actually succeeded in this
+            # same heartbeat. A held/failed deep-dive must not silence the pulse.
+            deep_dive_delivered = any(
+                str(scheduled.get("context") or "").upper() in {"LONDON", "NEW_YORK"}
+                and str(scheduled.get("key") or "") in delivered
+                for scheduled in plan
+            )
+            if deep_dive_delivered:
+                state["sent"][key] = now.astimezone(UTC).isoformat()
+                state["last_structure_alert_at"] = now.astimezone(UTC).isoformat()
+                print(
+                    f"⏭️ Discord structure pulse coalesced into scheduled deep-dive: {key}",
+                    flush=True,
+                )
                 continue
-            card_header = {
-                "analysis": "🟦 ภาพตลาดทองคำ",
-                "trade_plan": "🟩 แผนการซื้อขาย",
-                "macro_news": "🟨 ข่าวเศรษฐกิจที่ควรติดตาม",
-            }.get(card_name, card_name)
-            parts.append(f"**{card_header}**")
-            parts.append(_to_discord_markdown(str(card_text)))
+        detailed_report = context in {"LONDON", "NEW_YORK"}
+        if detailed_report and attach and require_bundle and missing_images:
+            # Hold only the scheduled deep-dive when its required chart bundle
+            # is incomplete. Compact event alerts remain deliverable.
+            continue
+
+        parts = [_format_header(parsed, str(item["title"]))]
+        if detailed_report:
+            for card_name, card_text in cards:
+                if not str(card_text or "").strip():
+                    continue
+                card_header = {
+                    "analysis": "🟦 ภาพตลาดทองคำ",
+                    "trade_plan": "🟩 แผนการซื้อขาย",
+                    "macro_news": "🟨 ข่าวเศรษฐกิจที่ควรติดตาม",
+                }.get(card_name, card_name)
+                parts.append(f"**{card_header}**")
+                parts.append(_to_discord_markdown(str(card_text)))
+        else:
+            parts.append(_compact_event_text(parsed, item, decision))
 
         chunks = _split_message("\n\n".join(x for x in parts if x))
         sent_chunks = 0
@@ -777,7 +915,7 @@ def send_event_updates(
                 break
             sent_chunks += 1
 
-        if delivery_complete and image_files:
+        if delivery_complete and detailed_report and image_files:
             for image_index, (image_name, image_data) in enumerate(image_files, start=1):
                 try:
                     label = f"📈 {image_index}/{len(image_files)} — {image_name.rsplit('.', 1)[0]}"
@@ -799,6 +937,8 @@ def send_event_updates(
             )
             continue
         state["sent"][key] = now.astimezone(UTC).isoformat()   # avoid re-sending part 1 next run
+        if key.startswith("structure:"):
+            state["last_structure_alert_at"] = now.astimezone(UTC).isoformat()
         delivered.append(key)
         print(f"✅ Discord delivered: {key}", flush=True)
 

@@ -172,6 +172,8 @@ def sync_trade_ledger(
         active_payload = {
             "plan_id": state.get("plan_id"),
             "status": status,
+            "execution_mode": state.get("execution_mode") or "OHLC_TRIGGER_PROXY",
+            "broker_confirmed": bool(state.get("broker_confirmed")),
             "order_type": state.get("order_type"),
             "created_at_ict": state.get("origin_as_of"),
             "triggered_at_ict": state.get("entry_hit_at"),

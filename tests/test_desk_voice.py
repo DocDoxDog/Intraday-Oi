@@ -22,14 +22,16 @@ def _card(monkeypatch, **extra):
 
 def test_desk_note_commits_to_a_side(monkeypatch):
     card = _card(monkeypatch)
-    assert "ผมอยู่ฝั่งขึ้น" in card
-    assert "ขาย Put รับของ" in card
+    assert "โครงสร้างระยะสั้นเอนขึ้น" in card
+    assert "Open Interest ฝั่ง Put เพิ่มขึ้น" in card
+    assert "ไม่ได้ระบุว่าใครเป็นผู้ซื้อ" in card
+    assert "ผมอยู่ฝั่ง" not in card
     assert "Entry" not in card
 
 
 def test_desk_note_without_price_does_not_guess(monkeypatch):
     card = _card(monkeypatch, cfd_price=None)
-    assert "ผมไม่เดา" in card
+    assert "ไม่มีราคาที่ผ่านการตรวจสอบ" in card
 
 
 def test_telegram_report_uses_desk_voice_and_news(monkeypatch):
@@ -42,8 +44,67 @@ def test_telegram_report_uses_desk_voice_and_news(monkeypatch):
                           "published_at": "2026-12-21T15:00:00+00:00"}],
     }
     analysis, _ = render_customer_report(parsed, {}, build_decision_object(parsed, {}))
-    assert "เพื่อนโต๊ะเทรด" in analysis and "Fed trigger talk" in analysis
+    assert "XAUUSD MARKET BRIEF" in analysis and "Fed trigger talk" in analysis
     assert "ANALYST COMPANION" not in analysis
+
+
+def test_daily_oi_snapshot_never_changes_directional_bias(monkeypatch):
+    from src.desk_voice import read_bias
+
+    decision = build_decision_object({
+        "cfd_price": 4330.0,
+        "future_price": 4340.0,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "raw_series": {
+            "strike_rows": [{"strike": 4320, "oiPutChange": 900}],
+            "market_state": {
+                "technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}},
+            },
+        },
+    }, {})
+    bias = read_bias(decision)
+
+    assert bias["side"] == "UP"
+    assert bias["score"] == 2.25
+    assert "ไม่ได้ระบุว่าใครเป็นผู้ซื้อ" in " ".join(bias["reads"])
+
+
+def test_desk_voice_uses_price_path_and_fresh_wall_reaction(monkeypatch):
+    monkeypatch.setenv("OI_CARD_STYLE", "desk")
+    parsed = {
+        "cfd_price": 4330.0,
+        "future_price": 4340.0,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "raw_series": {
+            "market_psychology": {
+                "price_journey": {
+                    "windows": {
+                        "1h": {"status": "VALID", "start_price": 4320.0, "end_price": 4330.0, "move": 10.0},
+                        "15m": {"status": "VALID", "start_price": 4327.0, "end_price": 4330.0, "move": 3.0},
+                        "5m": {"status": "VALID", "start_price": 4329.0, "end_price": 4330.0, "move": 1.0},
+                        "1m": {"status": "VALID", "start_price": 4329.5, "end_price": 4330.0, "move": 0.5, "data_age_seconds": 30},
+                    },
+                },
+                "fresh_wall_events": [{
+                    "wall": "CALL_WALL",
+                    "reaction": "REJECT_UP",
+                    "level": 4340.0,
+                    "age_m15_bars": 0,
+                    "fresh_for_intraday": True,
+                }],
+            },
+            "market_state": {
+                "gamma": {"net_gex": -1000000.0, "gamma_flip": 4325.0, "call_wall": 4340.0, "put_wall": 4300.0},
+                "technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}},
+            },
+        },
+    }
+    card = render_market_analysis_card(build_decision_object(parsed, {}))
+
+    assert "1 ชั่วโมง 4,320.00 → 4,330.00" in card
+    assert "15 นาที 4,327.00 → 4,330.00" in card
+    assert "ถูกปฏิเสธ" in card
+    assert "Dealer โดยตรง" in card
 
 
 def test_holidays_and_weekend_are_closed():
@@ -88,6 +149,7 @@ def test_invalid_price_keeps_snapshot_analysis_but_blocks_trade_levels(monkeypat
     parsed = {
         "cfd_price": 4330.0,
         "future_price": 4340.0,
+        "price_conversion": {"basis_aligned": True},
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "raw_series": {
             "data_truth": "INVALID",
@@ -108,8 +170,8 @@ def test_invalid_price_keeps_snapshot_analysis_but_blocks_trade_levels(monkeypat
 
     assert decision.data_truth == "INVALID"
     assert "บริบทจาก snapshot" in analysis and "ครึ่งบน" in analysis
-    assert "อ่านจาก trend/OI/IV ใน snapshot: เอนขึ้น" in analysis
-    assert "ขาย Put รับของ" in analysis
+    assert "อ่านจาก trend ใน snapshot: เอนขึ้น" in analysis
+    assert "Open Interest ฝั่ง Put เพิ่มขึ้น" in analysis
     assert "ไม่ใช่ราคาสด" in brief and "เอนขึ้น" in brief
     assert "NO TRADE — DATA INVALID" in ticket
     assert all(label not in ticket for label in ("Entry:", "SL:", "TP1:"))
