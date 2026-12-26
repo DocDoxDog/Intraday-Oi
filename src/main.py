@@ -574,10 +574,10 @@ def _runtime_degraded_alert(parsed: dict, runtime_quality: dict) -> str:
         "🚨 GOLD BOT — DATA DEGRADED\n"
         f"เวลา: {observed}\n"
         "สถานะ: หยุดส่ง Customer Analysis / Trade Plan ชั่วคราว\n"
-        f"FUT: {futures_text} · CFD: UNKNOWN\n"
+        f"XAU/USD (Twelve Data): {price_text}\n"
         f"สาเหตุหลัก: {issue_text}\n"
         f"คำเตือน: {warning_text}\n"
-        "การป้องกัน: ระบบไม่สร้างราคา CFD หรือระดับเข้า-ออกขึ้นมาเอง\n"
+        "การป้องกัน: ระบบไม่สร้างหรือใช้ราคาแทนจาก provider อื่น\n"
         "เส้นทางฉุกเฉิน: แจ้งเฉพาะ owner/admin เพื่อให้ตรวจ data provider และ heartbeat"
     )
 
