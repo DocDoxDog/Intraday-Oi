@@ -158,7 +158,7 @@ def load_market_ohlcv(
     """Read the canonical market_bars table using the legacy result shape."""
     query = (
         client.table("market_bars")
-        .select("instrument,timeframe,bar_time,open,high,low,close,volume,is_final")
+        .select("instrument,timeframe,bar_time,open,high,low,close,volume,is_final,provenance")
         .eq("source", "twelve_data")
         .eq("instrument", symbol)
         .eq("timeframe", timeframe.lower())
