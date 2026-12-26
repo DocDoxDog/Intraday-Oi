@@ -48,6 +48,52 @@ def _range_series(bars: list[dict[str, Any]]) -> list[float]:
     return values
 
 
+def _bars_in_cfd_basis(
+    parsed: dict[str, Any],
+    timeframe: str,
+) -> list[dict[str, Any]]:
+    """Project Twelve Data XAU/USD bars into CFD coordinates for wall comparison only.
+
+    Price Journey windows remain in the native OHLC source basis. Wall events
+    are withheld unless the run carries a finite, non-outlier spot-to-CFD
+    conversion; comparing raw spot candles with CFD option walls is invalid.
+    """
+    conversion = parsed.get("price_conversion") or {}
+    basis_filter = conversion.get("basis_filter") if isinstance(conversion, dict) else {}
+    if not isinstance(basis_filter, dict):
+        basis_filter = {}
+    if basis_filter.get("outlier") is True or basis_filter.get("stale_futures") is True:
+        return []
+
+    spot = _n(parsed.get("spot_price"))
+    cfd = _n(parsed.get("cfd_price"))
+    if spot is None or cfd is None:
+        return []
+    if spot <= 0 or cfd <= 0:
+        return []
+
+    source_age = _n(conversion.get("source_age_seconds"))
+    if source_age is not None and source_age > 180:
+        return []
+
+    shift = cfd - spot
+    projected = []
+    for row in _confirmed_bars(parsed, timeframe):
+        item = dict(row)
+        for key in ("open", "high", "low", "close"):
+            value = _n(item.get(key))
+            if value is None:
+                projected = []
+                break
+            item[key] = round(value + shift, 8)
+        if not projected and any(_n(item.get(key)) is None for key in ("open", "high", "low", "close")):
+            return []
+        item["price_basis"] = "CFD_EQUIVALENT_FROM_XAUUSD_SPOT"
+        item["basis_shift"] = round(shift, 8)
+        projected.append(item)
+    return projected
+
+
 def _wall_levels(parsed: dict[str, Any]) -> dict[str, float | None]:
     """Return walls in the canonical CFD coordinate."""
     raw = parsed.get("raw_series") or {}
@@ -1006,7 +1052,7 @@ def _attach_wall_outcomes(parsed: dict[str, Any], wall_events: list[dict[str, An
     except Exception:
         return wall_events
 
-    series_by_tf = {"m5": _confirmed_bars(parsed, "m5"), "m15": _confirmed_bars(parsed, "m15")}
+    series_by_tf = {"m5": _bars_in_cfd_basis(parsed, "m5"), "m15": _bars_in_cfd_basis(parsed, "m15")}
     for event in wall_events:
         reaction = str(event.get("reaction") or "").upper()
         expected_direction = {
@@ -1093,7 +1139,7 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
     # Wall events are calculated on M15 only. M5 remains a separate
     # execution/confirmation timeframe and must not be merged into the
     # structural wall-event stream.
-    m15_bars = _confirmed_bars(parsed, "m15")
+    m15_bars = _bars_in_cfd_basis(parsed, "m15")
     wall_events = _recent_wall_interactions(m15_bars, walls)
     wall_events = _attach_wall_outcomes(parsed, wall_events)
     wall_events, fresh_wall_events = _annotate_wall_event_freshness(
@@ -1145,13 +1191,15 @@ def build_market_psychology(parsed: dict[str, Any], history: dict[str, Any] | No
         "wall_migration": wall_migration,
         "evidence_contract": {
             "observable": [
-                "OHLC M1/M5/M15/H1 path",
+                "OHLC M1/M5/M15/H1 path in native XAU/USD source basis",
+                "Wall interactions only after verified XAU/USD-to-CFD basis alignment",
                 "wall levels / gamma regime",
                 "per-strike OI change",
                 "acceptance/rejection/sweep structure",
             ],
             "not_observable": [
                 "actual dealer inventory",
+            "CFD wall interaction when spot-to-CFD basis reference is unavailable",
                 "customer identity",
                 "option aggressor side when quote/trade initiation is absent",
             ],
