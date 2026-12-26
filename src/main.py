@@ -2194,37 +2194,62 @@ def run():
         }
         print(f"⚠️  Analysis audit failed (execution will remain conditional): {e}", file=sys.stderr)
 
-    # Last-mile Twelve Data refresh: freeze one canonical XAU/USD price snapshot for every delivery renderer.
-    # Revalidate the conditional plan against this exact market price before customer delivery.
-    try:
-        price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=120)
+    # Last-mile Twelve Data refresh: only request a live quote while the spot session is OPEN.
+    # A closed/close-only market must not turn its normal last-known price into a feed incident.
+    final_spot_market_status = market_status(
+        datetime.now(timezone.utc), "EXNESS_XAUUSD"
+    )
+    if final_spot_market_status != "OPEN":
+        from src.live_price_refresh import _block_new_entries
         from src.data_clock import apply_data_clock
         apply_data_clock(parsed)
-        print(
-            "    [latency] canonical Twelve Data price status={} price={} age={}s move={} "
-            "new_entries_allowed={}".format(
-                price_refresh.get("status"),
-                parsed.get("market_price"),
-                price_refresh.get("age_seconds", "UNKNOWN"),
-                price_refresh.get("move_points", "UNKNOWN"),
-                price_refresh.get("new_entries_allowed"),
-            ),
-            flush=True,
-        )
-    except Exception as price_refresh_error:
-        # Fail closed for fresh entries, but keep the observed OI/news evidence.
-        from src.live_price_refresh import _block_new_entries
-        _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
+        reason = "MARKET_CLOSED" if final_spot_market_status == "CLOSED" else "MARKET_CLOSE_ONLY"
+        _block_new_entries(ai_result, reason)
+        price_refresh = {
+            "status": "CLOSED_LAST_KNOWN" if final_spot_market_status == "CLOSED" else "CLOSE_ONLY",
+            "age_seconds": parsed.get("price_age_seconds"),
+            "new_entries_allowed": False,
+            "reason": reason,
+        }
         parsed.setdefault("raw_series", {})["late_price_refresh"] = {
-            "version": "delivery-price-v1",
-            "status": "FAILED",
-            "reason": "PRICE_REFRESH_UNAVAILABLE",
-            "error": type(price_refresh_error).__name__,
+            "version": "delivery-price-v2",
+            **price_refresh,
         }
         print(
-            f"🟠 Last-mile price refresh failed; new entries blocked: {price_refresh_error}",
-            file=sys.stderr,
+            f"    ⏸️ Final price refresh skipped: market status={final_spot_market_status}; "
+            "new entries blocked",
+            flush=True,
         )
+    else:
+        try:
+            price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=120)
+            from src.data_clock import apply_data_clock
+            apply_data_clock(parsed)
+            print(
+                "    [latency] canonical Twelve Data price status={} price={} age={}s move={} "
+                "new_entries_allowed={}".format(
+                    price_refresh.get("status"),
+                    parsed.get("market_price"),
+                    price_refresh.get("age_seconds", "UNKNOWN"),
+                    price_refresh.get("move_points", "UNKNOWN"),
+                    price_refresh.get("new_entries_allowed"),
+                ),
+                flush=True,
+            )
+        except Exception as price_refresh_error:
+            # Never keep or promote a stale prior-close quote into an entry.
+            from src.live_price_refresh import _block_new_entries
+            _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
+            parsed.setdefault("raw_series", {})["late_price_refresh"] = {
+                "version": "delivery-price-v1",
+                "status": "FAILED",
+                "reason": "PRICE_REFRESH_UNAVAILABLE",
+                "error": type(price_refresh_error).__name__,
+            }
+            print(
+                f"🟠 Last-mile price refresh failed; new entries blocked: {price_refresh_error}",
+                file=sys.stderr,
+            )
 
     # Re-run the authoritative gate against the exact final delivery snapshot.
     # The early analysis-time gate cannot authorize a later, different snapshot.
@@ -2241,7 +2266,18 @@ def run():
         market_state["data_health"] = build_data_health(parsed)
         if not final_runtime_quality.get("new_entries_allowed", False):
             issues = final_runtime_quality.get("issues") or []
-            reason = "PRICE_REFRESH_UNAVAILABLE" if any("PRICE" in item for item in issues) else "TWELVEDATA_OHLC_UNAVAILABLE"
+            if final_runtime_quality.get("market_status") == "CLOSED":
+                reason = "MARKET_CLOSED"
+            elif final_runtime_quality.get("market_status") == "CLOSE_ONLY":
+                reason = "MARKET_CLOSE_ONLY"
+            elif final_runtime_quality.get("market_price_status") == "REOPENING_PENDING":
+                reason = "PRICE_REOPENING_PENDING"
+            elif final_runtime_quality.get("market_price_status") == "STALE_MARKET_OPEN":
+                reason = "TWELVEDATA_PRICE_STALE"
+            elif any("PRICE" in item for item in issues):
+                reason = "PRICE_REFRESH_UNAVAILABLE"
+            else:
+                reason = "TWELVEDATA_OHLC_UNAVAILABLE"
             _block_new_entries(ai_result, reason)
             print("    🛑 Final Twelve Data gate blocked new entries: " + ", ".join(issues), file=sys.stderr)
     except Exception as final_gate_error:
