@@ -317,6 +317,25 @@ def format_compact_digest(
     if prices:
         lines.append("ราคา: " + " · ".join(prices))
 
+    voice = getattr(decision, "voice", {}) or {}
+    journey = voice.get("price_journey") if isinstance(voice, dict) else {}
+    windows = journey.get("windows") if isinstance(journey, dict) else {}
+    path_items = []
+    for key, label in (("1h", "1h"), ("15m", "15m"), ("5m", "5m"), ("1m", "1m")):
+        window = (windows or {}).get(key) or {}
+        if str(window.get("status") or "").upper() != "VALID":
+            continue
+        start, end, move = window.get("start_price"), window.get("end_price"), window.get("move")
+        try:
+            delta = float(move)
+            path_items.append(f"{label} {_show(start)}→{_show(end)} ({delta:+.2f})")
+        except (TypeError, ValueError):
+            continue
+    if path_items:
+        lines.append("เส้นทางราคา XAU/USD: " + " · ".join(path_items))
+    if voice.get("oi_is_daily_snapshot"):
+        lines.append("Positioning: OI Snapshot ใช้ดูโครงสร้างสะสม ไม่ระบุ aggressor หรือทิศทางคำสั่งระหว่างวัน")
+
     supports = [
         item for item in levels
         if isinstance(item, dict) and str(item.get("role") or "").upper() == "SUPPORT"
@@ -362,6 +381,9 @@ def format_compact_digest(
         gamma_parts.append(f"Gamma {gamma_regime}")
     if gamma_flip not in (None, ""):
         gamma_parts.append(f"Flip {_show(gamma_flip)}")
+    for key, label in (("put_wall", "Put Wall"), ("call_wall", "Call Wall")):
+        if options.get(key) not in (None, ""):
+            gamma_parts.append(f"{label} {_show(options.get(key))}")
     max_pain = options.get("max_pain") if isinstance(options, dict) else None
     if max_pain not in (None, ""):
         gamma_parts.append(f"Max Pain {_show(max_pain)}")

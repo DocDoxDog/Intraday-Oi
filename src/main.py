@@ -2500,12 +2500,12 @@ def run():
     try:
         cooldown_minutes = max(
             0,
-            int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "30")),
+            int(os.environ.get("OI_BOT_NOTIFICATION_COOLDOWN_MINUTES", "50")),
         )
     except (TypeError, ValueError):
-        cooldown_minutes = 30
+        cooldown_minutes = 50
         print(
-            "🟠 Invalid OI_BOT_NOTIFICATION_COOLDOWN_MINUTES; using 30 minutes",
+            "🟠 Invalid OI_BOT_NOTIFICATION_COOLDOWN_MINUTES; using 50 minutes",
             file=sys.stderr,
         )
     force_notify = os.environ.get("OI_BOT_FORCE_NOTIFY", "").strip().lower() in {"1", "true", "yes"}

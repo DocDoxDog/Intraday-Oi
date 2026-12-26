@@ -781,20 +781,9 @@ def send_event_updates(
     lifecycle_key = str(lifecycle_event.get("event_key") or "").strip()
     if lifecycle_key and lifecycle_key not in state["sent"]:
         try:
-            from src.plan_lifecycle_delivery import build_discord_lifecycle_payload
+            from src.plan_lifecycle_delivery import render_discord_lifecycle_update
 
-            payload = build_discord_lifecycle_payload(lifecycle_state or {})
-            event_type = str(payload.get("event_type") or "PLAN_UPDATE")
-            text = "\n".join([
-                "**🔄 Trade-plan lifecycle update**",
-                f"Event: `{event_type}`",
-                f"Plan: `{payload.get('plan_id')}`",
-                f"State: `{payload.get('previous_status')}` → `{payload.get('new_status')}`",
-                f"Route: `{payload.get('route')}` | Side: `{payload.get('side')}`",
-                f"Entry: `{payload.get('entry')}` | Current: `{payload.get('current_price')}`",
-                f"Hit TPs: `{payload.get('hit_tps')}` | R: `{payload.get('r_multiple')}`",
-                f"Evidence: `{payload.get('evidence')}`",
-            ])
+            text = render_discord_lifecycle_update(lifecycle_state or {})
             _post_webhook(_to_discord_markdown(text))
             state["sent"][lifecycle_key] = now.astimezone(UTC).isoformat()
             print(f"✅ Discord lifecycle delivered: {lifecycle_key}", flush=True)

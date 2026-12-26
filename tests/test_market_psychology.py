@@ -1,14 +1,27 @@
-from src.market_psychology import build_market_psychology
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from src.market_psychology import build_market_psychology, _price_journey
+
+
+def _stamp(minutes: int) -> str:
+    return (datetime(2026, 12, 7, tzinfo=timezone.utc) + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
 
 
 def _fixture():
     return {
         "cfd_price": 3760.0,
+        "spot_price": 3760.0,
         "future_price": 3780.0,
+        "price_conversion": {
+            "source_age_seconds": 0,
+            "basis_filter": {"outlier": False, "stale_futures": False},
+        },
         "technical_context": {
             "ohlcv": {
                 "m5": [
-                    {"bar_time": f"2026-12-07T00:{i:02d}:00Z", "open": 3720+i, "high": 3725+i, "low": 3718+i, "close": 3723+i}
+                    {"bar_time": _stamp(i), "open": 3720+i, "high": 3725+i, "low": 3718+i, "close": 3723+i}
                     for i in range(0, 120, 5)
                 ],
                 "m15": [
@@ -219,6 +232,121 @@ def test_zero_net_gex_is_neutral_not_negative_gamma():
 
     assert out["dealer"]["regime"] == "NEAR_ZERO_GAMMA"
     assert out["positioning_intent"]["strongest"]["dealer_regime"] == "NEAR_ZERO_GAMMA"
+
+
+def test_wall_interactions_require_and_apply_spot_to_cfd_basis_alignment():
+    from src.market_psychology import _bars_in_cfd_basis
+
+    payload = _fixture()
+    payload["cfd_price"] = 3762.0
+    payload["spot_price"] = 3760.0
+    bars = _bars_in_cfd_basis(payload, "m15")
+    assert bars
+    assert bars[-1]["close"] == pytest.approx(3724.0 + 105.0 + 2.0)
+    assert bars[-1]["price_basis"] == "CFD_EQUIVALENT_FROM_XAUUSD_SPOT"
+
+    payload.pop("spot_price")
+    assert _bars_in_cfd_basis(payload, "m15") == []
+
+
+def test_wall_interactions_fail_closed_on_stale_or_outlier_basis():
+    from src.market_psychology import build_market_psychology
+
+    payload = _fixture()
+    payload["observed_at"] = "2026-12-07T02:00:00Z"
+    payload["price_conversion"]["basis_filter"]["outlier"] = True
+    out = build_market_psychology(payload)
+    assert out["wall_events"] == []
+    assert out["fresh_wall_events"] == []
+
+
+def test_price_journey_builds_closed_m1_windows_without_lookahead():
+    payload = _fixture()
+    base = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    payload["observed_at"] = (base + timedelta(minutes=120, seconds=30)).isoformat()
+    payload["technical_context"]["ohlcv"]["m1"] = [
+        {
+            "bar_time": _stamp(i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+        }
+        for i in range(122)
+    ]
+
+    journey = _price_journey(payload)
+    one_minute = journey["windows"]["1m"]
+    one_hour = journey["windows"]["1h"]
+
+    assert one_minute["status"] == "VALID"
+    assert one_minute["bars"] == 1
+    assert one_minute["start_price"] == 219.0
+    assert one_minute["end_price"] == 220.0
+    assert one_minute["data_age_seconds"] == 30.0
+    assert one_hour["status"] == "VALID"
+    assert one_hour["bars"] == 60
+    assert one_hour["start_price"] == 160.0
+    assert one_hour["end_price"] == 220.0
+    assert one_hour["coverage_pct"] == 100.0
+
+
+def test_price_journey_marks_low_coverage_or_stale_m1_as_unavailable():
+    payload = _fixture()
+    base = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    payload["observed_at"] = (base + timedelta(minutes=120, hours=1)).isoformat()
+    payload["technical_context"]["ohlcv"]["m1"] = [
+        {
+            "bar_time": _stamp(i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+        }
+        for i in range(60, 68)
+    ]
+    journey = _price_journey(payload)
+    assert journey["windows"]["1h"]["status"] == "STALE"
+    assert journey["windows"]["1h"]["missing_bars"] > 0
+
+
+def test_price_journey_rejects_m1_windows_with_internal_gaps():
+    payload = _fixture()
+    base = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    payload["observed_at"] = (base + timedelta(minutes=120, seconds=30)).isoformat()
+    payload["technical_context"]["ohlcv"]["m1"] = [
+        {
+            "bar_time": _stamp(i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+        }
+        for i in range(60, 120)
+        if i != 90
+    ]
+
+    window = _price_journey(payload)["windows"]["1h"]
+    assert window["status"] == "PARTIAL"
+    assert window["coverage_pct"] < 100.0
+    assert window["reason"] == "MISSING_OR_GAPPED_M1_BARS"
+
+
+def test_price_journey_requires_an_as_of_clock_before_calling_m1_fresh():
+    payload = _fixture()
+    payload["technical_context"]["ohlcv"]["m1"] = [
+        {
+            "bar_time": _stamp(i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+        }
+        for i in range(120)
+    ]
+    window = _price_journey(payload)["windows"]["1m"]
+    assert window["status"] == "UNKNOWN"
+    assert window["reason"] == "AS_OF_TIME_MISSING"
 
 
 def test_positioning_intent_does_not_mix_cfd_and_futures_price_bases():
