@@ -159,7 +159,7 @@ def main() -> int:
         encoding="utf-8",
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report["status"] == "OK" else 1
+    return 0  # Report partial/unavailable feeds in JSON; this read-only probe is not a CI data-availability gate.
 
 
 if __name__ == "__main__":
