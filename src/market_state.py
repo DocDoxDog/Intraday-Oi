@@ -238,6 +238,13 @@ def _validated_option_walls(
     use the highest-OI source strike on the appropriate side. The fallback is
     explicitly labelled so the audit does not compare it to the raw GEX wall.
     """
+    conversion = parsed.get("price_conversion") or {}
+    if conversion.get("basis_aligned") is not True:
+        # QuikStrike walls are option/futures strike data, not live spot quotes.
+        # Do not overlay them on the Twelve Data spot coordinate without a
+        # same-source, independently validated conversion.
+        return None, None, "UNALIGNED_PRICE_BASIS", "UNALIGNED_PRICE_BASIS"
+
     raw = parsed.get("raw_series") or {}
     rows = raw.get("oi_positioning_rows") or raw.get("strike_rows") or []
 
@@ -297,9 +304,10 @@ def _levels(parsed: dict[str, Any]) -> dict[str, Any]:
     """
     raw = parsed.get("raw_series") or {}
     gex = raw.get("gex") or {}
+    conversion = parsed.get("price_conversion") or {}
     future = _num(parsed.get("future_price"))
-    cfd = _num(parsed.get("cfd_price"))
-    if future is None or cfd is None:
+    cfd = _num(parsed.get("market_price")) or _num(parsed.get("spot_price")) or _num(parsed.get("cfd_price"))
+    if conversion.get("basis_aligned") is not True or future is None or cfd is None:
         return {
             "version": None,
             "resistance_far": None,
@@ -445,8 +453,12 @@ def _gamma_state(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, A
 
     zones = raw.get("multi_expiry_gamma_zones") or {}
     future = _num(parsed.get("future_price"))
-    cfd = _num(parsed.get("cfd_price"))
-    to_cfd = lambda value: _cfd_level(value, future, cfd)
+    cfd = _num(parsed.get("market_price")) or _num(parsed.get("spot_price")) or _num(parsed.get("cfd_price"))
+    basis_aligned = (parsed.get("price_conversion") or {}).get("basis_aligned") is True
+    to_cfd = (lambda value: _cfd_level(value, future, cfd)) if basis_aligned else (lambda value: None)
+    raw_call_wall = _num(gex.get("call_wall"))
+    raw_put_wall = _num(gex.get("put_wall"))
+    raw_gamma_flip = _num(gex.get("gamma_flip"))
     call_wall, put_wall, call_wall_source, put_wall_source = _validated_option_walls(
         parsed,
         cfd=cfd,
@@ -466,6 +478,10 @@ def _gamma_state(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, A
         "negative_zone": to_cfd(zones.get("highest_negative_gamma")),
         "call_wall": call_wall,
         "put_wall": put_wall,
+        "gamma_flip_options_basis": raw_gamma_flip,
+        "call_wall_options_basis": raw_call_wall,
+        "put_wall_options_basis": raw_put_wall,
+        "options_level_basis": "ALIGNED_TO_TWELVE_DATA" if basis_aligned else "UNALIGNED_OPTIONS_STRIKE_COORDINATE",
         "call_wall_source": call_wall_source,
         "put_wall_source": put_wall_source,
         # Multi-expiry concentrations are evidence for acceleration/regime
@@ -544,8 +560,10 @@ def _decision_framework(
         "levels": levels,
         "history": history_state,
         "price": {
-            "futures": _num(parsed.get("future_price")),
-            "cfd": _num(parsed.get("cfd_price")),
+            "market": _num(parsed.get("market_price")) or _num(parsed.get("spot_price")),
+            "source": parsed.get("price_source"),
+            "timestamp": parsed.get("price_timestamp"),
+            "options_reference": _num(parsed.get("options_reference_price") or parsed.get("future_price")),
             "basis": _num(parsed.get("basis_diff")),
             "dte": _num(parsed.get("dte")),
         },
@@ -753,8 +771,10 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
             if isinstance(item, dict)
         ],
         "price": {
-            "futures": _num(parsed.get("future_price")),
-            "cfd": _num(parsed.get("cfd_price")),
+            "market": _num(parsed.get("market_price")) or _num(parsed.get("spot_price")),
+            "source": parsed.get("price_source"),
+            "timestamp": parsed.get("price_timestamp"),
+            "options_reference": _num(parsed.get("options_reference_price") or parsed.get("future_price")),
             "basis": _num(parsed.get("basis_diff")),
             "dte": _num(parsed.get("dte")),
         },
