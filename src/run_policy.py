@@ -100,6 +100,8 @@ def load_run_policy(environ: Mapping[str, str] | None = None, now: datetime | No
         slot=slot,
         notify=_bool_env(env, "OI_NOTIFY", True),
         persist_chain=persist_chain,
-        archive_images=_bool_env(env, "OI_ARCHIVE_IMAGES", False),
+        # Charts are ephemeral delivery artifacts; never archive them to
+        # Supabase Storage, regardless of legacy environment configuration.
+        archive_images=False,
         daily_checkpoint=auto_checkpoint or mode == "reconcile",
     )
