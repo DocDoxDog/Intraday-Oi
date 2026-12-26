@@ -1243,8 +1243,20 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     )
 
     source_freshness = dict(freshness)
-    source_freshness.setdefault("price", truth)
-    source_freshness.setdefault("options", truth)
+    runtime_sources = (raw.get("runtime_quality") or {}).get("source_freshness") or {}
+    price_health = str(runtime_sources.get("PRICE") or price_reference_quality or truth).upper()
+    ohlc_health = str(runtime_sources.get("OHLC") or "UNKNOWN").upper()
+    oi_health = str(runtime_sources.get("OPTIONS_OI") or "UNKNOWN").upper()
+    gex_health = str(runtime_sources.get("OPTIONS_GEX") or "UNKNOWN").upper()
+    source_freshness["price"] = price_health
+    source_freshness["ohlc"] = ohlc_health
+    source_freshness["options_oi"] = oi_health
+    source_freshness["options_gex"] = gex_health
+    source_freshness["options"] = (
+        "FRESH" if oi_health in {"AVAILABLE", "LIVE", "FRESH"} and gex_health in {"AVAILABLE", "LIVE", "FRESH"}
+        else "STALE" if "STALE" in {oi_health, gex_health}
+        else "PARTIAL"
+    )
     source_freshness.setdefault("news", truth)
     if price_reference:
         source_freshness["spot_reference"] = price_reference_quality
