@@ -14,6 +14,8 @@ from typing import Any, Callable
 
 import requests
 
+from .cme_products import get_cme_product, normalize_cme_product_symbol
+
 CME_GOLD_QUOTES_URL = "https://www.cmegroup.com/markets/metals/precious/gold/quotes"
 
 
@@ -100,7 +102,7 @@ def _parse_contract_month(value: str) -> str:
     return f"{match.group(1)} {match.group(2)}" if match else value.strip()
 
 
-def _parse_rows(html: str) -> list[CmeGoldContract]:
+def _parse_rows(html: str, product_symbol: str = "GC") -> list[CmeGoldContract]:
     parser = _TableParser()
     parser.feed(html)
     contracts: list[CmeGoldContract] = []
@@ -182,15 +184,19 @@ def _regime(cvol: float | None, cvol_change: float | None, dominant_change: floa
     return f"{price_state}_PRICE_{vol_state}"
 
 
-def fetch_cme_gold_snapshot(
+def fetch_cme_product_snapshot(
+    product_symbol: str,
     *,
     timeout_seconds: int = 15,
     fetcher: Callable[..., Any] = requests.get,
     observed_price: float | None = None,
 ) -> dict[str, Any]:
+    """Fetch a product-specific CME quotes page without mixing contract units."""
+    product = get_cme_product(product_symbol)
+    symbol = product["symbol"]
     fetched_at = datetime.now(timezone.utc).isoformat()
     response = fetcher(
-        CME_GOLD_QUOTES_URL,
+        product["quote_url"],
         timeout=timeout_seconds,
         headers={
             "User-Agent": "Mozilla/5.0 (compatible; Intraday-Oi-CME/1.0)",
@@ -200,10 +206,11 @@ def fetch_cme_gold_snapshot(
     response.raise_for_status()
     html = str(getattr(response, "text", "") or "")
     if len(html) < 200:
-        raise ValueError("CME_PAGE_TOO_SHORT")
-    contracts = _parse_rows(html)
+        raise ValueError(f"CME_{symbol}_PAGE_TOO_SHORT")
+
+    contracts = _parse_rows(html, product_symbol=symbol)
     if not contracts:
-        raise ValueError("CME_GOLD_CONTRACT_ROWS_NOT_FOUND")
+        raise ValueError(f"CME_{symbol}_CONTRACT_ROWS_NOT_FOUND")
 
     with_volume = [c for c in contracts if (c.volume or 0) > 0]
     nearest = with_volume[0] if with_volume else contracts[0]
@@ -233,53 +240,107 @@ def fetch_cme_gold_snapshot(
         curve_regime = "FLAT"
 
     rollover_ratio = (
-        (nearest.volume / dominant.volume)
+        nearest.volume / dominant.volume
         if nearest.volume is not None and dominant.volume not in (None, 0)
         else None
     )
-    cvol, cvol_change, _ = _cvol(re.sub(r"<[^>]+>", " ", html))
+    page_text = re.sub(r"<[^>]+>", " ", html)
+    cvol, cvol_change, _ = _cvol(page_text)
     price_vol_regime = _regime(cvol, cvol_change, dominant.change)
-
     anchor_diff = (
         round(dominant.last - float(observed_price), 6)
         if observed_price is not None and dominant.last is not None
         else None
     )
 
-    return CmeGoldSnapshot(
-        source="CME_GOLD_QUOTES",
-        fetched_at=fetched_at,
-        page_updated_at=_page_updated(re.sub(r"<[^>]+>", " ", html)),
-        nearest_contract=asdict(nearest) if nearest else None,
-        dominant_contract=asdict(dominant) if dominant else None,
-        cvol=cvol,
-        cvol_change=cvol_change,
-        curve_delta=curve_delta,
-        curve_regime=curve_regime,
-        rollover_ratio=rollover_ratio,
-        price_vol_regime=price_vol_regime,
-        anchor_diff=anchor_diff,
-    ).as_dict()
+    return {
+        "source": "CME_GOLD_QUOTES" if symbol == "GC" else f"CME_{symbol}_QUOTES",
+        "product_symbol": symbol,
+        "product_name": product["name"],
+        "asset_class": product["asset_class"],
+        "exchange": product["exchange"],
+        "contract_unit": product["contract_unit"],
+        "price_unit": product["price_unit"],
+        "role": "SUPPLEMENTAL_CME_CROSS_ASSET_REFERENCE",
+        "fetched_at": fetched_at,
+        "page_updated_at": _page_updated(page_text),
+        "nearest_contract": asdict(nearest) if nearest else None,
+        "dominant_contract": asdict(dominant) if dominant else None,
+        "cvol": cvol,
+        "cvol_change": cvol_change,
+        "curve_delta": curve_delta,
+        "curve_regime": curve_regime,
+        "rollover_ratio": rollover_ratio,
+        "price_vol_regime": price_vol_regime,
+        "anchor_diff": anchor_diff,
+    }
 
+
+def fetch_cme_gold_snapshot(
+    *,
+    timeout_seconds: int = 15,
+    fetcher: Callable[..., Any] = requests.get,
+    observed_price: float | None = None,
+) -> dict[str, Any]:
+    """Backward-compatible Gold wrapper."""
+    return fetch_cme_product_snapshot(
+        "GC",
+        timeout_seconds=timeout_seconds,
+        fetcher=fetcher,
+        observed_price=observed_price,
+    )
 
 def enrich_parsed_with_cme(parsed: dict[str, Any]) -> dict[str, Any]:
+    """Attach Gold plus independent Silver/WTI quote references.
+
+    SI and CL remain supplemental, status-bearing cross-asset context. They are
+    never converted with the Gold spot basis or used to alter Gold execution.
+    """
     observed_price = parsed.get("future_price")
     try:
         observed_price = float(observed_price) if observed_price is not None else None
     except (TypeError, ValueError):
         observed_price = None
-    try:
-        snapshot = fetch_cme_gold_snapshot(observed_price=observed_price)
-    except Exception as exc:
-        print(f"⚠️  CME Gold reference scrape unavailable: {type(exc).__name__}: {exc}")
-        return parsed
 
-    parsed.setdefault("raw_series", {})["cme_gold"] = snapshot
+    raw = parsed.setdefault("raw_series", {})
+    try:
+        raw["cme_gold"] = fetch_cme_gold_snapshot(observed_price=observed_price)
+    except Exception as exc:
+        raw["cme_gold"] = {
+            "source": "CME_GC_QUOTES",
+            "product_symbol": "GC",
+            "status": "ERROR",
+            "error": type(exc).__name__,
+            "role": "SUPPLEMENTAL_CME_REFERENCE",
+        }
+        print(f"⚠️  CME Gold reference scrape unavailable: {type(exc).__name__}: {exc}")
+
+    related: dict[str, Any] = {}
+    for symbol in ("SI", "CL"):
+        try:
+            related[symbol] = {
+                **fetch_cme_product_snapshot(symbol, timeout_seconds=12),
+                "status": "OK",
+            }
+        except Exception as exc:
+            related[symbol] = {
+                "product_symbol": symbol,
+                "product_name": get_cme_product(symbol)["name"],
+                "status": "ERROR",
+                "error": type(exc).__name__,
+                "role": "SUPPLEMENTAL_CME_CROSS_ASSET_REFERENCE",
+            }
+            print(
+                f"⚠️  CME {symbol} cross-asset quote unavailable: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
+    raw["cme_related_products"] = related
     return parsed
 
 
 __all__ = [
     "CME_GOLD_QUOTES_URL",
     "fetch_cme_gold_snapshot",
+    "fetch_cme_product_snapshot",
     "enrich_parsed_with_cme",
 ]
