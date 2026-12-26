@@ -63,7 +63,9 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
         or evidence.get("execution_mode")
         or "OHLC_TRIGGER_PROXY"
     ).upper()
-    broker_confirmed = execution_mode == "BROKER_CONFIRMED" and bool(state.get("broker_confirmed", True))
+    broker_fill_confirmed = execution_mode == "BROKER_CONFIRMED" and bool(state.get("broker_confirmed", False))
+    broker_order_reported = execution_mode == "BROKER_CONFIRMED" and bool(state.get("broker_order_reported", False))
+    broker_event_confirmed = broker_fill_confirmed or broker_order_reported
     plan_id = str(state.get("plan_id") or event.get("plan_id") or "")[-8:]
     event_type = str(event.get("event_type") or state.get("lifecycle_status") or "UPDATE").upper()
     status = str(state.get("status") or "UNKNOWN").upper()
@@ -95,25 +97,42 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
         "INVALIDATED": "แผนถูกยกเลิกก่อนมี Fill",
         "EXPIRED": "คำสั่งหมดอายุ",
         "PLAN_CLOSED": "ปิดแผน",
+        "ORDER_SUBMITTED": "ส่งคำสั่งไปยัง Broker แล้ว",
+        "ORDER_ACCEPTED": "Broker รับคำสั่งแล้ว — รอ Fill",
+        "ORDER_REJECTED": "Broker ปฏิเสธคำสั่ง",
+        "ORDER_CANCELLED": "Broker ยืนยันการยกเลิกคำสั่ง",
+        "ORDER_EXPIRED": "คำสั่งหมดอายุที่ Broker",
     }
-    headline = (broker_labels if broker_confirmed else paper_labels).get(event_type, event_type)
+    headline = (broker_labels if broker_event_confirmed else paper_labels).get(event_type, event_type)
     executed_targets = state.get("executed_targets") or []
     target_indices = {
         int(row.get("target_index"))
         for row in executed_targets
         if isinstance(row, dict) and row.get("target_index") is not None
     }
-    if broker_confirmed and event_type.startswith("TP") and event_type.endswith("_HIT"):
+    if broker_fill_confirmed and event_type.startswith("TP") and event_type.endswith("_HIT"):
         try:
             required_target = int(event_type[2:event_type.index("_")])
         except (TypeError, ValueError):
             required_target = None
         if required_target is not None and required_target not in target_indices:
             headline = "Broker ยืนยันการปิดบางส่วน แต่ยังจับคู่กับ TP ตามแผนไม่ได้"
-    if broker_confirmed and event_type == "SL_HIT" and str(state.get("closed_by") or "").upper() != "SL":
+    if broker_fill_confirmed and event_type == "SL_HIT" and str(state.get("closed_by") or "").upper() != "SL":
         headline = "Broker มีการเปลี่ยนสถานะ แต่ยังไม่มีหลักฐานยืนยันว่าออกด้วย Stop Loss"
 
-    if broker_confirmed:
+    if broker_order_reported and not broker_fill_confirmed:
+        order_id = str(state.get("broker_order_id") or "ไม่ระบุ")
+        requested = state.get("requested_volume")
+        filled = state.get("filled_volume") or 0
+        remaining = state.get("remaining_volume")
+        proof = f"Order {order_id} · status {status} · ยังไม่มี Deal Fill ที่ยืนยัน"
+        refs = f"Client Order {state.get('client_order_id') or 'ไม่ระบุ'}"
+        volume_line = f"Requested {requested or '—'} lot · Filled {filled} lot · Remaining {remaining if remaining is not None else '—'} lot"
+        pnl_line = "ยังไม่มี Position Fill หรือ Realized P&L"
+        target_lines = []
+        mode_line = "BROKER ORDER STATUS CONFIRMED — ยังไม่ใช่ Position Fill"
+        price_line = f"ราคาอ้างอิงล่าสุด {_fmt(current)}"
+    elif broker_fill_confirmed:
         order_id = str(state.get("broker_order_id") or "ไม่ระบุ")
         position_id = str(state.get("broker_position_id") or "ไม่ระบุ")
         entry_price = _fmt(state.get("avg_fill_price") or state.get("avg_entry_price"))
@@ -133,7 +152,8 @@ def render_telegram_lifecycle_update(state: dict[str, Any]) -> str:
             pnl_line += f" · Floating {_fmt(floating)} {currency}".rstrip()
         target_lines = _target_lines(executed_targets)
         mode_line = "Execution Source: BROKER_CONFIRMED"
-        price_line = f"ราคาล่าสุด {_fmt(current)} · Realized R={state.get('realized_r_multiple', 'ยังไม่คำนวณ')}"
+        realized_r = state.get("realized_r_multiple")
+        price_line = f"ราคาล่าสุด {_fmt(current)} · Realized R={realized_r if realized_r is not None else 'ยังไม่คำนวณ'}"
     else:
         plan_entry = _fmt(state.get("entry"))
         proof = f"Entry ตามแผน {plan_entry} · เวลา OHLC แตะ {_time_text(state.get('entry_hit_at'))}"
@@ -163,7 +183,12 @@ def build_discord_lifecycle_payload(state: dict[str, Any]) -> dict[str, Any]:
         "plan_id": state.get("plan_id") or event.get("plan_id"),
         "execution_mode": state.get("execution_mode") or (event.get("evidence") or {}).get("execution_mode") or "OHLC_TRIGGER_PROXY",
         "broker_confirmed": bool(state.get("broker_confirmed")),
+        "broker_order_reported": bool(state.get("broker_order_reported")),
         "broker_order_id": state.get("broker_order_id"),
+        "client_order_id": state.get("client_order_id"),
+        "order_status": state.get("status"),
+        "requested_volume": state.get("requested_volume"),
+        "remaining_volume": state.get("remaining_volume"),
         "broker_position_id": state.get("broker_position_id"),
         "avg_fill_price": state.get("avg_fill_price"),
         "first_fill_at": state.get("first_fill_at"),
