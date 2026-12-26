@@ -153,7 +153,7 @@ def record_news_revisions(client: Any, items: list[dict[str, Any]]) -> int:
 def price_change(bars: list[dict[str, Any]], event: datetime, minutes: int) -> float | None:
     """Close-to-close move on M5 bars (timestamps are bar opens). None across gaps."""
     step = timedelta(minutes=5)
-    closes = {t: float(b["close"]) for b in bars if (t := _time(b.get("ts_utc"))) and b.get("close") is not None}
+    closes = {t: float(b["close"]) for b in bars if (t := _time(b.get("bar_time") or b.get("ts_utc"))) and b.get("close") is not None}
 
     def close_at(moment: datetime) -> float | None:
         found = [t for t in closes if moment - step * 2 < t <= moment - step]
@@ -184,18 +184,28 @@ def record_news_reactions(client: Any, *, now: datetime | None = None, symbol: s
         if event is None:
             continue
         if event not in cache:
-            cache[event] = (
-                client.table("market_ohlcv")
-                .select("ts_utc,close")
-                .eq("symbol", symbol)
-                .eq("timeframe", "m5")
-                .eq("is_closed", True)
-                .gte("ts_utc", (event - timedelta(minutes=15)).isoformat())
-                .lte("ts_utc", (event + timedelta(minutes=max(HORIZONS_MINUTES))).isoformat())
-                .execute()
-                .data
-                or []
-            )
+            # Market reactions use the same canonical Twelve Data spot bars
+            # persisted by the live pipeline. No legacy market_ohlcv mirror.
+            instruments = list(dict.fromkeys([symbol, "XAU/USD", "XAUUSD"]))
+            bars: list[dict[str, Any]] = []
+            for instrument in instruments:
+                bars = (
+                    client.table("market_bars")
+                    .select("bar_time,close")
+                    .eq("source", "twelve_data")
+                    .eq("instrument", instrument)
+                    .eq("timeframe", "m5")
+                    .eq("is_final", True)
+                    .gte("bar_time", (event - timedelta(minutes=15)).isoformat())
+                    .lte("bar_time", (event + timedelta(minutes=max(HORIZONS_MINUTES))).isoformat())
+                    .order("bar_time")
+                    .execute()
+                    .data
+                    or []
+                )
+                if bars:
+                    break
+            cache[event] = bars
         for minutes in HORIZONS_MINUTES:
             if event + timedelta(minutes=minutes) > now:
                 continue
