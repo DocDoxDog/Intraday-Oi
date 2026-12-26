@@ -175,16 +175,26 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
     status = "BLOCKED" if issues else (
         "CLOSED_LAST_KNOWN" if market_closed else "PASS"
     )
+    ohlc_last_known = any(
+        warning.startswith("TWELVEDATA_OHLC_") and warning.endswith("_LAST_KNOWN")
+        for warning in warnings
+    )
+    ohlc_freshness = (
+        "MISSING" if not ohlcv
+        else "LAST_KNOWN" if ohlc_last_known
+        else "STALE" if any(issue.startswith("TWELVEDATA_OHLC_") for issue in issues)
+        else "FRESH"
+    )
     return {
         "version": "runtime-quality-v3",
         "status": status,
         "market_status": session_status,
         "freshness_state": (
             "LIVE" if market_open and not issues
-            else "STALE_MARKET_OPEN" if market_open and issues
+            else "REOPENING_PENDING" if market_open and provider_status == "REOPENING_PENDING"
+            else "STALE_MARKET_OPEN" if market_open
             else "CLOSED_LAST_KNOWN" if market_closed and not issues
-            else "FEED_UNAVAILABLE" if issues
-            else "REOPENING_PENDING"
+            else "FEED_UNAVAILABLE"
         ),
         "delivery_allowed": not issues,
         "new_entries_allowed": not issues and market_open,
@@ -203,7 +213,7 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         },
         "source_freshness": {
             "PRICE": "FRESH" if price is not None and source in {"twelve_data", "twelvedata"} and price_age_seconds is not None and price_age_seconds <= max_price_age_seconds else "LAST_KNOWN" if price is not None and market_closed else "STALE" if price is not None else "MISSING",
-            "OHLC": "FRESH" if bool(ohlcv) and ohlc_age_seconds is not None and not any(issue.startswith("TWELVEDATA_OHLC_") for issue in issues) else "STALE" if bool(ohlcv) else "MISSING",
+            "OHLC": ohlc_freshness,
             "OPTIONS_OI": "AVAILABLE" if oi_available else "MISSING",
             "OPTIONS_GEX": "AVAILABLE" if gex_available else "MISSING",
         },
