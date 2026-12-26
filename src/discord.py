@@ -785,14 +785,26 @@ def send_event_updates(
 
             payload = build_discord_lifecycle_payload(lifecycle_state or {})
             event_type = str(payload.get("event_type") or "PLAN_UPDATE")
+            broker_confirmed = bool(payload.get("broker_confirmed")) and str(payload.get("execution_mode") or "").upper() == "BROKER_CONFIRMED"
+            if broker_confirmed:
+                execution_line = "BROKER CONFIRMED — แสดงจาก event ของโบรกเกอร์"
+                fill_line = f"Avg Fill: `{payload.get('avg_fill_price')}` | First Fill: `{payload.get('first_fill_at')}`"
+                id_line = f"Order: `{payload.get('broker_order_id')}` | Position: `{payload.get('broker_position_id')}`"
+            else:
+                execution_line = "PAPER PATH ONLY — OHLC แตะระดับ ไม่ใช่หลักฐานว่าเกิด Fill หรือปิดสถานะจริง"
+                fill_line = "Broker Fill: NOT CONFIRMED"
+                id_line = "Broker Order/Position ID: NOT AVAILABLE"
             text = "\n".join([
                 "**🔄 Trade-plan lifecycle update**",
+                execution_line,
                 f"Event: `{event_type}`",
                 f"Plan: `{payload.get('plan_id')}`",
                 f"State: `{payload.get('previous_status')}` → `{payload.get('new_status')}`",
                 f"Route: `{payload.get('route')}` | Side: `{payload.get('side')}`",
-                f"Entry: `{payload.get('entry')}` | Current: `{payload.get('current_price')}`",
-                f"Hit TPs: `{payload.get('hit_tps')}` | R: `{payload.get('r_multiple')}`",
+                fill_line,
+                id_line,
+                f"Entry plan: `{payload.get('entry')}` | Current: `{payload.get('current_price')}`",
+                f"Paper TP touches: `{payload.get('hit_tps')}` | R: `{payload.get('r_multiple')}`",
                 f"Evidence: `{payload.get('evidence')}`",
             ])
             _post_webhook(_to_discord_markdown(text))
