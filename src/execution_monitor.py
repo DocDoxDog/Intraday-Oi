@@ -27,7 +27,8 @@ EVENT_TYPES = frozenset({
 DEAL_ENTRY_TYPES = frozenset({"IN", "OUT", "OUT_BY", "INOUT"})
 ORDER_TERMINAL = frozenset({"ORDER_REJECTED", "ORDER_CANCELLED", "ORDER_EXPIRED"})
 TP_REASONS = frozenset({"TP", "TAKE_PROFIT", "DEAL_REASON_TP"})
-SL_REASONS = frozenset({"SL", "STOP_LOSS", "DEAL_REASON_SL", "STOP_OUT", "SO"})
+SL_REASONS = frozenset({"SL", "STOP_LOSS", "DEAL_REASON_SL"})
+STOP_OUT_REASONS = frozenset({"STOP_OUT", "SO"})
 MANUAL_EXIT_REASONS = frozenset({"CLIENT", "MOBILE", "WEB", "EXPERT", "MANUAL"})
 
 
@@ -138,7 +139,11 @@ def normalize_execution_event(payload: dict[str, Any]) -> dict[str, Any]:
         "source": _text(payload.get("source")).upper() or "BROKER_ADAPTER",
     }
 
-    if event_type.startswith("ORDER_") and not event["broker_order_id"]:
+    if event_type == "ORDER_SUBMITTED" and not (
+        event["broker_order_id"] or event["client_order_id"]
+    ):
+        raise ExecutionEventError("ORDER_SUBMITTED requires broker_order_id or client_order_id")
+    if event_type in {"ORDER_ACCEPTED", "ORDER_REJECTED", "ORDER_CANCELLED", "ORDER_EXPIRED"} and not event["broker_order_id"]:
         raise ExecutionEventError(f"{event_type} requires broker_order_id")
     if event_type == "DEAL":
         if not event["broker_deal_id"]:
@@ -172,6 +177,8 @@ def normalize_execution_event(payload: dict[str, Any]) -> dict[str, Any]:
         event["reason"] = "TP"
     elif event.get("reason") in SL_REASONS:
         event["reason"] = "SL"
+    elif event.get("reason") in STOP_OUT_REASONS:
+        event["reason"] = "STOP_OUT"
     elif event.get("reason") in MANUAL_EXIT_REASONS:
         event["reason"] = "MANUAL"
     event["event_key"] = f"{broker}:{account_alias}:{broker_event_id}"
@@ -221,6 +228,9 @@ def aggregate_order_events(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
     last_fill_at = None
     status = "UNKNOWN"
     order_type = None
+    submitted_at = None
+    accepted_at = None
+    terminal_at = None
     plan_id = first.get("plan_id")
     client_order_id = first.get("client_order_id")
     side = first.get("side")
@@ -232,14 +242,19 @@ def aggregate_order_events(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
         side = row.get("side") or side
         if row["event_type"] == "ORDER_SUBMITTED":
             status = "SUBMITTED"
+            submitted_at = submitted_at or row["occurred_at"]
         elif row["event_type"] == "ORDER_ACCEPTED":
             status = "WORKING"
+            accepted_at = accepted_at or row["occurred_at"]
         elif row["event_type"] == "ORDER_REJECTED":
             status = "REJECTED"
+            terminal_at = row["occurred_at"]
         elif row["event_type"] == "ORDER_CANCELLED":
             status = "CANCELLED"
+            terminal_at = row["occurred_at"]
         elif row["event_type"] == "ORDER_EXPIRED":
             status = "EXPIRED"
+            terminal_at = row["occurred_at"]
         elif row["event_type"] == "DEAL" and row["deal_entry"] == "IN":
             volume, price = float(row["volume"]), float(row["price"])
             filled += volume
@@ -278,6 +293,9 @@ def aggregate_order_events(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "avg_fill_price": round(average_fill, 8) if average_fill is not None else None,
         "first_fill_at": first_fill_at,
         "last_fill_at": last_fill_at,
+        "submitted_at": submitted_at,
+        "accepted_at": accepted_at,
+        "terminal_at": terminal_at,
         "status": status,
         "execution_mode": "BROKER_CONFIRMED",
         "broker_confirmed": filled > 0,
