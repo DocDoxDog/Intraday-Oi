@@ -35,7 +35,7 @@ SNAPSHOT_COLUMNS = {
     "put_volume", "call_volume", "vol", "vol_chg", "delta_levels",
     "raw_series", "product", "asset_code", "spot_price", "basis_diff", "cfd_price",
     "price_conversion", "technical_context", "ai_summary",
-    "gamma_table_full_path", "gamma_table_full_url", "dte_low_cofidence",
+    "dte_low_cofidence",
 }
 
 
