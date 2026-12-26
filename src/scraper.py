@@ -995,25 +995,50 @@ def diagnose_quikstrike_products(
                         record["status"] = "PRODUCT_LINK_AMBIGUOUS"
                         continue
                     product_links.first.click(force=True, timeout=15_000)
-                    page.wait_for_timeout(2_000)
-
-                    heading_locator = page.locator(".viewheader-info h3")
-                    heading = (
-                        heading_locator.first.inner_text(timeout=3_000).strip()
-                        if heading_locator.count() else ""
-                    )
-                    active_menu = _visible_product_menu_state(page)
-                    current_selected = [
-                        str(item.get("text") or "").strip()
-                        for item in active_menu.get("product_labels") or []
-                        if item.get("selected")
-                    ]
+                    heading = ""
+                    selector_label = ""
+                    page_title = ""
+                    current_selected = []
+                    active_menu = {}
+                    # Wait for either the product heading or selector label to update.
+                    for _ in range(24):
+                        page.wait_for_timeout(500)
+                        try:
+                            heading_locator = page.locator(".viewheader-info h3")
+                            heading = (heading_locator.first.inner_text(timeout=1_000) or "").strip() if heading_locator.count() else ""
+                        except Exception:
+                            heading = ""
+                        try:
+                            label_locator = page.locator("#ctl11_hlProductText")
+                            selector_label = (label_locator.first.inner_text(timeout=1_000) or "").strip() if label_locator.count() else ""
+                        except Exception:
+                            selector_label = ""
+                        try:
+                            page_title = (page.title() or "").strip()
+                        except Exception:
+                            page_title = ""
+                        if expected_fragment.lower() in heading.lower() or expected_fragment.lower() in selector_label.lower():
+                            break
+                    try:
+                        active_menu = _visible_product_menu_state(page)
+                        current_selected = [
+                            str(item.get("text") or "").strip()
+                            for item in active_menu.get("product_labels") or []
+                            if item.get("selected")
+                        ]
+                    except Exception:
+                        active_menu = {}
+                        current_selected = []
                     record["selected_product_label"] = target_label
                     record["active_selected_labels"] = current_selected[:10]
+                    record["selector_label"] = selector_label[:160]
                     record["page_heading"] = heading[:240]
-                    identity_selected = any(
-                        target_label.lower() == value.lower()
-                        for value in current_selected
+                    record["page_title"] = page_title[:160]
+                    record["page_url_path"] = urlsplit(page.url).path[:180]
+                    identity_selected = (
+                        any(target_label.lower() == value.lower() for value in current_selected)
+                        or expected_fragment.lower() in heading.lower()
+                        or expected_fragment.lower() in selector_label.lower()
                     )
                     record["selector_identity_confirmed"] = identity_selected
 
@@ -1072,6 +1097,7 @@ def diagnose_quikstrike_products(
                     }
                     heading_matches = (
                         expected_fragment.lower() in heading.lower()
+                        or expected_fragment.lower() in selector_label.lower()
                         or any(expected_fragment.lower() in value.lower() for value in current_selected)
                     )
                     has_chart = bool(strike_rows or record["oi_chart"]["point_count"])
