@@ -488,6 +488,31 @@ def load_order_events(client: Any, broker: str, account_alias: str, order_id: st
     return list(result.data or [])
 
 
+def load_active_execution_positions(
+    client: Any,
+    *,
+    instrument: str | None = None,
+    broker: str | None = None,
+    account_alias: str | None = None,
+) -> list[dict[str, Any]]:
+    """Read open broker-confirmed positions without mixing paper-path states."""
+    query = (
+        client.table("trade_execution_positions")
+        .select("*")
+        .in_("status", ["OPEN", "PARTIALLY_CLOSED", "RECONCILIATION_REQUIRED"])
+        .order("updated_at", desc=True)
+        .limit(200)
+    )
+    if instrument:
+        query = query.eq("instrument", instrument.upper())
+    if broker:
+        query = query.eq("broker", broker.upper())
+    if account_alias:
+        query = query.eq("account_alias", account_alias)
+    result = query.execute()
+    return list(result.data or [])
+
+
 def refresh_execution_projections(
     client: Any,
     event: dict[str, Any],
@@ -512,13 +537,16 @@ def refresh_execution_projections(
     if position_id:
         rows = load_position_events(client, broker, alias, position_id)
         targets: list[float] = []
-        plan_id = event.get("plan_id")
-        if plan_id:
+        linked_plan_id = event.get("plan_id") or next(
+            (row.get("plan_id") for row in rows if row.get("plan_id")),
+            None,
+        )
+        if linked_plan_id:
             try:
                 plan_result = (
                     client.table("trade_plan_journal")
                     .select("targets")
-                    .eq("plan_id", plan_id)
+                    .eq("plan_id", linked_plan_id)
                     .limit(1)
                     .execute()
                 )
@@ -571,6 +599,7 @@ __all__ = [
     "ExecutionEventError",
     "aggregate_order_events",
     "aggregate_position_events",
+    "load_active_execution_positions",
     "load_order_events",
     "load_position_events",
     "normalize_execution_event",
