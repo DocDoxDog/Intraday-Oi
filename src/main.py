@@ -6,6 +6,7 @@ Orchestrate: scrape -> parse -> analyze -> insert
 """
 
 import sys
+import traceback
 import hashlib
 import json
 import os
@@ -62,7 +63,7 @@ from src.thesis_memory import persist_thesis_memory
 from src.data_hygiene import inspect_ohlcv
 from src.edge_shadow import build_shadow_context, red_team
 from src.direction_gate import enforce_red_team
-from src.market_calendar import is_market_open
+from src.market_calendar import is_market_open, market_status
 from src.continuous_improvement import tuning_advice
 from src.quality_tracking import (
     calibration_report, record_forecasts, record_news_reactions, record_news_revisions,
@@ -891,7 +892,12 @@ def run():
 
     print("[3.5/9] Fetching the sole canonical XAU/USD price from Twelve Data...")
     try:
-        spot_data = fetch_spot(max_age_seconds=180)
+        # During a confirmed closed session, accept a timestamped last-known
+        # Twelve Data quote for reporting only. The runtime guard marks it
+        # CLOSED_LAST_KNOWN and disables new entries; open sessions stay strict.
+        market_session_status = market_status(datetime.now(timezone.utc), "EXNESS_XAUUSD")
+        allow_last_known = market_session_status in {"CLOSED", "CLOSE_ONLY"}
+        spot_data = fetch_spot(max_age_seconds=180, allow_stale=allow_last_known)
         parsed = enrich_with_canonical_price(parsed, spot_data)
         print(
             "    Twelve Data price={} symbol={} timestamp={} age={}s; "
@@ -903,6 +909,17 @@ def run():
             )
         )
     except TwelveDataError as e:
+        # A stale first quote immediately after reopening is a distinct
+        # operational state: hold until a fresh Twelve Data tick arrives.
+        try:
+            failure_market_status = market_status(
+                datetime.now(timezone.utc), "EXNESS_XAUUSD"
+            )
+        except Exception:
+            failure_market_status = "UNKNOWN"
+        reopening_pending = (
+            failure_market_status == "OPEN" and "stale" in str(e).lower()
+        )
         # Never substitute the QuikStrike Futures print or another provider.
         parsed["market_price"] = None
         parsed["spot_price"] = None
@@ -913,7 +930,7 @@ def run():
         parsed["price_timestamp"] = None
         parsed["price_age_seconds"] = None
         parsed["price_source_status"] = {
-            "status": "UNAVAILABLE",
+            "status": "REOPENING_PENDING" if reopening_pending else "UNAVAILABLE",
             "source": "twelve_data",
             "reason": str(e),
         }
@@ -2198,7 +2215,11 @@ def run():
             parsed.setdefault("raw_series", {})["edge_shadow"] = shadow
             print("    [edge-shadow] " + json.dumps(shadow, ensure_ascii=False, default=str), flush=True)
         except Exception as e:  # research context must never stop delivery
-            print(f"⚠️  edge shadow skipped: {type(e).__name__}", file=sys.stderr)
+            print(
+                f"⚠️  edge shadow skipped: {type(e).__name__}: {e}",
+                file=sys.stderr,
+            )
+            traceback.print_exc(file=sys.stderr)
 
     try:
         thesis_memory = persist_thesis_memory(get_client(), parsed, ai_result)

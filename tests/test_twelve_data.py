@@ -161,3 +161,44 @@ def test_fetch_spot_reports_all_provider_failures(monkeypatch):
     message = str(excinfo.value)
     assert "quote:" in message
     assert "time_series:" in message
+
+
+
+def test_fetch_spot_can_return_timestamped_last_known_quote_only_when_allowed(monkeypatch):
+    stale = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    monkeypatch.setattr(
+        td.requests,
+        "get",
+        lambda *args, **kwargs: FakeResponse(
+            payload={
+                "symbol": "XAU/USD",
+                "price": "4190.0",
+                "datetime": stale,
+                "status": "ok",
+            }
+        ),
+    )
+
+    with pytest.raises(td.TwelveDataError, match="stale"):
+        td.fetch_spot(api_key="test")
+
+    result = td.fetch_spot(api_key="test", allow_stale=True)
+    assert result["spot_price"] == 4190.0
+    assert result["quality_status"] == "STALE"
+
+
+def test_enrich_marks_closed_session_last_known_price_as_stale_not_live():
+    parsed = {}
+    timestamp = _stamp(3600)
+    out = td.enrich_with_canonical_price(parsed, {
+        "spot_price": 4188.25,
+        "timestamp": timestamp,
+        "age_seconds": 3600,
+        "max_age_seconds": 180,
+        "symbol": "XAU/USD",
+        "source_endpoint": "quote",
+        "quality_status": "STALE",
+    })
+    assert out["market_price"] == 4188.25
+    assert out["price_source_status"]["status"] == "STALE"
+    assert out["delivery_price_snapshot"]["quality_status"] == "STALE"

@@ -100,6 +100,7 @@ def _validate_spot_payload(
     source_endpoint: str,
     symbol: str,
     max_age: int,
+    allow_stale: bool = False,
 ) -> dict[str, Any]:
     """Normalize /quote or /time_series into one point-in-time spot contract."""
     latest: dict[str, Any]
@@ -136,10 +137,13 @@ def _validate_spot_payload(
         raise TwelveDataError(
             f"Twelve Data timestamp อยู่ในอนาคต {abs(age_seconds):.0f}s"
         )
+    quality_status = "FRESH"
     if age_seconds > max_age:
-        raise TwelveDataError(
-            f"Twelve Data spot stale: age={age_seconds:.0f}s > max={max_age}s"
-        )
+        if not allow_stale:
+            raise TwelveDataError(
+                f"Twelve Data spot stale: age={age_seconds:.0f}s > max={max_age}s"
+            )
+        quality_status = "STALE"
 
     return {
         "symbol": symbol,
@@ -150,6 +154,7 @@ def _validate_spot_payload(
         "interval": "realtime" if source_endpoint == "quote" else "1min",
         "source": "twelve_data",
         "source_endpoint": source_endpoint,
+        "quality_status": quality_status,
     }
 
 
@@ -157,7 +162,13 @@ class TwelveDataError(RuntimeError):
     pass
 
 
-def fetch_spot(symbol: str | None = None, api_key: str | None = None, *, max_age_seconds: int | None = None) -> dict[str, Any]:
+def fetch_spot(
+    symbol: str | None = None,
+    api_key: str | None = None,
+    *,
+    max_age_seconds: int | None = None,
+    allow_stale: bool = False,
+) -> dict[str, Any]:
     key = api_key or os.environ.get("TWELVEDATA_API_KEY", "")
     if not key:
         raise TwelveDataError("TWELVEDATA_API_KEY ไม่ได้ตั้งค่า")
@@ -204,6 +215,7 @@ def fetch_spot(symbol: str | None = None, api_key: str | None = None, *, max_age
                 source_endpoint=endpoint_name,
                 symbol=resolved_symbol,
                 max_age=max_age,
+                allow_stale=allow_stale,
             )
         except TwelveDataError as exc:
             errors.append(f"{endpoint_name}: {exc}")
@@ -242,7 +254,8 @@ def enrich_with_canonical_price(parsed: dict[str, Any], price_data: dict[str, An
         max_age_seconds = float(price_data.get("max_age_seconds", 180))
     except (TypeError, ValueError):
         max_age_seconds = 180.0
-    if age_seconds > max_age_seconds:
+    quality_status = str(price_data.get("quality_status") or "FRESH").upper()
+    if age_seconds > max_age_seconds and quality_status != "STALE":
         raise TwelveDataError(
             f"Twelve Data canonical price is stale ({age_seconds:.1f}s > {max_age_seconds:.1f}s)"
         )
@@ -257,7 +270,7 @@ def enrich_with_canonical_price(parsed: dict[str, Any], price_data: dict[str, An
     parsed["price_age_seconds"] = round(age_seconds, 1)
     parsed["price_symbol"] = price_data.get("symbol") or os.environ.get("TWELVEDATA_SYMBOL", DEFAULT_SYMBOL)
     parsed["price_source_status"] = {
-        "status": "LIVE",
+        "status": "STALE" if quality_status == "STALE" else "LIVE",
         "source": "twelve_data",
         "symbol": parsed["price_symbol"],
         "price": price,
@@ -293,7 +306,7 @@ def enrich_with_canonical_price(parsed: dict[str, Any], price_data: dict[str, An
         **parsed["price_source_status"],
         "price": price,
         "market_timestamp": timestamp.isoformat(),
-        "quality_status": "FRESH",
+        "quality_status": "STALE" if quality_status == "STALE" else "FRESH",
         "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE",
     }
     parsed["delivery_price_snapshot"] = canonical_snapshot
