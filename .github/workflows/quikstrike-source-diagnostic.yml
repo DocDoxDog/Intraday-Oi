@@ -10,6 +10,15 @@ on:
       - "src/url_manager.py"
       - "scripts/quikstrike_source_diagnostic.py"
       - ".github/workflows/quikstrike-source-diagnostic.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "src/quikstrike_heartbeat.py"
+      - "src/scraper.py"
+      - "src/url_manager.py"
+      - "scripts/quikstrike_source_diagnostic.py"
+      - ".github/workflows/quikstrike-source-diagnostic.yml"
   workflow_dispatch:
 
 permissions:
