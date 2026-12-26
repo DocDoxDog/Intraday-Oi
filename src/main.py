@@ -892,7 +892,11 @@ def run():
 
     print("[3.5/9] Fetching the sole canonical XAU/USD price from Twelve Data...")
     try:
-        spot_data = fetch_spot(max_age_seconds=180)
+        # During a confirmed closed session, accept a timestamped last-known
+        # Twelve Data quote for reporting only. The runtime guard marks it
+        # CLOSED_LAST_KNOWN and disables new entries; open sessions stay strict.
+        market_is_open = is_market_open(datetime.now(timezone.utc), "EXNESS_XAUUSD")
+        spot_data = fetch_spot(max_age_seconds=180, allow_stale=not market_is_open)
         parsed = enrich_with_canonical_price(parsed, spot_data)
         print(
             "    Twelve Data price={} symbol={} timestamp={} age={}s; "
