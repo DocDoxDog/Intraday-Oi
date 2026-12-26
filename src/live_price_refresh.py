@@ -286,7 +286,7 @@ def refresh_delivery_price(
         if not isinstance(previous_snapshot, dict):
             previous_snapshot = {
                 "snapshot_id": None,
-                "instrument": "XAUUSD_SPOT_REFERENCE",
+                "instrument": "XAUUSD_CANONICAL_MARKET_PRICE",
                 "symbol": "XAU/USD",
                 "source": "twelve_data",
                 "price": None,
@@ -294,7 +294,7 @@ def refresh_delivery_price(
                 "market_timestamp": None,
                 "received_at": datetime.now(timezone.utc).isoformat(),
                 "quality_status": "STALE",
-                "price_role": "SPOT_REFERENCE_NOT_BROKER_EXECUTION_QUOTE",
+                "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE",
             }
             parsed["delivery_price_snapshot"] = previous_snapshot
         else:
