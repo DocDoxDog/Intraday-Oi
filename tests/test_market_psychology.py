@@ -1,4 +1,10 @@
-from src.market_psychology import build_market_psychology
+from datetime import datetime, timedelta, timezone
+
+from src.market_psychology import build_market_psychology, _price_journey
+
+
+def _stamp(minutes: int) -> str:
+    return (datetime(2026, 12, 7, tzinfo=timezone.utc) + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
 
 
 def _fixture():
@@ -8,7 +14,7 @@ def _fixture():
         "technical_context": {
             "ohlcv": {
                 "m5": [
-                    {"bar_time": f"2026-12-07T00:{i:02d}:00Z", "open": 3720+i, "high": 3725+i, "low": 3718+i, "close": 3723+i}
+                    {"bar_time": _stamp(i), "open": 3720+i, "high": 3725+i, "low": 3718+i, "close": 3723+i}
                     for i in range(0, 120, 5)
                 ],
                 "m15": [
@@ -219,6 +225,55 @@ def test_zero_net_gex_is_neutral_not_negative_gamma():
 
     assert out["dealer"]["regime"] == "NEAR_ZERO_GAMMA"
     assert out["positioning_intent"]["strongest"]["dealer_regime"] == "NEAR_ZERO_GAMMA"
+
+
+def test_price_journey_builds_closed_m1_windows_without_lookahead():
+    payload = _fixture()
+    base = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    payload["observed_at"] = (base + timedelta(minutes=120, seconds=30)).isoformat()
+    payload["technical_context"]["ohlcv"]["m1"] = [
+        {
+            "bar_time": _stamp(i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+        }
+        for i in range(122)
+    ]
+
+    journey = _price_journey(payload)
+    one_minute = journey["windows"]["1m"]
+    one_hour = journey["windows"]["1h"]
+
+    assert one_minute["status"] == "VALID"
+    assert one_minute["bars"] == 1
+    assert one_minute["start_price"] == 219.0
+    assert one_minute["end_price"] == 220.0
+    assert one_minute["data_age_seconds"] == 30.0
+    assert one_hour["status"] == "VALID"
+    assert one_hour["bars"] == 60
+    assert one_hour["start_price"] == 160.0
+    assert one_hour["end_price"] == 220.0
+    assert one_hour["coverage_pct"] == 100.0
+
+
+def test_price_journey_marks_low_coverage_or_stale_m1_as_unavailable():
+    payload = _fixture()
+    base = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    payload["observed_at"] = (base + timedelta(minutes=120, hours=1)).isoformat()
+    payload["technical_context"]["ohlcv"]["m1"] = [
+        {
+            "bar_time": _stamp(i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+        }
+        for i in range(8)
+    ]
+    journey = _price_journey(payload)
+    assert journey["windows"]["1h"]["status"] == "PARTIAL"
 
 
 def test_positioning_intent_does_not_mix_cfd_and_futures_price_bases():
