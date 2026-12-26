@@ -100,6 +100,7 @@ def load_run_policy(environ: Mapping[str, str] | None = None, now: datetime | No
         slot=slot,
         notify=_bool_env(env, "OI_NOTIFY", True),
         persist_chain=persist_chain,
-        archive_images=_bool_env(env, "OI_ARCHIVE_IMAGES", False),
+        # Images are delivery-only artifacts. Do not persist them in Storage or database.
+        archive_images=False,
         daily_checkpoint=auto_checkpoint or mode == "reconcile",
     )
