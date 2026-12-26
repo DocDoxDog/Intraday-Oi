@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import math
 from typing import Any, Iterable
@@ -25,6 +26,9 @@ EVENT_TYPES = frozenset({
 })
 DEAL_ENTRY_TYPES = frozenset({"IN", "OUT", "OUT_BY", "INOUT"})
 ORDER_TERMINAL = frozenset({"ORDER_REJECTED", "ORDER_CANCELLED", "ORDER_EXPIRED"})
+TP_REASONS = frozenset({"TP", "TAKE_PROFIT", "DEAL_REASON_TP"})
+SL_REASONS = frozenset({"SL", "STOP_LOSS", "DEAL_REASON_SL", "STOP_OUT", "SO"})
+MANUAL_EXIT_REASONS = frozenset({"CLIENT", "MOBILE", "WEB", "EXPERT", "MANUAL"})
 
 
 class ExecutionEventError(ValueError):
@@ -164,6 +168,12 @@ def normalize_execution_event(payload: dict[str, Any]) -> dict[str, Any]:
             raise ExecutionEventError("SLTP_CHANGED requires broker_position_id")
 
     # Do not persist arbitrary broker payloads. Keep an allow-listed evidence subset.
+    if event.get("reason") in TP_REASONS:
+        event["reason"] = "TP"
+    elif event.get("reason") in SL_REASONS:
+        event["reason"] = "SL"
+    elif event.get("reason") in MANUAL_EXIT_REASONS:
+        event["reason"] = "MANUAL"
     event["event_key"] = f"{broker}:{account_alias}:{broker_event_id}"
     return event
 
@@ -174,6 +184,7 @@ def _target_index(
     targets: Iterable[float],
     *,
     tick_size: float | None,
+    avg_entry: float | None = None,
 ) -> int | None:
     levels = [float(value) for value in targets if _number(value, "target") is not None]
     tolerance = max((tick_size or 0.01) * 1.5, abs(price) * 1e-7)
@@ -181,7 +192,11 @@ def _target_index(
         (abs(price - level), index)
         for index, level in enumerate(levels, start=1)
         if abs(price - level) <= tolerance
-        and ((side == "LONG" and price > 0) or (side == "SHORT" and price > 0))
+        and (
+            avg_entry is None
+            or (side == "LONG" and level > avg_entry)
+            or (side == "SHORT" and level < avg_entry)
+        )
     ]
     return min(matches)[1] if matches else None
 
@@ -241,6 +256,8 @@ def aggregate_order_events(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
         status = "PARTIALLY_FILLED_EXPIRED"
     elif filled > 0 and status == "REJECTED":
         status = "PARTIALLY_FILLED_REJECTED"
+    elif filled > 0 and requested is None:
+        status = "FILL_REPORTED_TOTAL_UNKNOWN"
     elif filled > 0:
         status = "PARTIALLY_FILLED"
     elif status == "UNKNOWN":
@@ -299,6 +316,7 @@ def aggregate_position_events(
     last_fill_at = None
     realized = commission = swap = fee = 0.0
     target_hits: dict[int, dict[str, Any]] = {}
+    exit_reason_counts: dict[str, int] = {}
     reconciliation = []
     latest_snapshot = None
     side = first.get("side")
@@ -320,28 +338,41 @@ def aggregate_position_events(
         commission += float(row.get("commission") or 0.0)
         swap += float(row.get("swap") or 0.0)
         fee += float(row.get("fee") or 0.0)
-        first_fill_at = first_fill_at or row["occurred_at"]
         last_fill_at = row["occurred_at"]
 
         deal_entry = row["deal_entry"]
         if deal_entry == "IN":
+            first_fill_at = first_fill_at or row["occurred_at"]
             entry_volume += volume
             entry_notional += volume * price
         elif deal_entry in {"OUT", "OUT_BY"}:
             exit_volume += volume
             exit_notional += volume * price
+            reason = str(row.get("reason") or "UNKNOWN").upper()
+            exit_reason_counts[reason] = exit_reason_counts.get(reason, 0) + 1
             if exit_volume > entry_volume + 1e-8:
                 reconciliation.append("EXIT_VOLUME_EXCEEDS_RECORDED_ENTRY_VOLUME")
-            if row.get("reason") == "TP":
-                target_index = _target_index(price, side or "", targets, tick_size=tick_size)
+            if reason == "TP":
+                target_index = _target_index(
+                    price, side or "", targets, tick_size=tick_size, avg_entry=(
+                        entry_notional / entry_volume if entry_volume > 0 else None
+                    )
+                )
                 if target_index is not None:
-                    target_hits[target_index] = {
+                    item = target_hits.setdefault(target_index, {
                         "target_index": target_index,
-                        "executed_at": row["occurred_at"],
-                        "executed_price": price,
-                        "executed_volume": volume,
-                        "broker_deal_id": row["broker_deal_id"],
-                    }
+                        "first_executed_at": row["occurred_at"],
+                        "last_executed_at": row["occurred_at"],
+                        "executed_volume": 0.0,
+                        "executed_notional": 0.0,
+                        "deal_count": 0,
+                        "broker_deal_ids": [],
+                    })
+                    item["last_executed_at"] = row["occurred_at"]
+                    item["executed_volume"] += volume
+                    item["executed_notional"] += volume * price
+                    item["deal_count"] += 1
+                    item["broker_deal_ids"].append(row["broker_deal_id"])
                 else:
                     reconciliation.append("BROKER_TP_REASON_DOES_NOT_MATCH_PLAN_TARGET")
         elif deal_entry == "INOUT":
@@ -404,7 +435,23 @@ def aggregate_position_events(
         "currency": currency,
         "current_stop_loss": current_stop,
         "current_take_profit": current_target,
-        "executed_targets": [target_hits[index] for index in target_list],
+        "executed_targets": [
+            {
+                **target_hits[index],
+                "executed_volume": round(target_hits[index]["executed_volume"], 8),
+                "avg_executed_price": round(
+                    target_hits[index]["executed_notional"] / target_hits[index]["executed_volume"], 8
+                ) if target_hits[index]["executed_volume"] else None,
+                "executed_notional": round(target_hits[index]["executed_notional"], 8),
+            }
+            for index in target_list
+        ],
+        "exit_reason_counts": exit_reason_counts,
+        "closed_by": (
+            next(iter(exit_reason_counts))
+            if len(exit_reason_counts) == 1 and open_volume <= 1e-9
+            else "MIXED" if len(exit_reason_counts) > 1 and open_volume <= 1e-9 else None
+        ),
         "reconciliation_flags": sorted(set(reconciliation)),
         "execution_mode": "BROKER_CONFIRMED",
         "broker_confirmed": entry_volume > 0 or bool(latest_snapshot and float(latest_snapshot.get("position_volume") or 0.0) > 0),
