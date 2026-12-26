@@ -176,6 +176,8 @@ def _wall_fallback(
     call_wall: float | None,
     put_wall: float | None,
 ) -> tuple[float | None, float | None]:
+    if (parsed.get("price_conversion") or {}).get("basis_aligned") is not True:
+        return None, None
     call, put, _call_source, _put_source = _validated_option_walls(
         parsed,
         cfd=cfd,
@@ -192,6 +194,8 @@ def _validated_walls(
     fut: float | None,
     gamma: dict[str, Any],
 ) -> tuple[float | None, float | None, bool]:
+    if (parsed.get("price_conversion") or {}).get("basis_aligned") is not True:
+        return None, None, False
     call = _n(gamma.get("call_wall"))
     put = _n(gamma.get("put_wall"))
     call, put = _wall_fallback(parsed, cfd, fut, call, put)
@@ -209,6 +213,8 @@ def _validated_walls(
 
 def _range_from_state(state: dict[str, Any], spot: float | None = None) -> tuple[float | None, float | None]:
     """Resolve an intraday range without promoting a distant macro wall."""
+    if (state.get("price_conversion") or {}).get("basis_aligned") is False:
+        return None, None
     levels = state.get("levels") or {}
     range_data = state.get("range") or state.get("price_range") or {}
     low = _n(state.get("range_low"))
@@ -887,6 +893,15 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     if not isinstance(snapshot, dict):
         snapshot = {}
     price_reference = dict(snapshot)
+    if not price_reference and _n(parsed.get("market_price")) is not None:
+        price_reference = {
+            "price": _n(parsed.get("market_price")),
+            "symbol": parsed.get("price_symbol") or "XAU/USD",
+            "source": parsed.get("price_source") or "twelve_data",
+            "market_timestamp": parsed.get("price_timestamp"),
+            "quality_status": "FRESH" if str((parsed.get("price_source_status") or {}).get("status") or "").upper() == "LIVE" else "STALE",
+            "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE",
+        }
     if not price_reference and str(refresh_result.get("status") or "").upper() == "FAILED":
         price_reference = {
             "price": None,
@@ -901,8 +916,8 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
     execution = _execution(parsed, ai_result)
     truth, freshness = _truth(parsed)
 
-    cfd = _n(parsed.get("cfd_price"))
-    fut = _n(parsed.get("future_price"))
+    cfd = _n(parsed.get("market_price")) or _n(parsed.get("spot_price")) or _n(parsed.get("cfd_price"))
+    fut = _n(parsed.get("options_reference_price") or parsed.get("future_price"))
     basis = _n(parsed.get("basis_diff"))
     iv = _n(parsed.get("vol")) or _n((state.get("volatility") or {}).get("iv"))
     dte = _n(parsed.get("dte"))
@@ -986,6 +1001,19 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         wall_summary = f"Call Wall {_fmt(call_wall)}"
 
     option_summary = ". ".join(x for x in (gamma_summary, wall_summary) if x)
+    if str(gamma.get("options_level_basis") or "").startswith("UNALIGNED"):
+        raw_call_wall = _n(gamma.get("call_wall_options_basis"))
+        raw_put_wall = _n(gamma.get("put_wall_options_basis"))
+        native_wall_text = " · ".join(
+            item for item in (
+                f"Call Wall {_fmt(raw_call_wall)}" if raw_call_wall is not None else "",
+                f"Put Wall {_fmt(raw_put_wall)}" if raw_put_wall is not None else "",
+            ) if item
+        )
+        if native_wall_text:
+            option_summary += (". " if option_summary else "") + (
+                f"{native_wall_text} ใน Options/Futures strike basis; ยังไม่ overlay กับ Twelve Data Spot"
+            )
     if gamma_flip is not None:
         option_summary += (
             (". " if option_summary else "")
@@ -1007,8 +1035,9 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
 
     nearby_rows = raw.get("oi_positioning_rows") or raw.get("strike_rows") or []
     nearby: list[str] = []
+    basis_aligned = (parsed.get("price_conversion") or {}).get("basis_aligned") is True
     for row in nearby_rows if isinstance(nearby_rows, list) else []:
-        if not isinstance(row, dict) or cfd is None or fut is None:
+        if not basis_aligned or not isinstance(row, dict) or cfd is None or fut is None:
             continue
         strike = _n(row.get("strike"))
         if strike is None:
@@ -1243,6 +1272,10 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
             "gamma_flip_relation": _level_relation(gamma_flip, cfd),
             "call_wall": call_wall,
             "put_wall": put_wall,
+            "call_wall_options_basis": gamma.get("call_wall_options_basis"),
+            "put_wall_options_basis": gamma.get("put_wall_options_basis"),
+            "gamma_flip_options_basis": gamma.get("gamma_flip_options_basis"),
+            "wall_price_basis": gamma.get("options_level_basis"),
             "walls_combined": walls_combined,
             "summary": option_summary,
         },
