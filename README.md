@@ -36,6 +36,8 @@ Vol2Vol เป็นข้อมูล OI/settlement แบบ EOD: CME ระ�
 
 GC active-month settlement window ของ CME คือ 13:29–13:30 ET (12:29–12:30 Chicago). เนื่องจากเอกสารสาธารณะไม่ได้ระบุเวลา publish ที่แน่นอนสำหรับ QuikStrike จึงใช้ publication grace เริ่มต้น 60 นาทีหลัง settlement window. ปรับได้ด้วย `QUIKSTRIKE_EOD_PUBLICATION_GRACE_MINUTES` (0–240). การเทียบวันใช้ CME calendar ใน repository และ holiday override `OI_MARKET_HOLIDAYS`. Source Trade Date ที่เก่ากว่าวันที่คาดไว้จะ STALE; วันที่อยู่ในอนาคตจะ INVALID; ถ้าไม่พบทั้ง Trade Date และ source timestamp จะ fail-closed.
 
+Workflow `QuikStrike Source Diagnostic (read-only)` also opens the public Product Selector in an isolated browser session and probes Silver (`Silver (SO|SI)`) and Energy/Crude Oil without saving product state. It records the exact menu label, selected identity, expiration menu and OI chart schema. A product is marked verified only when its selected product label, page heading and OI chart agree. For WTI, the diagnostic resolves the actual options product label shown under Energy (for example an LO option on CL underlying); it does not assume the futures code and options product code are identical.
+
 Workflow `QuikStrike Source Diagnostic (read-only)` ใช้ bootstrap session แล้วอ่าน QuikStrike หนึ่งรอบเท่านั้น. Workflow ไม่เรียก main live pipeline, ไม่อ่าน/เขียน Supabase, ไม่ส่ง Telegram/LINE, ไม่ route orders และเก็บเฉพาะ metadata ที่ sanitize แล้วเป็น GitHub Actions artifact อายุ 2 วัน. ถ้า public session ไม่เปิดให้เข้าถึงหรือ QuikStrike ไม่แสดง Trade Date จะรายงาน NEEDS_SOURCE_DATE เพื่อให้ตรวจต่อ ไม่สร้าง timestamp ขึ้นเอง.
 
 ## ฟิลด์ที่ดึงได้จาก Intraday
