@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from src.market_psychology import build_market_psychology, _price_journey
 
 
@@ -10,7 +12,12 @@ def _stamp(minutes: int) -> str:
 def _fixture():
     return {
         "cfd_price": 3760.0,
+        "spot_price": 3760.0,
         "future_price": 3780.0,
+        "price_conversion": {
+            "source_age_seconds": 0,
+            "basis_filter": {"outlier": False, "stale_futures": False},
+        },
         "technical_context": {
             "ohlcv": {
                 "m5": [
@@ -225,6 +232,32 @@ def test_zero_net_gex_is_neutral_not_negative_gamma():
 
     assert out["dealer"]["regime"] == "NEAR_ZERO_GAMMA"
     assert out["positioning_intent"]["strongest"]["dealer_regime"] == "NEAR_ZERO_GAMMA"
+
+
+def test_wall_interactions_require_and_apply_spot_to_cfd_basis_alignment():
+    from src.market_psychology import _bars_in_cfd_basis
+
+    payload = _fixture()
+    payload["cfd_price"] = 3762.0
+    payload["spot_price"] = 3760.0
+    bars = _bars_in_cfd_basis(payload, "m15")
+    assert bars
+    assert bars[-1]["close"] == pytest.approx(3762.0 + 104.0)
+    assert bars[-1]["price_basis"] == "CFD_EQUIVALENT_FROM_XAUUSD_SPOT"
+
+    payload.pop("spot_price")
+    assert _bars_in_cfd_basis(payload, "m15") == []
+
+
+def test_wall_interactions_fail_closed_on_stale_or_outlier_basis():
+    from src.market_psychology import build_market_psychology
+
+    payload = _fixture()
+    payload["observed_at"] = "2026-12-07T02:00:00Z"
+    payload["price_conversion"]["basis_filter"]["outlier"] = True
+    out = build_market_psychology(payload)
+    assert out["wall_events"] == []
+    assert out["fresh_wall_events"] == []
 
 
 def test_price_journey_builds_closed_m1_windows_without_lookahead():
