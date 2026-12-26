@@ -57,8 +57,85 @@ def test_broker_confirmed_lifecycle_shows_fill_reference_and_actual_ids():
     payload = build_discord_lifecycle_payload(state)
 
     assert "Broker ยืนยันการ Fill" in message
-    assert "Fill 2,651.25" in message
+    assert "Fill เฉลี่ย 2,651.25" in message
     assert "10001" in message and "50001" in message
     assert "BROKER_CONFIRMED" in message
     assert payload["avg_fill_price"] == 2651.25
     assert payload["broker_confirmed"] is True
+
+
+def test_broker_tp_message_requires_a_matched_broker_tp_deal():
+    state = {
+        "plan_id": "plan-abcdef123456",
+        "status": "PARTIALLY_CLOSED",
+        "execution_mode": "BROKER_CONFIRMED",
+        "broker_confirmed": True,
+        "side": "LONG",
+        "broker_order_id": "10002",
+        "broker_position_id": "50002",
+        "avg_entry_price": 2651.25,
+        "avg_exit_price": 2660.00,
+        "first_fill_at": "2026-12-26T03:01:12+00:00",
+        "initial_volume": 1.0,
+        "closed_volume": 0.25,
+        "open_volume": 0.75,
+        "realized_net_pnl": 21.50,
+        "currency": "USD",
+        "executed_targets": [],
+        "lifecycle_event": {
+            "plan_id": "plan-abcdef123456",
+            "event_type": "TP1_HIT",
+            "event_key": "TP1_HIT:unmatched",
+            "previous_status": "RUNNING",
+            "new_status": "PARTIALLY_CLOSED",
+            "evidence": {"execution_mode": "BROKER_CONFIRMED", "broker_confirmed": True},
+        },
+    }
+    message = render_telegram_lifecycle_update(state)
+    assert "ยังจับคู่กับ TP ตามแผนไม่ได้" in message
+    assert "Realized Net P&L 21.50 USD" in message
+    assert "ปิดสะสม 0.25 lot" in message
+
+
+def test_broker_tp_message_shows_confirmed_deal_and_remaining_volume():
+    state = {
+        "plan_id": "plan-abcdef123456",
+        "status": "PARTIALLY_CLOSED",
+        "execution_mode": "BROKER_CONFIRMED",
+        "broker_confirmed": True,
+        "side": "LONG",
+        "broker_order_id": "10003",
+        "broker_position_id": "50003",
+        "avg_entry_price": 2651.25,
+        "avg_exit_price": 2660.01,
+        "first_fill_at": "2026-12-26T03:01:12+00:00",
+        "initial_volume": 1.0,
+        "closed_volume": 0.25,
+        "open_volume": 0.75,
+        "realized_net_pnl": 21.50,
+        "currency": "USD",
+        "executed_targets": [{
+            "target_index": 1,
+            "avg_executed_price": 2660.01,
+            "executed_volume": 0.25,
+            "deal_count": 1,
+            "first_executed_at": "2026-12-26T03:15:01+00:00",
+            "broker_deal_ids": ["deal-tp1"],
+        }],
+        "lifecycle_event": {
+            "plan_id": "plan-abcdef123456",
+            "event_type": "TP1_HIT",
+            "event_key": "TP1_HIT:matched",
+            "previous_status": "RUNNING",
+            "new_status": "PARTIALLY_CLOSED",
+            "evidence": {"execution_mode": "BROKER_CONFIRMED", "broker_confirmed": True},
+        },
+    }
+    message = render_telegram_lifecycle_update(state)
+    payload = build_discord_lifecycle_payload(state)
+
+    assert "Broker ยืนยันการปิดที่ TP1" in message
+    assert "TP1: 2,660.01" in message
+    assert "ปิด 0.25 lot" in message
+    assert "คงเหลือ 0.75 lot" in message
+    assert payload["executed_targets"][0]["broker_deal_ids"] == ["deal-tp1"]
