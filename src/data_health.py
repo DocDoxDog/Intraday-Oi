@@ -15,7 +15,7 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
     price_status = parsed.get("price_source_status") or {}
     price_source = str(parsed.get("price_source") or snapshot.get("source") or price_status.get("source") or "").lower()
     price_value = num(parsed.get("market_price")) or num(parsed.get("spot_price"))
-    price_at = ts(parsed.get("price_timestamp") or snapshot.get("market_timestamp") or snapshot.get("timestamp") or price_status.get("timestamp"))
+    price_at = ts(snapshot.get("market_timestamp") or snapshot.get("timestamp") or parsed.get("price_timestamp") or price_status.get("timestamp"))
     price_age = max(0.0, (now - price_at).total_seconds()) if price_at else None
     price_ok = bool(
         price_value is not None and price_value > 0
@@ -23,6 +23,7 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
         and price_at is not None
         and price_age is not None and price_age <= 180
         and str(price_status.get("status") or "LIVE").upper() == "LIVE"
+        and str(snapshot.get("quality_status") or "FRESH").upper() not in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS"}
     )
 
     technical = parsed.get("technical_context") or {}
@@ -33,12 +34,12 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
         for tf in ("m1", "m5", "m15", "h1", "h4")
     ]
     for bars in ohlcv.values():
-        if isinstance(bars, list) and bars:
-            latest_bar = bars[-1]
-            if isinstance(latest_bar, dict):
-                stamp = ts(latest_bar.get("bar_time") or latest_bar.get("datetime"))
-                if stamp is not None:
-                    ohlc_times.append(stamp)
+        if isinstance(bars, list):
+            for bar in bars:
+                if isinstance(bar, dict):
+                    stamp = ts(bar.get("bar_time") or bar.get("datetime"))
+                    if stamp is not None:
+                        ohlc_times.append(stamp)
     ohlc_times = [stamp for stamp in ohlc_times if stamp is not None]
     ohlc_at = max(ohlc_times) if ohlc_times else price_at
     ohlc_age = max(0.0, (now - ohlc_at).total_seconds()) if ohlc_at else None
