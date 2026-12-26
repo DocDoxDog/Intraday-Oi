@@ -7,6 +7,12 @@ def _snapshot():
         "future_price": 4300,
         "vol": 20.0,
         "cfd_price": 4297,
+        "market_price": 4297,
+        "spot_price": 4297,
+        "price_source": "twelve_data",
+        "price_timestamp": "2026-10-02T13:00:00+00:00",
+        "price_source_status": {"status": "LIVE", "source": "twelve_data"},
+        "price_conversion": {"basis_aligned": True},
         "basis_diff": 3,
         "observed_at": "2026-10-02T13:00:00+00:00",
         "technical_context": {
