@@ -2422,6 +2422,7 @@ def run():
                 get_client(), parsed, build_decision_object(parsed, ai_result)
             )
         except Exception as e:
+            persistence_failures.add("bias_journal")
             # Missing table or a DB outage must never stop delivery.
             print(f"🟠 Bias journal unavailable: {type(e).__name__}", file=sys.stderr)
     emergency_delivery_enabled = bool(policy.notify and _emergency_delivery_enabled())
@@ -2698,12 +2699,14 @@ def run():
                     remember_sent_event(action, sent_news_event_keys, when=detected_at)
                     try:
                         if not mark_market_news_stage(action):
+                            persistence_failures.add("market_news_stage_ledger")
                             print(
                                 f"⚠️  market_news stage claim returned false for "
                                 f"{action.get('headline') or action.get('external_id')}",
                                 file=sys.stderr,
                             )
                     except Exception as stage_error:
+                        persistence_failures.add("market_news_stage_ledger")
                         print(
                             f"⚠️  market_news stage mark failed after customer-news delivery: "
                             f"{type(stage_error).__name__}",
@@ -2821,12 +2824,14 @@ def run():
                 remember_sent_event(action, sent_news_event_keys)
                 try:
                     if not mark_market_news_stage(action):
+                        persistence_failures.add("market_news_stage_ledger")
                         print(
                             f"⚠️  market_news stage mark returned false for "
                             f"{action.get('headline') or action.get('external_id')}",
                             file=sys.stderr,
                         )
                 except Exception as stage_error:
+                    persistence_failures.add("market_news_stage_ledger")
                     print(
                         f"⚠️  market_news stage mark failed after customer-news delivery: "
                         f"{type(stage_error).__name__}",
