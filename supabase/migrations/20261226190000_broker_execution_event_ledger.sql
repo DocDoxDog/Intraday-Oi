@@ -85,6 +85,8 @@ create table if not exists public.trade_execution_orders (
     terminal_at timestamptz,
     last_event_at timestamptz,
     event_count integer not null default 0,
+    broker_confirmed boolean not null default false,
+    broker_order_reported boolean not null default true,
     execution_mode text not null default 'BROKER_CONFIRMED'
         check (execution_mode = 'BROKER_CONFIRMED'),
     updated_at timestamptz not null default now(),
@@ -135,6 +137,7 @@ create table if not exists public.trade_execution_positions (
     reconciliation_flags jsonb not null default '[]'::jsonb,
     last_event_at timestamptz,
     event_count integer not null default 0,
+    broker_confirmed boolean not null default false,
     execution_mode text not null default 'BROKER_CONFIRMED'
         check (execution_mode = 'BROKER_CONFIRMED'),
     updated_at timestamptz not null default now(),
