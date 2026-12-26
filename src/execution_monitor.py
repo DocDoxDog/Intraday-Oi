@@ -115,8 +115,11 @@ def normalize_execution_event(payload: dict[str, Any]) -> dict[str, Any]:
         "deal_entry": _text(payload.get("deal_entry")).upper() or None,
         "order_type": _text(payload.get("order_type")).upper() or None,
         "order_status": _text(payload.get("order_status")).upper() or None,
+        "requested_volume": _number(payload.get("requested_volume"), "requested_volume"),
         "volume": _number(payload.get("volume"), "volume"),
         "position_volume": _number(payload.get("position_volume"), "position_volume"),
+        "first_fill_at": _utc(payload.get("first_fill_at"), "first_fill_at").isoformat() if payload.get("first_fill_at") else None,
+        "position_status": _text(payload.get("position_status")).upper() or None,
         "price": _number(payload.get("price"), "price"),
         "avg_entry_price": _number(payload.get("avg_entry_price"), "avg_entry_price"),
         "stop_loss": _number(payload.get("stop_loss"), "stop_loss"),
@@ -152,6 +155,8 @@ def normalize_execution_event(payload: dict[str, Any]) -> dict[str, Any]:
         if side not in {"LONG", "SHORT"}:
             raise ExecutionEventError("POSITION_SNAPSHOT requires side LONG or SHORT")
         event["position_volume"] = _number(payload.get("position_volume"), "position_volume", required=True)
+        if event["position_volume"] < 0:
+            raise ExecutionEventError("position_volume cannot be negative")
         if event["position_volume"] > 0:
             event["avg_entry_price"] = _number(payload.get("avg_entry_price"), "avg_entry_price", required=True, positive=True)
     elif event_type == "SLTP_CHANGED":
@@ -205,7 +210,7 @@ def aggregate_order_events(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
     client_order_id = first.get("client_order_id")
     side = first.get("side")
     for row in rows:
-        requested = row.get("position_volume") or requested
+        requested = row.get("requested_volume") if row.get("requested_volume") is not None else requested
         order_type = row.get("order_type") or order_type
         plan_id = row.get("plan_id") or plan_id
         client_order_id = row.get("client_order_id") or client_order_id
@@ -252,7 +257,8 @@ def aggregate_order_events(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "last_fill_at": last_fill_at,
         "status": status,
         "execution_mode": "BROKER_CONFIRMED",
-        "broker_confirmed": filled > 0 or status in {"REJECTED", "CANCELLED", "EXPIRED", "WORKING", "SUBMITTED"},
+        "broker_confirmed": filled > 0,
+        "broker_order_reported": True,
         "last_event_at": rows[-1]["occurred_at"],
         "event_count": len(rows),
     }
@@ -349,7 +355,7 @@ def aggregate_position_events(
             entry_volume = snapshot_volume
             open_volume = snapshot_volume
             avg_entry = latest_snapshot.get("avg_entry_price")
-            first_fill_at = latest_snapshot.get("occurred_at")
+            first_fill_at = latest_snapshot.get("first_fill_at")
         elif abs(snapshot_volume - open_volume) > 1e-6:
             reconciliation.append("BROKER_SNAPSHOT_VOLUME_DIFFERS_FROM_DEAL_LEDGER")
         floating_pnl = latest_snapshot.get("floating_pnl")
@@ -360,7 +366,9 @@ def aggregate_position_events(
     if latest_snapshot and float(latest_snapshot.get("position_volume") or 0.0) <= 1e-9:
         open_volume = 0.0
     status = (
-        "CLOSED" if open_volume <= 1e-9 and (entry_volume > 0 or latest_snapshot)
+        "RECONCILIATION_REQUIRED"
+        if reconciliation
+        else "CLOSED" if open_volume <= 1e-9 and (entry_volume > 0)
         else "PARTIALLY_CLOSED" if exit_volume > 0 and open_volume > 0
         else "OPEN" if open_volume > 0
         else "UNKNOWN"
@@ -393,7 +401,7 @@ def aggregate_position_events(
         "executed_targets": [target_hits[index] for index in target_list],
         "reconciliation_flags": sorted(set(reconciliation)),
         "execution_mode": "BROKER_CONFIRMED",
-        "broker_confirmed": entry_volume > 0 or latest_snapshot is not None,
+        "broker_confirmed": entry_volume > 0 or bool(latest_snapshot and float(latest_snapshot.get("position_volume") or 0.0) > 0),
         "last_event_at": rows[-1]["occurred_at"],
         "event_count": len(rows),
     }
