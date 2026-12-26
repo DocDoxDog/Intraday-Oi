@@ -1,4 +1,4 @@
-name: CME Cross-Asset Diagnostic (read-only)
+name: CME Cross-Asset Diagnostic (read-only)\n# Re-run after each source parser or entrypoint change.
 
 on:
   workflow_dispatch:
@@ -46,7 +46,7 @@ jobs:
           retention-days: 2
 
       - name: Enforce source availability
-        if: steps.diagnostic.outcome == 'failure'
+        if: always() && steps.diagnostic.outcome == 'failure'
         run: |
           echo "One or more CME public feeds could not be parsed. See the sanitized diagnostic artifact."
           exit 1
