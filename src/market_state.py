@@ -120,15 +120,15 @@ def _history_line(label: str, diff: dict[str, float | None]) -> str:
 
 def _history_for(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, Any]:
     current = _current_oi(parsed)
-    current["price"] = _num(parsed.get("future_price"))
+    current["price"] = _num(parsed.get("market_price")) or _num(parsed.get("spot_price"))
 
     hour = history.get("hour_ago")
     hour_values = _oi_values(hour)
-    hour_values["price"] = _num((hour or {}).get("future_price"))
+    hour_values["price"] = _num((hour or {}).get("market_price")) or _num((hour or {}).get("spot_price"))
 
     two_hour = history.get("two_hours_ago")
     two_values = _oi_values(two_hour)
-    two_values["price"] = _num((two_hour or {}).get("future_price"))
+    two_values["price"] = _num((two_hour or {}).get("market_price")) or _num((two_hour or {}).get("spot_price"))
 
     today = history.get("today") or {}
     today_values = {
@@ -138,7 +138,7 @@ def _history_for(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, A
         "vol": _num(today.get("vol_first")),
         "churn": _num((today.get("oi_first") or {}).get("churn")),
         "gex": _num((today.get("oi_first") or {}).get("gex_net")),
-        "price": _num(today.get("future_price_open")),
+        "price": _num(today.get("market_price_open")) or _num(today.get("spot_price_open")),
     }
 
     yesterday = history.get("yesterday") or {}
@@ -149,7 +149,7 @@ def _history_for(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, A
         "vol": _num(yesterday.get("vol_last")),
         "churn": _num((yesterday.get("oi_last") or {}).get("churn")),
         "gex": _num((yesterday.get("oi_last") or {}).get("gex_net")),
-        "price": _num(yesterday.get("future_price_last")),
+        "price": _num(yesterday.get("market_price_last")) or _num(yesterday.get("spot_price_last")),
     }
 
     one_hour_diff = _period_diff(current, hour_values if hour else None)
