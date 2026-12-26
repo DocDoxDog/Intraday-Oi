@@ -28,7 +28,7 @@ def _fixture():
                     for i in range(0, 120, 5)
                 ],
                 "m15": [
-                    {"bar_time": f"2026-12-07T00:{i:02d}:00Z", "open": 3720+i, "high": 3728+i, "low": 3718+i, "close": 3724+i}
+                    {"bar_time": _stamp(i), "open": 3720+i, "high": 3728+i, "low": 3718+i, "close": 3724+i}
                     for i in range(0, 120, 15)
                 ],
             },
@@ -370,6 +370,8 @@ def test_positioning_intent_does_not_mix_cfd_and_futures_price_bases():
     payload = _fixture()
     history = {
         "hour_ago": {
+            "market_price": 3750.0,
+            "spot_price": 3750.0,
             "cfd_price": 3750.0,
             "future_price": 90000.0,
             "vol": 15.0,
