@@ -16,6 +16,20 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+try:
+    from .quikstrike_heartbeat import (
+        build_quikstrike_heartbeat,
+        extract_labeled_timestamp_evidence,
+        extract_timestamp_evidence,
+        extract_timestamp_evidence_from_text,
+    )
+except ImportError:  # direct script execution
+    from quikstrike_heartbeat import (
+        build_quikstrike_heartbeat,
+        extract_labeled_timestamp_evidence,
+        extract_timestamp_evidence,
+    )
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
@@ -176,6 +190,254 @@ EXTRACT_HIGHCHARTS_JS = r"""
     return result;
 }
 """
+
+
+
+EXTRACT_HEARTBEAT_DOM_JS = r"""
+() => {
+    const evidence = [];
+    const seen = new Set();
+    const emit = (field, value, source, path) => {
+        const clean = String(value || '').replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        const key = field + '|' + clean;
+        if (seen.has(key) || evidence.length >= 60) return;
+        seen.add(key);
+        evidence.push({source, field, path, value: clean});
+    };
+    const patterns = [
+        [/^Last Updated\s*:?\s*(.*)$/i, 'last_updated'],
+        [/^Updated At\s*:?\s*(.*)$/i, 'updated_at'],
+        [/^As Of Date\s*:?\s*(.*)$/i, 'as_of_date'],
+        [/^As Of\s*:?\s*(.*)$/i, 'as_of'],
+        [/^Current Trade Date\s*:?\s*(.*)$/i, 'trade_date'],
+        [/^Trade Date\s*:?\s*(.*)$/i, 'trade_date'],
+        [/^Data Date\s*:?\s*(.*)$/i, 'data_date'],
+        [/^Market Date\s*:?\s*(.*)$/i, 'market_date'],
+        [/^Settlement Date\s*:?\s*(.*)$/i, 'settlement_date'],
+    ];
+    const attrs = [
+        ['[data-last-updated]', 'last_updated', 'data-last-updated'],
+        ['[data-updated-at]', 'updated_at', 'data-updated-at'],
+        ['[data-as-of]', 'as_of', 'data-as-of'],
+        ['[data-trade-date]', 'trade_date', 'data-trade-date'],
+        ['[data-settlement-date]', 'settlement_date', 'data-settlement-date'],
+        ['[data-data-date]', 'data_date', 'data-data-date'],
+        ['[data-market-date]', 'market_date', 'data-market-date'],
+    ];
+    for (const [selector, field, attr] of attrs) {
+        for (const node of [...document.querySelectorAll(selector)].slice(0, 10)) {
+            emit(field, node.getAttribute(attr), 'DOM_ATTRIBUTE', selector);
+        }
+    }
+
+    // Read labels from visible and hidden table/tooltip markup.
+    const nodes = [...document.querySelectorAll(
+        'label,th,td,dt,dd,span,div,p,strong,b,small,time,[title],[aria-label]'
+    )].slice(0, 8000);
+    for (const node of nodes) {
+        const raw = String(node.innerText || node.textContent || '').trim();
+        const firstLine = raw.split(/\r?\n/)[0].replace(/\s+/g, ' ').trim();
+        let matched = null;
+        for (const [pattern, field] of patterns) {
+            const result = firstLine.match(pattern);
+            if (result) {
+                matched = {field, value: (result[1] || '').trim()};
+                break;
+            }
+        }
+        if (!matched) {
+            for (const attr of ['title', 'aria-label']) {
+                const attributeValue = node.getAttribute?.(attr);
+                if (!attributeValue) continue;
+                for (const [pattern, field] of patterns) {
+                    const result = String(attributeValue).trim().match(pattern);
+                    if (result) {
+                        matched = {field, value: (result[1] || '').trim()};
+                        break;
+                    }
+                }
+                if (matched) break;
+            }
+        }
+        if (!matched) continue;
+        let value = matched.value;
+        if (!value && node.nextElementSibling) {
+            value = String(node.nextElementSibling.innerText || node.nextElementSibling.textContent || '').trim();
+        }
+        if (!value && node.parentElement?.nextElementSibling) {
+            value = String(
+                node.parentElement.nextElementSibling.innerText
+                || node.parentElement.nextElementSibling.textContent
+                || ''
+            ).trim();
+        }
+        if (!value && node.getAttribute?.('datetime')) {
+            value = node.getAttribute('datetime');
+        }
+        emit(matched.field, value, 'DOM_LABEL', node.tagName.toLowerCase());
+    }
+
+    // A hidden form field can retain the selected Trade Date after a postback.
+    const fieldNames = {
+        lastupdated: 'last_updated',
+        lastupdatedat: 'last_updated',
+        updatedat: 'updated_at',
+        asof: 'as_of',
+        asofutc: 'as_of',
+        marketdataasof: 'as_of',
+        settlementtimestamp: 'settlement_timestamp',
+        settlementtime: 'settlement_timestamp',
+        tradetimestamp: 'trade_timestamp',
+        tradetime: 'trade_timestamp',
+        datadate: 'data_date',
+        marketdate: 'market_date',
+        asofdate: 'as_of_date',
+        tradedate: 'trade_date',
+        settlementdate: 'settlement_date',
+    };
+    for (const node of [...document.querySelectorAll('input[name],input[id]')].slice(0, 2000)) {
+        const name = String(node.getAttribute('name') || node.getAttribute('id') || '');
+        const normalized = name.replace(/[^a-z0-9]/gi, '').toLowerCase();
+        const field = fieldNames[normalized];
+        if (field) emit(field, node.value || node.getAttribute('value'), 'DOM_FORM_FIELD', name);
+    }
+
+    // Inspect bounded inline scripts for explicitly named source-date fields.
+    // Only values attached to known date/update keys are retained.
+    const scriptText = [...document.scripts]
+        .map(script => script.textContent || '')
+        .join('\n')
+        .slice(0, 500000);
+    const keyPattern = /["']?(lastUpdatedAt|lastUpdated|updatedAt|marketDataAsOf|asOfUtc|asOfDate|asOf|settlementTimestamp|settlementTime|tradeTimestamp|tradeTime|dataDate|marketDate|tradeDate|settlementDate)["']?\s*[:=]\s*(?:"([^"]+)"|'([^']+)'|(\d{4}-\d{2}-\d{2}(?:[T ][^,}\]]+)?))/gi;
+    let match;
+    let scriptHits = 0;
+    while ((match = keyPattern.exec(scriptText)) && scriptHits < 40) {
+        const rawKey = match[1].toLowerCase();
+        const field = fieldNames[rawKey.replace(/[^a-z0-9]/g, '')] || (
+            rawKey.includes('trade') ? 'trade_date'
+            : rawKey.includes('settlement') ? 'settlement_date'
+            : rawKey.includes('asof') ? 'as_of'
+            : rawKey.includes('market') ? 'market_date'
+            : rawKey.includes('data') ? 'data_date'
+            : 'last_updated'
+        );
+        emit(field, match[2] || match[3] || match[4], 'INLINE_SCRIPT', 'script');
+        scriptHits += 1;
+    }
+
+    for (const node of [...document.querySelectorAll('time[datetime]')].slice(0, 20)) {
+        const parentText = String(node.parentElement?.innerText || '').toLowerCase();
+        if (/trade date|settlement date|as of date/.test(parentText)) {
+            const field = /settlement date/.test(parentText)
+                ? 'settlement_date'
+                : /trade date/.test(parentText) ? 'trade_date' : 'as_of_date';
+            emit(field, node.getAttribute('datetime'), 'DOM_TIME', 'time[datetime]');
+        }
+    }
+    for (const node of [...document.querySelectorAll('meta[name],meta[property]')].slice(0, 100)) {
+        const name = String(node.getAttribute('name') || node.getAttribute('property') || '').toLowerCase();
+        if (/^(last-modified|updated_time|article:modified_time|og:updated_time)$/.test(name)) {
+            emit('last_updated', node.getAttribute('content'), 'DOM_META', 'meta[' + name + ']');
+        }
+    }
+
+    const chart = document.querySelector('img.chart');
+    const panel = document.querySelector('[dataobjectid]');
+    return {
+        object_id: panel?.getAttribute('dataobjectid') || null,
+        chart_image_url: chart ? chart.getAttribute('src') : null,
+        timestamp_evidence: evidence
+    };
+}
+"""
+
+
+def _listen_quikstrike_responses(page, source_url: str) -> dict:
+    """Collect source-labeled JSON timestamps; transport headers stay diagnostic."""
+    capture = {"timestamp_evidence": [], "transport_headers": [], "responses_seen": 0, "content_type_counts": {}}
+    try:
+        base_host = (urlsplit(source_url).hostname or "").lower()
+    except Exception:
+        base_host = ""
+
+    def on_response(response) -> None:
+        if len(capture["timestamp_evidence"]) >= 200:
+            return
+        try:
+            parts = urlsplit(response.url)
+            host = (parts.hostname or "").lower()
+            if not host:
+                return
+            allowed = (
+                host == base_host or host == "cmegroup.com" or host.endswith(".cmegroup.com")
+                or host == "quikstrike.com" or host.endswith(".quikstrike.com")
+                or host == "bantix.com" or host.endswith(".bantix.com")
+            )
+            if not allowed:
+                return
+            capture["responses_seen"] += 1
+            if capture["responses_seen"] > 500:
+                return
+            headers = response.headers or {}
+            content_type = str(headers.get("content-type") or "").split(";", 1)[0].lower()
+            capture["content_type_counts"][content_type] = (
+                capture["content_type_counts"].get(content_type, 0) + 1
+            )
+            if len(capture["transport_headers"]) < 100:
+                capture["transport_headers"].append({
+                    "host": host,
+                    "path": parts.path or "/",
+                    "status": response.status,
+                    "content_type": content_type,
+                    "date": headers.get("date"),
+                    "last_modified": headers.get("last-modified"),
+                    "etag": headers.get("etag"),
+                    "age": headers.get("age"),
+                })
+            content_length = int(headers.get("content-length") or 0)
+            if content_length > 2_000_000:
+                return
+            if "json" in content_type.lower():
+                capture["timestamp_evidence"].extend(
+                    extract_timestamp_evidence(response.json(), source="NETWORK_JSON")
+                )
+            elif any(token in content_type.lower() for token in ("html", "javascript", "xml", "plain", "csv")):
+                body_text = response.text()
+                if len(body_text) <= 2_000_000:
+                    capture["timestamp_evidence"].extend(
+                        extract_timestamp_evidence_from_text(
+                            body_text, source="NETWORK_" + content_type.upper().replace("/", "_")
+                        )
+                    )
+        except Exception:
+            # Instrumentation must never break the primary scrape path.
+            return
+
+    page.on("response", on_response)
+    return capture
+
+
+def _build_page_heartbeat(page, *, chart_data: dict, page_heading: str | None,
+                           page_text: str, network_capture: dict) -> dict:
+    try:
+        dom = page.evaluate(EXTRACT_HEARTBEAT_DOM_JS) or {}
+    except Exception:
+        dom = {}
+    evidence = []
+    evidence.extend(dom.get("timestamp_evidence") or [])
+    evidence.extend(extract_labeled_timestamp_evidence(page_text or ""))
+    evidence.extend(network_capture.get("timestamp_evidence") or [])
+    return build_quikstrike_heartbeat(
+        chart_data=chart_data,
+        page_heading=page_heading,
+        object_id=dom.get("object_id"),
+        chart_image_url=dom.get("chart_image_url"),
+        timestamp_evidence=evidence,
+        transport_headers=network_capture.get("transport_headers") or [],
+        transport_response_count=network_capture.get("responses_seen"),
+        transport_content_type_counts=network_capture.get("content_type_counts") or {},
+    )
 
 
 class ScrapeError(Exception):
@@ -410,6 +672,475 @@ def _read_secondary_oi_views(page) -> dict:
     return out
 
 
+
+def _inspect_product_selector(page) -> dict:
+    """Capture sanitized QuikStrike product-selector controls without changing state."""
+    try:
+        return page.evaluate(
+            """
+            () => {
+              const visible = (el) => {
+                const rect = el.getBoundingClientRect();
+                const style = window.getComputedStyle(el);
+                return rect.width > 0 && rect.height > 0 &&
+                       style.visibility !== 'hidden' && style.display !== 'none';
+              };
+              const nodes = [...document.querySelectorAll(
+                'select,button,a,input,[role],[class*="product" i],[id*="product" i],' +
+                '[class*="selector" i],[id*="selector" i],[class*="dropdown" i],[id*="dropdown" i]'
+              )];
+              const seen = new Set();
+              const controls = [];
+              for (const el of nodes) {
+                if (seen.has(el) || controls.length >= 100) continue;
+                seen.add(el);
+                const text = String(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+                const id = String(el.id || '');
+                const cls = String(el.className?.baseVal || el.className || '');
+                const aria = String(el.getAttribute('aria-label') || '');
+                const title = String(el.getAttribute('title') || '');
+                const hint = (id + ' ' + cls + ' ' + aria + ' ' + title + ' ' + text).toLowerCase();
+                if (!/product|group|gold|silver|crude|oil|energy|metal|selector|dropdown|expiration/.test(hint)) continue;
+                const row = {
+                  tag: el.tagName.toLowerCase(),
+                  id: id.slice(0, 160),
+                  class_name: cls.slice(0, 220),
+                  text: text.slice(0, 180),
+                  aria_label: aria.slice(0, 120),
+                  title: title.slice(0, 120),
+                  role: String(el.getAttribute('role') || '').slice(0, 60),
+                  visible: visible(el),
+                };
+                if (el.tagName === 'SELECT') {
+                  row.name = String(el.getAttribute('name') || '').slice(0, 120);
+                  row.options = [...el.options].slice(0, 80).map(option => ({
+                    text: String(option.textContent || '').trim().slice(0, 100),
+                    value: String(option.value || '').slice(0, 100),
+                    selected: option.selected,
+                  }));
+                }
+                controls.push(row);
+              }
+              const lines = String(document.body?.innerText || '').split('\\n')
+                .map(x => x.trim()).filter(Boolean)
+                .filter(x => /product|group|gold|silver|crude|oil|energy|metal|expiration/i.test(x))
+                .slice(0, 80);
+              return { control_count: controls.length, controls, matching_text_lines: lines };
+            }
+            """
+        )
+    except Exception as exc:
+        return {"status": "ERROR", "error": type(exc).__name__}
+
+
+
+
+def _visible_product_menu_state(page) -> dict:
+    """Read current selector menu labels and selection state without mutating data."""
+    return page.evaluate(
+        """
+        () => {
+          const visible = (el) => {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 &&
+                   style.visibility !== 'hidden' && style.display !== 'none';
+          };
+          const root = document.querySelector('#ctl11_ucProductSelectorPopup_pnlProductSelectorPopup');
+          if (!root) return {present: false, visible: false};
+          const links = (selector) => [...root.querySelectorAll(selector)].map(el => ({
+            text: String(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim(),
+            title: String(el.getAttribute('title') || ''),
+            selected: el.classList.contains('selected') ||
+                      String(el.className || '').includes('selected'),
+            visible: visible(el)
+          })).filter(x => x.text).slice(0, 100);
+          const products = root.querySelector('.products.left');
+          return {
+            present: true,
+            visible: visible(root),
+            groups: links('.product-selector.group a'),
+            product_labels: products
+              ? [...products.querySelectorAll('a')].map(el => ({
+                  text: String(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim(),
+                  title: String(el.getAttribute('title') || ''),
+                  selected: el.classList.contains('selected'),
+                  visible: visible(el)
+                })).filter(x => x.text).slice(0, 100)
+              : [],
+            product_panel_text: products
+              ? String(products.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 1200)
+              : ''
+          };
+        }
+        """
+    )
+
+
+def diagnose_quikstrike_products(
+    url: str | None = None,
+    *,
+    targets: tuple[str, ...] = ("SI", "CL"),
+) -> dict:
+    """Read-only experiment of the QuikStrike product selector and OI chart.
+
+    The diagnostic never saves product selection, changes application data, or
+    calls the live pipeline. A product is only marked verified after the
+    selected product label and a corresponding option chart are both observed.
+    """
+    resolved_url = url or os.environ.get("QUIKSTRIKE_URL", "")
+    if not resolved_url:
+        raise ScrapeError("QUIKSTRIKE_URL_EMPTY")
+    requested = tuple(str(x).upper() for x in targets)
+    results: dict[str, dict] = {}
+
+    with sync_playwright() as p:
+        browser = _launch_browser(p)
+        context_options = {
+            "viewport": {"width": 1600, "height": 1000},
+            "device_scale_factor": 1,
+            "extra_http_headers": {"Referer": QUIKSTRIKE_REFERER},
+        }
+        if os.path.exists(QUIKSTRIKE_SESSION_STATE):
+            context_options["storage_state"] = QUIKSTRIKE_SESSION_STATE
+        context = browser.new_context(**context_options)
+        page = context.new_page()
+        try:
+            page.goto(resolved_url, wait_until="domcontentloaded", timeout=60_000)
+            page.wait_for_timeout(800)
+            selector = page.locator("#ctl11_hlProductText")
+            arrow = page.locator("#ctl11_hlProductArrow")
+            if not selector.count() and not arrow.count():
+                return {
+                    "status": "PRODUCT_SELECTOR_NOT_FOUND",
+                    "products": {
+                        symbol: {"status": "PRODUCT_SELECTOR_NOT_FOUND"}
+                        for symbol in requested
+                    },
+                }
+            root = page.locator("#ctl11_ucProductSelectorPopup_pnlProductSelectorPopup")
+            if not root.count():
+                return {
+                    "status": "PRODUCT_POPUP_NOT_FOUND",
+                    "products": {
+                        symbol: {"status": "PRODUCT_POPUP_NOT_FOUND"}
+                        for symbol in requested
+                    },
+                }
+            open_attempts = []
+            initial_menu = {"visible": False}
+            for trigger_selector in ("#ctl11_hlProductText", "#ctl11_hlProductArrow"):
+                trigger = page.locator(trigger_selector)
+                if not trigger.count() or not trigger.is_visible():
+                    open_attempts.append({"trigger": trigger_selector, "status": "NOT_VISIBLE"})
+                    continue
+                try:
+                    trigger.click(force=True, timeout=5_000)
+                    page.wait_for_timeout(500)
+                    initial_menu = _visible_product_menu_state(page)
+                    open_attempts.append({"trigger": trigger_selector, "status": "CLICKED", "visible": initial_menu.get("visible")})
+                    if initial_menu.get("visible"):
+                        break
+                    trigger.hover(timeout=2_000)
+                    page.wait_for_timeout(300)
+                    initial_menu = _visible_product_menu_state(page)
+                    open_attempts.append({"trigger": trigger_selector, "status": "HOVERED", "visible": initial_menu.get("visible")})
+                    if initial_menu.get("visible"):
+                        break
+                except Exception as exc:
+                    detail = re.sub(r"https?://\S+", "[url]", str(exc))
+                    detail = re.sub(r"(?i)(qsid|insid)=\S+", r"\1=[redacted]", detail)
+                    open_attempts.append({"trigger": trigger_selector, "status": "ERROR", "error_type": type(exc).__name__, "error": detail[:200]})
+            initial_menu["open_attempts"] = open_attempts
+            if not initial_menu.get("visible"):
+                return {
+                    "status": "PRODUCT_MENU_NOT_OPEN",
+                    "selector_button_visible": bool(selector.count() and selector.is_visible()),
+                    "selector_arrow_visible": bool(arrow.count() and arrow.is_visible()),
+                    "menu": initial_menu,
+                    "products": {
+                        symbol: {"status": "PRODUCT_MENU_NOT_OPEN"}
+                        for symbol in requested
+                    },
+                    "safety": {
+                        "database_access": False,
+                        "customer_messaging": False,
+                        "order_routing": False,
+                        "live_pipeline": False,
+                        "session_persistence": False,
+                    },
+                }
+            for target_index, symbol in enumerate(requested):
+                if target_index > 0:
+                    # Probe each product from a fresh QuikStrike page/session view.
+                    page.goto(resolved_url, wait_until="domcontentloaded", timeout=60_000)
+                    page.wait_for_timeout(800)
+                    initial_menu = _open_product_selector_menu(page)
+                    if not initial_menu.get("visible"):
+                        results[symbol] = {
+                            "requested_underlying": symbol,
+                            "status": "PRODUCT_MENU_NOT_OPEN",
+                            "menu": initial_menu,
+                        }
+                        continue
+
+                record: dict = {
+                    "requested_underlying": symbol,
+                    "status": "UNRESOLVED",
+                    "initial_menu_visible": initial_menu.get("visible", False),
+                }
+                results[symbol] = record
+
+                if symbol == "SI":
+                    group = "Metals"
+                    expected_fragment = "Silver"
+                    expected_identity = re.compile(r"Silver\s*\(SO\s*\|\s*SI\)", re.I)
+                elif symbol == "CL":
+                    group = "Energy"
+                    expected_fragment = "Crude Oil"
+                    expected_identity = re.compile(
+                        r"Crude\s*Oil\s*\([^)]*\bCL\b[^)]*\)", re.I
+                    )
+                else:
+                    record["status"] = "UNSUPPORTED_DIAGNOSTIC_TARGET"
+                    continue
+
+                try:
+                    group_link = root.locator(".product-selector.group a").filter(
+                        has_text=re.compile(rf"^\s*{re.escape(group)}\s*$", re.I)
+                    )
+                    if not group_link.count():
+                        record["status"] = "PRODUCT_GROUP_NOT_FOUND"
+                        record["menu"] = _visible_product_menu_state(page)
+                        continue
+                    group_link.first.click(force=True, timeout=10_000)
+                    page.wait_for_timeout(500)
+
+                    menu = _visible_product_menu_state(page)
+                    record["product_group"] = group
+                    record["available_group_labels"] = [
+                        {
+                            "label": str(item.get("text") or "")[:100],
+                            "selected": bool(item.get("selected")),
+                        }
+                        for item in menu.get("groups", [])
+                    ][:60]
+                    record["product_group_selected"] = any(
+                        item.get("selected") and item.get("text", "").lower() == group.lower()
+                        for item in menu.get("groups", [])
+                    )
+
+                    # Energy has an additional product-family level (for example
+                    # Crude Oil). Resolve that family only from the visible menu,
+                    # never by assuming WTI uses the CL option product code.
+                    if symbol == "CL":
+                        family_links = root.locator(".product-selector.group a").filter(
+                            has_text=re.compile(r"^\s*Crude Oil\s*$", re.I)
+                        )
+                        family_group = next(
+                            (
+                                item for item in menu.get("groups", [])
+                                if str(item.get("text") or "").strip().lower() == "crude oil"
+                            ),
+                            None,
+                        )
+                        if family_group is not None and not family_group.get("selected"):
+                            if family_links.count() == 1:
+                                family_links.first.click(force=True, timeout=10_000)
+                                page.wait_for_timeout(500)
+                                menu = _visible_product_menu_state(page)
+                                record["product_family_selected"] = True
+                            else:
+                                record["product_family_selected"] = False
+                        else:
+                            record["product_family_selected"] = bool(
+                                family_group and family_group.get("selected")
+                            )
+                        record["available_group_labels_after_family"] = [
+                            {
+                                "label": str(item.get("text") or "")[:100],
+                                "selected": bool(item.get("selected")),
+                            }
+                            for item in menu.get("groups", [])
+                        ][:60]
+
+                    labels = menu.get("product_labels") or []
+                    record["product_panel_text"] = str(menu.get("product_panel_text") or "")[:1200]
+                    record["available_products"] = [
+                        {
+                            "label": str(item.get("text") or "")[:120],
+                            "selected": bool(item.get("selected")),
+                        }
+                        for item in labels
+                    ][:40]
+
+                    matches = [
+                        item for item in labels
+                        if expected_identity.search(str(item.get("text") or ""))
+                    ]
+                    # If the exact label is unavailable, preserve candidate labels
+                    # for an operator rather than inferring from an underlying code.
+                    if len(matches) != 1:
+                        record["status"] = (
+                            "PRODUCT_LABEL_AMBIGUOUS" if matches
+                            else "PRODUCT_LABEL_NOT_FOUND"
+                        )
+                        continue
+
+                    target_label = str(matches[0].get("text") or "").strip()
+                    product_links = root.locator(".products.left a").filter(
+                        has_text=re.compile(rf"^\s*{re.escape(target_label)}\s*$", re.I)
+                    )
+                    if product_links.count() != 1:
+                        record["status"] = "PRODUCT_LINK_AMBIGUOUS"
+                        continue
+                    product_links.first.click(force=True, timeout=15_000)
+                    heading = ""
+                    selector_label = ""
+                    page_title = ""
+                    current_selected = []
+                    active_menu = {}
+                    # Wait for either the product heading or selector label to update.
+                    for _ in range(24):
+                        page.wait_for_timeout(500)
+                        try:
+                            heading_locator = page.locator(".viewheader-info h3")
+                            heading = (heading_locator.first.inner_text(timeout=1_000) or "").strip() if heading_locator.count() else ""
+                        except Exception:
+                            heading = ""
+                        try:
+                            label_locator = page.locator("#ctl11_hlProductText")
+                            selector_label = (label_locator.first.inner_text(timeout=1_000) or "").strip() if label_locator.count() else ""
+                        except Exception:
+                            selector_label = ""
+                        try:
+                            page_title = (page.title() or "").strip()
+                        except Exception:
+                            page_title = ""
+                        if expected_fragment.lower() in heading.lower() or expected_fragment.lower() in selector_label.lower():
+                            break
+                    try:
+                        active_menu = _visible_product_menu_state(page)
+                        current_selected = [
+                            str(item.get("text") or "").strip()
+                            for item in active_menu.get("product_labels") or []
+                            if item.get("selected")
+                        ]
+                    except Exception:
+                        active_menu = {}
+                        current_selected = []
+                    record["selected_product_label"] = target_label
+                    record["active_selected_labels"] = current_selected[:10]
+                    record["selector_label"] = selector_label[:160]
+                    record["page_heading"] = heading[:240]
+                    record["page_title"] = page_title[:160]
+                    record["page_url_path"] = urlsplit(page.url).path[:180]
+                    identity_selected = (
+                        any(target_label.lower() == value.lower() for value in current_selected)
+                        or expected_fragment.lower() in heading.lower()
+                        or expected_fragment.lower() in selector_label.lower()
+                    )
+                    record["selector_identity_confirmed"] = identity_selected
+
+                    expiration_rows = []
+                    links = page.locator(EXPIRATION_LINK_SELECTOR)
+                    for idx in range(min(links.count(), 80)):
+                        link = links.nth(idx)
+                        try:
+                            text = (link.inner_text(timeout=1_500) or "").strip()
+                            title = (link.get_attribute("title") or "").strip()
+                            item_name = link.locator(".item-name")
+                            code = (
+                                (item_name.first.inner_text(timeout=1_000) or "").strip()
+                                if item_name.count() else ""
+                            )
+                            if not code:
+                                match = re.search(
+                                    r"Option Symbol:\s*([A-Za-z0-9._-]+)",
+                                    title,
+                                    re.I,
+                                )
+                                code = match.group(1) if match else ""
+                            if text or code:
+                                expiration_rows.append({
+                                    "code": code[:60],
+                                    "text": text[:120],
+                                })
+                        except Exception:
+                            continue
+                    record["expiration_count"] = len(expiration_rows)
+                    record["expirations"] = expiration_rows[:30]
+
+                    # Verify the OI view after the product switch.
+                    _load_oi_chart(page)
+                    chart_data = page.evaluate(EXTRACT_INTRADAY_JS)
+                    if not chart_data.get("strike_rows"):
+                        chart_data = page.evaluate(EXTRACT_HIGHCHARTS_JS)
+                    legacy_charts = chart_data.get("charts") or []
+                    series_names = [
+                        str(series.get("name") or "")
+                        for chart in legacy_charts if isinstance(chart, dict)
+                        for series in (chart.get("series") or [])
+                        if isinstance(series, dict)
+                    ]
+                    strike_rows = chart_data.get("strike_rows") or []
+                    record["oi_chart"] = {
+                        "strike_row_count": len(strike_rows),
+                        "legacy_chart_count": len(legacy_charts),
+                        "series_names": series_names[:20],
+                        "point_count": sum(
+                            len(series.get("data") or [])
+                            for chart in legacy_charts if isinstance(chart, dict)
+                            for series in (chart.get("series") or [])
+                            if isinstance(series, dict)
+                        ),
+                    }
+                    heading_matches = (
+                        expected_fragment.lower() in heading.lower()
+                        or expected_fragment.lower() in selector_label.lower()
+                        or any(expected_fragment.lower() in value.lower() for value in current_selected)
+                    )
+                    has_chart = bool(strike_rows or record["oi_chart"]["point_count"])
+                    if identity_selected and heading_matches and has_chart:
+                        record["status"] = "PRODUCT_AND_OI_CHART_VERIFIED"
+                    elif not identity_selected:
+                        record["status"] = "PRODUCT_SELECTION_NOT_CONFIRMED"
+                    elif not has_chart:
+                        record["status"] = "OI_CHART_NOT_AVAILABLE"
+                    else:
+                        record["status"] = "PRODUCT_HEADING_MISMATCH"
+                except Exception as exc:
+                    detail = re.sub(r"https?://\S+", "[url]", str(exc))
+                    detail = re.sub(r"(?i)(qsid|insid)=\S+", r"\1=[redacted]", detail)
+                    record["status"] = "DIAGNOSTIC_ERROR"
+                    record["error_type"] = type(exc).__name__
+                    record["error"] = detail[:300]
+
+
+            return {
+                "status": (
+                    "OK"
+                    if results and all(
+                        item.get("status") == "PRODUCT_AND_OI_CHART_VERIFIED"
+                        for item in results.values()
+                    )
+                    else "PARTIAL"
+                ),
+                "selector_initial_state": initial_menu,
+                "products": results,
+                "safety": {
+                    "database_access": False,
+                    "customer_messaging": False,
+                    "order_routing": False,
+                    "live_pipeline": False,
+                    "session_persistence": False,
+                },
+            }
+        finally:
+            browser.close()
+
+
+
 def scrape(url: str | None = None) -> dict:
     url = url or os.environ.get("QUIKSTRIKE_URL", "")
     if not url:
@@ -426,6 +1157,7 @@ def scrape(url: str | None = None) -> dict:
             context_options["storage_state"] = QUIKSTRIKE_SESSION_STATE
         context = browser.new_context(**context_options)
         page = context.new_page()
+        network_capture = _listen_quikstrike_responses(page, url)
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
             page.wait_for_timeout(500)
@@ -481,6 +1213,7 @@ def scrape(url: str | None = None) -> dict:
                     screenshot = None
 
             result = {
+                "product_selector_inspection": _inspect_product_selector(page),
                 "source": "quikstrike_open_interest_image_map"
                 if chart_data.get("strike_rows")
                 else "quikstrike_highcharts_fallback",
@@ -490,6 +1223,13 @@ def scrape(url: str | None = None) -> dict:
                 "page_heading": page_heading,
                 "page_text": page_text,
                 "screenshot": screenshot,
+                "quikstrike_heartbeat": _build_page_heartbeat(
+                    page,
+                    chart_data=chart_data,
+                    page_heading=page_heading,
+                    page_text=page_text,
+                    network_capture=network_capture,
+                ),
             }
             return result
         finally:
@@ -871,6 +1611,7 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
             context_options["storage_state"] = QUIKSTRIKE_SESSION_STATE
         context = browser.new_context(**context_options)
         page = context.new_page()
+        network_capture = _listen_quikstrike_responses(page, url)
         try:
             print("[scrape] goto QuikStrike...", flush=True)
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
@@ -973,6 +1714,7 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
                         _load_oi_chart(page)
 
                     snapshot = {
+                        "product_selector_inspection": _inspect_product_selector(page),
                         "source": (
                             "quikstrike_open_interest_image_map"
                             if chart_data.get("strike_rows")
@@ -989,6 +1731,13 @@ def scrape_multi_expiration(url: str | None = None, limit: int = 7) -> dict:
                         "page_text": page.locator("body").inner_text(),
                         "screenshot": source_screenshot,
                         "source_screenshot": source_screenshot,
+                        "quikstrike_heartbeat": _build_page_heartbeat(
+                            page,
+                            chart_data=chart_data,
+                            page_heading=heading,
+                            page_text=page.locator("body").inner_text(),
+                            network_capture=network_capture,
+                        ),
                     }
 
                     snapshots.append(snapshot)

@@ -1,0 +1,58 @@
+name: CME Cross-Asset Diagnostic (read-only)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - upgrade/data-truth-integrity-20261225
+    paths:
+      - "src/cme_products.py"
+      - "src/cme_market.py"
+      - "src/cme_volume_oi.py"
+      - "src/cme_options_analytics.py"
+      - "scripts/cme_cross_asset_diagnostic.py"
+      - ".github/workflows/cme-cross-asset-diagnostic.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "src/cme_products.py"
+      - "src/cme_market.py"
+      - "src/cme_volume_oi.py"
+      - "src/cme_options_analytics.py"
+      - "scripts/cme_cross_asset_diagnostic.py"
+      - ".github/workflows/cme-cross-asset-diagnostic.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  cme-cross-asset-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
+
+      - name: Inspect public CME pages and optional OAuth analytics (read-only)
+        env:
+          CME_OAUTH_API_ID: ${{ secrets.CME_OAUTH_API_ID }}
+          CME_OAUTH_API_PASSWORD: ${{ secrets.CME_OAUTH_API_PASSWORD }}
+        run: python scripts/cme_cross_asset_diagnostic.py --output artifacts/cme-cross-asset-diagnostic.json
+
+      - name: Upload sanitized diagnostic
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cme-cross-asset-diagnostic
+          path: artifacts/cme-cross-asset-diagnostic.json
+          if-no-files-found: error
+          retention-days: 2

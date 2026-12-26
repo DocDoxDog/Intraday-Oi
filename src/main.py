@@ -21,6 +21,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.scraper import scrape, scrape_multi_expiration, ScrapeError
+from src.quikstrike_heartbeat import select_primary_heartbeat
 from src.parser import parse, ParseError
 from src.analyze import analyze
 from src.twelve_data import fetch_spot, enrich_with_basis, TwelveDataError
@@ -92,6 +93,7 @@ from src.cme_market import enrich_parsed_with_cme
 from src.json_safety import to_json_safe
 from src.analysis_audit import audit_analysis, downgrade_execution_on_audit_failure
 from src.cme_volume_oi import enrich_parsed_with_cme_volume_oi
+from src.cme_options_analytics import enrich_parsed_with_cme_options_analytics
 from src.news_daily_brief import maybe_daily_board, mark_sent
 from intelligence.quant_fe import build_fe_metrics, build_conviction_score
 from src.github_trade_ledger import sync_trade_ledger
@@ -712,6 +714,10 @@ def run():
 
     parsed["retrieved_at"] = datetime.now(timezone.utc).isoformat()
     parsed["observed_at"] = parsed["retrieved_at"]
+    # Keep scrape completion time distinct from the timestamp asserted by QuikStrike.
+    source_heartbeat = select_primary_heartbeat(raw, parsed)
+    if isinstance(source_heartbeat, dict):
+        parsed.setdefault("raw_series", {})["quikstrike_heartbeat"] = source_heartbeat
     parsed.setdefault("raw_series", {})["run_policy"] = policy.as_dict()
     expiry_snapshots = parsed.get("expiration_snapshots") or []
     # 0DTE rollover: once the selected front contract is <= 0.15 DTE,
@@ -901,7 +907,7 @@ def run():
     else:
         print("    ⏭️  ข้าม Twelve Data (ไม่ได้ตั้งค่า TWELVEDATA_API_KEY) — CFD/Basis remain UNKNOWN")
 
-    print("[3.6/9] Fetching CME Gold reference snapshot...")
+    print("[3.6/9] Fetching CME Gold, Silver (XAG/SI) and WTI Oil (OIL/CL) quote references...")
     try:
         parsed = enrich_parsed_with_cme(parsed)
         cme = (parsed.get("raw_series") or {}).get("cme_gold") or {}
@@ -916,10 +922,25 @@ def run():
                 cme.get("anchor_diff") if cme.get("anchor_diff") is not None else "UNKNOWN",
             )
         )
+        for symbol in ("SI", "CL"):
+            related = ((parsed.get("raw_series") or {}).get("cme_related_products") or {}).get(symbol) or {}
+            related_dominant = related.get("dominant_contract") or {}
+            print(
+                "    CME {} {} dominant={} last={} change={} volume={} status={}".format(
+                    symbol,
+                    related.get("product_name") or "",
+                    related_dominant.get("symbol") or "UNKNOWN",
+                    related_dominant.get("last") if related_dominant.get("last") is not None else "UNKNOWN",
+                    related_dominant.get("change") if related_dominant.get("change") is not None else "UNKNOWN",
+                    related_dominant.get("volume") if related_dominant.get("volume") is not None else "UNKNOWN",
+                    related.get("status") or "UNKNOWN",
+                ),
+                flush=True,
+            )
     except Exception as e:
         print(f"⚠️  CME enrichment failed (analysis continues): {e}", file=sys.stderr)
 
-    print("[3.65/9] Fetching CME Gold daily Volume/OI reference...")
+    print("[3.65/9] Fetching CME Gold, Silver and WTI daily Volume/OI references...")
     try:
         parsed = enrich_parsed_with_cme_volume_oi(parsed)
         cme_voi = (parsed.get("raw_series") or {}).get("cme_gold_volume_oi") or {}
@@ -936,8 +957,53 @@ def run():
                 voi_dominant.get("oi_change") if voi_dominant.get("oi_change") is not None else "UNKNOWN",
             )
         )
+        related_products = (parsed.get("raw_series") or {}).get("cme_related_products") or {}
+        for symbol in ("SI", "CL"):
+            related = related_products.get(symbol) or {}
+            related_oi = related.get("dominant_contract") or {}
+            print(
+                "    CME {} VOI trade_date={} status={} total_vol={} total_OI={} ΔOI={} dominant={} dom_OI={} dom_ΔOI={}".format(
+                    symbol,
+                    related.get("trade_date") or "UNKNOWN",
+                    related.get("data_status") or related.get("volume_oi_status") or "UNKNOWN",
+                    related.get("total_volume") if related.get("total_volume") is not None else "UNKNOWN",
+                    related.get("total_open_interest") if related.get("total_open_interest") is not None else "UNKNOWN",
+                    related.get("total_open_interest_change") if related.get("total_open_interest_change") is not None else "UNKNOWN",
+                    related_oi.get("month") or "UNKNOWN",
+                    related_oi.get("open_interest") if related_oi.get("open_interest") is not None else "UNKNOWN",
+                    related_oi.get("oi_change") if related_oi.get("oi_change") is not None else "UNKNOWN",
+                ),
+                flush=True,
+            )
     except Exception as e:
         print(f"⚠️  CME Volume/OI enrichment failed (analysis continues): {e}", file=sys.stderr)
+
+    print("[3.66/9] Fetching official CME Options Analytics Greeks/IV for SI and CL...")
+    try:
+        parsed = enrich_parsed_with_cme_options_analytics(parsed)
+        options_api = (parsed.get("raw_series") or {}).get("cme_options_analytics") or {}
+        print("    CME Options Analytics API status={}".format(options_api.get("status") or "UNKNOWN"))
+        for symbol in ("SI", "CL"):
+            packet = (options_api.get("products") or {}).get(symbol) or {}
+            print(
+                "    CME {} options Greeks/IV status={} business_date={} transact_time={} contracts={} option_rows={} two_sided={}".format(
+                    symbol,
+                    packet.get("status") or options_api.get("status") or "UNKNOWN",
+                    packet.get("business_date") or "UNKNOWN",
+                    packet.get("source_timestamp") or "UNKNOWN",
+                    packet.get("contract_count", 0),
+                    packet.get("option_row_count", 0),
+                    packet.get("two_sided_row_count", 0),
+                ),
+                flush=True,
+            )
+    except Exception as e:
+        parsed.setdefault("raw_series", {})["cme_options_analytics"] = {
+            "source": "CME_OPTIONS_ANALYTICS_REST",
+            "status": "ERROR",
+            "error": type(e).__name__,
+        }
+        print(f"⚠️  CME Options Analytics unavailable (supplemental only): {type(e).__name__}", file=sys.stderr)
 
     print("[3.7/9] Building hidden multi-timeframe technical confirmation...")
     if os.environ.get("TWELVEDATA_API_KEY"):

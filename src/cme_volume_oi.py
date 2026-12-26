@@ -15,6 +15,8 @@ from typing import Any, Callable
 
 import requests
 
+from .cme_products import get_cme_product
+
 CME_GOLD_VOLUME_OI_URL = "https://www.cmegroup.com/markets/metals/precious/gold/volume"
 
 
@@ -147,14 +149,18 @@ def _participation_regime(total_volume: int | None, oi_change: int | None) -> st
     return "O_FLAT"
 
 
-def fetch_cme_gold_volume_oi(
+def fetch_cme_product_volume_oi(
+    product_symbol: str,
     *,
     timeout_seconds: int = 15,
     fetcher: Callable[..., Any] = requests.get,
 ) -> dict[str, Any]:
+    """Fetch one CME product's daily/final-or-preliminary Volume & OI page."""
+    product = get_cme_product(product_symbol)
+    symbol = product["symbol"]
     fetched_at = datetime.now(timezone.utc).isoformat()
     response = fetcher(
-        CME_GOLD_VOLUME_OI_URL,
+        product["volume_oi_url"],
         timeout=timeout_seconds,
         headers={
             "User-Agent": "Mozilla/5.0 (compatible; Intraday-Oi-CME/1.0)",
@@ -164,7 +170,7 @@ def fetch_cme_gold_volume_oi(
     response.raise_for_status()
     html = str(getattr(response, "text", "") or "")
     if len(html) < 200:
-        raise ValueError("CME_VOLUME_OI_PAGE_TOO_SHORT")
+        raise ValueError("CME_VOLUME_OI_PAGE_TOO_SHORT" if symbol == "GC" else f"CME_{symbol}_VOLUME_OI_PAGE_TOO_SHORT")
 
     text = re.sub(r"<[^>]+>", " ", html)
     text = " ".join(text.split())
@@ -173,7 +179,7 @@ def fetch_cme_gold_volume_oi(
 
     months = _parse_month_rows(parser.rows)
     if not months:
-        raise ValueError("CME_GOLD_VOLUME_OI_ROWS_NOT_FOUND")
+        raise ValueError("CME_GOLD_VOLUME_OI_ROWS_NOT_FOUND" if symbol == "GC" else f"CME_{symbol}_VOLUME_OI_ROWS_NOT_FOUND")
 
     totals_match = re.search(
         r"Totals\s+Globex\s+Open\s*Outcry\s+PNT/?\s*ClearPort\s+Total\s*Volume.*?"
@@ -190,7 +196,6 @@ def fetch_cme_gold_volume_oi(
         total_open_interest = sum(x.open_interest or 0 for x in months) or None
         total_open_interest_change = sum(x.oi_change or 0 for x in months)
 
-    total_volume_change = None
     dominant = max(
         (m for m in months if (m.volume or 0) > 0),
         key=lambda m: m.volume or 0,
@@ -203,35 +208,82 @@ def fetch_cme_gold_volume_oi(
         else None
     )
 
-    return CmeGoldVolumeOI(
-        source="CME_GOLD_VOLUME_OI",
-        fetched_at=fetched_at,
-        data_status=_status(text),
-        trade_date=_trade_date(text),
-        page_updated_at=_page_updated(text),
-        total_volume=total_volume,
-        total_volume_change=total_volume_change,
-        total_open_interest=total_open_interest,
-        total_open_interest_change=total_open_interest_change,
-        dominant_contract=dominant_dict,
-        dominant_oi_share=oi_share,
-        participation_regime=_participation_regime(total_volume, total_open_interest_change),
-        months=[asdict(x) for x in months],
-    ).as_dict()
+    return {
+        "source": f"CME_{symbol}_VOLUME_OI",
+        "product_symbol": symbol,
+        "product_name": product["name"],
+        "asset_class": product["asset_class"],
+        "exchange": product["exchange"],
+        "contract_unit": product["contract_unit"],
+        "price_unit": product["price_unit"],
+        "role": "SUPPLEMENTAL_CME_CROSS_ASSET_REFERENCE",
+        "fetched_at": fetched_at,
+        "data_status": _status(text),
+        "trade_date": _trade_date(text),
+        "page_updated_at": _page_updated(text),
+        "total_volume": total_volume,
+        "total_volume_change": None,
+        "total_open_interest": total_open_interest,
+        "total_open_interest_change": total_open_interest_change,
+        "dominant_contract": dominant_dict,
+        "dominant_oi_share": oi_share,
+        "participation_regime": _participation_regime(total_volume, total_open_interest_change),
+        "months": [asdict(x) for x in months],
+    }
 
+
+def fetch_cme_gold_volume_oi(
+    *,
+    timeout_seconds: int = 15,
+    fetcher: Callable[..., Any] = requests.get,
+) -> dict[str, Any]:
+    """Backward-compatible Gold wrapper."""
+    return fetch_cme_product_volume_oi(
+        "GC",
+        timeout_seconds=timeout_seconds,
+        fetcher=fetcher,
+    )
 
 def enrich_parsed_with_cme_volume_oi(parsed: dict[str, Any]) -> dict[str, Any]:
+    """Attach the Gold daily report and independent SI/CL daily references."""
+    raw = parsed.setdefault("raw_series", {})
     try:
-        snapshot = fetch_cme_gold_volume_oi()
+        raw["cme_gold_volume_oi"] = fetch_cme_gold_volume_oi()
     except Exception as exc:
+        raw["cme_gold_volume_oi"] = {
+            "source": "CME_GC_VOLUME_OI",
+            "product_symbol": "GC",
+            "status": "ERROR",
+            "error": type(exc).__name__,
+            "role": "SUPPLEMENTAL_CME_REFERENCE",
+        }
         print(f"⚠️  CME Gold Volume/OI reference unavailable: {type(exc).__name__}: {exc}")
-        return parsed
-    parsed.setdefault("raw_series", {})["cme_gold_volume_oi"] = snapshot
+
+    related = raw.setdefault("cme_related_products", {})
+    for symbol in ("SI", "CL"):
+        try:
+            related.setdefault(symbol, {}).update({
+                **fetch_cme_product_volume_oi(symbol, timeout_seconds=12),
+                "volume_oi_status": "OK",
+            })
+        except Exception as exc:
+            existing = related.setdefault(symbol, {
+                "product_symbol": symbol,
+                "product_name": get_cme_product(symbol)["name"],
+                "role": "SUPPLEMENTAL_CME_CROSS_ASSET_REFERENCE",
+            })
+            existing["volume_oi_status"] = "ERROR"
+            existing["volume_oi_error"] = type(exc).__name__
+            print(
+                f"⚠️  CME {symbol} Volume/OI reference unavailable: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
     return parsed
 
 
 __all__ = [
     "CME_GOLD_VOLUME_OI_URL",
     "fetch_cme_gold_volume_oi",
+    "fetch_cme_product_volume_oi",
     "enrich_parsed_with_cme_volume_oi",
 ]

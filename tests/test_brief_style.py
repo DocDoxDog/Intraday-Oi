@@ -8,7 +8,7 @@ def _decision():
     return build_decision_object({
         "cfd_price": 3658.01, "future_price": 3679.20,
         "observed_at": datetime.now(timezone.utc).isoformat(),
-        "raw_series": {"market_state": {
+        "raw_series": {"market_state": {"data_health": {"status": "OK"},
             "technical": {"h4": {"trend": "bearish"}, "h1": {"trend": "bearish"}},
             "levels": {"support_current": 3653.81, "resistance_current": 3663.81},
             "gamma": {"net_gex": -77e6, "call_wall": 3703.81, "put_wall": 3578.81},

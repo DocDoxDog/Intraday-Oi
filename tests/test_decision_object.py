@@ -1026,3 +1026,266 @@ def test_telegram_always_sends_no_trade_card_when_data_is_invalid(monkeypatch):
     assert "คำสั่งใหม่:</b> ไม่มี" in sent_text[1]
     assert all(level not in sent_text[1] for level in ("Entry:", "SL:", "TP1:", "TP5:"))
     assert len(sent_photos) == 4
+
+
+def test_optional_news_degradation_does_not_block_core_market_readiness():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "status": "DEGRADED",
+            "overall": "DEGRADED",
+            "decision_status": "HEALTHY",
+            "fail_closed": False,
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "missing": ["NEWS"],
+            "stale": [],
+            "invalid": [],
+            "checks": [{"name": "NEWS", "status": "MISSING"}],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "WAIT"
+
+
+def test_utility_health_critical_quikstrike_stale_overrides_explicit_fresh_truth():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "status": "DEGRADED",
+            "overall": "DEGRADED",
+            "fail_closed": True,
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "missing": [],
+            "stale": ["FUTURES"],
+            "invalid": [],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    assert decision.data_truth == "STALE"
+    assert decision.action == "NO TRADE"
+
+
+def test_utility_health_critical_source_missing_is_invalid():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "status": "DEGRADED",
+            "overall": "DEGRADED",
+            "fail_closed": True,
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "missing": ["GEX"],
+            "stale": [],
+            "invalid": [],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    assert decision.data_truth == "INVALID"
+    assert decision.action == "NO TRADE"
+
+
+def test_optional_news_degradation_does_not_block_complete_price_oi_decision():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "status": "DEGRADED",
+            "overall": "DEGRADED",
+            "decision_status": "HEALTHY",
+            "fail_closed": False,
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "decision_sources": ["FUTURES", "OI", "GEX"],
+            "missing": ["NEWS"],
+            "stale": [],
+            "invalid": [],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    assert decision.data_truth == "FRESH"
+
+
+
+def _confirmed_plan(parsed):
+    plan = parsed["raw_series"]["canonical_execution_plan"]
+    plan["state"] = "CONFIRMED"
+    plan["trade_permission"] = "ENTER"
+    plan["primary_setup"]["execution_ready"] = True
+    return parsed
+
+
+def test_basis_readiness_blocks_new_entry_without_invalidating_market_read():
+    parsed = _confirmed_plan(_parsed(truth="FRESH"))
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": ["BASIS"],
+        }
+    }
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "NO TRADE"
+    assert "Basis" in decision.no_trade_reason
+
+
+def test_ready_basis_does_not_block_confirmed_quikstrike_entry():
+    parsed = _confirmed_plan(_parsed(truth="FRESH"))
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "READY",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": [],
+        }
+    }
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "BUY"
+
+
+
+def test_legacy_cfd_and_spot_flags_do_not_invalidate_quikstrike_market_read():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["runtime_quality"] = {
+        "status": "PASS",
+        "issues": [],
+        "critical_fields": {
+            "future_price": True,
+            "cfd_price": False,
+            "spot_reference": False,
+            "observed_at": True,
+        },
+    }
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+        }
+    }
+
+    decision = build_decision_object(parsed, {})
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "NO TRADE"
+    assert "Basis" in decision.no_trade_reason
+
+
+
+def test_basis_not_ready_suppresses_wait_ticket_and_conditional_playbook():
+    from dataclasses import replace
+
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": ["BASIS"],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    decision = replace(decision, voice={
+        "routes": [{
+            "side": "BUY",
+            "verb": "ทะลุ",
+            "entry": 3790.0,
+            "stop": 3780.0,
+            "targets": [3800.0, 3810.0, 3820.0],
+        }]
+    })
+
+    card = render_trade_plan_card(decision)
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "NO TRADE"
+    assert "NO TRADE" in card
+    assert "ฉากที่รออยู่" not in card
+    assert all(token not in card for token in ("Entry:", "SL:", "TP1:", "TP5:"))
+    assert all(level not in card for level in ("3,790.00", "3,780.00", "3,800.00"))
+
+
+def test_basis_not_ready_suppresses_confirmed_entry_ticket_and_playbook():
+    from dataclasses import replace
+
+    parsed = _confirmed_plan(_parsed(truth="FRESH"))
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": ["BASIS"],
+        }
+    }
+    decision = build_decision_object(parsed, {})
+    decision = replace(decision, voice={
+        "routes": [{
+            "side": "SELL",
+            "verb": "หลุด",
+            "entry": 3780.0,
+            "stop": 3790.0,
+            "targets": [3770.0, 3760.0, 3750.0],
+        }]
+    })
+
+    card = render_trade_plan_card(decision)
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "NO TRADE"
+    assert "NO TRADE" in card
+    assert "ฉากที่รออยู่" not in card
+    assert all(token not in card for token in ("Entry:", "SL:", "TP1:", "TP5:"))
+    assert all(level not in card for level in ("3,780.00", "3,790.00", "3,770.00"))
+
+
+
+def test_basis_not_ready_does_not_block_active_position_management():
+    parsed = _parsed(truth="FRESH")
+    parsed["raw_series"]["active_trade_state"] = {
+        "status": "RUNNING",
+        "side": "LONG",
+        "entry": 3788.0,
+        "active_stop": 3789.0,
+        "order_type": "BUY_STOP",
+        "targets": [3800.0, 3810.0, 3820.0, 3830.0, 3840.0],
+        "hit_tps": [],
+    }
+    parsed["raw_series"]["utility_layer"] = {
+        "data_health": {
+            "version": "data-health-v3",
+            "decision_status": "HEALTHY",
+            "critical_sources": ["FUTURES", "OI", "GEX"],
+            "fail_closed": False,
+            "execution_status": "WAIT_PRICE_REFERENCE",
+            "execution_sources": ["BASIS"],
+            "execution_reasons": ["BASIS"],
+        }
+    }
+
+    decision = build_decision_object(parsed, {})
+    ticket = render_trade_plan_card(decision)
+
+    assert decision.data_truth == "FRESH"
+    assert decision.action == "BUY"
+    assert "ACTIVE POSITION" in ticket
+    assert "Side: BUY" in ticket
+    assert "Entry: 3,788.00" in ticket

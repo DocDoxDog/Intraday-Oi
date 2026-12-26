@@ -11,6 +11,7 @@ def _card(monkeypatch, **extra):
         "raw_series": {
             "strike_rows": [{"strike": 4320, "oiPutChange": 900}],
             "market_state": {
+                "data_health": {"status": "OK"},
                 "volatility": {"iv_change_1h": -0.4},
                 "technical": {"h4": {"trend": "bullish"}, "h1": {"trend": "bullish"}},
             },
@@ -40,6 +41,7 @@ def test_telegram_report_uses_desk_voice_and_news(monkeypatch):
         "observed_at": "2026-12-22T00:00:00+00:00",
         "news_context": [{"headline": "Fed trigger talk", "impact_tier": "HIGH",
                           "published_at": "2026-12-21T15:00:00+00:00"}],
+        "raw_series": {"market_state": {"data_health": {"status": "OK"}}},
     }
     analysis, _ = render_customer_report(parsed, {}, build_decision_object(parsed, {}))
     assert "เพื่อนโต๊ะเทรด" in analysis and "Fed trigger talk" in analysis
@@ -74,7 +76,7 @@ def test_small_move_keeps_a_pending_plan_that_is_still_placeable():
 def test_playbook_lists_conditional_routes(monkeypatch):
     from src.decision_object import render_trade_plan_card
     monkeypatch.setenv("OI_CARD_STYLE", "desk")
-    parsed = {"cfd_price": 4330.0, "future_price": 4340.0, "observed_at": datetime.now(timezone.utc).isoformat()}
+    parsed = {"cfd_price": 4330.0, "future_price": 4340.0, "observed_at": datetime.now(timezone.utc).isoformat(), "raw_series": {"market_state": {"data_health": {"status": "OK"}}}}
     ai = {"trade_plan": {"execution_plan": {"long_support": {"trigger": 4300.0, "stop": 4290.0, "targets": [4340.0]}}}}
     card = render_trade_plan_card(build_decision_object(parsed, ai))
     assert "ฉากที่รออยู่" in card and "4,300" in card

@@ -112,7 +112,13 @@ def playbook_routes(execution: dict[str, Any]) -> list[dict[str, Any]]:
 def render_playbook(decision: Any) -> str:
     quality = str((decision.price_reference or {}).get("quality_status") or "FRESH").upper()
     routes = (decision.voice or {}).get("routes") or []
-    if decision.data_truth != "FRESH" or quality != "FRESH" or not routes or (decision.voice or {}).get("block"):
+    if (
+        decision.data_truth != "FRESH"
+        or decision.action == "NO TRADE"
+        or quality != "FRESH"
+        or not routes
+        or (decision.voice or {}).get("block")
+    ):
         return ""
     lines = ["🗺 <b>ฉากที่รออยู่</b> (ยังไม่ใช่คำสั่ง ต้องเกิดเงื่อนไขก่อน)"]
     for r in routes:
