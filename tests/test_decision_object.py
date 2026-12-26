@@ -32,6 +32,7 @@ def _parsed(*, truth: str | None = None) -> dict:
             "data_health": {"status": "OK"},
             "analysis_audit": {"status": "PASS"},
         },
+        "price_conversion": {"basis_aligned": True},
         "canonical_execution_plan": {
             "state": "WAIT",
             "trade_permission": "WAIT_CONFIRMATION",
