@@ -17,8 +17,18 @@ CORE_REQUIRED_TABLES = (
     "market_news", "news_announcements", "trade_plan_journal",
     "trade_plan_events", "signal_plan_ledger", "analyst_thesis_memory",
     "analyst_thesis_events", "customers", "user_entitlements",
-    "bot_delivery_state", "delivery_events", "delivery_outbox",
+    "bot_delivery_state", "delivery_events",
     "trade_plan_delivery_receipts", "app_config",
+)
+
+# delivery_outbox revokes direct table privileges (including service_role) and
+# is accessed only through its SECURITY DEFINER claim/complete/fail RPC contract.
+# Do not probe it with SELECT; this would report a false persistence failure.
+RPC_ONLY_OBJECTS = (
+    "delivery_outbox",
+    "claim_delivery_outbox",
+    "complete_delivery_outbox",
+    "fail_delivery_outbox",
 )
 
 OPTIONAL_TABLES = (
@@ -87,13 +97,15 @@ def inspect_table_contract(
         else "HEALTHY"
     )
     return {
-        "version": "supabase-table-preflight-v1",
+        "version": "supabase-table-preflight-v2",
         "status": status,
         "critical_status": critical_status,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "required_count": len(required),
         "core_required_count": len(core),
         "optional_count": len(optional),
+        "rpc_only_objects": list(RPC_ONLY_OBJECTS),
+        "rpc_only_count": len(RPC_ONLY_OBJECTS),
         "checked_count": len(checked),
         "checked_tables": checked,
         "missing_tables": missing,
@@ -130,6 +142,7 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
             f"Tables visible: {result['checked_count']} / {result['required_count']}",
             f"Core tables: {result['core_required_count']}",
             f"Optional research tables: {result['optional_count']}",
+            f"RPC-only delivery objects (not directly queried): {', '.join(result.get('rpc_only_objects') or [])}",
         ]
         sections = (
             ("Missing core tables", result.get("missing_core_tables") or []),
@@ -151,6 +164,7 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
         lines.extend([
             "",
             "Read-only check: SELECT * LIMIT 0. No customer rows or state-changing RPCs are accessed.",
+            "RPC-only objects are listed for visibility but are not called by this preflight.",
             "The final persistence gate runs after delivery attempts and runtime-state preservation.",
             "",
         ])
@@ -172,13 +186,15 @@ def main() -> int:
             "error_code": _error_code(exc),
         }
         result = {
-            "version": "supabase-table-preflight-v1",
+            "version": "supabase-table-preflight-v2",
             "status": "DEGRADED",
             "critical_status": "DEGRADED",
             "checked_at": datetime.now(timezone.utc).isoformat(),
             "required_count": len(REQUIRED_TABLES),
             "core_required_count": len(CORE_REQUIRED_TABLES),
             "optional_count": len(OPTIONAL_TABLES),
+            "rpc_only_objects": list(RPC_ONLY_OBJECTS),
+            "rpc_only_count": len(RPC_ONLY_OBJECTS),
             "checked_count": 0,
             "checked_tables": [],
             "missing_tables": [],
