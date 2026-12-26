@@ -81,3 +81,13 @@ def test_malformed_daily_checkpoint_env_falls_back_to_safe_defaults():
     )
     assert policy.persist_chain is True
     assert policy.daily_checkpoint is True
+
+
+
+def test_image_archiving_is_disabled_even_when_legacy_env_requests_it():
+    policy = load_run_policy(
+        {"OI_ARCHIVE_IMAGES": "1"},
+        datetime(2026, 12, 4, 10, 17, tzinfo=timezone.utc),
+    )
+    assert policy.archive_images is False
+    assert policy.as_dict()["image_archive"] == "IN_MEMORY_DELIVERY"
