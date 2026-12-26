@@ -51,6 +51,7 @@ def _parsed(*, truth: str | None = None) -> dict:
         raw["data_truth"] = truth
     return {
         "observed_at": "2026-12-09T17:04:00+00:00",
+        "price_conversion": {"basis_aligned": True},
         "cfd_price": 3785.53,
         "future_price": 3809.20,
         "basis_diff": 23.67,
