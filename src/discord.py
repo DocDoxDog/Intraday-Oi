@@ -788,12 +788,27 @@ def send_event_updates(
             broker_confirmed = bool(payload.get("broker_confirmed")) and str(payload.get("execution_mode") or "").upper() == "BROKER_CONFIRMED"
             if broker_confirmed:
                 execution_line = "BROKER CONFIRMED — แสดงจาก event ของโบรกเกอร์"
-                fill_line = f"Avg Fill: `{payload.get('avg_fill_price')}` | First Fill: `{payload.get('first_fill_at')}`"
+                fill_line = f"Avg Entry: `{payload.get('avg_entry_price') or payload.get('avg_fill_price')}` | First Fill: `{payload.get('first_fill_at')}`"
                 id_line = f"Order: `{payload.get('broker_order_id')}` | Position: `{payload.get('broker_position_id')}`"
+                volume_line = f"Closed: `{payload.get('closed_volume')}` | Remaining: `{payload.get('open_volume')}`"
+                pnl_line = f"Realized Net P&L: `{payload.get('realized_net_pnl')}` {payload.get('currency') or ''} | Floating: `{payload.get('floating_pnl')}`"
+                tp_lines = [
+                    f"TP{row.get('target_index')}: `{row.get('avg_executed_price')}` · `{row.get('executed_volume')}` lot · deals={row.get('deal_count')} · {row.get('first_executed_at')}"
+                    for row in payload.get("executed_targets") or []
+                    if isinstance(row, dict)
+                ]
+                reconciliation = payload.get("reconciliation_flags") or []
+                reconciliation_line = f"Reconciliation: `{reconciliation}`" if reconciliation else "Reconciliation: OK"
+                outcome_line = f"Realized R: `{payload.get('realized_r_multiple') or 'ยังไม่คำนวณ'}`"
             else:
                 execution_line = "PAPER PATH ONLY — OHLC แตะระดับ ไม่ใช่หลักฐานว่าเกิด Fill หรือปิดสถานะจริง"
                 fill_line = "Broker Fill: NOT CONFIRMED"
                 id_line = "Broker Order/Position ID: NOT AVAILABLE"
+                volume_line = "Actual closed/open volume: UNKNOWN"
+                pnl_line = "Actual realized/floating P&L: UNKNOWN"
+                tp_lines = [f"Paper OHLC target touches: `{payload.get('hit_tps') or []}`"]
+                reconciliation_line = "No broker reconciliation"
+                outcome_line = "Paper outcome only; not realized R"
             text = "\n".join([
                 "**🔄 Trade-plan lifecycle update**",
                 execution_line,
@@ -803,8 +818,12 @@ def send_event_updates(
                 f"Route: `{payload.get('route')}` | Side: `{payload.get('side')}`",
                 fill_line,
                 id_line,
+                volume_line,
+                pnl_line,
+                *tp_lines,
+                reconciliation_line,
+                outcome_line,
                 f"Entry plan: `{payload.get('entry')}` | Current: `{payload.get('current_price')}`",
-                f"Paper TP touches: `{payload.get('hit_tps')}` | R: `{payload.get('r_multiple')}`",
                 f"Evidence: `{payload.get('evidence')}`",
             ])
             _post_webhook(_to_discord_markdown(text))
