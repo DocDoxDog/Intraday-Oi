@@ -375,12 +375,11 @@ def test_oi_baseline_must_match_product_and_expiration_identity():
     current = enrich_positioning(current, baseline)
     raw = enrich_intelligence(current, baseline)["raw_series"]
     row = raw["oi_positioning_rows"][0]
-    event = raw["flow_hypotheses"]["events"][0]
     reference = raw["flow_hypotheses"]["price_change_reference"]
 
     assert current["raw_series"]["oi_baseline"]["available"] is False
     assert row["oi_delta_call"] is None
-    assert event == {}
+    assert raw["flow_hypotheses"]["events"] == []
     assert raw["flow_hypotheses"]["unknown_rate"] == 1.0
     assert reference["status"] == "BASELINE_IDENTITY_MISMATCH"
     assert reference["price_change"] is None
