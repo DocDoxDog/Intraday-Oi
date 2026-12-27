@@ -162,3 +162,26 @@ The connected Production database currently reports only four `public` tables (`
 The name correspondence suggests the two newer tracking migrations may have been executed under different remote versions, but this is **not proof** that the complete DDL matches. Compare columns, constraints, indexes, RLS, grants, and function definitions before considering any history repair.
 
 Do not apply the legacy migration directory in bulk. First determine the intended project, build an approved baseline for missing external dependencies, resolve the `011` collision without mutating historical files, and rehearse the exact forward-only sequence on an isolated branch/project. No Production DDL or migration-history repair was performed during this audit.
+
+## OHLCV storage contracts (verified 2026-12-27)
+
+The repository intentionally uses **two different OHLCV tables**. They must not be merged merely because both contain candles:
+
+| Table | Purpose | Writer | Readers | Key contract |
+|---|---|---|---|---|
+| `public.market_bars` | Historical/research bars with source and instrument provenance | `src.supabase_client.upsert_market_bars` | `src.historical_memory`, `resolve_market_event_outcomes` | `source,instrument,timeframe,bar_time`; includes `is_final` and `provenance` |
+| `public.market_ohlcv` | Closed-bar warehouse for lifecycle and plan outcome evaluation; includes symbol and basis | `src.ohlcv_store.upsert_market_ohlcv` | `src.plan_outcome_engine` | `symbol,timeframe,ts_utc`; includes `basis` and `is_closed` |
+
+The runtime writes both contracts from the same validated technical context for different consumers. XAU/USD spot/OHLC source authority remains Twelve Data; the two tables are persistence schemas, not competing market-price providers.
+
+**Repository migration evidence:** migration `019_ohlcv_warehouse.sql` creates `market_ohlcv`. The earlier migration `20261008120000_flow_intelligence_backbone_v1.sql` already creates `market_bars` with the existing writer's composite unique key, `is_final`, `provenance`, a history index, RLS enablement, and service-role-only grants. There is therefore no need to add a second `CREATE TABLE market_bars` migration. The fact that the connected Production project reports the relation missing is a migration-lineage/deployment problem, not proof that the repository lacks a creator.
+
+The connected Production schema inspection still reports **neither table exists**. The Production migration ledger still has only the two previously listed entries and does not establish that migration `019`, migration `20261008120000_flow_intelligence_backbone_v1.sql`, or their historical dependencies have been applied. Do not apply either OHLCV migration in isolation or repair migration history in place until the complete baseline and order are reconciled and rehearsed on an isolated project/branch.
+
+The code-side OHLCV hardening in this branch also:
+- derives `market_ohlcv.is_closed` from bar start plus timeframe duration when Twelve Data does not provide an explicit closure flag;
+- honors an explicit provider `is_closed` value;
+- deduplicates overlapping `(symbol,timeframe,ts_utc)` rows before a single PostgREST upsert batch;
+- requires `market_bars.is_final = true` in both historical-memory and event-outcome readers, so in-progress candles are not used as completed research evidence.
+
+No Production DDL, RLS, grants, storage, or migration-history changes were performed.
