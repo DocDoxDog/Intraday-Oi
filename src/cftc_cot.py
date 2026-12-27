@@ -122,8 +122,17 @@ def _cached_report_state(
         return None
 
     report_date = _report_date(cached.get("as_of"))
+    managed_money_long = _number(cached.get("managed_money_long"))
+    managed_money_short = _number(cached.get("managed_money_short"))
     managed_money_net = _number(cached.get("managed_money_net"))
-    if report_date is None or managed_money_net is None or report_date > current:
+    if (
+        report_date is None
+        or report_date > current
+        or managed_money_long is None
+        or managed_money_short is None
+        or managed_money_net is None
+        or abs(managed_money_net - (managed_money_long - managed_money_short)) > 1e-6
+    ):
         return None
 
     report_age_days = (current - report_date).total_seconds() / 86400.0
@@ -230,10 +239,15 @@ def build_cot_state(
             timeout=(5, 12),
         )
     except Exception as exc:
+        refresh_error = (
+            str(exc)[:100]
+            if isinstance(exc, CFTCError)
+            else type(exc).__name__
+        )
         fallback = _stale_cache_fallback(
             stale_cache,
             current=current,
-            refresh_error=type(exc).__name__,
+            refresh_error=refresh_error,
         )
         if fallback is not None:
             return fallback
@@ -244,7 +258,7 @@ def build_cot_state(
             "error": type(exc).__name__,
             "cache_status": "MISS",
             "refresh_status": "FAILED",
-            "refresh_error": type(exc).__name__,
+            "refresh_error": refresh_error,
             "refresh_attempted_at": current.isoformat(),
             "limitations": ["Weekly report only; never use as intraday order flow."],
         }
@@ -252,7 +266,7 @@ def build_cot_state(
     valid = []
     for row in rows:
         report_date = _report_date(row.get("report_date_as_yyyy_mm_dd"))
-        if report_date is None:
+        if report_date is None or report_date > current:
             continue
         mm_long = _number(row.get("m_money_positions_long_all"))
         mm_short = _number(row.get("m_money_positions_short_all"))
