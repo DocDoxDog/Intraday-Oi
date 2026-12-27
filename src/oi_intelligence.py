@@ -152,6 +152,7 @@ def oi_migration(previous_rows, current_rows):
     common = set(previous) & set(current)
     shifts = []
     totals = {}
+    comparable_oi_pairs = 0
     epsilon = 1e-9
 
     for side, field in (("call", "oiCall"), ("put", "oiPut")):
@@ -166,6 +167,7 @@ def oi_migration(previous_rows, current_rows):
             if _f(row.get(field)) is not None and _f(row.get(field)) >= 0
         }
         comparable = set(known_previous) & set(known_current)
+        comparable_oi_pairs += len(comparable)
         decreases = [
             (strike, known_previous[strike] - known_current[strike])
             for strike in comparable
@@ -232,14 +234,15 @@ def oi_migration(previous_rows, current_rows):
     return {
         "shifts": shifts,
         "totals": totals,
-        "status": "VALID" if common_count > 0 else "UNKNOWN",
+        "status": "VALID" if comparable_oi_pairs > 0 else "UNKNOWN",
         "coverage": {
             "previous": previous_quality,
             "current": current_quality,
             "common_strikes": common_count,
+            "comparable_oi_pairs": comparable_oi_pairs,
         },
         "method": "nearest-strike OI redistribution hypothesis with bounded pools",
-        "confidence": "LOW",
+        "confidence": "low_without_trade_volume",
         "evidence_class": "OBSERVED_OI_CHANGE_WITH_HEURISTIC_MATCHING",
         "limitations": [
             "OI redistribution is not direct evidence of participant roll activity.",
