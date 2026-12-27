@@ -6,9 +6,21 @@
 
 ## Current production snapshot (2026-12-28)
 
-The latest read-only inspection supersedes the older schema-count statements below: project `rkrzwvplorbwvzgpcokw` exposed 37 public tables, including all 36 objects in the selectable runtime preflight contract and the separate RPC-only `delivery_outbox`. RLS was enabled on all 37 observed tables. The `public.rls_auto_enable()` function remained executable by `service_role`, while EXECUTE was denied to `anon` and `authenticated`; the `ensure_rls` event trigger remained enabled.
+An earlier read-only snapshot on 2026-12-28 exposed 37 public tables: all 36 objects in the selectable runtime preflight contract plus the separate RPC-only `delivery_outbox`. RLS was enabled on all 37 observed tables. At that earlier snapshot the observed tables had zero rows; that zero-row count is historical and is not the current data count.
 
-All observed tables had zero rows at that snapshot. Table presence therefore does not establish successful runtime persistence. The remote migration ledger contains four `baseline_*` records and one revoke record without exact matching repository migration versions; the exact baseline SQL provenance remains unverified. Do not infer or fabricate migration source from table names, and do not run `supabase db push` until the full migration lineage is reconciled.
+A later read-only inspection around 06:47 ICT on 2026-12-28 confirmed the same 37-table catalog and found persisted data:
+- `market_bars`: 4,000 rows; latest `bar_time` age 30.5 minutes.
+- `market_ohlcv`: 1,250 rows (1,249 closed); latest closed bar age 32.5 minutes.
+- `options_flow_snapshots`: 1 row; latest `captured_at` age 26.0 minutes.
+- `oi_exposure_snapshots`: 1 row; latest `captured_at` age 25.7 minutes.
+- `market_news`: 22 rows; latest timestamp age 27.5 minutes.
+- `news_announcements`: 12 rows; latest timestamp age 28.3 minutes.
+- `market_state_snapshots`: 1 row; latest `as_of` age 28.3 minutes.
+- `structural_nodes`: 12 rows; latest `observed_at` age 28.3 minutes.
+
+These counts establish that data has been persisted, but the latest source timestamps were approximately 26–33 minutes old at query time. This is outside the previously configured 120-second freshness gate; do not describe these observations as a fresh LIVE feed or infer that the 15-minute heartbeat is healthy from row counts alone.
+
+The `public.rls_auto_enable()` function remained executable by `service_role`, while EXECUTE was denied to `anon` and `authenticated`; the `ensure_rls` event trigger remained enabled. The remote migration ledger contains four `baseline_*` records and one revoke record without exact matching repository migration versions; the exact baseline SQL provenance remains unverified. Do not infer or fabricate migration source from table names, and do not run `supabase db push` until the full migration lineage is reconciled.
 
 The prior audit sections below are retained as historical snapshots, not the current catalog state. A fresh workflow must still prove the Actions secret targets this project, PostgREST can see the core relations, normal writes succeed, and the final persistence gate passes.
 
