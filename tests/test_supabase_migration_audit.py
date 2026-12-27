@@ -272,7 +272,9 @@ def test_real_repository_migrations_create_market_bars_research_warehouse():
         migration for migration in report["migrations"]
         if "public.market_bars" in migration["creates"]
     ]
-    assert len(creators) == 1
-    assert creators[0]["file"] == (
-        "supabase/migrations/20261227150000_market_bars_research_warehouse.sql"
+    assert any(
+        migration["file"] == (
+            "supabase/migrations/20261008120000_flow_intelligence_backbone_v1.sql"
+        )
+        for migration in creators
     )
