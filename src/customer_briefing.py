@@ -748,9 +748,139 @@ def _news_fresh(item: dict[str, Any]) -> bool:
 
 def _normalize_news_number(value: Any, headline: str) -> str:
     text = str(value).strip()
-    if re.search(r"existing\s+home\s+sales|home\s+sales", headline, re.I):
-        text = re.sub(r"(?<=\d)B\b", "M", text, flags=re.I)
+    if re.search(r"existing\\s+home\\s+sales|home\\s+sales", headline, re.I):
+        text = re.sub(r"(?<=\\d)B\\b", "M", text, flags=re.I)
     return text
+
+
+def _parse_macro_number(value: Any) -> tuple[float, str] | None:
+    """Parse comparable numeric macro values; never guess missing units."""
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    text = str(value).strip().replace(",", "").replace("−", "-")
+    match = re.fullmatch(
+        r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(%|[KMB])?",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    try:
+        number = float(match.group(1))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    suffix = (match.group(2) or "").upper()
+    if suffix == "%":
+        return number, "PERCENT"
+    scale = {"": 1.0, "K": 1_000.0, "M": 1_000_000.0, "B": 1_000_000_000.0}[suffix]
+    return number * scale, "COUNT"
+
+
+def _macro_surprise(actual: Any, forecast: Any) -> dict[str, Any] | None:
+    actual_value = _parse_macro_number(actual)
+    forecast_value = _parse_macro_number(forecast)
+    if actual_value is None or forecast_value is None:
+        return None
+    actual_number, actual_unit = actual_value
+    forecast_number, forecast_unit = forecast_value
+    if actual_unit != forecast_unit:
+        return None
+    delta = actual_number - forecast_number
+    if not math.isfinite(delta):
+        return None
+    return {
+        "actual": actual_number,
+        "forecast": forecast_number,
+        "delta": delta,
+        "unit": actual_unit,
+        "relation": (
+            "ABOVE" if delta > 1e-9
+            else "BELOW" if delta < -1e-9
+            else "IN_LINE"
+        ),
+    }
+
+
+def _macro_event_kind(headline: str) -> str:
+    text = str(headline or "").lower()
+    # Check unemployment/claims first: "unemployment" contains "employment".
+    if re.search(
+        r"unemployment|jobless\\s+claims?|initial\\s+claims|continuing\\s+claims",
+        text,
+    ):
+        return "UNEMPLOYMENT"
+    if re.search(r"non.?farm|payroll|adp\\s+employment|employment\\s+change|jobs\\s+added", text):
+        return "PAYROLLS"
+    if re.search(r"\\bcpi\\b|\\bppi\\b|\\bpce\\b|inflation|consumer\\s+price|producer\\s+price", text):
+        return "INFLATION"
+    return "OTHER"
+
+
+def _macro_surprise_note(actual: Any, forecast: Any) -> str:
+    if actual in (None, "") or forecast in (None, ""):
+        return ""
+    surprise = _macro_surprise(actual, forecast)
+    if surprise is None:
+        return "ยังคำนวณส่วนต่าง Actual/Forecast ไม่ได้ เพราะรูปแบบตัวเลขหรือหน่วยไม่สามารถเทียบกันได้"
+    relation = surprise["relation"]
+    if relation == "IN_LINE":
+        return "ผลจริงเท่ากับคาดการณ์"
+    return "ผลจริงสูงกว่าคาดการณ์" if relation == "ABOVE" else "ผลจริงต่ำกว่าคาดการณ์"
+
+
+def _macro_event_implication(headline: str, actual: Any, forecast: Any) -> str:
+    kind = _macro_event_kind(headline)
+    surprise = _macro_surprise(actual, forecast)
+    if surprise is None:
+        return (
+            "ยังระบุทิศทาง surprise ไม่ได้จากค่าที่เทียบกันได้ "
+            "จึงไม่ควรอนุมานผลต่อ USD หรือทองจาก Actual/Forecast ชุดนี้"
+        )
+
+    relation = surprise["relation"]
+    if relation == "IN_LINE":
+        return (
+            "ผลจริงตรงกับคาดการณ์ จึงยังไม่มี surprise จากตัวเลขนี้ "
+            "ให้ใช้การตอบสนองของ USD และ Treasury yields ยืนยัน"
+        )
+
+    above = relation == "ABOVE"
+    if kind == "UNEMPLOYMENT":
+        if above:
+            return (
+                "ตัวเลขสูงกว่าคาดสะท้อนแรงงานอ่อนกว่าคาด ซึ่งอาจลดแรงหนุน USD "
+                "และ Treasury yields และอาจหนุนทองคำ ทั้งนี้ให้ยืนยันจากราคา USD/yields หลังประกาศ"
+            )
+        return (
+            "ตัวเลขต่ำกว่าคาดสะท้อนแรงงานแข็งกว่าคาด ซึ่งอาจหนุน USD "
+            "และ Treasury yields และอาจกดดันทองคำ ควรยืนยันจากปฏิกิริยาตลาด"
+        )
+    if kind == "PAYROLLS":
+        if above:
+            return (
+                "การจ้างงานสูงกว่าคาดสะท้อนแรงงานแข็งกว่าคาด ซึ่งอาจหนุน USD "
+                "และ Treasury yields และกดดันทองคำ ควรยืนยันจากปฏิกิริยาตลาด"
+            )
+        return (
+            "การจ้างงานต่ำกว่าคาดสะท้อนแรงงานอ่อนกว่าคาด ซึ่งอาจกด USD/yields "
+            "และหนุนทองคำ ทั้งนี้ต้องดูการตอบสนองของตลาดจริง"
+        )
+    if kind == "INFLATION":
+        if above:
+            return (
+                "เงินเฟ้อสูงกว่าคาดอาจเพิ่มแรงกดดันต่อ yields และ USD "
+                "ซึ่งอาจกดดันทองคำระยะสั้น แต่ต้องตรวจว่าตลาดตีความผ่าน real yields อย่างไร"
+            )
+        return (
+            "เงินเฟ้อต่ำกว่าคาดอาจลดแรงกดดันต่อ yields/USD และช่วยพยุงทองคำ "
+            "แต่ต้องยืนยันกับทิศทาง real yields หลังประกาศ"
+        )
+    return (
+        "ตัวเลขสูง/ต่ำกว่าคาดเป็นข้อมูล surprise เท่านั้น แต่ยังไม่กำหนดทิศทางทองโดยอัตโนมัติ "
+        "ให้ตรวจลักษณะของตัวชี้วัดและการตอบสนองของ USD/yields ก่อน"
+    )
 
 
 def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
@@ -818,16 +948,17 @@ def render_macro_news(parsed: dict[str, Any], ai_result: dict[str, Any]) -> str:
         else:
             data_text = "เป็นถ้อยแถลงหรือรายงานที่ไม่มีตัวเลขคาดการณ์ล่วงหน้า"
 
+        surprise_note = _macro_surprise_note(actual, forecast)
+        if surprise_note:
+            data_text += f" · {surprise_note}"
+
         if re.search(r"speaks|speech|bessent|powell|federal reserve|treasury", headline_l):
             implication = (
                 "ตลาดจะให้น้ำหนักกับน้ำเสียงของผู้กล่าวและทิศทาง Treasury yields มากกว่าตัวเลข "
                 "จึงควรรอให้การแถลงจบและดูว่าราคาเคลื่อนไหวสอดคล้องกับ yields หรือไม่"
             )
-        elif re.search(r"adp|nonfarm|payroll|employment|unemployment|cpi|ppi|pce|inflation", headline_l):
-            implication = (
-                "ตัวเลขที่สูงกว่าคาดมักหนุน USD และกดดันทองคำในระยะสั้น ส่วนตัวเลขต่ำกว่าคาดอาจให้ผลตรงกันข้าม "
-                "แต่ควรใช้การตอบสนองของ USD และ Treasury yields ยืนยันอีกชั้น"
-            )
+        elif _macro_event_kind(headline_l) in {"UNEMPLOYMENT", "PAYROLLS", "INFLATION"}:
+            implication = _macro_event_implication(headline, actual, forecast)
         elif re.search(r"existing home sales|home sales|housing|building permits|housing starts", headline_l):
             implication = (
                 "ข้อมูลนี้สะท้อนภาคที่อยู่อาศัยและกำลังซื้อ ผลต่อทองคำจะมีน้ำหนักขึ้นเมื่อเบี่ยงจากคาดการณ์มาก "
