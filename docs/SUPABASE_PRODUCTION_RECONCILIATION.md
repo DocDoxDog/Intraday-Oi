@@ -185,3 +185,54 @@ The code-side OHLCV hardening in this branch also:
 - requires `market_bars.is_final = true` in both historical-memory and event-outcome readers, so in-progress candles are not used as completed research evidence.
 
 No Production DDL, RLS, grants, storage, or migration-history changes were performed.
+
+
+## Production schema re-inspection (2026-12-28, read-only)
+
+A later read-only inspection observed a materially changed schema compared with the 2026-12-27 snapshot above:
+
+- The public schema now exposes all **21 core-required table names** used by the current preflight contract (with `app_config` treated as optional by the runtime-fallback change under review).
+- The preflight's optional research set is only partially present; absent optional tables should yield `PARTIAL`, not block core persistence.
+- The public schema also exposes `delivery_outbox`. This remains an RPC-only object: direct privileges for `anon`, `authenticated`, and `service_role` are absent by design. Do not test it with direct SELECT or grant direct table access to make a generic preflight pass.
+- The inspected tables reported zero rows at the time of this check. Table existence therefore does **not** prove that the live pipeline has successfully persisted new market data.
+- RLS was enabled on the observed tables. The catalog check found no table policies on the inspected tables; `anon` and `authenticated` had no direct SELECT privilege, while `service_role` had the expected direct SELECT/INSERT path for core tables. The outbox exception remains intentional.
+- Supabase's migration ledger now contains two additional records: `20261227231000 / baseline_oi_core` and `20261227231025 / baseline_news_plans`. No matching migration files or source SQL for these baseline records were present in the inspected repository `main` tree. Their exact DDL provenance is therefore **unverified**; do not create placeholder migration files or mark repository migrations as applied based only on table-name similarity.
+- The original two tracking migration version mismatches remain unresolved.
+- The Supabase Security Advisor still reports `public.rls_auto_enable()` as a SECURITY DEFINER function executable by `anon` and `authenticated`. The forward-only revoke migration in the repository has not been verified as applied. Preserve the `ensure_rls` event trigger and rehearse the revoke before Production change.
+
+### Interpretation of the 2026-12-27 live run #3796
+
+The supplied Actions log shows the market collection path itself recovered the expired QuikStrike session, scraped two expirations (`OGF7`, `G5TZ6`), and parsed a 54-strike gamma matrix. It then encountered PostgREST `PGRST205` responses for `app_config`, `options_flow_snapshots`, and `market_bars`. These failures have different roles under the current runtime contract: `app_config` is an optional QuikStrike URL convenience store with an encrypted Actions-cache fallback, while `options_flow_snapshots` and `market_bars` are core-required persistence tables. The final core persistence gate failed because core persistence could not be verified; the missing `app_config` table alone would now yield a partial optional-table result, not core DEGRADED.
+
+The later schema inspection shows those core relations now exist, but this does not retroactively make run #3796 healthy and does not prove the next run will write rows. A fresh run must verify project identity, table visibility through the service-role PostgREST client, actual insert/upsert behavior, and nonzero persisted row counts. Do not weaken the final core persistence gate to make the old run appear successful.
+
+No Production DDL, migration-history repair, grants, policies, or data writes were performed as part of this 2026-12-28 inspection.
+
+
+## Latest Production catalog snapshot (2026-12-28, read-only)
+
+A subsequent inspection after the preceding snapshot observed **37 public tables**. All 36 objects in the current selectable preflight contract were present, plus the separate RPC-only `delivery_outbox`. All 37 reported RLS enabled. The catalog showed zero rows in every table at the time of inspection.
+
+The current remote migration ledger contains seven records:
+
+| Remote version | Remote name | Repository source status |
+|---|---|---|
+| `20261222040015` | `quality_tracking` | Name corresponds to repository `20261222130000_quality_tracking.sql`, but version differs |
+| `20261222040927` | `news_revision_event_time` | Name corresponds to repository `20261222140000_news_revision_event_time.sql`, but version differs |
+| `20261227231000` | `baseline_oi_core` | No matching migration file in inspected repository `main` |
+| `20261227231025` | `baseline_news_plans` | No matching migration file in inspected repository `main` |
+| `20261227231045` | `baseline_customers_delivery` | No matching migration file in inspected repository `main` |
+| `20261227231334` | `baseline_research_and_execution` | No matching migration file in inspected repository `main` |
+| `20261227231346` | `revoke_client_execute_rls_auto_enable` | Corresponds by name to the repository forward migration, but the remote version differs from its filename prefix |
+
+A read-only ACL/catalog query confirmed `public.rls_auto_enable()` remains SECURITY DEFINER, but direct EXECUTE is now denied to `anon` and `authenticated`, retained for `service_role`, and the `ensure_rls` event trigger remains enabled. This is the desired ACL outcome; preserve the event trigger.
+
+The latest Supabase issue checks completed and reported INFO-level lint findings: `rls_enabled_no_policy` affected 37 tables, `unindexed_foreign_keys` affected 9 foreign keys, and `unused_index` affected 43 indexes. No warning/critical findings were returned at that inspection. The unused-index count is expected to be provisional while all tables are empty; reassess after representative production writes. RLS with no policies currently leaves `anon` and `authenticated` without direct table access, while the service-role backend path remains available. Do not add broad client policies simply to clear the lint; define least-privilege customer policies only when a client-facing access contract requires them.
+
+All observed tables had RLS enabled. The inspected tables had no RLS policies; `anon` and `authenticated` had no direct SELECT privilege. `service_role` had direct SELECT/INSERT on the inspected core tables. `delivery_outbox` remained intentionally inaccessible directly to `service_role` and must continue to be accessed only through its claim/complete/fail RPCs.
+
+**Interpretation:** The schema-visibility problem shown in live run #3796 appears to have been addressed at the catalog level since that run. However, this does not yet prove the Actions secret targets this project, that PostgREST's schema cache is refreshed for the runner, or that application writes succeed. Zero rows across all 37 tables means persistence is not yet demonstrated. The next live run must pass the project identity check, report all core tables visible through PostgREST, perform its normal authorized writes, and then show nonzero rows in the expected tables. Do not mark the system operational solely because the tables now exist.
+
+The four `baseline_*` migration records are remote-only from the repository's current perspective. Obtain and version-control their exact source SQL (or an authoritative schema export and reviewed baseline strategy) before future migrations are based on them. Do not reconstruct or invent their DDL from table names. The two original tracking version mismatches also remain to be reconciled.
+
+No database DDL or data writes were performed by this inspection. The remote schema and migration ledger changed between read-only inspections; the actor and deployment path responsible for those changes are not established by this audit.
