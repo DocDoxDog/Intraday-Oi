@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
 
 
 @dataclass(frozen=True)
@@ -92,9 +91,13 @@ def _summary_lines(
         ]
     )
     if decision.errors:
-        lines.extend(["### Blocking reasons", *[f"- {item}" for item in decision.errors], ""])
+        lines.extend(
+            ["### Blocking reasons", *[f"- {item}" for item in decision.errors], ""]
+        )
     if decision.warnings:
-        lines.extend(["### Warnings", *[f"- {item}" for item in decision.warnings], ""])
+        lines.extend(
+            ["### Warnings", *[f"- {item}" for item in decision.warnings], ""]
+        )
     return lines
 
 
