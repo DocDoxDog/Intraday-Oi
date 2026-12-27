@@ -123,10 +123,7 @@ jobs:
             exit 0
           fi
 
-          if openssl enc -d -aes-256-cbc -pbkdf2 \
-              -in .runtime/telegram_recipients.enc \
-              -out .runtime/telegram_recipients.json \
-              -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/tmp/recipient-cache-error; then
+          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/quikstrike_url.enc -out .runtime/quikstrike_url.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
             chmod 600 .runtime/telegram_recipients.json
             echo "✅ Decrypted last-known Telegram recipient registry"
           else
@@ -146,7 +143,7 @@ jobs:
             exit 0
           fi
           if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            rm -f .runtime/quikstrike_url.json
+            rm -f .runtime/quikstrike_url.json .runtime/quikstrike_url.enc
             echo "🟠 Supabase key unavailable; encrypted QuikStrike URL fallback skipped"
             exit 0
           fi
@@ -157,7 +154,7 @@ jobs:
             chmod 600 .runtime/quikstrike_url.json
             echo "✅ Decrypted last-known QuikStrike URL fallback"
           else
-            rm -f .runtime/quikstrike_url.json
+            rm -f .runtime/quikstrike_url.json .runtime/quikstrike_url.enc
             echo "🟠 Cached QuikStrike URL could not be decrypted; live session discovery remains available"
           fi
 
@@ -279,10 +276,7 @@ jobs:
             echo "🟠 Supabase key unavailable; QuikStrike URL will not be persisted"
             exit 0
           fi
-          if openssl enc -aes-256-cbc -salt -pbkdf2 \\
-              -in .runtime/quikstrike_url.json \\
-              -out .runtime/quikstrike_url.enc \\
-              -pass env:SUPABASE_SERVICE_ROLE_KEY; then
+          if openssl enc -aes-256-cbc -salt -pbkdf2 -in .runtime/quikstrike_url.json -out .runtime/quikstrike_url.enc -pass env:SUPABASE_SERVICE_ROLE_KEY; then
             rm -f .runtime/quikstrike_url.json
             echo "✅ Encrypted QuikStrike URL fallback for the next Actions run"
           else
