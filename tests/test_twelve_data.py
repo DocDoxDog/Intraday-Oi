@@ -202,3 +202,71 @@ def test_enrich_marks_closed_session_last_known_price_as_stale_not_live():
     assert out["market_price"] == 4188.25
     assert out["price_source_status"]["status"] == "STALE"
     assert out["delivery_price_snapshot"]["quality_status"] == "STALE"
+
+
+def test_quote_uses_last_update_at_utc_instead_of_exchange_datetime():
+    now = datetime.now(timezone.utc)
+    last_update = (now - timedelta(seconds=7)).isoformat()
+    exchange_datetime = (now + timedelta(hours=2, minutes=44)).replace(
+        tzinfo=None
+    ).isoformat(sep=" ")
+    payload = {
+        "symbol": "XAU/USD",
+        "price": "3632.69",
+        "datetime": exchange_datetime,
+        "timestamp": (now + timedelta(hours=2, minutes=44)).timestamp(),
+        "last_update_at": last_update,
+        "status": "ok",
+    }
+
+    result = td._validate_spot_payload(
+        payload,
+        source_endpoint="quote",
+        symbol="XAU/USD",
+        max_age=120,
+    )
+
+    assert result["timestamp"] == td._parse_timestamp(last_update).isoformat()
+    assert result["timestamp_field"] == "last_update_at"
+    assert result["age_seconds"] <= 15
+
+
+def test_quote_does_not_hide_stale_last_update_at_with_fresh_datetime():
+    stale_utc = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    payload = {
+        "symbol": "XAU/USD",
+        "price": "3632.69",
+        "datetime": _stamp(5),
+        "timestamp": datetime.now(timezone.utc).timestamp(),
+        "last_update_at": stale_utc,
+        "status": "ok",
+    }
+
+    with pytest.raises(td.TwelveDataError, match="stale"):
+        td._validate_spot_payload(
+            payload,
+            source_endpoint="quote",
+            symbol="XAU/USD",
+            max_age=120,
+        )
+
+
+def test_quote_falls_back_to_unix_timestamp_when_last_update_at_is_absent():
+    now = datetime.now(timezone.utc)
+    payload = {
+        "symbol": "XAU/USD",
+        "price": "3632.69",
+        "datetime": (now + timedelta(hours=2)).replace(tzinfo=None).isoformat(sep=" "),
+        "timestamp": now.timestamp(),
+        "status": "ok",
+    }
+
+    result = td._validate_spot_payload(
+        payload,
+        source_endpoint="quote",
+        symbol="XAU/USD",
+        max_age=120,
+    )
+
+    assert result["timestamp_field"] == "timestamp"
+    assert result["age_seconds"] <= 15
