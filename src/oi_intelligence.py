@@ -252,77 +252,159 @@ def oi_migration(previous_rows, current_rows):
             "The caller must ensure both snapshots belong to the same product and expiration.",
         ],
     }
-def enrich(current,previous=None):
+def enrich(current, previous=None):
     # History/parse payloads can legitimately contain null JSON objects.
-    # Never let a missing raw_series turn deterministic intelligence into a
-    # NoneType exception; preserve UNKNOWN instead.
     if not isinstance(current, dict):
         raise TypeError("OI_INTELLIGENCE_CURRENT_MUST_BE_DICT")
     raw = current.get("raw_series")
     if not isinstance(raw, dict):
         raw = {}
         current["raw_series"] = raw
+
+    previous_obj = previous if isinstance(previous, dict) else {}
+    previous_raw = previous_obj.get("raw_series")
+    if not isinstance(previous_raw, dict):
+        previous_raw = {}
+
     rows = raw.get("oi_positioning_rows")
     if not isinstance(rows, list):
         rows = raw.get("strike_rows")
     if not isinstance(rows, list):
         rows = []
-    raw["delta_exposure"]=delta_adjusted_exposure(rows)
-    raw["flow_hypotheses"]=build_flow_hypotheses(rows,current.get("future_chg"))
-    previous_raw = previous.get("raw_series") if isinstance(previous, dict) else {}
-    if not isinstance(previous_raw, dict):
-        previous_raw = {}
-    pr = previous_raw.get("oi_positioning_rows")
-    if not isinstance(pr, list):
-        pr = previous_raw.get("strike_rows")
-    if not isinstance(pr, list):
-        pr = []
-    raw["oi_migration"] = oi_migration(pr, rows)
-    previous_obj = previous if isinstance(previous, dict) else {}
-    
-    def side_total(items, field):
-        vals=[_f(r.get(field)) for r in items if _f(r.get(field)) is not None]
-        return sum(vals) if vals else None
-    
-    current_put=side_total(rows,"oiPut")
-    current_call=side_total(rows,"oiCall")
-    previous_put=side_total(pr,"oiPut")
-    previous_call=side_total(pr,"oiCall")
-    current_stamp = _epoch(current.get("captured_at") or current.get("observed_at") or current.get("timestamp"))
-    previous_stamp = _epoch(previous_obj.get("captured_at") or previous_obj.get("observed_at") or previous_obj.get("timestamp"))
-    elapsed_seconds = current_stamp - previous_stamp if current_stamp is not None and previous_stamp is not None and current_stamp >= previous_stamp else None
-    history_delta = {
-        "status": "VALID" if previous_put is not None and previous_call is not None else "UNKNOWN",
+
+    previous_rows = previous_raw.get("oi_positioning_rows")
+    if not isinstance(previous_rows, list):
+        previous_rows = previous_raw.get("strike_rows")
+    if not isinstance(previous_rows, list):
+        previous_rows = []
+
+    # A baseline with a different product/expiry must not be compared or
+    # matched as a migration, even if the strike numbers happen to overlap.
+    from src.oi_positioning import snapshot_identity_mismatches
+
+    identity_mismatches = snapshot_identity_mismatches(current, previous_obj)
+    comparable_previous_rows = [] if identity_mismatches else previous_rows
+
+    raw["delta_exposure"] = delta_adjusted_exposure(rows)
+    raw["oi_migration"] = oi_migration(comparable_previous_rows, rows)
+
+    current_stamp = _epoch(
+        current.get("captured_at") or current.get("observed_at") or current.get("timestamp")
+    )
+    previous_stamp = _epoch(
+        previous_obj.get("captured_at") or previous_obj.get("observed_at") or previous_obj.get("timestamp")
+    )
+    elapsed_seconds = (
+        current_stamp - previous_stamp
+        if current_stamp is not None
+        and previous_stamp is not None
+        and current_stamp > previous_stamp
+        else None
+    )
+
+    current_future = _f(current.get("future_price"))
+    previous_future = _f(previous_obj.get("future_price"))
+    max_price_pair_interval_seconds = 7200
+    if identity_mismatches:
+        price_reference_status = "BASELINE_IDENTITY_MISMATCH"
+    elif elapsed_seconds is None:
+        price_reference_status = "TIMESTAMP_UNKNOWN_OR_NON_INCREASING"
+    elif elapsed_seconds > max_price_pair_interval_seconds:
+        price_reference_status = "INTERVAL_TOO_LONG"
+    elif current_future is None or previous_future is None:
+        price_reference_status = "PRICE_REFERENCE_UNAVAILABLE"
+    else:
+        price_reference_status = "VALID"
+
+    flow_price_change = (
+        current_future - previous_future
+        if price_reference_status == "VALID"
+        else None
+    )
+    raw["flow_hypotheses"] = build_flow_hypotheses(rows, flow_price_change)
+    raw["flow_hypotheses"]["price_change_reference"] = {
+        "method": "current_future_minus_previous_oi_snapshot_future",
+        "price_change": flow_price_change,
         "interval_seconds": elapsed_seconds,
-        "interval_label": "UNKNOWN" if elapsed_seconds is None else "UNDER_30M" if elapsed_seconds < 1800 else "30M_TO_2H" if elapsed_seconds <= 7200 else "OVER_2H",
-        "oi_put": current_put - previous_put if current_put is not None and previous_put is not None else None,
-        "oi_call": current_call - previous_call if current_call is not None and previous_call is not None else None,
+        "status": price_reference_status,
+        "max_interval_seconds": max_price_pair_interval_seconds,
+        "price_basis": "GC_FUTURES_OPTIONS_REFERENCE_ONLY_NOT_CANONICAL_XAUUSD_SPOT",
+        "identity_mismatches": identity_mismatches,
+        "warning": (
+            "Snapshot-paired price/OI co-movement only; does not infer aggressor "
+            "or position owner. GC futures is an options-chain reference, not "
+            "the canonical XAU/USD spot price source."
+        ),
+    }
+
+    def side_total(items, field):
+        values = [_f(row.get(field)) for row in items if isinstance(row, dict)]
+        known = [value for value in values if value is not None]
+        return sum(known) if known else None
+
+    current_put = side_total(rows, "oiPut")
+    current_call = side_total(rows, "oiCall")
+    previous_put = side_total(comparable_previous_rows, "oiPut")
+    previous_call = side_total(comparable_previous_rows, "oiCall")
+
+    history_delta = {
+        "status": (
+            "VALID"
+            if elapsed_seconds is not None
+            and previous_put is not None
+            and previous_call is not None
+            else "UNKNOWN"
+        ),
+        "interval_seconds": elapsed_seconds,
+        "interval_label": (
+            "UNKNOWN" if elapsed_seconds is None
+            else "UNDER_30M" if elapsed_seconds < 1800
+            else "30M_TO_2H" if elapsed_seconds <= 7200
+            else "OVER_2H"
+        ),
+        "oi_put": (
+            current_put - previous_put
+            if current_put is not None and previous_put is not None else None
+        ),
+        "oi_call": (
+            current_call - previous_call
+            if current_call is not None and previous_call is not None else None
+        ),
         "oi_total": (
             (current_put + current_call) - (previous_put + previous_call)
-            if current_put is not None and current_call is not None and previous_put is not None and previous_call is not None
+            if all(value is not None for value in (
+                current_put, current_call, previous_put, previous_call
+            ))
             else None
         ),
         "churn": (
             abs(current_put - previous_put) + abs(current_call - previous_call)
-            if current_put is not None and current_call is not None and previous_put is not None and previous_call is not None
+            if all(value is not None for value in (
+                current_put, current_call, previous_put, previous_call
+            ))
             else None
         ),
         "future_price_change": (
-            _f(current.get("future_price")) - _f(previous_obj.get("future_price"))
-            if _f(current.get("future_price")) is not None and _f(previous_obj.get("future_price")) is not None
-            else None
+            flow_price_change if price_reference_status == "VALID" else None
         ),
         "vol_change": (
             _f(current.get("vol")) - _f(previous_obj.get("vol"))
-            if _f(current.get("vol")) is not None and _f(previous_obj.get("vol")) is not None
+            if _f(current.get("vol")) is not None
+            and _f(previous_obj.get("vol")) is not None
+            and elapsed_seconds is not None
             else None
         ),
         "gex_change": (
-            _f((raw.get("gex") or {}).get("net_gex")) - _f(((previous_obj.get("raw_series") or {}).get("gex") or {}).get("net_gex"))
-            if _f((raw.get("gex") or {}).get("net_gex")) is not None and _f(((previous or {}).get("raw_series") or {}).get("gex", {}).get("net_gex")) is not None
+            _f((raw.get("gex") or {}).get("net_gex"))
+            - _f((previous_raw.get("gex") or {}).get("net_gex"))
+            if _f((raw.get("gex") or {}).get("net_gex")) is not None
+            and _f((previous_raw.get("gex") or {}).get("net_gex")) is not None
+            and elapsed_seconds is not None
             else None
         ),
+        "baseline_identity_mismatches": identity_mismatches,
     }
     raw["history_delta_since_previous_snapshot"] = history_delta
-    raw["history_delta_1h"] = history_delta  # Backward-compatible alias; interval may not be one hour.
-    raw["intelligence_version"]="oi-intelligence-v3"; return current
+    raw["history_delta_1h"] = history_delta  # Backward-compatible alias; actual interval is reported.
+    raw["intelligence_version"] = "oi-intelligence-v3"
+    return current
