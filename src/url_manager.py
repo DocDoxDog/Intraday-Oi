@@ -431,7 +431,11 @@ class UrlManager:
                     # independently of the document lifecycle.
                     page.goto(entry_url, wait_until="commit", timeout=30_000)
                 except PlaywrightTimeoutError as exc:
-                    print(f"⚠️  [discover] bootstrap navigation timeout; continue probing: {exc}")
+                    print(
+                        f"⚠️  [discover] bootstrap navigation timeout; "
+                        f"continue probing ({type(exc).__name__})",
+                        flush=True,
+                    )
                 page.wait_for_timeout(5000)
 
                 # ลำดับ 1: HTML regex (เร็วสุด ไม่มีปัญหาเรื่อง timing)
