@@ -39,7 +39,6 @@ from src.supabase_client import (
     insert_news_announcements,
     can_notify,
     mark_notified,
-    upsert_market_bars,
     persist_flow_intelligence,
     get_client,
     record_delivery_event,
@@ -2293,16 +2292,17 @@ def run():
     except Exception as e:  # a detector must never stop delivery
         print(f"⚠️  data hygiene check skipped: {type(e).__name__}", file=sys.stderr)
     try:
-        upsert_market_ohlcv(
+        persisted_ohlcv = upsert_market_ohlcv(
             get_client(),
             parsed.get("technical_context") or {},
             symbol="XAUUSD",
             futures_symbol="GC",
             basis=parsed.get("basis_diff"),
         )
+        print(f"    ✅ Canonical Twelve Data/GC OHLCV persisted rows={persisted_ohlcv}")
     except Exception as e:
         persistence_failures.add("market_ohlcv")
-        print(f"⚠️  Persistent OHLCV warehouse update unavailable: {e}", file=sys.stderr)
+        print(f"⚠️  Canonical OHLCV warehouse update unavailable: {e}", file=sys.stderr)
 
     market_story_bytes, m15_renderer = _render_market_story_with_fallback(
         parsed, "m15", ai_result=ai_result
@@ -2912,15 +2912,6 @@ def run():
                 print(f"⚠️  Source screenshot archive failed: {e}", file=sys.stderr)
     else:
         print("    ⏭️ Image archive disabled")
-
-    # Market bars are also deferred until after delivery.
-    if parsed.get("technical_context"):
-        try:
-            persisted_bars = upsert_market_bars(parsed["technical_context"])
-            print(f"    ✅ Twelve Data OHLC persisted: {persisted_bars}")
-        except Exception as e:
-            persistence_failures.add("market_bars")
-            print(f"⚠️  OHLC persistence failed: {e}", file=sys.stderr)
 
     # News ledger is non-critical and is intentionally flushed last.
     try:
