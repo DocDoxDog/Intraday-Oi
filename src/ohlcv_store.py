@@ -42,15 +42,43 @@ def is_market_closed_bar(ts_utc: datetime, profile: str = "GOLD_COMPOSITE") -> b
     return not is_market_open(ts_utc, profile)
 
 
+_TIMEFRAME_MINUTES = {"m5": 5, "m15": 15, "h1": 60, "h4": 240}
+
+
+def _is_closed_bar(
+    value: Any,
+    *,
+    ts_utc: datetime,
+    timeframe: str,
+    now: datetime,
+) -> bool:
+    """Honor an explicit provider flag, otherwise infer closure from bar start + duration."""
+    if isinstance(value, bool):
+        return value
+    if value is not None:
+        normalized = str(value).strip().lower()
+        if normalized in {"1", "true", "yes", "closed", "final"}:
+            return True
+        if normalized in {"0", "false", "no", "open", "in_progress", "in-progress"}:
+            return False
+
+    minutes = _TIMEFRAME_MINUTES.get(str(timeframe).lower())
+    if minutes is None:
+        return False
+    return ts_utc + timedelta(minutes=minutes) <= now
+
+
 def clean_ohlcv_rows(
     rows: list[dict[str, Any]],
     *,
     timeframe: str,
     market_profile: str = "GOLD_COMPOSITE",
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     tf = str(timeframe).lower()
     if tf not in SUPPORTED_TIMEFRAMES:
         return []
+    current = _ts(now) or datetime.now(timezone.utc)
     out: list[dict[str, Any]] = []
     for row in rows or []:
         if not isinstance(row, dict):
@@ -70,7 +98,12 @@ def clean_ohlcv_rows(
             "low": l,
             "close": c,
             "volume": _num(row.get("volume")),
-            "is_closed": bool(row.get("is_closed", True)),
+            "is_closed": _is_closed_bar(
+                row.get("is_closed"),
+                ts_utc=ts,
+                timeframe=tf,
+                now=current,
+            ),
         })
     out.sort(key=lambda x: x["ts_utc"])
     return out
@@ -83,14 +116,16 @@ def upsert_market_ohlcv(
     symbol: str = "XAUUSD",
     futures_symbol: str = "GC",
     basis: float | None = None,
+    now: datetime | None = None,
 ) -> int:
     ohlcv = (technical_context or {}).get("ohlcv") or {}
     rows: list[dict[str, Any]] = []
-    for timeframe in SUPPORTED_TIMEFRAMES:
+    for timeframe in sorted(SUPPORTED_TIMEFRAMES):
         cleaned = clean_ohlcv_rows(
             ohlcv.get(timeframe) or ohlcv.get(timeframe.upper()) or [],
             timeframe=timeframe,
             market_profile="GOLD_COMPOSITE",
+            now=now,
         )
         for row in cleaned:
             rows.append({
@@ -101,11 +136,12 @@ def upsert_market_ohlcv(
             })
 
     futures = (technical_context or {}).get("futures_ohlcv") or {}
-    for timeframe in SUPPORTED_TIMEFRAMES:
+    for timeframe in sorted(SUPPORTED_TIMEFRAMES):
         cleaned = clean_ohlcv_rows(
             futures.get(timeframe) or futures.get(timeframe.upper()) or [],
             timeframe=timeframe,
             market_profile="CME_GC",
+            now=now,
         )
         for row in cleaned:
             rows.append({
@@ -117,6 +153,14 @@ def upsert_market_ohlcv(
 
     if not rows:
         return 0
+
+    # Overlapping Twelve Data windows can repeat a bar inside one upsert call.
+    # Postgres rejects duplicate conflict keys in one statement (SQLSTATE 21000).
+    unique_rows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in rows:
+        unique_rows[(row["symbol"], row["timeframe"], row["ts_utc"])] = row
+    rows = list(unique_rows.values())
+
     # Keep batches small to avoid large PostgREST payloads.
     written = 0
     for start in range(0, len(rows), 500):
