@@ -83,10 +83,13 @@ def fetch_cot_rows(
 
 
 def _number(value: Any) -> float | None:
-    try:
-        return None if value in (None, "") else float(str(value).replace(",", ""))
-    except (TypeError, ValueError):
+    if isinstance(value, bool) or value in (None, ""):
         return None
+    try:
+        number = float(str(value).replace(",", ""))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _report_date(value: Any) -> datetime | None:
@@ -97,6 +100,88 @@ def _report_date(value: Any) -> datetime | None:
         return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
     except (TypeError, ValueError):
         return None
+
+
+def _cached_report_state(
+    cached: Any,
+    *,
+    current: datetime,
+    cache_status: str,
+    refresh_status: str,
+    cache_age_hours: float | None = None,
+    refresh_error: str | None = None,
+) -> dict[str, Any] | None:
+    """Validate a previously verified COT report and recompute its report age."""
+    if not isinstance(cached, dict):
+        return None
+    if (
+        cached.get("version") != "cftc-cot-v1"
+        or cached.get("source") != "CFTC_DISAGGREGATED_COMBINED"
+        or cached.get("market") != "COMEX Gold"
+    ):
+        return None
+
+    report_date = _report_date(cached.get("as_of"))
+    managed_money_long = _number(cached.get("managed_money_long"))
+    managed_money_short = _number(cached.get("managed_money_short"))
+    managed_money_net = _number(cached.get("managed_money_net"))
+    if (
+        report_date is None
+        or report_date > current
+        or managed_money_long is None
+        or managed_money_short is None
+        or managed_money_net is None
+        or abs(managed_money_net - (managed_money_long - managed_money_short)) > 1e-6
+    ):
+        return None
+
+    report_age_days = (current - report_date).total_seconds() / 86400.0
+    result = dict(cached)
+    result["status"] = "OK" if report_age_days <= 14 else "STALE"
+    result["report_age_days"] = round(report_age_days, 1)
+    result["cache_status"] = cache_status
+    result["refresh_status"] = refresh_status
+    result["cache_age_hours"] = (
+        round(cache_age_hours, 1) if cache_age_hours is not None else None
+    )
+    result["refresh_error"] = refresh_error
+    if refresh_status == "FAILED":
+        result["refresh_attempted_at"] = current.isoformat()
+    return result
+
+
+def _stale_cache_fallback(
+    cached: dict[str, Any] | None,
+    *,
+    current: datetime,
+    refresh_error: str,
+) -> dict[str, Any] | None:
+    """Retain the last verified report while exposing the failed refresh separately."""
+    fetched_at = _report_date(cached.get("fetched_at")) if isinstance(cached, dict) else None
+    cache_age_hours = (
+        max(0.0, (current - fetched_at).total_seconds() / 3600.0)
+        if fetched_at is not None and fetched_at <= current
+        else None
+    )
+    result = _cached_report_state(
+        cached,
+        current=current,
+        cache_status="STALE_FALLBACK",
+        refresh_status="FAILED",
+        cache_age_hours=cache_age_hours,
+        refresh_error=refresh_error,
+    )
+    if result is None:
+        return None
+    limitations = list(result.get("limitations") or [])
+    fallback_note = (
+        "Latest CFTC refresh failed; the last verified weekly report is retained. "
+        "Use refresh_status and cache_status separately from report freshness."
+    )
+    if fallback_note not in limitations:
+        limitations.append(fallback_note)
+    result["limitations"] = limitations
+    return result
 
 
 def build_cot_state(
@@ -118,14 +203,42 @@ def build_cot_state(
     current = current.astimezone(timezone.utc)
     path = Path(cache_path)
 
+    stale_cache: dict[str, Any] | None = None
+    cache_age_hours: float | None = None
     if path.exists():
         try:
-            cached = json.loads(path.read_text(encoding="utf-8"))
-            fetched_at = _report_date(cached.get("fetched_at"))
-            age_hours = (current - fetched_at).total_seconds() / 3600 if fetched_at else None
-            if age_hours is not None and 0 <= age_hours < max(0.25, cache_max_age_hours):
-                cached["cache_status"] = "HIT"
-                return cached
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            fetched_at = _report_date(loaded.get("fetched_at")) if isinstance(loaded, dict) else None
+            if fetched_at is not None and fetched_at <= current:
+                cache_age_hours = (current - fetched_at).total_seconds() / 3600.0
+
+            # A verified report remains eligible for fallback even when the
+            # cache-write timestamp is missing, malformed, or in the future.
+            # In those cases cache age is UNKNOWN; report age still comes from
+            # the independently validated CFTC report date.
+            if _cached_report_state(
+                loaded,
+                current=current,
+                cache_status="STALE_FALLBACK",
+                refresh_status="FAILED",
+                cache_age_hours=cache_age_hours,
+            ) is not None:
+                stale_cache = loaded
+
+            if (
+                fetched_at is not None
+                and fetched_at <= current
+                and 0 <= cache_age_hours < max(0.25, cache_max_age_hours)
+            ):
+                cached_state = _cached_report_state(
+                    loaded,
+                    current=current,
+                    cache_status="HIT",
+                    refresh_status="NOT_ATTEMPTED",
+                    cache_age_hours=cache_age_hours,
+                )
+                if cached_state is not None:
+                    return cached_state
         except (OSError, ValueError, TypeError):
             pass
 
@@ -137,24 +250,43 @@ def build_cot_state(
             timeout=(5, 12),
         )
     except Exception as exc:
+        refresh_error = (
+            str(exc)[:100]
+            if isinstance(exc, CFTCError)
+            else type(exc).__name__
+        )
+        fallback = _stale_cache_fallback(
+            stale_cache,
+            current=current,
+            refresh_error=refresh_error,
+        )
+        if fallback is not None:
+            return fallback
         return {
             "version": "cftc-cot-v1",
             "source": "CFTC_DISAGGREGATED_COMBINED",
             "status": "UNAVAILABLE",
             "error": type(exc).__name__,
             "cache_status": "MISS",
+            "refresh_status": "FAILED",
+            "refresh_error": refresh_error,
+            "refresh_attempted_at": current.isoformat(),
             "limitations": ["Weekly report only; never use as intraday order flow."],
         }
 
     valid = []
     for row in rows:
         report_date = _report_date(row.get("report_date_as_yyyy_mm_dd"))
-        if report_date is None:
+        if report_date is None or report_date > current:
             continue
         mm_long = _number(row.get("m_money_positions_long_all"))
         mm_short = _number(row.get("m_money_positions_short_all"))
         if mm_long is None or mm_short is None:
             continue
+        swap_long = _number(row.get("swap_positions_long_all"))
+        swap_short = _number(row.get("swap__positions_short_all"))
+        producer_long = _number(row.get("prod_merc_positions_long"))
+        producer_short = _number(row.get("prod_merc_positions_short"))
         valid.append({
             "report_date": report_date,
             "open_interest": _number(row.get("open_interest_all")),
@@ -162,22 +294,34 @@ def build_cot_state(
             "managed_money_short": mm_short,
             "managed_money_net": mm_long - mm_short,
             "swap_dealer_net": (
-                (_number(row.get("swap_positions_long_all")) or 0.0)
-                - (_number(row.get("swap__positions_short_all")) or 0.0)
+                swap_long - swap_short
+                if swap_long is not None and swap_short is not None
+                else None
             ),
             "producer_net": (
-                (_number(row.get("prod_merc_positions_long")) or 0.0)
-                - (_number(row.get("prod_merc_positions_short")) or 0.0)
+                producer_long - producer_short
+                if producer_long is not None and producer_short is not None
+                else None
             ),
         })
     valid.sort(key=lambda item: item["report_date"], reverse=True)
     if not valid:
+        fallback = _stale_cache_fallback(
+            stale_cache,
+            current=current,
+            refresh_error="NO_VALID_GOLD_ROWS",
+        )
+        if fallback is not None:
+            return fallback
         return {
             "version": "cftc-cot-v1",
             "source": "CFTC_DISAGGREGATED_COMBINED",
             "status": "UNAVAILABLE",
             "reason": "NO_VALID_GOLD_ROWS",
             "cache_status": "MISS",
+            "refresh_status": "FAILED",
+            "refresh_error": "NO_VALID_GOLD_ROWS",
+            "refresh_attempted_at": current.isoformat(),
         }
 
     latest = valid[0]
@@ -215,7 +359,12 @@ def build_cot_state(
         "history_points": history_points,
         "history_window_weeks": 52,
         "history_complete_52w": history_complete_52w,
-        "cache_status": "MISS",
+        "cache_status": "REFRESHED" if stale_cache is not None else "MISS",
+        "refresh_status": "SUCCESS",
+        "refresh_error": None,
+        # This record was fetched in the current run; its new cache age
+        # starts at zero even when the stale entry being replaced was old.
+        "cache_age_hours": 0.0,
         "fetched_at": current.isoformat(),
         "limitations": [
             "Position date is Tuesday; report is normally published Friday.",
