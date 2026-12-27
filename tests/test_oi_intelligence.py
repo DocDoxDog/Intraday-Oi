@@ -131,3 +131,115 @@ def test_history_delta_reports_actual_previous_snapshot_interval():
     assert result["history_delta_since_previous_snapshot"]["interval_seconds"] == 900
     assert result["history_delta_since_previous_snapshot"]["interval_label"] == "UNDER_30M"
     assert result["history_delta_1h"]["interval_seconds"] == 900
+
+
+def test_oi_migration_never_reuses_a_destination_increase_pool():
+    result = oi_migration(
+        [
+            {"strike": 4300, "oiCall": 100},
+            {"strike": 4350, "oiCall": 100},
+            {"strike": 4400, "oiCall": 0},
+        ],
+        [
+            {"strike": 4300, "oiCall": 0},
+            {"strike": 4350, "oiCall": 0},
+            {"strike": 4400, "oiCall": 100},
+        ],
+    )
+
+    shifts = result["shifts"]
+    totals = result["totals"]["call"]
+    assert sum(item["estimated_oi"] for item in shifts) == 100
+    assert totals["decreased_oi"] == 200
+    assert totals["increased_oi"] == 100
+    assert totals["matched_oi"] == 100
+    assert totals["unmatched_decrease_oi"] == 100
+    assert totals["unmatched_increase_oi"] == 0
+    assert result["confidence"] == "LOW"
+
+
+def test_oi_migration_matches_pools_deterministically_when_multiple_targets_exist():
+    previous = [
+        {"strike": 4300, "oiCall": 100},
+        {"strike": 4350, "oiCall": 100},
+        {"strike": 4400, "oiCall": 100},
+        {"strike": 4450, "oiCall": 0},
+        {"strike": 4500, "oiCall": 0},
+    ]
+    current = [
+        {"strike": 4300, "oiCall": 0},
+        {"strike": 4350, "oiCall": 100},
+        {"strike": 4400, "oiCall": 0},
+        {"strike": 4450, "oiCall": 100},
+        {"strike": 4500, "oiCall": 100},
+    ]
+
+    first = oi_migration(previous, current)
+    second = oi_migration(previous, current)
+
+    assert first == second
+    assert sum(item["estimated_oi"] for item in first["shifts"]) == 200
+    assert first["totals"]["call"]["matched_oi"] == 200
+    assert first["totals"]["call"]["unmatched_decrease_oi"] == 0
+
+
+def test_oi_migration_excludes_duplicate_strikes_instead_of_overwriting():
+    result = oi_migration(
+        [
+            {"strike": 4300, "oiCall": 100},
+            {"strike": 4300, "oiCall": 10},
+            {"strike": 4350, "oiCall": 0},
+        ],
+        [
+            {"strike": 4300, "oiCall": 0},
+            {"strike": 4350, "oiCall": 100},
+        ],
+    )
+    assert result["shifts"] == []
+    assert result["coverage"]["previous"]["duplicate_strikes"] == 1
+    assert result["status"] == "VALID"  # 4350 remains a common known strike; no move there.
+
+
+def test_oi_migration_rejects_non_finite_or_negative_oi():
+    result = oi_migration(
+        [
+            {"strike": 4300, "oiCall": float("nan")},
+            {"strike": 4350, "oiCall": -1},
+            {"strike": 4400, "oiCall": 100},
+        ],
+        [
+            {"strike": 4300, "oiCall": 10},
+            {"strike": 4350, "oiCall": 10},
+            {"strike": 4400, "oiCall": 0},
+        ],
+    )
+    assert result["shifts"] == []
+    assert result["totals"]["call"]["decreased_oi"] == 100
+    assert result["totals"]["call"]["matched_oi"] == 0
+    assert result["totals"]["call"]["unmatched_decrease_oi"] == 100
+
+
+def test_oi_migration_unknown_when_no_common_strikes():
+    result = oi_migration(
+        [{"strike": 4300, "oiCall": 100}],
+        [{"strike": 4350, "oiCall": 100}],
+    )
+    assert result["status"] == "UNKNOWN"
+    assert result["shifts"] == []
+    assert result["coverage"]["common_strikes"] == 0
+
+
+def test_oi_migration_matches_call_and_put_pools_independently():
+    result = oi_migration(
+        [
+            {"strike": 4300, "oiCall": 100, "oiPut": 0},
+            {"strike": 4350, "oiCall": 0, "oiPut": 100},
+        ],
+        [
+            {"strike": 4300, "oiCall": 0, "oiPut": 100},
+            {"strike": 4350, "oiCall": 100, "oiPut": 0},
+        ],
+    )
+    assert result["totals"]["call"]["matched_oi"] == 100
+    assert result["totals"]["put"]["matched_oi"] == 100
+    assert len(result["shifts"]) == 2
