@@ -85,8 +85,20 @@ def _gamma_flip_from_iv_surface(
             "surface_rows": 0,
             "total_rows": len(rows),
             "coverage": 0.0,
+            "duplicate_strikes": [],
             "crossings": [],
         }
+
+    strike_counts: dict[float, int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        strike = _num(row.get("strike"))
+        if strike is not None and strike > 0:
+            strike_counts[strike] = strike_counts.get(strike, 0) + 1
+    duplicate_strikes = sorted(
+        strike for strike, count in strike_counts.items() if count > 1
+    )
 
     surface: list[tuple[float, float, float, float]] = []
     for row in rows:
@@ -98,6 +110,7 @@ def _gamma_flip_from_iv_surface(
         put_oi = _num(row.get("oiPut"))
         if (
             strike is None or strike <= 0
+            or strike_counts.get(strike, 0) > 1
             or iv is None or iv <= 0
             or call_oi is None or put_oi is None
             or call_oi < 0 or put_oi < 0
@@ -115,6 +128,7 @@ def _gamma_flip_from_iv_surface(
             "surface_rows": len(surface),
             "total_rows": len(rows),
             "coverage": coverage,
+            "duplicate_strikes": duplicate_strikes,
             "crossings": [],
         }
 
@@ -129,6 +143,7 @@ def _gamma_flip_from_iv_surface(
             "surface_rows": len(surface),
             "total_rows": len(rows),
             "coverage": coverage,
+            "duplicate_strikes": duplicate_strikes,
             "crossings": [],
         }
 
@@ -162,6 +177,7 @@ def _gamma_flip_from_iv_surface(
             "surface_rows": len(surface),
             "total_rows": len(rows),
             "coverage": coverage,
+            "duplicate_strikes": duplicate_strikes,
             "crossings": [],
         }
 
@@ -186,6 +202,7 @@ def _gamma_flip_from_iv_surface(
             "grid_points": points,
             "crossings": [],
             "aggregate_abs_max": magnitude,
+            "duplicate_strikes": duplicate_strikes,
         }
 
     crossings: list[float] = []
@@ -215,6 +232,7 @@ def _gamma_flip_from_iv_surface(
             "grid_points": points,
             "crossings": [],
             "aggregate_abs_max": magnitude,
+            "duplicate_strikes": duplicate_strikes,
         }
 
     level = min(crossings, key=lambda value: (abs(value - current), value))
@@ -226,6 +244,7 @@ def _gamma_flip_from_iv_surface(
         "surface_rows": len(surface),
         "total_rows": len(rows),
         "coverage": coverage,
+        "duplicate_strikes": duplicate_strikes,
         "search_range": [low, high],
         "grid_points": points,
         "crossings": crossings,
@@ -254,11 +273,24 @@ def calculate_gex(
     if not isinstance(rows, list):
         rows = []
 
+    strike_counts: dict[float, int] = {}
+    for raw in rows:
+        if not isinstance(raw, dict):
+            continue
+        strike_value = _num(raw.get("strike"))
+        if strike_value is not None and strike_value > 0:
+            strike_counts[strike_value] = strike_counts.get(strike_value, 0) + 1
+    duplicate_strikes = sorted(
+        strike for strike, count in strike_counts.items() if count > 1
+    )
+
     out = []
     for raw in rows:
         if not isinstance(raw, dict):
             continue
         strike = _num(raw.get("strike"))
+        if strike is not None and strike_counts.get(strike, 0) > 1:
+            continue
         gamma = _num(raw.get("gamma"))
         source = "quikstrike"
         # Gamma cannot be negative. Prefer the validated IV-derived value if
@@ -363,6 +395,7 @@ def calculate_gex(
             "put_coverage_ratio": put_coverage,
             "net_coverage_ratio": net_coverage,
             "minimum_coverage_ratio": minimum_coverage,
+            "duplicate_strikes": duplicate_strikes,
         },
         "underlying": "GC",
         "future_price": F,
