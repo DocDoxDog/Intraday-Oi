@@ -205,6 +205,8 @@ def test_cot_cache_rejects_non_finite_position_values(tmp_path, monkeypatch):
             "market": "COMEX Gold",
             "as_of": "2026-12-08T00:00:00+00:00",
             "fetched_at": "2026-12-11T12:00:00+00:00",
+            "managed_money_long": 2000,
+            "managed_money_short": 1500,
             "managed_money_net": "NaN",
         }),
         encoding="utf-8",
@@ -318,3 +320,103 @@ def test_cot_rows_with_future_report_dates_are_not_accepted(tmp_path, monkeypatc
     )
     assert result["status"] == "UNAVAILABLE"
     assert result["reason"] == "NO_VALID_GOLD_ROWS"
+
+
+def test_cot_fallback_keeps_verified_report_when_cache_timestamp_is_missing(tmp_path, monkeypatch):
+    cache = tmp_path / "cot_state.json"
+    cache.write_text(
+        json.dumps({
+            "version": "cftc-cot-v1",
+            "source": "CFTC_DISAGGREGATED_COMBINED",
+            "market": "COMEX Gold",
+            "as_of": "2026-12-08T00:00:00+00:00",
+            "managed_money_long": 2000,
+            "managed_money_short": 1500,
+            "managed_money_net": 500,
+            "fetched_at": None,
+            "limitations": [],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        cot,
+        "fetch_cot_rows",
+        lambda **kwargs: (_ for _ in ()).throw(cot.CFTCError("CFTC_COT_HTTP_503")),
+    )
+    result = cot.build_cot_state(
+        now=datetime(2026, 12, 12, tzinfo=timezone.utc),
+        cache_path=cache,
+    )
+    assert result["status"] == "OK"
+    assert result["cache_status"] == "STALE_FALLBACK"
+    assert result["refresh_status"] == "FAILED"
+    assert result["cache_age_hours"] is None
+    assert result["managed_money_net"] == 500
+
+
+def test_cot_fallback_keeps_verified_report_when_cache_timestamp_is_future(tmp_path, monkeypatch):
+    cache = tmp_path / "cot_state.json"
+    cache.write_text(
+        json.dumps({
+            "version": "cftc-cot-v1",
+            "source": "CFTC_DISAGGREGATED_COMBINED",
+            "market": "COMEX Gold",
+            "as_of": "2026-12-08T00:00:00+00:00",
+            "managed_money_long": 2000,
+            "managed_money_short": 1500,
+            "managed_money_net": 500,
+            "fetched_at": "2027-01-01T00:00:00+00:00",
+            "limitations": [],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        cot,
+        "fetch_cot_rows",
+        lambda **kwargs: (_ for _ in ()).throw(cot.CFTCError("CFTC_COT_HTTP_503")),
+    )
+    result = cot.build_cot_state(
+        now=datetime(2026, 12, 12, tzinfo=timezone.utc),
+        cache_path=cache,
+    )
+    assert result["status"] == "OK"
+    assert result["cache_status"] == "STALE_FALLBACK"
+    assert result["refresh_status"] == "FAILED"
+    assert result["cache_age_hours"] is None
+    assert result["managed_money_net"] == 500
+
+
+def test_successful_cot_refresh_resets_cache_age_to_zero(tmp_path, monkeypatch):
+    previous_rows = [{
+        "report_date_as_yyyy_mm_dd": "2026-12-01T00:00:00.000",
+        "open_interest_all": "500000",
+        "m_money_positions_long_all": "2000",
+        "m_money_positions_short_all": "1500",
+        "swap_positions_long_all": "1200",
+        "swap__positions_short_all": "800",
+        "prod_merc_positions_long": "900",
+        "prod_merc_positions_short": "1100",
+    }]
+    fresh_rows = [{
+        "report_date_as_yyyy_mm_dd": "2026-12-08T00:00:00.000",
+        "open_interest_all": "510000",
+        "m_money_positions_long_all": "2100",
+        "m_money_positions_short_all": "1400",
+        "swap_positions_long_all": "1200",
+        "swap__positions_short_all": "800",
+        "prod_merc_positions_long": "900",
+        "prod_merc_positions_short": "1100",
+    }]
+    cache = tmp_path / "cot_state.json"
+    now_old = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(cot, "fetch_cot_rows", lambda **kwargs: previous_rows)
+    cot.build_cot_state(now=now_old, cache_path=cache)
+
+    now_new = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(cot, "fetch_cot_rows", lambda **kwargs: fresh_rows)
+    result = cot.build_cot_state(now=now_new, cache_path=cache)
+
+    assert result["cache_status"] == "REFRESHED"
+    assert result["refresh_status"] == "SUCCESS"
+    assert result["cache_age_hours"] == 0.0
+    assert result["fetched_at"] == now_new.isoformat()
