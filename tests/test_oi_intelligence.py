@@ -380,7 +380,8 @@ def test_oi_baseline_must_match_product_and_expiration_identity():
 
     assert current["raw_series"]["oi_baseline"]["available"] is False
     assert row["oi_delta_call"] is None
-    assert event["label"] == "UNKNOWN"
+    assert event == {}
+    assert raw["flow_hypotheses"]["unknown_rate"] == 1.0
     assert reference["status"] == "BASELINE_IDENTITY_MISMATCH"
     assert reference["price_change"] is None
     assert raw["oi_migration"]["shifts"] == []
@@ -459,4 +460,4 @@ def test_main_orchestrator_derives_positioning_before_flow_intelligence():
 
     assert len(positioning_calls) == 1
     assert len(intelligence_calls) == 1
-    assert positioning_calls[0] < intelligence_calls[0]
+    assert sorted(positioning_calls)[0] < sorted(intelligence_calls)[0]
