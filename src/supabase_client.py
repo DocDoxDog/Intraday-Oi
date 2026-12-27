@@ -42,6 +42,15 @@ SNAPSHOT_COLUMNS = {
 def get_client() -> Client:
     url = os.environ["SUPABASE_URL"]
     key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+    # The service-role key can write to any project it belongs to. Verify the
+    # host before creating a client so a misconfigured Actions secret cannot
+    # silently send live market data to a different Supabase project.
+    from src.supabase_project_identity import validate_supabase_project_identity
+
+    validate_supabase_project_identity(
+        url,
+        os.environ.get("OI_EXPECTED_SUPABASE_PROJECT_REF"),
+    )
     return create_client(url, key)
 
 
