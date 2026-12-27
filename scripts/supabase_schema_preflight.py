@@ -246,6 +246,7 @@ def main() -> int:
         "SUPABASE_TABLE_PREFLIGHT "
         f"status={result['status']} critical={result['critical_status']} "
         f"checked={result['checked_count']}/{result['required_count']} "
+        f"project_identity={(result.get('project_identity') or {}).get('status', 'UNKNOWN')} "
         f"missing={missing} unavailable={unavailable}",
         flush=True,
     )
