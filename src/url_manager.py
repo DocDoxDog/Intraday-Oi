@@ -19,7 +19,7 @@ Retry ladder (เรียงตามลำดับที่ get_url() ลอ�
 import os
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 import time
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -52,6 +52,25 @@ REFERER = "https://www.cmegroup.com/tools-information/quikstrike/vol2vol-expecte
 SESSION_STATE_PATH = os.environ.get("QUIKSTRIKE_SESSION_STATE", "/tmp/quikstrike_storage_state.json")
 LOCAL_URL_CACHE_PATH = ".runtime/quikstrike_url.json"
 DEFAULT_VALIDATE_TIMEOUT_SECONDS = 12
+
+
+def _redact_quikstrike_url(value: str) -> str:
+    """Redact session identifiers before a QuikStrike URL reaches Actions logs."""
+    try:
+        parsed = urlsplit(str(value))
+        query = [
+            (key, "REDACTED" if key.lower() in {"qsid", "insid"} else item)
+            for key, item in parse_qsl(parsed.query, keep_blank_values=True)
+        ]
+        return urlunsplit((
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(query),
+            parsed.fragment,
+        ))
+    except ValueError:
+        return "<unparseable QuikStrike URL>"
 
 
 class UrlManagerError(Exception):
@@ -93,7 +112,10 @@ class UrlManager:
             parsed.scheme == "https"
             and parsed.hostname == "cmegroup-tools.quikstrike.net"
             and parsed.path == "/User/QuikStrikeView.aspx"
-            and bool(qsid)
+            and re.fullmatch(
+                r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+                qsid,
+            ) is not None
             and insid.isdigit()
             and (query.get("viewitemid") or [""])[0] == "IntegratedV2VExpectedRange"
         )
@@ -207,7 +229,7 @@ class UrlManager:
                     )
                 except PlaywrightTimeoutError as exc:
                     print(
-                        f"⚠️  validate() navigation timeout after {timeout_seconds}s: {exc}",
+                        f"⚠️  validate() navigation timeout after {timeout_seconds}s ({type(exc).__name__})",
                         flush=True,
                     )
                     browser.close()
@@ -237,7 +259,7 @@ class UrlManager:
                 if objectstore_error:
                     print(
                         f"⚠️  validate() QuikStrike ObjectStore/session invalid: "
-                        f"title={page.title()!r} url={page_url!r}",
+                        f"title={page.title()!r} url={_redact_quikstrike_url(page_url)!r}",
                         flush=True,
                     )
                     browser.close()
@@ -275,7 +297,7 @@ class UrlManager:
                 browser.close()
                 return usable and not has_error_text
         except Exception as e:
-            print(f"⚠️  validate() เปิด URL ไม่สำเร็จ: {e}", flush=True)
+            print(f"⚠️  validate() เปิด URL ไม่สำเร็จ: {type(e).__name__}", flush=True)
             return False
         finally:
             print(
@@ -354,7 +376,7 @@ class UrlManager:
             # the qsid/insid request. "commit" is sufficient for network sniffing.
             page.goto(entry_url, wait_until="commit", timeout=30_000)
         except PlaywrightTimeoutError as exc:
-            print(f"⚠️  [discover/network] bootstrap navigation timeout; continue sniffing: {exc}")
+            print(f"⚠️  [discover/network] bootstrap navigation timeout; continue sniffing ({type(exc).__name__})")
         page.wait_for_timeout(wait_ms)
 
         qsid = None
@@ -368,8 +390,12 @@ class UrlManager:
                 insid = m.group(1)
 
         if not qsid or not insid:
-            print(f"⚠️  [discover/network] หา qsid/insid ไม่ครบ (qsid={qsid}, insid={insid}) "
-                  f"— จับ request ได้ทั้งหมด {len(urls)} รายการ")
+            print(
+                f"⚠️  [discover/network] หา session identifiers ไม่ครบ "
+                f"(qsid={'present' if qsid else 'missing'}, "
+                f"insid={'present' if insid else 'missing'}); "
+                f"captured_requests={len(urls)}"
+            )
 
         return qsid, insid
 
@@ -411,7 +437,7 @@ class UrlManager:
                 # ลำดับ 1: HTML regex (เร็วสุด ไม่มีปัญหาเรื่อง timing)
                 qsid, insid = self._try_extract_from_html(page)
                 if qsid and insid:
-                    print(f"    [discover] เจอจาก HTML โดยตรง (qsid={qsid[:8]}..., insid={insid})")
+                    print("    [discover] เจอ session identifiers จาก HTML โดยตรง")
 
                 # ลำดับ 2: window object
                 if not (qsid and insid):
@@ -419,7 +445,7 @@ class UrlManager:
                     qsid = qsid or w_qsid
                     insid = insid or w_insid
                     if qsid and insid:
-                        print(f"    [discover] เจอจาก window object (qsid={qsid[:8]}..., insid={insid})")
+                        print("    [discover] เจอ session identifiers จาก window object")
 
                 # ลำดับ 3: network sniffing (ต้อง reload ใหม่เพื่อจับ request ตั้งแต่ต้น)
                 if not (qsid and insid):
@@ -435,15 +461,19 @@ class UrlManager:
                     print(f"⚠️  [discover] บันทึก session state ไม่สำเร็จ: {e}")
                 browser.close()
         except Exception as e:
-            print(f"⚠️  [discover] เปิดหน้าไม่สำเร็จ: {e}")
+            print(f"⚠️  [discover] เปิดหน้าไม่สำเร็จ: {type(e).__name__}")
             return None
 
         if not qsid or not insid:
-            print(f"⚠️  [discover] หา qsid/insid ไม่ครบทั้ง 3 วิธี (qsid={qsid}, insid={insid})")
+            print("⚠️  [discover] หา session identifiers ไม่ครบทั้ง 3 วิธี")
             return None
 
         new_url = FINAL_URL_TEMPLATE.format(insid=insid, qsid=qsid)
-        print(f"✅ [discover] เจอ qsid/insid ใหม่ -> {new_url}")
+        print(
+            "✅ [discover] สร้าง QuikStrike session URL ใหม่แล้ว "
+            f"({_redact_quikstrike_url(new_url)})",
+            flush=True,
+        )
         return new_url
 
     # ---------- orchestrator (retry ladder) ----------
