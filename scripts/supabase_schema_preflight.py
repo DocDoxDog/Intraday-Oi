@@ -23,7 +23,7 @@ CORE_REQUIRED_TABLES = (
     "trade_plan_events", "signal_plan_ledger", "analyst_thesis_memory",
     "analyst_thesis_events", "customers", "user_entitlements",
     "bot_delivery_state", "delivery_events",
-    "trade_plan_delivery_receipts", "app_config",
+    "trade_plan_delivery_receipts",
 )
 
 # delivery_outbox revokes direct table privileges (including service_role) and
@@ -36,13 +36,16 @@ RPC_ONLY_OBJECTS = (
     "fail_delivery_outbox",
 )
 
+# app_config stores only the QuikStrike URL convenience setting. Runtime now has
+# a validated, encrypted Actions-cache fallback, so its absence must not block
+# core market persistence or mark the core persistence gate as degraded.
 OPTIONAL_TABLES = (
     "market_events", "market_event_outcomes", "structural_nodes",
     "structural_transitions", "gold_market_economics_observations",
     "trade_plan_paper_execution_runs", "quant_forecast_scores",
     "quant_trade_reviews", "market_news_revisions", "market_news_reactions",
     "desk_bias_journal", "trade_execution_events", "trade_execution_orders",
-    "trade_execution_positions",
+    "trade_execution_positions", "app_config",
 )
 
 REQUIRED_TABLES = CORE_REQUIRED_TABLES + OPTIONAL_TABLES
