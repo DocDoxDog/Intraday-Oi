@@ -12,6 +12,10 @@ All observed tables had zero rows at that snapshot. Table presence therefore doe
 
 The prior audit sections below are retained as historical snapshots, not the current catalog state. A fresh workflow must still prove the Actions secret targets this project, PostgREST can see the core relations, normal writes succeed, and the final persistence gate passes.
 
+### Baseline scope omissions recorded in the supplied reconciliation patch
+
+The supplied patch explicitly records that the applied runtime baseline did **not** create the `news_bot` schema, `news_event_intelligence`, `llm_analysis_runs`, or `market_event_documents`. These are not part of the 37-table public snapshot described above. Treat them as absent/out of scope until their owning subsystem supplies canonical DDL and an approved migration plan; do not create placeholder relations merely to satisfy speculative future consumers.
+
 ## Executive finding
 
 The connected Supabase project is not aligned with the schema expected by the current application. Its `public` schema contains only:
