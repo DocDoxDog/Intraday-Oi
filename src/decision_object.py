@@ -380,6 +380,125 @@ def _action(
     return "WAIT", ""
 
 
+def _directional_bias(value: Any) -> str | None:
+    """Normalize explicit direction labels without inferring intent from prose."""
+    text = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
+    if text.startswith(("BULLISH", "BULL", "LONG", "BUY", "UP")):
+        return "BULLISH"
+    if text.startswith(("BEARISH", "BEAR", "SHORT", "SELL", "DOWN")):
+        return "BEARISH"
+    return None
+
+
+def _confidence_evidence(
+    action: str,
+    state: dict[str, Any],
+    execution: dict[str, Any],
+) -> dict[str, Any]:
+    """Count only directionally aligned, independently observed confluence."""
+    expected_bias = {"BUY": "BULLISH", "SELL": "BEARISH"}.get(
+        str(action or "").upper()
+    )
+    if expected_bias is None:
+        return {
+            "expected_bias": None,
+            "structural_aligned": False,
+            "liquidity_aligned": False,
+            "technical_aligned": False,
+            "technical_aligned_timeframes": [],
+            "technical_opposed_timeframes": [],
+            "primary_setup_aligned": False,
+            "confluence_count": 0,
+        }
+
+    decision = state.get("decision") or {}
+    structural_bias = _directional_bias(decision.get("structural_bias"))
+    structural_aligned = structural_bias == expected_bias
+
+    primary = _primary_setup(execution, state)
+    setup_direction = _directional_bias(
+        primary.get("side")
+        or primary.get("direction")
+        or primary.get("order_type")
+    )
+    primary_setup_aligned = (
+        not setup_direction or setup_direction == expected_bias
+    )
+
+    expected_sweep = (
+        "SELL_SIDE_SWEEP" if expected_bias == "BULLISH"
+        else "BUY_SIDE_SWEEP"
+    )
+    expected_sweep_side = "LONG" if expected_bias == "BULLISH" else "SHORT"
+    liquidity = state.get("liquidity") or {}
+    latest_sweep = liquidity.get("latest_preferred_sweep") or {}
+    sweep_event = str(latest_sweep.get("event") or "").upper()
+    sweep_side = str(latest_sweep.get("side") or "").upper()
+    sweep_timeframe = str(latest_sweep.get("timeframe") or "").lower()
+    preferred_event = str(liquidity.get("preferred_event") or "").upper()
+    liquidity_aligned = (
+        str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED"
+        and preferred_event == expected_sweep
+        and sweep_event == expected_sweep
+        and sweep_side == expected_sweep_side
+        and sweep_timeframe in {"m1", "m5", "m15"}
+    )
+
+    technical = state.get("technical") or {}
+    aligned_timeframes: list[str] = []
+    opposed_timeframes: list[str] = []
+    for timeframe in ("h4", "h1", "m15", "m5"):
+        frame = technical.get(timeframe) or {}
+        frame_bias = _directional_bias(frame.get("trend"))
+        if frame_bias == expected_bias:
+            aligned_timeframes.append(timeframe)
+        elif frame_bias is not None:
+            opposed_timeframes.append(timeframe)
+    technical_aligned = (
+        len(aligned_timeframes) >= 2
+        and len(aligned_timeframes) > len(opposed_timeframes)
+    )
+
+    # market_psychology.directional_vote is deliberately not counted here:
+    # its current producer marks this vote as non-independent. Do not add it
+    # as another point until a separately validated evidence contract exists.
+    confluence_count = sum((
+        structural_aligned,
+        liquidity_aligned,
+        technical_aligned,
+    ))
+    return {
+        "expected_bias": expected_bias,
+        "structural_aligned": structural_aligned,
+        "liquidity_aligned": liquidity_aligned,
+        "technical_aligned": technical_aligned,
+        "technical_aligned_timeframes": aligned_timeframes,
+        "technical_opposed_timeframes": opposed_timeframes,
+        "primary_setup_aligned": primary_setup_aligned,
+        "confluence_count": confluence_count,
+    }
+
+
+def _has_valid_oos_calibration(state: dict[str, Any]) -> bool:
+    calibration = state.get("confidence_calibration") or {}
+    if not isinstance(calibration, dict):
+        return False
+    try:
+        samples = int(calibration.get("sample_count"))
+        win_rate = float(calibration.get("win_rate"))
+        brier = float(calibration.get("brier_score"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return (
+        str(calibration.get("status") or "").upper() == "VALIDATED_OOS"
+        and calibration.get("out_of_sample") is True
+        and calibration.get("leakage_checked") is True
+        and samples >= 50
+        and 0.55 <= win_rate <= 1.0
+        and 0.0 <= brier <= 0.22
+    )
+
+
 def _confidence(
     action: str,
     truth: str,
@@ -388,15 +507,30 @@ def _confidence(
     price_reference_quality: str = "FRESH",
 ) -> str:
     if (
-        action == "NO TRADE"
+        action not in {"BUY", "SELL"}
         or truth != "FRESH"
-        or str(price_reference_quality or "").upper() in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS"}
+        or str(price_reference_quality or "").upper()
+        in {"STALE", "INVALID", "MOVED_AFTER_ANALYSIS", "UNKNOWN"}
     ):
         return "LOW"
-    audit = ((state.get("analysis_audit") or {}).get("status") or "").upper()
-    if action in {"BUY", "SELL"} and truth == "FRESH" and audit in {"", "PASS", "OK"}:
+
+    audit = str(
+        ((state.get("analysis_audit") or {}).get("status") or "")
+    ).upper()
+    if audit not in {"", "PASS", "OK"}:
+        return "LOW"
+
+    evidence = _confidence_evidence(action, state, execution)
+    if (
+        not evidence["structural_aligned"]
+        or not evidence["primary_setup_aligned"]
+    ):
+        return "LOW"
+
+    confluence = evidence["confluence_count"]
+    if confluence >= 3 and _has_valid_oos_calibration(state):
         return "HIGH"
-    if truth == "FRESH" and execution.get("primary_setup"):
+    if confluence >= 2 or (execution.get("primary_setup") and confluence >= 1):
         return "MODERATE"
     return "LOW"
 
