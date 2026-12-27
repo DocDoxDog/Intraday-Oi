@@ -155,7 +155,7 @@ def test_oi_migration_never_reuses_a_destination_increase_pool():
     assert totals["matched_oi"] == 100
     assert totals["unmatched_decrease_oi"] == 100
     assert totals["unmatched_increase_oi"] == 0
-    assert result["confidence"] == "LOW"
+    assert result["confidence"] == "low_without_trade_volume"
 
 
 def test_oi_migration_matches_pools_deterministically_when_multiple_targets_exist():
@@ -243,3 +243,20 @@ def test_oi_migration_matches_call_and_put_pools_independently():
     assert result["totals"]["call"]["matched_oi"] == 100
     assert result["totals"]["put"]["matched_oi"] == 100
     assert len(result["shifts"]) == 2
+
+
+def test_oi_migration_unknown_when_common_strikes_have_no_comparable_oi():
+    result = oi_migration(
+        [
+            {"strike": 4300, "oiCall": None, "oiPut": None},
+            {"strike": 4350, "oiCall": float("nan"), "oiPut": None},
+        ],
+        [
+            {"strike": 4300, "oiCall": 100, "oiPut": None},
+            {"strike": 4350, "oiCall": 200, "oiPut": float("inf")},
+        ],
+    )
+    assert result["coverage"]["common_strikes"] == 2
+    assert result["coverage"]["comparable_oi_pairs"] == 0
+    assert result["status"] == "UNKNOWN"
+    assert result["shifts"] == []
