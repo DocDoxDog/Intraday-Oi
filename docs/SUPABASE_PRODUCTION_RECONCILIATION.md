@@ -182,6 +182,7 @@ The connected Production schema inspection still reports **neither table exists*
 The code-side OHLCV hardening in this branch also:
 - derives `market_ohlcv.is_closed` from bar start plus timeframe duration when Twelve Data does not provide an explicit closure flag;
 - honors an explicit provider `is_closed` value;
-- deduplicates overlapping `(symbol,timeframe,ts_utc)` rows before a single PostgREST upsert batch.
+- deduplicates overlapping `(symbol,timeframe,ts_utc)` rows before a single PostgREST upsert batch;
+- requires `market_bars.is_final = true` in both historical-memory and event-outcome readers, so in-progress candles are not used as completed research evidence.
 
 No Production DDL, RLS, grants, storage, or migration-history changes were performed.
