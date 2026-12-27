@@ -86,3 +86,19 @@ def test_runtime_supabase_client_creates_client_for_the_expected_project(monkeyp
 
     assert client_module.get_client() is sentinel
     assert calls == [(EXPECTED_URL, "test-only-not-a-real-key")]
+
+
+def test_identity_rejects_non_https_and_nonstandard_ports():
+    with pytest.raises(SupabaseProjectIdentityError) as caught:
+        validate_supabase_project_identity(
+            "http://rkrzwvplorbwvzgpcokw.supabase.co",
+            EXPECTED,
+        )
+    assert caught.value.code == "SUPABASE_PROJECT_IDENTITY_UNVERIFIABLE"
+
+    with pytest.raises(SupabaseProjectIdentityError) as caught:
+        validate_supabase_project_identity(
+            "https://rkrzwvplorbwvzgpcokw.supabase.co:8443",
+            EXPECTED,
+        )
+    assert caught.value.code == "SUPABASE_PROJECT_IDENTITY_UNVERIFIABLE"
