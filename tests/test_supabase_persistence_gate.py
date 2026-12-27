@@ -17,7 +17,9 @@ def test_healthy_core_and_matching_project_pass():
     assert result.warnings == ()
 
 
-@pytest.mark.parametrize("identity", ["UNKNOWN", "NOT_CONFIGURED", "MISMATCH", "UNVERIFIABLE"])
+@pytest.mark.parametrize(
+    "identity", ["UNKNOWN", "NOT_CONFIGURED", "MISMATCH", "UNVERIFIABLE"]
+)
 def test_gate_fails_closed_when_project_identity_is_not_a_match(identity):
     result = evaluate_gate(
         overall_status="HEALTHY",
@@ -64,7 +66,9 @@ def test_partial_optional_tables_warn_but_allow_healthy_core():
     assert len(result.warnings) == 1
 
 
-def test_main_writes_explicit_fail_result_to_github_summary(monkeypatch, tmp_path, capsys):
+def test_main_writes_explicit_fail_result_to_github_summary(
+    monkeypatch, tmp_path, capsys
+):
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.setenv("OI_SUPABASE_PREFLIGHT_STATUS", "HEALTHY")
