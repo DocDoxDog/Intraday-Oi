@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import hashlib
+
+from scripts.audit_supabase_migrations import audit_migrations
+
+
+def _write(root, name, sql):
+    path = root / name
+    path.write_text(sql, encoding="utf-8")
+    return path
+
+
+def test_duplicate_versions_are_reported_without_renaming_files(tmp_path):
+    _write(tmp_path, "011_first.sql", "create table public.a (id int);")
+    _write(tmp_path, "011_second.sql", "create table public.b (id int);")
+
+    report = audit_migrations(tmp_path)
+
+    assert report["duplicate_versions"] == {
+        "011": ["011_first.sql", "011_second.sql"]
+    }
+    assert report["migration_count"] == 2
+
+
+def test_alter_target_without_create_is_reported(tmp_path):
+    _write(tmp_path, "20261201000000_alter.sql", "alter table public.external_table add column x int;")
+
+    report = audit_migrations(tmp_path)
+
+    assert report["missing_alter_dependencies"] == [{
+        "migration": "20261201000000_alter.sql",
+        "table": "public.external_table",
+        "if_exists": False,
+    }]
+
+
+def test_future_create_does_not_satisfy_an_earlier_alter(tmp_path):
+    _write(tmp_path, "001_alter.sql", "alter table public.later add column x int;")
+    _write(tmp_path, "002_create.sql", "create table public.later (id int);")
+
+    report = audit_migrations(tmp_path)
+
+    assert report["forward_alter_dependencies"] == [{
+        "migration": "001_alter.sql",
+        "table": "public.later",
+        "created_later_in": ["002_create.sql"],
+        "if_exists": False,
+    }]
+    assert report["missing_alter_dependencies"] == []
+
+
+def test_same_migration_create_before_alter_is_valid(tmp_path):
+    _write(
+        tmp_path,
+        "001_base.sql",
+        "create table public.local_table (id int); alter table public.local_table add column x int;",
+    )
+
+    report = audit_migrations(tmp_path)
+
+    assert report["missing_alter_dependencies"] == []
+    assert report["forward_alter_dependencies"] == []
+
+
+def test_custom_foreign_key_reference_without_create_is_reported(tmp_path):
+    _write(
+        tmp_path,
+        "001_refs.sql",
+        "create table public.child (id int references public.external_parent(id), user_id uuid references auth.users(id));",
+    )
+
+    report = audit_migrations(tmp_path)
+
+    assert report["unresolved_references"] == [{
+        "migration": "001_refs.sql",
+        "references": "public.external_parent",
+    }]
+
+
+def test_forward_foreign_key_reference_is_reported(tmp_path):
+    _write(
+        tmp_path,
+        "001_child.sql",
+        "create table public.child (parent_id int references public.parent(id));",
+    )
+    _write(tmp_path, "002_parent.sql", "create table public.parent (id int primary key);")
+
+    report = audit_migrations(tmp_path)
+
+    assert report["forward_references"] == [{
+        "migration": "001_child.sql",
+        "references": "public.parent",
+        "created_later_in": ["002_parent.sql"],
+    }]
+
+
+def test_policy_targets_and_drop_policy_replacements_are_audited(tmp_path):
+    _write(
+        tmp_path,
+        "001_policy.sql",
+        'drop policy if exists "old_policy" on news_bot.raw_events; '
+        'create policy "new_policy" on news_bot.raw_events for all using (true);',
+    )
+
+    report = audit_migrations(tmp_path)
+
+    assert report["unmanaged_policy_targets"] == [{
+        "migration": "001_policy.sql",
+        "table": "news_bot.raw_events",
+    }]
+    assert report["drop_policies"] == [{
+        "migration": "001_policy.sql",
+        "policy": "old_policy",
+        "table": "news_bot.raw_events",
+    }]
+
+
+def test_destructive_ddl_is_reported_separately(tmp_path):
+    _write(
+        tmp_path,
+        "001_drop.sql",
+        "drop table if exists public.old_table; drop function public.old_fn();",
+    )
+
+    report = audit_migrations(tmp_path)
+
+    assert report["destructive_operations"] == [
+        {"migration": "001_drop.sql", "kind": "TABLE", "name": "public.old_table"},
+        {"migration": "001_drop.sql", "kind": "FUNCTION", "name": "public.old_fn"},
+    ]
+
+
+def test_sha256_manifest_and_strict_mode_findings_are_deterministic(tmp_path):
+    sql = "create table public.sample (id int);\n"
+    path = _write(tmp_path, "001_sample.sql", sql)
+
+    report = audit_migrations(tmp_path)
+
+    assert report["migrations"][0]["file"] == path.name
+    assert report["migrations"][0]["sha256"] == hashlib.sha256(sql.encode()).hexdigest()
+    assert report["blocking_finding_count"] == 0
