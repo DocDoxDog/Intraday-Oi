@@ -157,3 +157,86 @@ def test_guarded_alter_without_creator_is_review_only_not_a_blocker(tmp_path):
     }]
     assert report["missing_alter_dependencies"] == []
     assert report["blocking_finding_count"] == 0
+
+
+def test_create_schema_keeps_unqualified_schema_name(tmp_path):
+    _write(tmp_path, "001_schema.sql", "create schema if not exists news_bot;")
+    report = audit_migrations(tmp_path)
+    assert report["migrations"][0]["creates_schemas"] == ["news_bot"]
+
+
+def test_alter_table_if_exists_only_modifier_order_is_parsed(tmp_path):
+    _write(
+        tmp_path,
+        "001_guarded_only.sql",
+        "alter table if exists only public.external_table add column x int;",
+    )
+    report = audit_migrations(tmp_path)
+    assert report["guarded_alter_dependencies"] == [{
+        "migration": "001_guarded_only.sql",
+        "table": "public.external_table",
+    }]
+
+
+def test_unquoted_policy_names_are_detected(tmp_path):
+    _write(
+        tmp_path,
+        "001_unquoted_policy.sql",
+        "drop policy if exists old_policy on news_bot.raw_events; "
+        "create policy new_policy on news_bot.raw_events for all using (true);",
+    )
+    report = audit_migrations(tmp_path)
+    assert report["unmanaged_policy_targets"] == [{
+        "migration": "001_unquoted_policy.sql",
+        "table": "news_bot.raw_events",
+    }]
+    assert report["drop_policies"] == [{
+        "migration": "001_unquoted_policy.sql",
+        "policy": "old_policy",
+        "table": "news_bot.raw_events",
+    }]
+
+
+def test_forward_fk_reference_in_same_file_is_reported(tmp_path):
+    _write(
+        tmp_path,
+        "001_same_file_forward_fk.sql",
+        "create table public.child (parent_id int references public.parent(id)); "
+        "create table public.parent (id int primary key);",
+    )
+    report = audit_migrations(tmp_path)
+    assert report["forward_references"] == [{
+        "migration": "001_same_file_forward_fk.sql",
+        "references": "public.parent",
+        "created_later_in": ["001_same_file_forward_fk.sql"],
+    }]
+
+
+def test_policy_before_same_file_table_create_is_forward_dependency(tmp_path):
+    _write(
+        tmp_path,
+        "001_same_file_forward_policy.sql",
+        "create policy child_policy on public.child for all using (true); "
+        "create table public.child (id int);",
+    )
+    report = audit_migrations(tmp_path)
+    assert report["forward_policy_dependencies"] == [{
+        "migration": "001_same_file_forward_policy.sql",
+        "table": "public.child",
+        "created_later_in": ["001_same_file_forward_policy.sql"],
+    }]
+
+
+def test_policy_before_later_migration_table_create_is_forward_dependency(tmp_path):
+    _write(
+        tmp_path,
+        "001_policy.sql",
+        "create policy child_policy on public.child for all using (true);",
+    )
+    _write(tmp_path, "002_child.sql", "create table public.child (id int);")
+    report = audit_migrations(tmp_path)
+    assert report["forward_policy_dependencies"] == [{
+        "migration": "001_policy.sql",
+        "table": "public.child",
+        "created_later_in": ["002_child.sql"],
+    }]
