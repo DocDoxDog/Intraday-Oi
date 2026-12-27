@@ -1599,8 +1599,11 @@ def run():
             )
             parsed.setdefault("raw_series", {})["cot_state"] = cot_state
             print(
-                f"    CFTC COT: status={cot_state.get('status')} "
+                f"    CFTC COT: report_status={cot_state.get('status')} "
+                f"refresh_status={cot_state.get('refresh_status', 'UNKNOWN')} "
+                f"cache={cot_state.get('cache_status', 'UNKNOWN')} "
                 f"as_of={cot_state.get('as_of')} "
+                f"age_days={cot_state.get('report_age_days')} "
                 f"managed_money_net={cot_state.get('managed_money_net')}"
             )
         except Exception as cot_error:
