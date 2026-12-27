@@ -260,3 +260,203 @@ def test_oi_migration_unknown_when_common_strikes_have_no_comparable_oi():
     assert result["coverage"]["comparable_oi_pairs"] == 0
     assert result["status"] == "UNKNOWN"
     assert result["shifts"] == []
+
+
+def test_runtime_derives_delta_oi_before_flow_hypotheses_and_ignores_daily_change():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "symbol": "XAU/USD",
+        "contract": "OGU6",
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "future_price": 4300.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80}
+            ]
+        },
+    }
+    current = {
+        "symbol": "XAUUSD",
+        "contract": "OGU6",
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4305.0,
+        "future_chg": -25.0,  # Daily/session change must not be used for this 15m OI pair.
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": "160", "oiPut": "100"}
+            ]
+        },
+    }
+
+    current = enrich_positioning(current, baseline)
+    result = enrich_intelligence(current, baseline)["raw_series"]
+
+    row = result["oi_positioning_rows"][0]
+    event = result["flow_hypotheses"]["events"][0]
+    reference = result["flow_hypotheses"]["price_change_reference"]
+
+    assert row["oi_delta_call"] == 60.0
+    assert row["oi_delta_put"] == 20.0
+    assert event["positioning_state"] == "OI_EXPANSION"
+    assert event["price_state"] == "UP"
+    assert event["label"] == "OI_EXPANSION_PRICE_UP"
+    assert reference["price_change"] == 5.0
+    assert reference["interval_seconds"] == 900
+    assert reference["status"] == "VALID"
+    assert reference["price_basis"] == "GC_FUTURES_OPTIONS_REFERENCE_ONLY_NOT_CANONICAL_XAUUSD_SPOT"
+
+
+def test_oi_flow_price_leg_is_unknown_when_snapshot_pair_exceeds_two_hours():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "captured_at": "2026-12-11T07:00:00+00:00",
+        "future_price": 4300.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80}
+            ]
+        },
+    }
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4305.0,
+        "future_chg": 20.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 160, "oiPut": 80}
+            ]
+        },
+    }
+
+    current = enrich_positioning(current, baseline)
+    raw = enrich_intelligence(current, baseline)["raw_series"]
+    event = raw["flow_hypotheses"]["events"][0]
+    reference = raw["flow_hypotheses"]["price_change_reference"]
+
+    assert event["positioning_state"] == "OI_EXPANSION"
+    assert event["price_state"] == "UNKNOWN"
+    assert event["label"] == "OI_EXPANSION"
+    assert reference["status"] == "INTERVAL_TOO_LONG"
+    assert reference["interval_seconds"] == 11700
+    assert reference["price_change"] is None
+
+
+def test_oi_baseline_must_match_product_and_expiration_identity():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "symbol": "ES",
+        "contract": "OGU6",
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "future_price": 4300.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80}
+            ]
+        },
+    }
+    current = {
+        "symbol": "XAU/USD",
+        "contract": "OGU6",
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4305.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 160, "oiPut": 100}
+            ]
+        },
+    }
+
+    current = enrich_positioning(current, baseline)
+    raw = enrich_intelligence(current, baseline)["raw_series"]
+    row = raw["oi_positioning_rows"][0]
+    event = raw["flow_hypotheses"]["events"][0]
+    reference = raw["flow_hypotheses"]["price_change_reference"]
+
+    assert current["raw_series"]["oi_baseline"]["available"] is False
+    assert row["oi_delta_call"] is None
+    assert event["label"] == "UNKNOWN"
+    assert reference["status"] == "BASELINE_IDENTITY_MISMATCH"
+    assert reference["price_change"] is None
+    assert raw["oi_migration"]["shifts"] == []
+
+
+def test_oi_positioning_excludes_duplicate_invalid_and_non_finite_strikes():
+    from src.oi_positioning import enrich as enrich_positioning
+
+    baseline = {
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80},
+                {"strike": 4300, "oiCall": 90, "oiPut": 70},
+                {"strike": float("nan"), "oiCall": 500, "oiPut": 500},
+            ]
+        },
+    }
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 160, "oiPut": 100},
+                {"strike": 4350, "oiCall": float("inf"), "oiPut": -1},
+                {"strike": -1, "oiCall": 1000, "oiPut": 1000},
+            ]
+        },
+    }
+
+    result = enrich_positioning(current, baseline)
+    raw = result["raw_series"]
+
+    assert [row["strike"] for row in raw["oi_positioning_rows"]] == [4300]
+    assert raw["oi_positioning_rows"][0]["oi_delta_call"] is None
+    assert raw["oi_positioning_rows"][0]["oi_delta_put"] is None
+    assert raw["oi_baseline"]["current_quality"]["invalid_rows"] == 2
+    assert raw["oi_baseline"]["baseline_quality"]["duplicate_strikes"] == [4300.0]
+    assert raw["oi_baseline"]["available"] is False
+    assert raw["totals"]["oi_delta_call"] is None
+    assert raw["totals"]["oi_delta_put"] is None
+
+
+def test_oi_positioning_null_raw_series_recovers_without_inventing_delta():
+    from src.oi_positioning import enrich as enrich_positioning
+
+    current = {"raw_series": None}
+    result = enrich_positioning(current, {"raw_series": None})
+
+    assert result["raw_series"]["oi_baseline"]["available"] is False
+    assert result["raw_series"]["oi_positioning_rows"] == []
+    assert result["raw_series"]["totals"]["oi_delta_call"] is None
+    assert result["raw_series"]["totals"]["oi_delta_put"] is None
+
+
+def test_main_orchestrator_derives_positioning_before_flow_intelligence():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "main.py").read_text())
+    run_function = next(
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "run"
+    )
+    positioning_calls = [
+        node.lineno for node in ast.walk(run_function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "enrich_oi_positioning"
+    ]
+    intelligence_calls = [
+        node.lineno for node in ast.walk(run_function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "enrich_oi_intelligence"
+    ]
+
+    assert len(positioning_calls) == 1
+    assert len(intelligence_calls) == 1
+    assert positioning_calls[0] < intelligence_calls[0]
