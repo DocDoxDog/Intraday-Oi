@@ -302,8 +302,11 @@ def enrich(current, previous=None):
         else None
     )
 
-    current_future = _f(current.get("future_price"))
-    previous_future = _f(previous_obj.get("future_price"))
+    # Canonical XAU/USD spot comes from Twelve Data via cfd_price.
+    # QuikStrike future_price remains an options-chain model reference and must
+    # never be used as the directional price leg for OI flow classification.
+    current_spot = _f(current.get("cfd_price"))
+    previous_spot = _f(previous_obj.get("cfd_price"))
     max_price_pair_interval_seconds = 7200
     if identity_mismatches:
         price_reference_status = "BASELINE_IDENTITY_MISMATCH"
@@ -311,29 +314,29 @@ def enrich(current, previous=None):
         price_reference_status = "TIMESTAMP_UNKNOWN_OR_NON_INCREASING"
     elif elapsed_seconds > max_price_pair_interval_seconds:
         price_reference_status = "INTERVAL_TOO_LONG"
-    elif current_future is None or previous_future is None:
-        price_reference_status = "PRICE_REFERENCE_UNAVAILABLE"
+    elif current_spot is None or previous_spot is None:
+        price_reference_status = "TWELVEDATA_SPOT_UNAVAILABLE"
     else:
         price_reference_status = "VALID"
 
     flow_price_change = (
-        current_future - previous_future
+        current_spot - previous_spot
         if price_reference_status == "VALID"
         else None
     )
     raw["flow_hypotheses"] = build_flow_hypotheses(rows, flow_price_change)
     raw["flow_hypotheses"]["price_change_reference"] = {
-        "method": "current_future_minus_previous_oi_snapshot_future",
+        "method": "current_twelvedata_cfd_spot_minus_previous_oi_snapshot_cfd_spot",
         "price_change": flow_price_change,
         "interval_seconds": elapsed_seconds,
         "status": price_reference_status,
         "max_interval_seconds": max_price_pair_interval_seconds,
-        "price_basis": "GC_FUTURES_OPTIONS_REFERENCE_ONLY_NOT_CANONICAL_XAUUSD_SPOT",
+        "price_basis": "TWELVE_DATA_XAUUSD_SPOT_CANONICAL",
         "identity_mismatches": identity_mismatches,
         "warning": (
-            "Snapshot-paired price/OI co-movement only; does not infer aggressor "
-            "or position owner. GC futures is an options-chain reference, not "
-            "the canonical XAU/USD spot price source."
+            "Snapshot-paired Twelve Data spot/OI co-movement only; does not infer "
+            "aggressor or position owner. QuikStrike future_price is not used "
+            "as a directional price source."
         ),
     }
 
@@ -384,8 +387,14 @@ def enrich(current, previous=None):
             ))
             else None
         ),
-        "future_price_change": (
+        # Deprecated legacy field: never publish QuikStrike futures change
+        # as the XAU/USD directional price leg.
+        "future_price_change": None,
+        "canonical_spot_price_change": (
             flow_price_change if price_reference_status == "VALID" else None
+        ),
+        "canonical_spot_price_source": (
+            "TWELVE_DATA" if price_reference_status == "VALID" else "UNKNOWN"
         ),
         "vol_change": (
             _f(current.get("vol")) - _f(previous_obj.get("vol"))
