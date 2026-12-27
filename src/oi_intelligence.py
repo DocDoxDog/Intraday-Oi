@@ -252,6 +252,30 @@ def oi_migration(previous_rows, current_rows):
             "The caller must ensure both snapshots belong to the same product and expiration.",
         ],
     }
+def _canonical_twelvedata_spot_is_fresh(snapshot: dict) -> bool:
+    """Require an explicit fresh Twelve Data spot status on each paired snapshot."""
+    raw = snapshot.get("raw_series")
+    if not isinstance(raw, dict):
+        raw = {}
+    candidates = (
+        snapshot.get("price_source_status"),
+        snapshot.get("delivery_price_snapshot"),
+        raw.get("delivery_price_snapshot"),
+        raw.get("market_price_snapshot"),
+    )
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        source = str(candidate.get("source") or "").strip().lower()
+        status = str(candidate.get("status") or "").strip().upper()
+        quality = str(candidate.get("quality_status") or "").strip().upper()
+        if source in {"twelve_data", "twelvedata"} and (
+            status == "LIVE" or quality == "FRESH"
+        ):
+            return True
+    return False
+
+
 def enrich(current, previous=None):
     # History/parse payloads can legitimately contain null JSON objects.
     if not isinstance(current, dict):
@@ -307,6 +331,8 @@ def enrich(current, previous=None):
     # never be used as the directional price leg for OI flow classification.
     current_spot = _f(current.get("cfd_price"))
     previous_spot = _f(previous_obj.get("cfd_price"))
+    current_spot_fresh = _canonical_twelvedata_spot_is_fresh(current)
+    previous_spot_fresh = _canonical_twelvedata_spot_is_fresh(previous_obj)
     max_price_pair_interval_seconds = 7200
     if identity_mismatches:
         price_reference_status = "BASELINE_IDENTITY_MISMATCH"
@@ -314,6 +340,8 @@ def enrich(current, previous=None):
         price_reference_status = "TIMESTAMP_UNKNOWN_OR_NON_INCREASING"
     elif elapsed_seconds > max_price_pair_interval_seconds:
         price_reference_status = "INTERVAL_TOO_LONG"
+    elif not current_spot_fresh or not previous_spot_fresh:
+        price_reference_status = "TWELVEDATA_SPOT_NOT_FRESH"
     elif current_spot is None or previous_spot is None:
         price_reference_status = "TWELVEDATA_SPOT_UNAVAILABLE"
     else:
