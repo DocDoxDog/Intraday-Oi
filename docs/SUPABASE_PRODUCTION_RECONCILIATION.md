@@ -207,3 +207,30 @@ The supplied Actions log shows the market collection path itself recovered the e
 The later schema inspection shows those core relations now exist, but this does not retroactively make run #3796 healthy and does not prove the next run will write rows. A fresh run must verify project identity, table visibility through the service-role PostgREST client, actual insert/upsert behavior, and nonzero persisted row counts. Do not weaken the final core persistence gate to make the old run appear successful.
 
 No Production DDL, migration-history repair, grants, policies, or data writes were performed as part of this 2026-12-28 inspection.
+
+
+## Latest Production catalog snapshot (2026-12-28, read-only)
+
+A subsequent inspection after the preceding snapshot observed **37 public tables**. All 36 objects in the current selectable preflight contract were present, plus the separate RPC-only `delivery_outbox`. All 37 reported RLS enabled. The catalog showed zero rows in every table at the time of inspection.
+
+The current remote migration ledger contains seven records:
+
+| Remote version | Remote name | Repository source status |
+|---|---|---|
+| `20261222040015` | `quality_tracking` | Name corresponds to repository `20261222130000_quality_tracking.sql`, but version differs |
+| `20261222040927` | `news_revision_event_time` | Name corresponds to repository `20261222140000_news_revision_event_time.sql`, but version differs |
+| `20261227231000` | `baseline_oi_core` | No matching migration file in inspected repository `main` |
+| `20261227231025` | `baseline_news_plans` | No matching migration file in inspected repository `main` |
+| `20261227231045` | `baseline_customers_delivery` | No matching migration file in inspected repository `main` |
+| `20261227231334` | `baseline_research_and_execution` | No matching migration file in inspected repository `main` |
+| `20261227231346` | `revoke_client_execute_rls_auto_enable` | Corresponds by name to the repository forward migration, but the remote version differs from its filename prefix |
+
+A read-only ACL/catalog query confirmed `public.rls_auto_enable()` remains SECURITY DEFINER, but direct EXECUTE is now denied to `anon` and `authenticated`, retained for `service_role`, and the `ensure_rls` event trigger remains enabled. Supabase Security Advisor returned no warning findings in this latest inspection. This is the desired ACL outcome; preserve the event trigger.
+
+All observed tables had RLS enabled. The inspected tables had no RLS policies; `anon` and `authenticated` had no direct SELECT privilege. `service_role` had direct SELECT/INSERT on the inspected core tables. `delivery_outbox` remained intentionally inaccessible directly to `service_role` and must continue to be accessed only through its claim/complete/fail RPCs.
+
+**Interpretation:** The schema-visibility problem shown in live run #3796 appears to have been addressed at the catalog level since that run. However, this does not yet prove the Actions secret targets this project, that PostgREST's schema cache is refreshed for the runner, or that application writes succeed. Zero rows across all 37 tables means persistence is not yet demonstrated. The next live run must pass the project identity check, report all core tables visible through PostgREST, perform its normal authorized writes, and then show nonzero rows in the expected tables. Do not mark the system operational solely because the tables now exist.
+
+The four `baseline_*` migration records are remote-only from the repository's current perspective. Obtain and version-control their exact source SQL (or an authoritative schema export and reviewed baseline strategy) before future migrations are based on them. Do not reconstruct or invent their DDL from table names. The two original tracking version mismatches also remain to be reconciled.
+
+No database DDL or data writes were performed by this inspection. The remote schema and migration ledger changed between read-only inspections; the actor and deployment path responsible for those changes are not established by this audit.
