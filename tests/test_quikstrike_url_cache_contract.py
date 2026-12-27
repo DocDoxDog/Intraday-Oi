@@ -83,13 +83,31 @@ def test_quikstrike_url_cache_is_encrypted_in_actions_restore_and_save():
     assert "openssl enc -aes-256-cbc -salt -pbkdf2 -in .runtime/quikstrike_url.json -out .runtime/quikstrike_url.enc" in quikstrike_encrypt
 
 
-def test_live_and_preflight_steps_pin_expected_supabase_project():
+def test_live_preflight_and_archive_steps_each_pin_expected_supabase_project():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
         / "workflows"
         / "scrape.yml"
     ).read_text(encoding="utf-8")
-    assert workflow.count(
-        "OI_EXPECTED_SUPABASE_PROJECT_REF: rkrzwvplorbwvzgpcokw"
-    ) >= 3
+
+    preflight = _step_block(
+        workflow,
+        "- name: Supabase schema preflight (non-blocking)",
+        "- name: Smoke-test package imports and local supaBOT core",
+    )
+    live = _step_block(
+        workflow,
+        "- name: Run live Intraday-Oi pipeline with local supaBOT core",
+        "- name: Encrypt QuikStrike URL fallback",
+    )
+    archive = _step_block(
+        workflow,
+        "- name: Archive trade journal and OHLCV",
+        "- name: Save durable OI runtime state",
+    )
+
+    expected_pin = "OI_EXPECTED_SUPABASE_PROJECT_REF: rkrzwvplorbwvzgpcokw"
+    assert expected_pin in preflight
+    assert expected_pin in live
+    assert expected_pin in archive
