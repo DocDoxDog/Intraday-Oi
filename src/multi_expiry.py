@@ -315,7 +315,7 @@ def summarize_gamma_zones(gamma_matrix: dict[str, Any]) -> dict[str, Any]:
         values = [
             _num(row.get(col["code"]))
             for col in columns
-            if str(col.get("gex_status") or "VALID").upper() == "VALID"
+            if str(col.get("gex_status") or "UNKNOWN").upper() == "VALID"
             and _num(row.get(col["code"])) is not None
         ]
         if values:
@@ -359,7 +359,7 @@ def summarize_gamma_zones(gamma_matrix: dict[str, Any]) -> dict[str, Any]:
         "status": (
             "UNKNOWN" if not aggregate
             else "PARTIAL" if any(
-                str(col.get("gex_status") or "VALID").upper() != "VALID"
+                str(col.get("gex_status") or "UNKNOWN").upper() != "VALID"
                 for col in columns
             )
             else "VALID"
@@ -367,7 +367,7 @@ def summarize_gamma_zones(gamma_matrix: dict[str, Any]) -> dict[str, Any]:
         "excluded_expirations": [
             str(col.get("code"))
             for col in columns
-            if str(col.get("gex_status") or "VALID").upper() != "VALID"
+            if str(col.get("gex_status") or "UNKNOWN").upper() != "VALID"
         ],
     }
 
@@ -412,7 +412,11 @@ def build_gold_weekly_series_window(as_of: str | None = None, count: int = 7) ->
             prefix, day_code, weekday_name = weekday_map[day.weekday()]
             month_code = _GOLD_MONTH_CODES[day.month - 1]
             year_digit = str(day.year % 10)
-            code = f"{prefix}{week_number}{month_code}{year_digit}"
+            code = (
+                f"{prefix}{week_number}{month_code}{year_digit}"
+                if day.weekday() == 4
+                else f"{prefix}{week_number}{day_code}{month_code}{year_digit}"
+            )
             out.append({
                 "code": code,
                 "expiry_date": day.isoformat(),
@@ -477,13 +481,13 @@ def merge_expected_expirations(
             row.get(col["code"]) for row in matrix
             if isinstance(row.get(col["code"]), (int, float))
         ]
-        column_status = str(col.get("gex_status") or "VALID").upper()
+        column_status = str(col.get("gex_status") or "UNKNOWN").upper()
         totals[col["code"]] = (
             sum(values) if values and column_status == "VALID" else None
         )
 
     observed_statuses = [
-        str(col.get("gex_status") or "VALID").upper()
+        str(col.get("gex_status") or "UNKNOWN").upper()
         for col in observed_columns
     ]
     if not observed_columns or not observed_statuses or all(
