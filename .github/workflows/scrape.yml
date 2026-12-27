@@ -202,7 +202,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           OI_EXPECTED_SUPABASE_PROJECT_REF: rkrzwvplorbwvzgpcokw
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python scripts/supabase_schema_preflight.py
+        run: python -m scripts.supabase_schema_preflight
 
       - name: Smoke-test package imports and local supaBOT core
         run: |
