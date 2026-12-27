@@ -143,8 +143,10 @@ jobs:
             exit 0
           fi
           if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            rm -f .runtime/quikstrike_url.json .runtime/quikstrike_url.enc
-            echo "🟠 Supabase key unavailable; encrypted QuikStrike URL fallback skipped"
+            # Keep ciphertext in place so the later Actions cache-save step
+            # can carry it forward until the service-role key is available.
+            rm -f .runtime/quikstrike_url.json
+            echo "🟠 Supabase key unavailable; preserving encrypted QuikStrike URL fallback"
             exit 0
           fi
           if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/quikstrike_url.enc -out .runtime/quikstrike_url.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
