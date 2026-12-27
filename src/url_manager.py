@@ -19,6 +19,7 @@ Retry ladder (เรียงตามลำดับที่ get_url() ลอ�
 import os
 import re
 from pathlib import Path
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 import time
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -49,7 +50,27 @@ FINAL_URL_TEMPLATE = (
 
 REFERER = "https://www.cmegroup.com/tools-information/quikstrike/vol2vol-expected-range.html"
 SESSION_STATE_PATH = os.environ.get("QUIKSTRIKE_SESSION_STATE", "/tmp/quikstrike_storage_state.json")
+LOCAL_URL_CACHE_PATH = ".runtime/quikstrike_url.json"
 DEFAULT_VALIDATE_TIMEOUT_SECONDS = 12
+
+
+def _redact_quikstrike_url(value: str) -> str:
+    """Redact session identifiers before a QuikStrike URL reaches Actions logs."""
+    try:
+        parsed = urlsplit(str(value))
+        query = [
+            (key, "REDACTED" if key.lower() in {"qsid", "insid"} else item)
+            for key, item in parse_qsl(parsed.query, keep_blank_values=True)
+        ]
+        return urlunsplit((
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(query),
+            parsed.fragment,
+        ))
+    except ValueError:
+        return "<unparseable QuikStrike URL>"
 
 
 class UrlManagerError(Exception):
@@ -58,11 +79,91 @@ class UrlManagerError(Exception):
 
 class UrlManager:
     def __init__(self):
-        self._client = get_client()  # public schema — app_config อยู่ตรงนี้
+        self._client = None
+        try:
+            self._client = get_client()  # public schema — app_config อยู่ตรงนี้
+        except Exception as exc:
+            # A missing app_config table or a project-identity mismatch must
+            # not prevent use of the encrypted Actions-cache fallback.
+            print(
+                f"⚠️  QuikStrike URL manager: Supabase config store unavailable "
+                f"({type(exc).__name__})",
+                flush=True,
+            )
+
+    def _local_cache_path(self) -> Path:
+        configured = os.environ.get(
+            "QUIKSTRIKE_LOCAL_URL_CACHE_PATH",
+            LOCAL_URL_CACHE_PATH,
+        )
+        return Path(configured).expanduser()
+
+    @staticmethod
+    def _is_valid_cached_url(value: str) -> bool:
+        """Accept only a QuikStrike OI view URL from CME's official host."""
+        try:
+            parsed = urlsplit(str(value).strip())
+            query = parse_qs(parsed.query)
+        except ValueError:
+            return False
+        qsid = (query.get("qsid") or [""])[0]
+        insid = (query.get("insid") or [""])[0]
+        return bool(
+            parsed.scheme == "https"
+            and parsed.hostname == "cmegroup-tools.quikstrike.net"
+            and parsed.path == "/User/QuikStrikeView.aspx"
+            and re.fullmatch(
+                r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+                qsid,
+            ) is not None
+            and insid.isdigit()
+            and (query.get("viewitemid") or [""])[0] == "IntegratedV2VExpectedRange"
+        )
+
+    def get_local_saved_url(self) -> str | None:
+        path = self._local_cache_path()
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            return None
+        return value if value and self._is_valid_cached_url(value) else None
+
+    def save_local_url(self, url: str) -> bool:
+        if not self._is_valid_cached_url(url):
+            print("⚠️  QuikStrike local cache rejected a non-CME or malformed URL", flush=True)
+            return False
+        path = self._local_cache_path()
+        temporary = path.with_name(path.name + ".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(str(url).strip() + "\n", encoding="utf-8")
+            try:
+                os.chmod(temporary, 0o600)
+            except OSError:
+                pass
+            os.replace(temporary, path)
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+            return True
+        except OSError as exc:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            print(
+                f"⚠️  บันทึก QuikStrike URL ลง local runtime cache ไม่สำเร็จ: "
+                f"{type(exc).__name__}",
+                flush=True,
+            )
+            return False
 
     # ---------- Supabase persistence ----------
 
     def get_saved_url(self) -> str | None:
+        if self._client is None:
+            return None
         try:
             result = (
                 self._client.table("app_config")
@@ -77,13 +178,22 @@ class UrlManager:
         return None
 
     def save_url(self, url: str) -> None:
+        # Save locally first so the next Actions runner can recover even when
+        # app_config is absent. The workflow encrypts this file before caching.
+        local_saved = self.save_local_url(url)
+        if self._client is None:
+            if local_saved:
+                print("✅ บันทึก QuikStrike URL ลง local runtime cache แล้ว", flush=True)
+            return
         try:
             self._client.table("app_config").upsert(
                 {"key": CONFIG_KEY, "value": url}
             ).execute()
             print(f"✅ บันทึก QuikStrike URL ใหม่ลง Supabase (app_config) แล้ว")
         except Exception as e:
-            print(f"⚠️  บันทึก {CONFIG_KEY} ไม่สำเร็จ: {e}")
+            print(f"⚠️  บันทึก {CONFIG_KEY} ไม่สำเร็จ: {type(e).__name__}")
+            if local_saved:
+                print("✅ ใช้ local runtime cache เป็น fallback สำหรับรอบถัดไป", flush=True)
 
     # ---------- validate ----------
 
@@ -119,7 +229,7 @@ class UrlManager:
                     )
                 except PlaywrightTimeoutError as exc:
                     print(
-                        f"⚠️  validate() navigation timeout after {timeout_seconds}s: {exc}",
+                        f"⚠️  validate() navigation timeout after {timeout_seconds}s ({type(exc).__name__})",
                         flush=True,
                     )
                     browser.close()
@@ -149,7 +259,7 @@ class UrlManager:
                 if objectstore_error:
                     print(
                         f"⚠️  validate() QuikStrike ObjectStore/session invalid: "
-                        f"title={page.title()!r} url={page_url!r}",
+                        f"title={page.title()!r} url={_redact_quikstrike_url(page_url)!r}",
                         flush=True,
                     )
                     browser.close()
@@ -187,7 +297,7 @@ class UrlManager:
                 browser.close()
                 return usable and not has_error_text
         except Exception as e:
-            print(f"⚠️  validate() เปิด URL ไม่สำเร็จ: {e}", flush=True)
+            print(f"⚠️  validate() เปิด URL ไม่สำเร็จ: {type(e).__name__}", flush=True)
             return False
         finally:
             print(
@@ -266,7 +376,7 @@ class UrlManager:
             # the qsid/insid request. "commit" is sufficient for network sniffing.
             page.goto(entry_url, wait_until="commit", timeout=30_000)
         except PlaywrightTimeoutError as exc:
-            print(f"⚠️  [discover/network] bootstrap navigation timeout; continue sniffing: {exc}")
+            print(f"⚠️  [discover/network] bootstrap navigation timeout; continue sniffing ({type(exc).__name__})")
         page.wait_for_timeout(wait_ms)
 
         qsid = None
@@ -280,8 +390,12 @@ class UrlManager:
                 insid = m.group(1)
 
         if not qsid or not insid:
-            print(f"⚠️  [discover/network] หา qsid/insid ไม่ครบ (qsid={qsid}, insid={insid}) "
-                  f"— จับ request ได้ทั้งหมด {len(urls)} รายการ")
+            print(
+                f"⚠️  [discover/network] หา session identifiers ไม่ครบ "
+                f"(qsid={'present' if qsid else 'missing'}, "
+                f"insid={'present' if insid else 'missing'}); "
+                f"captured_requests={len(urls)}"
+            )
 
         return qsid, insid
 
@@ -317,13 +431,17 @@ class UrlManager:
                     # independently of the document lifecycle.
                     page.goto(entry_url, wait_until="commit", timeout=30_000)
                 except PlaywrightTimeoutError as exc:
-                    print(f"⚠️  [discover] bootstrap navigation timeout; continue probing: {exc}")
+                    print(
+                        f"⚠️  [discover] bootstrap navigation timeout; "
+                        f"continue probing ({type(exc).__name__})",
+                        flush=True,
+                    )
                 page.wait_for_timeout(5000)
 
                 # ลำดับ 1: HTML regex (เร็วสุด ไม่มีปัญหาเรื่อง timing)
                 qsid, insid = self._try_extract_from_html(page)
                 if qsid and insid:
-                    print(f"    [discover] เจอจาก HTML โดยตรง (qsid={qsid[:8]}..., insid={insid})")
+                    print("    [discover] เจอ session identifiers จาก HTML โดยตรง")
 
                 # ลำดับ 2: window object
                 if not (qsid and insid):
@@ -331,7 +449,7 @@ class UrlManager:
                     qsid = qsid or w_qsid
                     insid = insid or w_insid
                     if qsid and insid:
-                        print(f"    [discover] เจอจาก window object (qsid={qsid[:8]}..., insid={insid})")
+                        print("    [discover] เจอ session identifiers จาก window object")
 
                 # ลำดับ 3: network sniffing (ต้อง reload ใหม่เพื่อจับ request ตั้งแต่ต้น)
                 if not (qsid and insid):
@@ -347,15 +465,19 @@ class UrlManager:
                     print(f"⚠️  [discover] บันทึก session state ไม่สำเร็จ: {e}")
                 browser.close()
         except Exception as e:
-            print(f"⚠️  [discover] เปิดหน้าไม่สำเร็จ: {e}")
+            print(f"⚠️  [discover] เปิดหน้าไม่สำเร็จ: {type(e).__name__}")
             return None
 
         if not qsid or not insid:
-            print(f"⚠️  [discover] หา qsid/insid ไม่ครบทั้ง 3 วิธี (qsid={qsid}, insid={insid})")
+            print("⚠️  [discover] หา session identifiers ไม่ครบทั้ง 3 วิธี")
             return None
 
         new_url = FINAL_URL_TEMPLATE.format(insid=insid, qsid=qsid)
-        print(f"✅ [discover] เจอ qsid/insid ใหม่ -> {new_url}")
+        print(
+            "✅ [discover] สร้าง QuikStrike session URL ใหม่แล้ว "
+            f"({_redact_quikstrike_url(new_url)})",
+            flush=True,
+        )
         return new_url
 
     # ---------- orchestrator (retry ladder) ----------
@@ -384,7 +506,13 @@ class UrlManager:
         saved = self.get_saved_url()
         if saved and (not env_url or saved != env_url) and self.validate(saved):
             print("✅ ใช้ URL ที่เคยบันทึกไว้ใน Supabase (ยังใช้งานได้)", flush=True)
+            self.save_local_url(saved)
             return saved
+
+        local_saved = self.get_local_saved_url()
+        if local_saved and (not env_url or local_saved != env_url) and self.validate(local_saved):
+            print("✅ ใช้ QuikStrike URL จาก encrypted Actions runtime cache", flush=True)
+            return local_saved
 
         if env_url and not prefer_direct and validate_env and self.validate(env_url):
             print("✅ ใช้ URL จาก env/Secret (validation ผ่าน)", flush=True)
