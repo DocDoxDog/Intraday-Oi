@@ -168,6 +168,7 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
         version: files for version, files in sorted(versions.items()) if len(files) > 1
     }
     missing_alter_dependencies: list[dict[str, Any]] = []
+    guarded_alter_dependencies: list[dict[str, Any]] = []
     forward_alter_dependencies: list[dict[str, Any]] = []
     unresolved_references: list[dict[str, Any]] = []
     forward_references: list[dict[str, Any]] = []
@@ -197,11 +198,19 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
                         ],
                         "if_exists": target["if_exists"],
                     })
+                elif target["if_exists"]:
+                    # ALTER TABLE IF EXISTS can silently become a no-op when
+                    # the external table is absent. Track it for review, but
+                    # don't label it a hard replay blocker by itself.
+                    guarded_alter_dependencies.append({
+                        "migration": record["file"],
+                        "table": target["name"],
+                    })
                 else:
                     missing_alter_dependencies.append({
                         "migration": record["file"],
                         "table": target["name"],
-                        "if_exists": target["if_exists"],
+                        "if_exists": False,
                     })
 
         for target in record["references"]:
@@ -255,6 +264,7 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
         ],
         "duplicate_versions": duplicate_versions,
         "missing_alter_dependencies": missing_alter_dependencies,
+        "guarded_alter_dependencies": guarded_alter_dependencies,
         "forward_alter_dependencies": forward_alter_dependencies,
         "unresolved_references": unresolved_references,
         "forward_references": forward_references,
@@ -284,6 +294,7 @@ def _render_text(report: dict[str, Any]) -> str:
     for key, heading in (
         ("duplicate_versions", "Duplicate migration versions"),
         ("missing_alter_dependencies", "ALTER TABLE targets without a repository CREATE TABLE"),
+        ("guarded_alter_dependencies", "External ALTER TABLE IF EXISTS targets (review; may no-op)"),
         ("forward_alter_dependencies", "ALTER TABLE targets created later"),
         ("unresolved_references", "Foreign-key references without a repository CREATE TABLE"),
         ("forward_references", "Foreign-key references created later"),
