@@ -271,6 +271,7 @@ def test_runtime_derives_delta_oi_before_flow_hypotheses_and_ignores_daily_chang
         "contract": "OGU6",
         "captured_at": "2026-12-11T10:00:00+00:00",
         "cfd_price": 4300.0,
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
         "future_price": 4400.0,
         "raw_series": {
             "oi_positioning_rows": [
@@ -283,6 +284,7 @@ def test_runtime_derives_delta_oi_before_flow_hypotheses_and_ignores_daily_chang
         "contract": "OGU6",
         "captured_at": "2026-12-11T10:15:00+00:00",
         "cfd_price": 4305.0,
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
         "future_price": 4390.0,  # QuikStrike GC reference is deliberately down.
         "future_chg": -25.0,  # Daily/session change must not be used for this 15m OI pair.
         "raw_series": {
@@ -319,6 +321,7 @@ def test_oi_flow_price_leg_is_unknown_when_snapshot_pair_exceeds_two_hours():
     baseline = {
         "captured_at": "2026-12-11T07:00:00+00:00",
         "cfd_price": 4300.0,
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
         "future_price": 4400.0,
         "raw_series": {
             "oi_positioning_rows": [
@@ -329,6 +332,7 @@ def test_oi_flow_price_leg_is_unknown_when_snapshot_pair_exceeds_two_hours():
     current = {
         "captured_at": "2026-12-11T10:15:00+00:00",
         "cfd_price": 4305.0,
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
         "future_price": 4500.0,
         "future_chg": 20.0,
         "raw_series": {
@@ -360,6 +364,7 @@ def test_oi_baseline_must_match_product_and_expiration_identity():
         "contract": "OGU6",
         "captured_at": "2026-12-11T10:00:00+00:00",
         "cfd_price": 4300.0,
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
         "future_price": 4400.0,
         "raw_series": {
             "oi_positioning_rows": [
@@ -372,6 +377,7 @@ def test_oi_baseline_must_match_product_and_expiration_identity():
         "contract": "OGU6",
         "captured_at": "2026-12-11T10:15:00+00:00",
         "cfd_price": 4305.0,
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
         "future_price": 4410.0,
         "raw_series": {
             "oi_positioning_rows": [
@@ -476,6 +482,7 @@ def test_oi_flow_does_not_fallback_to_quikstrike_future_when_twelvedata_spot_mis
 
     baseline = {
         "captured_at": "2026-12-11T10:00:00+00:00",
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
         "future_price": 4300.0,
         "raw_series": {
             "oi_positioning_rows": [
@@ -485,6 +492,7 @@ def test_oi_flow_does_not_fallback_to_quikstrike_future_when_twelvedata_spot_mis
     }
     current = {
         "captured_at": "2026-12-11T10:15:00+00:00",
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
         "future_price": 4310.0,
         "future_chg": 10.0,
         "raw_series": {
@@ -503,3 +511,40 @@ def test_oi_flow_does_not_fallback_to_quikstrike_future_when_twelvedata_spot_mis
     assert raw["flow_hypotheses"]["events"][0]["price_state"] == "UNKNOWN"
     assert raw["history_delta_since_previous_snapshot"]["canonical_spot_price_change"] is None
     assert raw["history_delta_since_previous_snapshot"]["future_price_change"] is None
+
+
+def test_oi_flow_price_leg_requires_fresh_twelvedata_status_on_both_snapshots():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "cfd_price": 4300.0,
+        "price_source_status": {"source": "twelve_data", "status": "LIVE"},
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80}
+            ]
+        },
+    }
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "cfd_price": 4305.0,
+        "price_source_status": {"source": "twelve_data", "status": "STALE"},
+        "future_price": 4500.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 160, "oiPut": 80}
+            ]
+        },
+    }
+
+    current = enrich_positioning(current, baseline)
+    raw = enrich_intelligence(current, baseline)["raw_series"]
+    event = raw["flow_hypotheses"]["events"][0]
+    reference = raw["flow_hypotheses"]["price_change_reference"]
+
+    assert event["positioning_state"] == "OI_EXPANSION"
+    assert event["price_state"] == "UNKNOWN"
+    assert reference["status"] == "TWELVEDATA_SPOT_NOT_FRESH"
+    assert reference["price_change"] is None
