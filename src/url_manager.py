@@ -49,6 +49,7 @@ FINAL_URL_TEMPLATE = (
 
 REFERER = "https://www.cmegroup.com/tools-information/quikstrike/vol2vol-expected-range.html"
 SESSION_STATE_PATH = os.environ.get("QUIKSTRIKE_SESSION_STATE", "/tmp/quikstrike_storage_state.json")
+LOCAL_URL_CACHE_PATH = ".runtime/quikstrike_url.json"
 DEFAULT_VALIDATE_TIMEOUT_SECONDS = 12
 
 
@@ -58,11 +59,66 @@ class UrlManagerError(Exception):
 
 class UrlManager:
     def __init__(self):
-        self._client = get_client()  # public schema — app_config อยู่ตรงนี้
+        self._client = None
+        try:
+            self._client = get_client()  # public schema — app_config อยู่ตรงนี้
+        except Exception as exc:
+            # A missing app_config table or a project-identity mismatch must
+            # not prevent use of the encrypted Actions-cache fallback.
+            print(
+                f"⚠️  QuikStrike URL manager: Supabase config store unavailable "
+                f"({type(exc).__name__})",
+                flush=True,
+            )
+
+    def _local_cache_path(self) -> Path:
+        configured = os.environ.get(
+            "QUIKSTRIKE_LOCAL_URL_CACHE_PATH",
+            LOCAL_URL_CACHE_PATH,
+        )
+        return Path(configured).expanduser()
+
+    def get_local_saved_url(self) -> str | None:
+        path = self._local_cache_path()
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            return None
+        return value or None
+
+    def save_local_url(self, url: str) -> bool:
+        path = self._local_cache_path()
+        temporary = path.with_name(path.name + ".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(str(url).strip() + "\\n", encoding="utf-8")
+            try:
+                os.chmod(temporary, 0o600)
+            except OSError:
+                pass
+            os.replace(temporary, path)
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+            return True
+        except OSError as exc:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            print(
+                f"⚠️  บันทึก QuikStrike URL ลง local runtime cache ไม่สำเร็จ: "
+                f"{type(exc).__name__}",
+                flush=True,
+            )
+            return False
 
     # ---------- Supabase persistence ----------
 
     def get_saved_url(self) -> str | None:
+        if self._client is None:
+            return None
         try:
             result = (
                 self._client.table("app_config")
@@ -77,13 +133,22 @@ class UrlManager:
         return None
 
     def save_url(self, url: str) -> None:
+        # Save locally first so the next Actions runner can recover even when
+        # app_config is absent. The workflow encrypts this file before caching.
+        local_saved = self.save_local_url(url)
+        if self._client is None:
+            if local_saved:
+                print("✅ บันทึก QuikStrike URL ลง local runtime cache แล้ว", flush=True)
+            return
         try:
             self._client.table("app_config").upsert(
                 {"key": CONFIG_KEY, "value": url}
             ).execute()
             print(f"✅ บันทึก QuikStrike URL ใหม่ลง Supabase (app_config) แล้ว")
         except Exception as e:
-            print(f"⚠️  บันทึก {CONFIG_KEY} ไม่สำเร็จ: {e}")
+            print(f"⚠️  บันทึก {CONFIG_KEY} ไม่สำเร็จ: {type(e).__name__}")
+            if local_saved:
+                print("✅ ใช้ local runtime cache เป็น fallback สำหรับรอบถัดไป", flush=True)
 
     # ---------- validate ----------
 
@@ -384,7 +449,13 @@ class UrlManager:
         saved = self.get_saved_url()
         if saved and (not env_url or saved != env_url) and self.validate(saved):
             print("✅ ใช้ URL ที่เคยบันทึกไว้ใน Supabase (ยังใช้งานได้)", flush=True)
+            self.save_local_url(saved)
             return saved
+
+        local_saved = self.get_local_saved_url()
+        if local_saved and (not env_url or local_saved != env_url) and self.validate(local_saved):
+            print("✅ ใช้ QuikStrike URL จาก encrypted Actions runtime cache", flush=True)
+            return local_saved
 
         if env_url and not prefer_direct and validate_env and self.validate(env_url):
             print("✅ ใช้ URL จาก env/Secret (validation ผ่าน)", flush=True)
