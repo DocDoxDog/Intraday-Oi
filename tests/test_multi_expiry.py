@@ -259,7 +259,7 @@ def test_merge_expected_expirations_does_not_promote_missing_coverage_to_valid()
         as_of="2026-12-27T00:00:00+00:00",
         count=3,
     )
-    assert result["columns"][0]["gex_status"] == "UNKNOWN"
+    assert result["columns"][0].get("gex_status") == "UNKNOWN"
     assert result["totals"]["OGU6"] is None
     assert result["status"] == "UNKNOWN"
     assert summarize_gamma_zones(result)["status"] == "UNKNOWN"
@@ -276,3 +276,20 @@ def test_gold_weekly_series_symbols_include_weekday_code_monday_to_thursday():
         "G1MX6", "G1TX6", "G1WX6", "G1RX6", "OG1X6"
     ]
     assert all(is_gold_options_expiration_code(item["code"]) for item in result)
+
+
+def test_expiry_minimum_strike_gate_counts_only_valid_gex_rows():
+    result = build_gamma_matrix([snapshot("OGU6", 1.0, [
+        {"strike": 4200, "net_gex": 100},
+        {"strike": 4210, "net_gex": 90},
+        {"strike": 4220, "net_gex": 80},
+        {"strike": 4230, "net_gex": 70},
+        {"strike": 4240, "net_gex": None},
+    ])])
+
+    quality = result["column_quality"]["OGU6"]
+    assert quality["input_strike_rows"] == 5
+    assert quality["valid_gex_strikes"] == 4
+    assert quality["coverage_pct"] == 80.0
+    assert quality["status"] == "PARTIAL"
+    assert result["totals"]["OGU6"] is None
