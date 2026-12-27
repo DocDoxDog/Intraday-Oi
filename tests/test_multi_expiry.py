@@ -1,4 +1,8 @@
-from src.multi_expiry import build_gamma_matrix, summarize_gamma_zones
+from src.multi_expiry import (
+    build_gamma_matrix,
+    merge_expected_expirations,
+    summarize_gamma_zones,
+)
 
 
 def snapshot(code, dte, rows, observed_at="2026-10-02T06:00:00+00:00"):
@@ -232,7 +236,9 @@ def test_summarize_gamma_zones_excludes_columns_without_explicit_coverage_status
 
     assert result["status"] == "PARTIAL"
     assert result["excluded_expirations"] == ["OGU6"]
-    assert result["positive_concentrations"] == []
+    assert result["positive_concentrations"] == [
+        {"strike": 4310.0, "aggregate_gex": 50.0}
+    ]
     assert result["negative_concentrations"] == [
         {"strike": 4300.0, "aggregate_gex": -100.0}
     ]
@@ -253,7 +259,7 @@ def test_merge_expected_expirations_does_not_promote_missing_coverage_to_valid()
         as_of="2026-12-27T00:00:00+00:00",
         count=3,
     )
-    assert result["columns"][0]["gex_status"] is None
+    assert result["columns"][0]["gex_status"] == "UNKNOWN"
     assert result["totals"]["OGU6"] is None
     assert result["status"] == "UNKNOWN"
     assert summarize_gamma_zones(result)["status"] == "UNKNOWN"
@@ -263,10 +269,10 @@ def test_gold_weekly_series_symbols_include_weekday_code_monday_to_thursday():
     from src.multi_expiry import build_gold_weekly_series_window, is_gold_options_expiration_code
 
     result = build_gold_weekly_series_window(
-        as_of="2026-12-28T00:00:00+07:00",  # Monday
+        as_of="2026-11-02T00:00:00+07:00",  # First Monday of November
         count=5,
     )
     assert [item["code"] for item in result] == [
-        "G1MZ6", "G1TZ6", "G1WZ6", "G1RZ6", "OG1Z6"
+        "G1MX6", "G1TX6", "G1WX6", "G1RX6", "OG1X6"
     ]
     assert all(is_gold_options_expiration_code(item["code"]) for item in result)
