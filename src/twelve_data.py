@@ -122,9 +122,24 @@ def _validate_spot_payload(
             f"Twelve Data คืนราคา spot ไม่ถูกต้องจาก {source_endpoint}: {latest}"
         ) from exc
 
-    timestamp_raw = latest.get("datetime")
-    if timestamp_raw in (None, ""):
-        timestamp_raw = latest.get("timestamp")
+    # /quote exposes last_update_at as a UTC timestamp. Prefer it over
+    # datetime, which can reflect the instrument's exchange timezone.
+    # Keep the timestamp/ datetime fallback for older payloads without the UTC field.
+    if source_endpoint == "quote":
+        timestamp_field = "last_update_at"
+        timestamp_raw = latest.get("last_update_at")
+        if timestamp_raw in (None, ""):
+            timestamp_field = "timestamp"
+            timestamp_raw = latest.get("timestamp")
+        if timestamp_raw in (None, ""):
+            timestamp_field = "datetime"
+            timestamp_raw = latest.get("datetime")
+    else:
+        timestamp_field = "datetime"
+        timestamp_raw = latest.get("datetime")
+        if timestamp_raw in (None, ""):
+            timestamp_field = "timestamp"
+            timestamp_raw = latest.get("timestamp")
     timestamp = _parse_timestamp(timestamp_raw)
     if timestamp is None:
         raise TwelveDataError(
@@ -149,6 +164,7 @@ def _validate_spot_payload(
         "symbol": symbol,
         "spot_price": spot,
         "timestamp": timestamp.isoformat(),
+        "timestamp_field": timestamp_field,
         "age_seconds": round(max(0.0, age_seconds), 1),
         "max_age_seconds": max_age,
         "interval": "realtime" if source_endpoint == "quote" else "1min",
