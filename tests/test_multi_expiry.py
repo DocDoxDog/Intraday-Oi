@@ -205,3 +205,12 @@ def test_gold_weekly_calendar_window_produces_only_valid_gold_roots():
     )
     assert len(expected) == 10
     assert all(is_gold_options_expiration_code(item["code"]) for item in expected)
+
+
+def test_gold_expiration_root_validator_accepts_month_code_tuple():
+    from src.multi_expiry import _GOLD_MONTH_CODES, is_gold_options_expiration_code
+
+    assert isinstance(_GOLD_MONTH_CODES, tuple)
+    assert is_gold_options_expiration_code("OGU6")
+    assert is_gold_options_expiration_code("OG1V6")
+    assert is_gold_options_expiration_code("G4RQ6")
