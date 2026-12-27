@@ -40,16 +40,37 @@ def _crossing_level(rows: list[dict[str, Any]], key: str) -> float | None:
 
 
 def black76_gamma(F: float, strike: float, iv_percent: float | None, dte_days: float) -> float | None:
-    if iv_percent is None or not all(map(math.isfinite, (F, strike, iv_percent, dte_days))):
+    if iv_percent is None:
+        return None
+    if not all(map(math.isfinite, (F, strike, iv_percent, dte_days))):
         return None
     if F <= 0 or strike <= 0 or dte_days <= 0:
         return None
+    # Guard implausible volatility inputs and floating-point underflow before
+    # they can create a zero denominator in the Black-76 d1 calculation.
+    if iv_percent <= 0 or iv_percent > 500:
+        return None
     sigma = iv_percent / 100.0
     T = dte_days / 365.0
-    if sigma <= 0:
+    if not math.isfinite(sigma) or sigma <= 1e-8 or not math.isfinite(T) or T <= 0:
         return None
-    d1 = (math.log(F / strike) + 0.5 * sigma * sigma * T) / (sigma * math.sqrt(T))
-    return math.exp(-0.5 * d1 * d1) / math.sqrt(2 * math.pi) / (F * sigma * math.sqrt(T))
+    try:
+        root_t = math.sqrt(T)
+        denominator = sigma * root_t
+        ratio = F / strike
+        if (
+            not math.isfinite(root_t)
+            or not math.isfinite(denominator)
+            or denominator <= 0
+            or not math.isfinite(ratio)
+            or ratio <= 0
+        ):
+            return None
+        d1 = (math.log(ratio) + 0.5 * sigma * sigma * T) / denominator
+        gamma = math.exp(-0.5 * d1 * d1) / math.sqrt(2 * math.pi) / (F * denominator)
+    except (ValueError, OverflowError, ZeroDivisionError):
+        return None
+    return gamma if math.isfinite(gamma) and gamma >= 0 else None
 
 
 
