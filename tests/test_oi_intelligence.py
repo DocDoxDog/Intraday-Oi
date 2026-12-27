@@ -260,3 +260,39 @@ def test_oi_migration_unknown_when_common_strikes_have_no_comparable_oi():
     assert result["coverage"]["comparable_oi_pairs"] == 0
     assert result["status"] == "UNKNOWN"
     assert result["shifts"] == []
+
+
+def test_runtime_oi_pipeline_derives_delta_before_flow_hypotheses():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80}
+            ]
+        },
+    }
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4305,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 160, "oiPut": 100}
+            ]
+        },
+    }
+
+    positioned = enrich_positioning(current, baseline)
+    result = enrich_intelligence(positioned, baseline)
+    raw = result["raw_series"]
+
+    assert raw["oi_positioning_rows"][0]["oi_delta_call"] == 60
+    assert raw["oi_positioning_rows"][0]["oi_delta_put"] == 20
+    assert raw["flow_hypotheses"]["events"][0]["positioning_state"] == "OI_EXPANSION"
+    assert (
+        raw["flow_hypotheses"]["events"][0]["classification_type"]
+        == "OBSERVED_PATTERN_NOT_SIGNED_FLOW"
+    )
+    assert raw["oi_positioning"]["baseline"]["available"] is True

@@ -1052,8 +1052,13 @@ def run():
 
     print("[5.5/9] Building deterministic OI intelligence...")
     try:
+        from src.oi_positioning import enrich as enrich_oi_positioning
         from src.oi_intelligence import enrich as enrich_oi_intelligence
         previous = hist_context.get("hour_ago")
+        # Derive ΔOI from two timestamped OI snapshots before classifying
+        # positioning changes. Source QuikStrike OI Change remains a separate
+        # field and is never relabelled as traded volume.
+        parsed = enrich_oi_positioning(parsed, previous)
         parsed = enrich_oi_intelligence(parsed, previous)
         intel = (parsed.get("raw_series") or {})
         dex = intel.get("delta_exposure") or {}
