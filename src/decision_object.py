@@ -446,12 +446,16 @@ def _confidence_evidence(
         and sweep_timeframe in {"m1", "m5", "m15"}
     )
 
-    technical = state.get("technical") or {}
+    technical = state.get("technical") or state.get("technical_summary") or {}
+    timeframes = technical.get("timeframes") if isinstance(technical, dict) else None
+    if not isinstance(timeframes, dict):
+        timeframes = technical
     aligned_timeframes: list[str] = []
     opposed_timeframes: list[str] = []
     for timeframe in ("h4", "h1", "m15", "m5"):
-        frame = technical.get(timeframe) or {}
-        frame_bias = _directional_bias(frame.get("trend"))
+        frame = timeframes.get(timeframe) or {}
+        trend = frame.get("trend") if isinstance(frame, dict) else frame
+        frame_bias = _directional_bias(trend)
         if frame_bias == expected_bias:
             aligned_timeframes.append(timeframe)
         elif frame_bias is not None:
