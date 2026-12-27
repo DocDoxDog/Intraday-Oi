@@ -1052,8 +1052,13 @@ def run():
 
     print("[5.5/9] Building deterministic OI intelligence...")
     try:
+        from src.oi_positioning import enrich as enrich_oi_positioning
         from src.oi_intelligence import enrich as enrich_oi_intelligence
         previous = hist_context.get("hour_ago")
+        # Derive strike-level ΔOI from the exact prior snapshot before flow
+        # hypotheses are classified. QuikStrike OI Change remains a separate
+        # source field; it is never relabelled as baseline-derived ΔOI.
+        parsed = enrich_oi_positioning(parsed, previous)
         parsed = enrich_oi_intelligence(parsed, previous)
         intel = (parsed.get("raw_series") or {})
         dex = intel.get("delta_exposure") or {}
