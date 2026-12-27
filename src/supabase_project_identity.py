@@ -25,7 +25,12 @@ class SupabaseProjectIdentityError(RuntimeError):
 def extract_supabase_project_ref(url: str) -> str | None:
     """Extract the project ref from the standard Supabase API hostname."""
     try:
-        host = (urlsplit(str(url).strip()).hostname or "").lower()
+        parsed = urlsplit(str(url).strip())
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or parsed.username or parsed.password:
+            return None
+        if parsed.port not in (None, 443):
+            return None
     except ValueError:
         return None
     if not host.endswith(_PROJECT_HOST_SUFFIX):
