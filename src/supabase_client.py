@@ -105,26 +105,64 @@ def _bar_is_final(bar_time: str, timeframe: str, now: datetime | None = None) ->
     return elapsed >= minutes * 60
 
 
-def _market_ohlcv_symbol(instrument: str | None) -> str:
-    raw = str(instrument or "").strip().upper()
-    compact = raw.replace("/", "").replace("-", "").replace("_", "")
-    if compact in {"XAUUSD", "XAUUSDM", "GOLD"}:
-        return "XAUUSD"
-    if compact.startswith("GC"):
-        return "GC"
-    return compact
-
-
 def upsert_market_bars(technical_context: dict) -> int:
-    """Backward-compatible name; persist only to the canonical market_ohlcv table."""
-    from src.ohlcv_store import upsert_market_ohlcv
+    """Persist Twelve Data OHLCV with correct final/in-progress bar state."""
+    client=get_client()
+    rows=[]
+    for timeframe,bars in (technical_context.get("ohlcv") or {}).items():
+        for bar in bars or []:
+            bar_time=bar.get("datetime") or bar.get("bar_time")
+            if not bar_time:
+                continue
+            # Normalize equivalent timestamp spellings before de-duplication.
+            # Twelve Data can return the same UTC bar with different offset/
+            # separator representations across overlapping windows.
+            try:
+                parsed_time = datetime.fromisoformat(str(bar_time).replace("Z", "+00:00"))
+                if parsed_time.tzinfo is None:
+                    parsed_time = parsed_time.replace(tzinfo=timezone.utc)
+                bar_time = parsed_time.astimezone(timezone.utc).isoformat()
+            except (TypeError, ValueError):
+                bar_time = str(bar_time).strip()
+            rows.append({
+                "source":"twelve_data",
+                "instrument":technical_context.get("symbol") or "XAU/USD",
+                "timeframe":timeframe,
+                "bar_time":bar_time,
+                "open":bar.get("open"),"high":bar.get("high"),
+                "low":bar.get("low"),"close":bar.get("close"),
+                "volume":bar.get("volume"),
+                "is_final": _bar_is_final(bar_time, timeframe),
+                "timezone": "UTC",
+                "provenance": {
+                    "source":"twelve_data",
+                    "symbol":technical_context.get("symbol") or "XAU/USD",
+                    "timeframe": timeframe,
+                    "quality": "validated_ohlc",
+                },
+            })
+    if not rows:
+        return 0
 
-    context = technical_context or {}
-    return upsert_market_ohlcv(
-        get_client(),
-        context,
-        symbol=_market_ohlcv_symbol(context.get("symbol") or "XAU/USD"),
-    )
+    # Twelve Data windows can overlap/repeat a bar. Postgres rejects an
+    # upsert batch when the same unique key appears twice in that single
+    # statement (SQLSTATE 21000), so collapse duplicates before writing.
+    unique_rows = {}
+    for row in rows:
+        key = (
+            row["source"],
+            row["instrument"],
+            row["timeframe"],
+            row["bar_time"],
+        )
+        unique_rows[key] = row
+
+    deduped = list(unique_rows.values())
+    client.table("market_bars").upsert(
+        deduped,
+        on_conflict="source,instrument,timeframe,bar_time",
+    ).execute()
+    return len(deduped)
 
 
 
@@ -144,23 +182,17 @@ def resolve_market_event_outcomes(client=None, instrument: str | None = None) ->
     if not events:
         return 0
 
-    # Outcome measurement reads the same canonical OHLCV warehouse used by
-    # plan_outcome_engine. Only fully closed M5 bars are eligible.
-    symbol = _market_ohlcv_symbol(instrument or "XAU/USD")
     bars_query = (
-        client.table("market_ohlcv")
-        .select("ts_utc,open,high,low,close,volume")
-        .eq("symbol", symbol)
+        client.table("market_bars")
+        .select("bar_time,open,high,low,close,volume")
+        .eq("source", "twelve_data")
         .eq("timeframe", "m5")
-        .eq("is_closed", True)
-        .order("ts_utc", desc=False)
+        .order("bar_time", desc=False)
         .limit(1000)
     )
-    bars = [
-        {**row, "bar_time": row.get("ts_utc")}
-        for row in (bars_query.execute().data or [])
-        if isinstance(row, dict) and row.get("ts_utc")
-    ]
+    if instrument:
+        bars_query = bars_query.eq("instrument", instrument)
+    bars = bars_query.execute().data or []
     if not bars:
         return 0
 
