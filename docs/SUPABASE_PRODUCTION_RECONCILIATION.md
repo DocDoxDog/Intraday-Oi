@@ -211,7 +211,7 @@ No Production DDL, migration-history repair, grants, policies, or data writes we
 
 ## Latest Production catalog snapshot (2026-12-28, read-only)
 
-A subsequent inspection after the preceding snapshot observed **37 public tables**. All 36 objects in the current selectable preflight contract were present, plus the separate RPC-only `delivery_outbox`. All 37 reported RLS enabled. The catalog showed zero rows in every table at the time of inspection.
+A subsequent inspection after the preceding snapshot observed **37 public tables**. All 36 objects in the current selectable preflight contract were present, plus the separate RPC-only `delivery_outbox`. All 37 reported RLS enabled. The initial catalog census showed zero rows in every table; a subsequent read-only count after the first successful runtime writes is recorded in the post-baseline verification section below.
 
 The current remote migration ledger contains seven records:
 
@@ -227,11 +227,44 @@ The current remote migration ledger contains seven records:
 
 A read-only ACL/catalog query confirmed `public.rls_auto_enable()` remains SECURITY DEFINER, but direct EXECUTE is now denied to `anon` and `authenticated`, retained for `service_role`, and the `ensure_rls` event trigger remains enabled. This is the desired ACL outcome; preserve the event trigger.
 
-The latest Supabase issue checks completed and reported INFO-level lint findings: `rls_enabled_no_policy` affected 37 tables, `unindexed_foreign_keys` affected 9 foreign keys, and `unused_index` affected 43 indexes. No warning/critical findings were returned at that inspection. The unused-index count is expected to be provisional while all tables are empty; reassess after representative production writes. RLS with no policies currently leaves `anon` and `authenticated` without direct table access, while the service-role backend path remains available. Do not add broad client policies simply to clear the lint; define least-privilege customer policies only when a client-facing access contract requires them.
+The post-write Supabase issue check reported INFO-level lint findings: `rls_enabled_no_policy` affected 37 tables, `unindexed_foreign_keys` affected 9 foreign keys, and `unused_index` affected 35 indexes (down from 43 in the preceding inspection after some indexes were used). No warning/critical findings were returned. RLS with no policies currently leaves `anon` and `authenticated` without direct table access, while the service-role backend path remains available. Do not add broad client policies simply to clear the lint; define least-privilege customer policies only when a client-facing access contract requires them. Reassess index usage after representative production volume, and add only covering FK indexes supported by observed query plans.
 
 All observed tables had RLS enabled. The inspected tables had no RLS policies; `anon` and `authenticated` had no direct SELECT privilege. `service_role` had direct SELECT/INSERT on the inspected core tables. `delivery_outbox` remained intentionally inaccessible directly to `service_role` and must continue to be accessed only through its claim/complete/fail RPCs.
 
-**Interpretation:** The schema-visibility problem shown in live run #3796 appears to have been addressed at the catalog level since that run. However, this does not yet prove the Actions secret targets this project, that PostgREST's schema cache is refreshed for the runner, or that application writes succeed. Zero rows across all 37 tables means persistence is not yet demonstrated. The next live run must pass the project identity check, report all core tables visible through PostgREST, perform its normal authorized writes, and then show nonzero rows in the expected tables. Do not mark the system operational solely because the tables now exist.
+**Interpretation:** The schema-visibility issue shown in live run #3796 has been addressed at the catalog level, and subsequent PostgREST logs now show successful writes to core market-history and OI snapshot resources. This is stronger evidence than table visibility alone, but the write contract is only partially exercised: one OI snapshot is not yet an adequate intraday history baseline, the detailed per-expiry strike tables remain empty, and no trade-plan or broker-execution records are present in this snapshot. Continue validating repeat writes across multiple scheduled runs and the next full-chain checkpoint; do not mark the learning or execution lifecycle operational merely because several inserts returned HTTP 201.
+
+## Post-baseline runtime write verification (2026-12-27 23:21 UTC, read-only)
+
+A follow-up catalog count and the Supabase PostgREST edge logs confirm that the first runtime write wave succeeded after the baseline tables became visible. The following POST requests returned HTTP 201:
+
+- `public.options_flow_snapshots` at `23:21:29.253Z`
+- `public.market_bars` at `23:21:12.711Z`
+- `public.market_ohlcv` at `23:21:04Z`–`23:21:07Z`
+- `public.market_state_snapshots`, `public.structural_nodes`, `public.structural_transitions`, and `public.market_events` at approximately `23:21:33Z`–`23:21:36Z`
+
+The corresponding read-only row counts were:
+
+| Table | Rows | Interpretation |
+|---|---:|---|
+| `app_config` | 1 | The `quikstrike_url` key is present; value contents were not read. Last updated `23:18:09.509551Z`. |
+| `market_news` | 22 | News ingestion rows exist. |
+| `market_news_revisions` | 8 | News revision history exists. |
+| `market_bars` | 4,000 | Research OHLC bars are now present. |
+| `market_ohlcv` | 1,250 | Lifecycle/plan OHLCV bars are now present; this remains a distinct contract from `market_bars`. |
+| `options_flow_snapshots` | 1 | One raw OI snapshot header/payload is persisted. |
+| `oi_exposure_snapshots` | 1 | One derived exposure snapshot exists. |
+| `market_state_snapshots` | 1 | One market-state snapshot exists. |
+| `structural_nodes` / `structural_transitions` | 12 / 2 | Structural memory has started recording. |
+| `market_events` | 1 | One event record exists. |
+| `option_expirations` / `option_strike_observations` | 0 / 0 | Detailed chain expansion has not yet been observed in Production. |
+| `oi_flow_events` / `oi_migration_events` | 0 / 0 | No persisted OI flow or migration event rows yet. |
+| `trade_plan_journal` / `trade_plan_events` / `signal_plan_ledger` | 0 / 0 / 0 | No persisted trade-plan lifecycle rows in this snapshot. This alone does not establish whether no qualifying plan was generated or whether a later plan path remains unexercised. |
+| `trade_execution_events` / `trade_execution_orders` / `trade_execution_positions` | 0 / 0 / 0 | No broker-confirmed execution lifecycle rows; no live broker ingress has been established. |
+| `delivery_outbox` / `delivery_events` | 0 / 0 | No durable customer-delivery lifecycle rows in this snapshot. |
+
+The current code separates frequent raw snapshot persistence from detailed chain expansion: `options_flow_snapshots` is written on the normal runtime path, while `option_expirations` and `option_strike_observations` are gated by `policy.persist_chain` and are intended for full-chain checkpoint runs. The supplied desk run showed `persist_chain=false`; its missing detailed strike rows should therefore not be misdiagnosed as a failed raw-snapshot insert. A single snapshot is still insufficient to populate an hour-ago/two-hours-ago baseline; the scheduled cadence must accumulate repeated snapshots before that history becomes usable.
+
+These results establish that the Supabase URL pointed at the expected project and that several PostgREST write paths succeeded. They do **not** demonstrate that every persistence path is healthy, that a full-chain checkpoint completed, that a qualifying trade plan was produced, or that any broker order was placed. No Production DDL or data write was performed by this documentation update; all counts and log observations were read-only.
 
 The four `baseline_*` migration records are remote-only from the repository's current perspective. Obtain and version-control their exact source SQL (or an authoritative schema export and reviewed baseline strategy) before future migrations are based on them. Do not reconstruct or invent their DDL from table names. The two original tracking version mismatches also remain to be reconciled.
 
