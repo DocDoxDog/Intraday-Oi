@@ -458,7 +458,11 @@ def merge_expected_expirations(
         ),
     )
     observed_columns = [
-        dict(col, status="OBSERVED")
+        dict(
+            col,
+            status="OBSERVED",
+            gex_status=str(col.get("gex_status") or "UNKNOWN").upper(),
+        )
         for col in ordered_existing
     ]
     display_columns = observed_columns[: max(1, int(count))]
