@@ -84,3 +84,27 @@ def test_url_manager_ignores_corrupt_or_malformed_local_cache(tmp_path, monkeypa
     manager = url_manager.UrlManager()
 
     assert manager.get_local_saved_url() is None
+
+
+def test_quikstrike_session_identifiers_are_redacted_before_logging():
+    from src.url_manager import _redact_quikstrike_url
+
+    qsid = "96cedcad-db96-4ede-b084-7d4447ea68f3"
+    insid = "266291450"
+    redacted = _redact_quikstrike_url(VALID_URL)
+
+    assert f"qsid={qsid}" not in redacted
+    assert f"insid={insid}" not in redacted
+    assert "qsid=REDACTED" in redacted
+    assert "insid=REDACTED" in redacted
+
+
+def test_local_quikstrike_cache_requires_guid_qsid(tmp_path, monkeypatch):
+    monkeypatch.setenv("QUIKSTRIKE_LOCAL_URL_CACHE_PATH", str(tmp_path / "url.cache"))
+    monkeypatch.setattr(url_manager, "get_client", lambda: None)
+    manager = url_manager.UrlManager()
+    invalid = VALID_URL.replace(
+        "96cedcad-db96-4ede-b084-7d4447ea68f3",
+        "not-a-session-id",
+    )
+    assert not manager._is_valid_cached_url(invalid)
