@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 _IDENTIFIER = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)(?:\.(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?'
+_POLICY_NAME = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)'
 _VERSION_RE = re.compile(r"^(?P<version>\d+)_")
 _BUILTIN_SCHEMAS = {
     "auth",
@@ -32,7 +33,7 @@ _CREATE_TABLE_RE = re.compile(
     re.IGNORECASE,
 )
 _ALTER_TABLE_RE = re.compile(
-    rf"\balter\s+table\s+(?:only\s+)?(?:(?P<if_exists>if\s+exists)\s+)?(?P<name>{_IDENTIFIER})",
+    rf"\balter\s+table\s+(?:(?P<if_exists>if\s+exists)\s+)?(?:only\s+)?(?P<name>{_IDENTIFIER})",
     re.IGNORECASE,
 )
 _REFERENCE_RE = re.compile(
@@ -40,11 +41,11 @@ _REFERENCE_RE = re.compile(
     re.IGNORECASE,
 )
 _POLICY_RE = re.compile(
-    rf"\b(?:create|drop)\s+policy\s+(?:if\s+exists\s+)?[\"'][^\"']+[\"']\s+on\s+(?P<name>{_IDENTIFIER})",
+    rf"\b(?:create|drop)\s+policy\s+(?:if\s+exists\s+)?(?P<policy>{_POLICY_NAME})\s+on\s+(?P<name>{_IDENTIFIER})",
     re.IGNORECASE,
 )
 _DROP_POLICY_RE = re.compile(
-    rf"\bdrop\s+policy\s+(?:if\s+exists\s+)?[\"'](?P<policy>[^\"']+)[\"']\s+on\s+(?P<name>{_IDENTIFIER})",
+    rf"\bdrop\s+policy\s+(?:if\s+exists\s+)?(?P<policy>{_POLICY_NAME})\s+on\s+(?P<name>{_IDENTIFIER})",
     re.IGNORECASE,
 )
 _DROP_RE = re.compile(
@@ -56,9 +57,10 @@ _CREATE_SCHEMA_RE = re.compile(
     re.IGNORECASE,
 )
 _RLS_RE = re.compile(
-    rf"\balter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?(?P<name>{_IDENTIFIER})\s+enable\s+row\s+level\s+security",
+    rf"\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?P<name>{_IDENTIFIER})\s+enable\s+row\s+level\s+security",
     re.IGNORECASE,
 )
+
 
 
 def _strip_comments(sql: str) -> str:
@@ -72,6 +74,11 @@ def _canonical_name(value: str) -> str:
     if len(parts) == 1:
         return "public." + parts[0]
     return ".".join(parts)
+
+
+def _canonical_schema_name(value: str) -> str:
+    """Normalize a CREATE SCHEMA name without assuming the public schema."""
+    return value.strip('"').lower()
 
 
 def _version(path: Path) -> str | None:
@@ -100,12 +107,16 @@ def _scan_file(path: Path, root: Path, order: int) -> dict[str, Any]:
         for match in _REFERENCE_RE.finditer(sql)
     ]
     policies = [
-        {"name": _canonical_name(match.group("name")), "offset": match.start()}
+        {
+            "name": _canonical_name(match.group("name")),
+            "policy": match.group("policy").strip('"'),
+            "offset": match.start(),
+        }
         for match in _POLICY_RE.finditer(sql)
     ]
     drops_policy = [
         {
-            "policy": match.group("policy"),
+            "policy": match.group("policy").strip('"'),
             "table": _canonical_name(match.group("name")),
         }
         for match in _DROP_POLICY_RE.finditer(sql)
@@ -130,7 +141,7 @@ def _scan_file(path: Path, root: Path, order: int) -> dict[str, Any]:
         "drop_policies": drops_policy,
         "destructive_drops": drops,
         "creates_schemas": [
-            _canonical_name(match.group("name"))
+            _canonical_schema_name(match.group("name"))
             for match in _CREATE_SCHEMA_RE.finditer(sql)
         ],
         "rls_enabled_tables": [
@@ -173,6 +184,7 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
     unresolved_references: list[dict[str, Any]] = []
     forward_references: list[dict[str, Any]] = []
     unmanaged_policy_targets: list[dict[str, Any]] = []
+    forward_policy_dependencies: list[dict[str, Any]] = []
     drop_policies: list[dict[str, Any]] = []
     destructive_operations: list[dict[str, Any]] = []
 
@@ -216,7 +228,15 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
         for target in record["references"]:
             name = target["name"]
             if name in creators:
-                if not any(creator["order"] <= order for creator in creators[name]):
+                created_before_reference = any(
+                    creator["order"] < order
+                    or (
+                        creator["order"] == order
+                        and creator["offset"] < target["offset"]
+                    )
+                    for creator in creators[name]
+                )
+                if not created_before_reference:
                     forward_references.append({
                         "migration": record["file"],
                         "references": name,
@@ -229,15 +249,32 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
                 })
 
         for target in record["policy_targets"]:
-            finding = {
-                "migration": record["file"],
-                "table": target["name"],
-            }
-            if (
-                target["name"] not in creators
-                and finding not in unmanaged_policy_targets
-            ):
-                unmanaged_policy_targets.append(finding)
+            name = target["name"]
+            created_before_policy = any(
+                creator["order"] < order
+                or (
+                    creator["order"] == order
+                    and creator["offset"] < target["offset"]
+                )
+                for creator in creators.get(name, [])
+            )
+            if created_before_policy:
+                continue
+            if creators.get(name):
+                finding = {
+                    "migration": record["file"],
+                    "table": name,
+                    "created_later_in": [creator["file"] for creator in creators[name]],
+                }
+                if finding not in forward_policy_dependencies:
+                    forward_policy_dependencies.append(finding)
+            else:
+                finding = {
+                    "migration": record["file"],
+                    "table": name,
+                }
+                if finding not in unmanaged_policy_targets:
+                    unmanaged_policy_targets.append(finding)
 
         for item in record["drop_policies"]:
             drop_policies.append({"migration": record["file"], **item})
@@ -269,6 +306,7 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
         "unresolved_references": unresolved_references,
         "forward_references": forward_references,
         "unmanaged_policy_targets": unmanaged_policy_targets,
+        "forward_policy_dependencies": forward_policy_dependencies,
         "drop_policies": drop_policies,
         "destructive_operations": destructive_operations,
     }
@@ -280,6 +318,7 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
             "unresolved_references",
             "forward_references",
             "unmanaged_policy_targets",
+            "forward_policy_dependencies",
         )
     )
     return result
@@ -299,6 +338,7 @@ def _render_text(report: dict[str, Any]) -> str:
         ("unresolved_references", "Foreign-key references without a repository CREATE TABLE"),
         ("forward_references", "Foreign-key references created later"),
         ("unmanaged_policy_targets", "RLS policy targets without a repository CREATE TABLE"),
+        ("forward_policy_dependencies", "RLS policy targets created later"),
         ("drop_policies", "DROP POLICY operations (review before replay)"),
         ("destructive_operations", "Destructive DDL operations"),
     ):
