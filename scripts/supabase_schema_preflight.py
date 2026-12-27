@@ -10,6 +10,11 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
+from src.supabase_project_identity import (
+    extract_supabase_project_ref,
+    validate_supabase_project_identity,
+)
+
 CORE_REQUIRED_TABLES = (
     "market_bars", "market_ohlcv", "market_state_snapshots",
     "options_flow_snapshots", "oi_exposure_snapshots", "oi_flow_events",
@@ -18,7 +23,7 @@ CORE_REQUIRED_TABLES = (
     "trade_plan_events", "signal_plan_ledger", "analyst_thesis_memory",
     "analyst_thesis_events", "customers", "user_entitlements",
     "bot_delivery_state", "delivery_events",
-    "trade_plan_delivery_receipts", "app_config",
+    "trade_plan_delivery_receipts",
 )
 
 # delivery_outbox revokes direct table privileges (including service_role) and
@@ -31,13 +36,16 @@ RPC_ONLY_OBJECTS = (
     "fail_delivery_outbox",
 )
 
+# app_config stores only the QuikStrike URL convenience setting. Runtime now has
+# a validated, encrypted Actions-cache fallback, so its absence must not block
+# core market persistence or mark the core persistence gate as degraded.
 OPTIONAL_TABLES = (
     "market_events", "market_event_outcomes", "structural_nodes",
     "structural_transitions", "gold_market_economics_observations",
     "trade_plan_paper_execution_runs", "quant_forecast_scores",
     "quant_trade_reviews", "market_news_revisions", "market_news_reactions",
     "desk_bias_journal", "trade_execution_events", "trade_execution_orders",
-    "trade_execution_positions",
+    "trade_execution_positions", "app_config",
 )
 
 REQUIRED_TABLES = CORE_REQUIRED_TABLES + OPTIONAL_TABLES
@@ -127,6 +135,9 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
             "OI_SUPABASE_PREFLIGHT_UNAVAILABLE": ",".join(
                 row["table"] for row in result.get("unavailable_tables") or []
             ),
+            "OI_SUPABASE_PROJECT_IDENTITY_STATUS": (
+                result.get("project_identity") or {}
+            ).get("status", "UNKNOWN"),
         }
         with open(env_file, "a", encoding="utf-8") as handle:
             for key, value in values.items():
@@ -139,6 +150,9 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
             "",
             f"Overall status: {result['status']}",
             f"Core persistence: {result['critical_status']}",
+            f"Project identity: {(result.get('project_identity') or {}).get('status', 'UNKNOWN')}",
+            f"Expected project ref: {(result.get('project_identity') or {}).get('expected_ref') or 'not configured'}",
+            f"Observed project ref: {(result.get('project_identity') or {}).get('actual_ref') or 'unverifiable'}",
             f"Tables visible: {result['checked_count']} / {result['required_count']}",
             f"Core tables: {result['core_required_count']}",
             f"Optional research tables: {result['optional_count']}",
@@ -173,13 +187,34 @@ def _write_github_outputs(result: dict[str, Any]) -> None:
 
 
 def main() -> int:
+    expected_ref = os.environ.get("OI_EXPECTED_SUPABASE_PROJECT_REF")
+    project_identity: dict[str, str | None] = {
+        "status": "UNKNOWN",
+        "expected_ref": str(expected_ref).strip().lower() if expected_ref else None,
+        "actual_ref": None,
+    }
     try:
         url = os.environ["SUPABASE_URL"]
         key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+        project_identity = validate_supabase_project_identity(url, expected_ref)
         from supabase import create_client
 
         result = inspect_table_contract(create_client(url, key))
+        result["project_identity"] = project_identity
     except Exception as exc:
+        if hasattr(exc, "status"):
+            project_identity = {
+                "status": str(getattr(exc, "status", "UNKNOWN")),
+                "expected_ref": getattr(exc, "expected_ref", project_identity["expected_ref"]),
+                "actual_ref": getattr(exc, "actual_ref", None),
+            }
+        else:
+            try:
+                project_identity["actual_ref"] = extract_supabase_project_ref(
+                    os.environ.get("SUPABASE_URL", "")
+                )
+            except Exception:
+                pass
         error = {
             "table": "supabase_connection",
             "error_class": type(exc).__name__,
@@ -195,6 +230,7 @@ def main() -> int:
             "optional_count": len(OPTIONAL_TABLES),
             "rpc_only_objects": list(RPC_ONLY_OBJECTS),
             "rpc_only_count": len(RPC_ONLY_OBJECTS),
+            "project_identity": project_identity,
             "checked_count": 0,
             "checked_tables": [],
             "missing_tables": [],
@@ -213,6 +249,7 @@ def main() -> int:
         "SUPABASE_TABLE_PREFLIGHT "
         f"status={result['status']} critical={result['critical_status']} "
         f"checked={result['checked_count']}/{result['required_count']} "
+        f"project_identity={(result.get('project_identity') or {}).get('status', 'UNKNOWN')} "
         f"missing={missing} unavailable={unavailable}",
         flush=True,
     )

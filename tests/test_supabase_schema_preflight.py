@@ -154,3 +154,16 @@ def test_delivery_outbox_is_rpc_only_and_not_directly_probed():
 def test_rpc_only_objects_are_separate_from_selectable_table_contract():
     assert set(RPC_ONLY_OBJECTS).isdisjoint(REQUIRED_TABLES)
     assert "delivery_outbox" in RPC_ONLY_OBJECTS
+
+
+def test_missing_app_config_is_partial_not_core_degraded():
+    assert "app_config" not in CORE_REQUIRED_TABLES
+    assert "app_config" in OPTIONAL_TABLES
+
+    result = inspect_table_contract(_Client({
+        "app_config": _ApiError("PGRST205", "PGRST205"),
+    }))
+    assert result["status"] == "PARTIAL"
+    assert result["critical_status"] == "HEALTHY"
+    assert result["missing_optional_tables"] == ["app_config"]
+    assert result["missing_core_tables"] == []

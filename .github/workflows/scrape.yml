@@ -101,6 +101,7 @@ jobs:
             .runtime/discord_event_delivery.json
             .runtime/news_daily_delivery.json
             .runtime/cot_state.json
+            .runtime/quikstrike_url.enc
           key: intraday-oi-state-main-${{ github.run_id }}
           restore-keys: |
             intraday-oi-state-main-
@@ -122,16 +123,38 @@ jobs:
             exit 0
           fi
 
-          if openssl enc -d -aes-256-cbc -pbkdf2 \
-              -in .runtime/telegram_recipients.enc \
-              -out .runtime/telegram_recipients.json \
-              -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/tmp/recipient-cache-error; then
+          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/telegram_recipients.enc -out .runtime/telegram_recipients.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
             chmod 600 .runtime/telegram_recipients.json
             echo "✅ Decrypted last-known Telegram recipient registry"
           else
             rm -f .runtime/telegram_recipients.json
             echo "🟠 Cached Telegram recipient registry could not be decrypted; active allowlist/owner fallback remains available"
             cat /tmp/recipient-cache-error || true
+          fi
+
+      - name: Decrypt cached QuikStrike URL fallback
+        if: always()
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          mkdir -p .runtime
+          if [ ! -s .runtime/quikstrike_url.enc ]; then
+            echo "ℹ️ No encrypted QuikStrike URL fallback was restored"
+            exit 0
+          fi
+          if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            # Keep ciphertext in place so the later Actions cache-save step
+            # can carry it forward until the service-role key is available.
+            rm -f .runtime/quikstrike_url.json
+            echo "🟠 Supabase key unavailable; preserving encrypted QuikStrike URL fallback"
+            exit 0
+          fi
+          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/quikstrike_url.enc -out .runtime/quikstrike_url.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
+            chmod 600 .runtime/quikstrike_url.json
+            echo "✅ Decrypted last-known QuikStrike URL fallback"
+          else
+            rm -f .runtime/quikstrike_url.json .runtime/quikstrike_url.enc
+            echo "🟠 Cached QuikStrike URL could not be decrypted; live session discovery remains available"
           fi
 
       - name: Restore Playwright browser cache
@@ -177,6 +200,7 @@ jobs:
         continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          OI_EXPECTED_SUPABASE_PROJECT_REF: rkrzwvplorbwvzgpcokw
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python scripts/supabase_schema_preflight.py
 
@@ -184,12 +208,13 @@ jobs:
         run: |
           python -m compileall -q src scripts
           python -c "import src.main; from src.local_supabot import generate_market_narrative; print('✅ Intraday-Oi package imports OK')"
-          python -m pytest -q tests/test_supabot_llm.py tests/test_telegram_analyst.py tests/test_parser_expected_ranges.py tests/test_run_policy.py tests/test_15m_article_narrative.py tests/test_runtime_guard.py tests/test_runtime_delivery.py tests/test_twelve_data.py tests/test_emergency_delivery.py tests/test_news_event_clock.py tests/test_macro_causality.py tests/test_cfd_anchor.py tests/test_scraper_browser.py tests/test_volatility_profile_chart.py tests/test_time_series_engine.py tests/test_utility_layer.py tests/test_json_safety.py tests/test_smc_chart.py tests/test_smc_structure_engine.py tests/test_live_price_refresh.py tests/test_discord_event_delivery.py tests/test_github_quant_archive.py tests/test_weekly_intelligence.py tests/test_evidence_fusion.py tests/test_cftc_cot.py tests/test_supabase_schema_preflight.py
+          python -m pytest -q tests/test_supabot_llm.py tests/test_telegram_analyst.py tests/test_parser_expected_ranges.py tests/test_run_policy.py tests/test_15m_article_narrative.py tests/test_runtime_guard.py tests/test_runtime_delivery.py tests/test_twelve_data.py tests/test_emergency_delivery.py tests/test_news_event_clock.py tests/test_macro_causality.py tests/test_cfd_anchor.py tests/test_scraper_browser.py tests/test_volatility_profile_chart.py tests/test_time_series_engine.py tests/test_utility_layer.py tests/test_json_safety.py tests/test_smc_chart.py tests/test_smc_structure_engine.py tests/test_live_price_refresh.py tests/test_discord_event_delivery.py tests/test_github_quant_archive.py tests/test_weekly_intelligence.py tests/test_evidence_fusion.py tests/test_cftc_cot.py tests/test_supabase_schema_preflight.py tests/test_supabase_project_identity.py tests/test_url_manager_fallback.py tests/test_quikstrike_url_cache_contract.py
 
       - name: Run live Intraday-Oi pipeline with local supaBOT core
         env:
           QUIKSTRIKE_URL: ${{ secrets.QUIKSTRIKE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          OI_EXPECTED_SUPABASE_PROJECT_REF: rkrzwvplorbwvzgpcokw
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -207,6 +232,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
           QUIKSTRIKE_PREFER_ENV_URL: "1"
           QUIKSTRIKE_VALIDATE_ENV_URL: "0"
+          QUIKSTRIKE_LOCAL_URL_CACHE_PATH: .runtime/quikstrike_url.json
           SUPABOT_LLM_TIMEOUT_SECONDS: "60"
           QUIKSTRIKE_MULTI_EXPIRY_BUDGET_SECONDS: "840"
           # cronjob.org is the single production heartbeat and should call this every 15 minutes.
@@ -235,10 +261,33 @@ jobs:
           OI_DISCORD_EVENT_STATE_PATH: .runtime/discord_event_delivery.json
         run: python scripts/run_live_with_emergency.py
 
+      - name: Encrypt QuikStrike URL fallback
+        if: always()
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ ! -s .runtime/quikstrike_url.json ]; then
+            echo "ℹ️ No refreshed QuikStrike URL to cache"
+            exit 0
+          fi
+          if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            rm -f .runtime/quikstrike_url.json
+            echo "🟠 Supabase key unavailable; QuikStrike URL will not be persisted"
+            exit 0
+          fi
+          if openssl enc -aes-256-cbc -salt -pbkdf2 -in .runtime/quikstrike_url.json -out .runtime/quikstrike_url.enc -pass env:SUPABASE_SERVICE_ROLE_KEY; then
+            rm -f .runtime/quikstrike_url.json
+            echo "✅ Encrypted QuikStrike URL fallback for the next Actions run"
+          else
+            rm -f .runtime/quikstrike_url.json .runtime/quikstrike_url.enc
+            echo "⚠️ Failed to encrypt QuikStrike URL fallback; plaintext cache removed"
+          fi
+
       - name: Archive trade journal and OHLCV
         if: always()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          OI_EXPECTED_SUPABASE_PROJECT_REF: rkrzwvplorbwvzgpcokw
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python scripts/sync_github_journal.py
@@ -282,6 +331,7 @@ jobs:
             .runtime/discord_event_delivery.json
             .runtime/news_daily_delivery.json
             .runtime/cot_state.json
+            .runtime/quikstrike_url.enc
           key: intraday-oi-state-main-${{ github.run_id }}
 
       - name: Enforce persistence health after customer delivery
