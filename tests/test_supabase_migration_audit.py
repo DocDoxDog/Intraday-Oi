@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 from scripts.audit_supabase_migrations import audit_migrations
 
@@ -240,3 +241,24 @@ def test_policy_before_later_migration_table_create_is_forward_dependency(tmp_pa
         "table": "public.child",
         "created_later_in": ["002_child.sql"],
     }]
+
+
+def test_real_repository_migrations_report_known_replay_blockers():
+    repo_root = Path(__file__).resolve().parents[1]
+    report = audit_migrations(repo_root / "supabase" / "migrations")
+
+    assert report["migration_count"] >= 38
+    assert "011" in report["duplicate_versions"]
+    assert any(
+        finding["table"] == "public.user_entitlements"
+        for finding in report["missing_alter_dependencies"]
+    )
+    assert any(
+        finding["references"] == "public.news_events"
+        for finding in report["unresolved_references"]
+    )
+    assert any(
+        finding["table"] == "news_bot.raw_events"
+        for finding in report["unmanaged_policy_targets"]
+    )
+    assert report["blocking_finding_count"] > 0
