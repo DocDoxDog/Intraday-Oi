@@ -12,9 +12,13 @@ All observed tables had zero rows at that snapshot. Table presence therefore doe
 
 The prior audit sections below are retained as historical snapshots, not the current catalog state. A fresh workflow must still prove the Actions secret targets this project, PostgREST can see the core relations, normal writes succeed, and the final persistence gate passes.
 
-### Baseline scope omissions recorded in the supplied reconciliation patch
+### Repository DDL versus the current Production catalog
 
-The supplied patch explicitly records that the applied runtime baseline did **not** create the `news_bot` schema, `news_event_intelligence`, `llm_analysis_runs`, or `market_event_documents`. These are not part of the 37-table public snapshot described above. Treat them as absent/out of scope until their owning subsystem supplies canonical DDL and an approved migration plan; do not create placeholder relations merely to satisfy speculative future consumers.
+The repository contains `supabase/migrations/20261008120000_flow_intelligence_backbone_v1.sql`. It defines canonical DDL for `public.news_event_intelligence`, `public.llm_analysis_runs`, and `public.market_event_documents`, including indexes, RLS enablement, client-role revokes, and `service_role` grants. These three objects must **not** be described as lacking repository DDL.
+
+A fresh read-only catalog inspection on 2026-12-28 found 37 tables in `public`; those three relations were not present in that snapshot. The remote migration ledger also did not contain version `20261008120000`. Because the SQL source for the remote `baseline_*` records has not been recovered, the catalog snapshot cannot establish whether a baseline once created these relations and they were later removed, or whether they were never created. Treat this as a migration-history and runtime-schema reconciliation gap—not as missing canonical DDL. The migration has foreign-key prerequisites that must be verified and rehearsed before any application; do not replay it or run a blind production migration.
+
+The `news_bot` schema is a separate case: it was not present in the same catalog inspection, and the repository migration inventory does not provide a creation migration for `news_bot`, `deduped_digests`, `raw_events`, or `sent_log`. Keep that dependency unresolved until its owning subsystem supplies the canonical schema and an approved migration plan. Do not create placeholder relations merely to satisfy speculative consumers.
 
 ## Executive finding
 
