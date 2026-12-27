@@ -19,7 +19,7 @@ _GOLD_MONTH_CODES = "FGHJKMNQUVXZ"
 def is_gold_options_expiration_code(value: str) -> bool:
     """Validate published COMEX Gold monthly and weekly option roots."""
     code = str(value or "").strip().upper()
-    month = re.escape(_GOLD_MONTH_CODES)
+    month = "".join(_GOLD_MONTH_CODES)
     return bool(
         re.fullmatch(rf"OG(?:[1-5])?[{month}][0-9]", code)
         or re.fullmatch(rf"G[1-5][MTWR][{month}][0-9]", code)
