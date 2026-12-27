@@ -318,14 +318,55 @@ def calculate_gex(
     call_total = sum(call_values) if call_values else None
     put_total = sum(put_values) if put_values else None
 
+    total_input_rows = len(rows)
     call_rows = [row for row in out if _num(row.get("call_gex")) is not None]
     put_rows = [row for row in out if _num(row.get("put_gex")) is not None]
     net_rows = [row for row in out if _num(row.get("net_gex")) is not None]
 
+    def _coverage(items: list[dict[str, Any]]) -> float:
+        return len(items) / total_input_rows if total_input_rows else 0.0
+
+    call_coverage = _coverage(call_rows)
+    put_coverage = _coverage(put_rows)
+    net_coverage = _coverage(net_rows)
+    minimum_coverage = 0.80
+    call_valid = bool(call_rows) and call_coverage >= minimum_coverage
+    put_valid = bool(put_rows) and put_coverage >= minimum_coverage
+    net_valid = bool(net_rows) and net_coverage >= minimum_coverage
+
+    flip_result = _gamma_flip_from_iv_surface(
+        rows,
+        F,
+        dte_days,
+        contract_multiplier,
+    )
+    call_wall_rows = [row for row in call_rows if row["call_gex"] > 0]
+    put_wall_rows = [row for row in put_rows if row["put_gex"] < 0]
+    nonzero_net_rows = [
+        row for row in net_rows if abs(row["net_gex"]) > 1e-12
+    ]
+
     return {
         "status": "ok" if out else "unavailable",
+        "coverage_status": (
+            "VALID" if call_valid and put_valid and net_valid
+            else "PARTIAL" if call_rows or put_rows or net_rows
+            else "UNKNOWN"
+        ),
+        "coverage": {
+            "input_rows": total_input_rows,
+            "gamma_rows": len(out),
+            "call_rows": len(call_rows),
+            "put_rows": len(put_rows),
+            "net_rows": len(net_rows),
+            "call_coverage_ratio": call_coverage,
+            "put_coverage_ratio": put_coverage,
+            "net_coverage_ratio": net_coverage,
+            "minimum_coverage_ratio": minimum_coverage,
+        },
         "underlying": "GC",
         "future_price": F,
+        "future_price_role": "GC_OPTIONS_CHAIN_REFERENCE_ONLY_NOT_CANONICAL_XAUUSD_SPOT",
         "contract_multiplier": contract_multiplier,
         "gex_unit": "USD per 1% underlying move",
         "convention": "dealer_call_positive_put_negative",
@@ -345,17 +386,40 @@ def calculate_gex(
         "call_gex_status": "VALID" if call_valid else "PARTIAL" if call_rows else "UNKNOWN",
         "put_gex_total": put_total if put_valid else None,
         "put_gex_status": "VALID" if put_valid else "PARTIAL" if put_rows else "UNKNOWN",
-        "call_wall": max(call_wall_rows, key=lambda row: row["call_gex"])["strike"] if call_valid and call_wall_rows else None,
-        "put_wall": min(put_wall_rows, key=lambda row: row["put_gex"])["strike"] if put_valid and put_wall_rows else None,
-        "max_abs_gex_strike": max(nonzero_net_rows, key=lambda row: abs(row["net_gex"]))["strike"] if net_valid and nonzero_net_rows else None,
-        # Repriced IV-surface Gamma Flip under an explicit dealer sign assumption.
-        "gamma_flip": flip_result.get("level") if flip_result.get("status") == "VALID" else None,
-        "cumulative_gex_zero_crossing_strike": _crossing_level(net_rows, "cumulative_gex"),
+        "call_wall": (
+            max(call_wall_rows, key=lambda row: row["call_gex"])["strike"]
+            if call_valid and call_wall_rows else None
+        ),
+        "put_wall": (
+            min(put_wall_rows, key=lambda row: row["put_gex"])["strike"]
+            if put_valid and put_wall_rows else None
+        ),
+        "max_abs_gex_strike": (
+            max(nonzero_net_rows, key=lambda row: abs(row["net_gex"]))["strike"]
+            if net_valid and nonzero_net_rows else None
+        ),
+        "gamma_flip": (
+            flip_result.get("level")
+            if flip_result.get("status") == "VALID" else None
+        ),
+        "gamma_flip_status": flip_result.get("status"),
+        "gamma_flip_method": flip_result.get("method"),
+        "gamma_flip_coverage": flip_result.get("coverage"),
+        "gamma_flip_details": flip_result,
+        # This is a cumulative exposure crossing along strike, not a price level.
+        "cumulative_gex_zero_crossing_strike": _crossing_level(
+            net_rows, "cumulative_gex"
+        ),
         "positive_gamma": net > 0 if net_valid and net is not None else None,
-        "source_gamma_count": sum(row["gamma_source"] == "quikstrike" for row in out),
-        "derived_gamma_count": sum(row["gamma_source"] == "black76_from_iv" for row in out),
+        "source_gamma_count": sum(
+            row["gamma_source"] == "quikstrike" for row in out
+        ),
+        "derived_gamma_count": sum(
+            row["gamma_source"] == "black76_from_iv" for row in out
+        ),
         "rows": out,
     }
+
 
 
 def enrich_raw_series(raw_series: dict[str, Any], future_price: float) -> dict[str, Any]:
