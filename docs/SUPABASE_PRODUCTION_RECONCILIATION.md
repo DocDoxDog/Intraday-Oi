@@ -4,6 +4,14 @@
 **Scope:** Repository migration history and the Supabase project inspected through the connected Supabase integration.  
 **Change type:** Documentation only. This runbook does not apply, repair, or roll back any database migration.
 
+## Current production snapshot (2026-12-28)
+
+The latest read-only inspection supersedes the older schema-count statements below: project `rkrzwvplorbwvzgpcokw` exposed 37 public tables, including all 36 objects in the selectable runtime preflight contract and the separate RPC-only `delivery_outbox`. RLS was enabled on all 37 observed tables. The `public.rls_auto_enable()` function remained executable by `service_role`, while EXECUTE was denied to `anon` and `authenticated`; the `ensure_rls` event trigger remained enabled.
+
+All observed tables had zero rows at that snapshot. Table presence therefore does not establish successful runtime persistence. The remote migration ledger contains four `baseline_*` records and one revoke record without exact matching repository migration versions; the exact baseline SQL provenance remains unverified. Do not infer or fabricate migration source from table names, and do not run `supabase db push` until the full migration lineage is reconciled.
+
+The prior audit sections below are retained as historical snapshots, not the current catalog state. A fresh workflow must still prove the Actions secret targets this project, PostgREST can see the core relations, normal writes succeed, and the final persistence gate passes.
+
 ## Executive finding
 
 The connected Supabase project is not aligned with the schema expected by the current application. Its `public` schema contains only:

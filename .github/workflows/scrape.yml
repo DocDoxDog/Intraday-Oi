@@ -202,7 +202,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           OI_EXPECTED_SUPABASE_PROJECT_REF: rkrzwvplorbwvzgpcokw
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python scripts/supabase_schema_preflight.py
+        run: python -m scripts.supabase_schema_preflight
 
       - name: Smoke-test package imports and local supaBOT core
         run: |
@@ -301,7 +301,27 @@ jobs:
             echo "ℹ️ No journal/OHLCV changes to commit"
           else
             git commit -m "chore(archive): update journal and quant datasets [skip ci]"
-            git push
+            # Other maintainers and automation may update main while this live
+            # run is archiving. Rebase our archive commit onto the latest main
+            # before pushing; never force-push or overwrite concurrent changes.
+            pushed=false
+            for attempt in 1 2 3; do
+              git fetch origin main
+              if ! git rebase origin/main; then
+                git rebase --abort || true
+                echo "::error::Archive commit conflicts with newer main changes; refusing to overwrite them."
+                exit 1
+              fi
+              if git push origin HEAD:main; then
+                pushed=true
+                break
+              fi
+              echo "Archive push raced with another main update (attempt $attempt/3); retrying after fetch/rebase"
+            done
+            if [ "$pushed" != "true" ]; then
+              echo "::error::Could not push archive commit after 3 fetch/rebase attempts."
+              exit 1
+            fi
           fi
 
       - name: Encrypt Telegram recipient registry
