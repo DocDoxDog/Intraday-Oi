@@ -111,3 +111,25 @@ def test_live_preflight_and_archive_steps_each_pin_expected_supabase_project():
     assert expected_pin in preflight
     assert expected_pin in live
     assert expected_pin in archive
+
+
+def test_missing_supabase_key_preserves_encrypted_quikstrike_cache():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "scrape.yml"
+    ).read_text(encoding="utf-8")
+    quikstrike = _step_block(
+        workflow,
+        "- name: Decrypt cached QuikStrike URL fallback",
+        "- name: Restore Playwright browser cache",
+    )
+    missing_key = quikstrike.split(
+        'if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then',
+        1,
+    )[1].split("fi", 1)[0]
+
+    assert "rm -f .runtime/quikstrike_url.json" in missing_key
+    assert ".runtime/quikstrike_url.enc" not in missing_key
+    assert "preserving encrypted QuikStrike URL fallback" in missing_key
