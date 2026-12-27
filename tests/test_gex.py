@@ -192,3 +192,31 @@ def test_gex_marks_gamma_flip_unavailable_when_iv_surface_is_numerically_invalid
     result = calculate_gex(rows, 4300, dte_days=30)
     assert result["gamma_flip"] is None
     assert result["gamma_flip_status"] == "INSUFFICIENT_COVERAGE"
+
+
+def test_black76_iv_validation_is_shared_by_pricing_and_surface_coverage():
+    from src.gex import valid_iv_for_black76
+
+    assert not valid_iv_for_black76(1e-320)
+    assert not valid_iv_for_black76(1e-6)
+    assert valid_iv_for_black76(1.000001e-6)
+    assert valid_iv_for_black76(500.0)
+    assert not valid_iv_for_black76(500.0001)
+
+    rows = [
+        {"strike": 4200 + i * 20, "vol": 1e-6, "oiCall": 100, "oiPut": 80}
+        for i in range(6)
+    ]
+    result = calculate_gex(rows, 4300, dte_days=30)
+    assert result["gamma_flip_status"] == "INSUFFICIENT_COVERAGE"
+    assert result["gamma_flip_details"]["surface_rows"] == 0
+
+
+def test_iv_surface_coverage_accepts_the_same_iv_upper_boundary_as_black76():
+    rows = [
+        {"strike": 4200 + i * 20, "vol": 500.0, "oiCall": 100, "oiPut": 80}
+        for i in range(6)
+    ]
+    result = calculate_gex(rows, 4300, dte_days=30)
+    assert result["gamma_flip_details"]["surface_rows"] == 6
+    assert result["gamma_flip_details"]["coverage"] == 1.0
