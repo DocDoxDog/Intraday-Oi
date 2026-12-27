@@ -434,7 +434,9 @@ def _confidence_evidence(
     latest_sweep = liquidity.get("latest_preferred_sweep") or {}
     sweep_event = str(latest_sweep.get("event") or "").upper()
     sweep_side = str(latest_sweep.get("side") or "").upper()
-    sweep_timeframe = str(latest_sweep.get("timeframe") or "").lower()
+    sweep_timeframe = str(
+        latest_sweep.get("timeframe") or latest_sweep.get("tf") or ""
+    ).lower()
     preferred_event = str(liquidity.get("preferred_event") or "").upper()
     liquidity_aligned = (
         str(liquidity.get("gate") or "").upper() == "SWEEP_DETECTED"
