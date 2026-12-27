@@ -187,6 +187,7 @@ def resolve_market_event_outcomes(client=None, instrument: str | None = None) ->
         .select("bar_time,open,high,low,close,volume")
         .eq("source", "twelve_data")
         .eq("timeframe", "m5")
+        .eq("is_final", True)
         .order("bar_time", desc=False)
         .limit(1000)
     )

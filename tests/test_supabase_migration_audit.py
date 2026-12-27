@@ -262,3 +262,20 @@ def test_real_repository_migrations_report_known_replay_blockers():
         for finding in report["unmanaged_policy_targets"]
     )
     assert report["blocking_finding_count"] > 0
+
+
+
+def test_real_repository_migrations_include_the_existing_market_bars_creator():
+    repo_root = Path(__file__).resolve().parents[1]
+    report = audit_migrations(repo_root / "supabase" / "migrations")
+
+    creators = [
+        migration for migration in report["migrations"]
+        if "public.market_bars" in migration["creates"]
+    ]
+    assert any(
+        migration["file"] == (
+            "20261008120000_flow_intelligence_backbone_v1.sql"
+        )
+        for migration in creators
+    )

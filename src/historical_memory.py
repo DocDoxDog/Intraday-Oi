@@ -74,6 +74,7 @@ def _fetch_tf(
         .eq("source", "twelve_data")
         .eq("instrument", instrument)
         .eq("timeframe", timeframe)
+        .eq("is_final", True)
         .order("bar_time", desc=True)
         .limit(limit)
     )
