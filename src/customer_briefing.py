@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 import html
+import math
 import re
 
 from src.customer_news import select_customer_news
@@ -807,13 +808,13 @@ def _macro_event_kind(headline: str) -> str:
     text = str(headline or "").lower()
     # Check unemployment/claims first: "unemployment" contains "employment".
     if re.search(
-        r"unemployment|jobless\\s+claims?|initial\\s+claims|continuing\\s+claims",
+        r"unemployment|jobless\s+claims?|initial\s+claims|continuing\s+claims",
         text,
     ):
         return "UNEMPLOYMENT"
-    if re.search(r"non.?farm|payroll|adp\\s+employment|employment\\s+change|jobs\\s+added", text):
+    if re.search(r"non.?farm|payroll|adp\s+employment|employment\s+change|jobs\s+added", text):
         return "PAYROLLS"
-    if re.search(r"\\bcpi\\b|\\bppi\\b|\\bpce\\b|inflation|consumer\\s+price|producer\\s+price", text):
+    if re.search(r"\bcpi\b|\bppi\b|\bpce\b|inflation|consumer\s+price|producer\s+price", text):
         return "INFLATION"
     return "OTHER"
 
