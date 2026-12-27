@@ -220,11 +220,15 @@ def audit_migrations(migration_dir: Path) -> dict[str, Any]:
                 })
 
         for target in record["policy_targets"]:
-            if target["name"] not in creators:
-                unmanaged_policy_targets.append({
-                    "migration": record["file"],
-                    "table": target["name"],
-                })
+            finding = {
+                "migration": record["file"],
+                "table": target["name"],
+            }
+            if (
+                target["name"] not in creators
+                and finding not in unmanaged_policy_targets
+            ):
+                unmanaged_policy_targets.append(finding)
 
         for item in record["drop_policies"]:
             drop_policies.append({"migration": record["file"], **item})
