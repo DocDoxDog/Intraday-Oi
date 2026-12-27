@@ -111,7 +111,7 @@ def test_gex_aggregates_are_suppressed_below_80_percent_chain_coverage():
     ])
     result = calculate_gex(rows, 4300, dte_days=30)
     assert result["coverage"]["input_rows"] == 10
-    assert result["coverage"]["net_pct"] == 0.7
+    assert result["coverage"]["net_coverage_ratio"] == 0.7
     assert result["coverage_status"] == "PARTIAL"
     assert result["net_gex"] is None
     assert result["net_gex_status"] == "PARTIAL"
@@ -128,7 +128,7 @@ def test_gex_aggregates_are_valid_at_exactly_80_percent_coverage():
         {"strike": 4400, "gamma": 0.001, "oiCall": 100, "oiPut": None},
     ])
     result = calculate_gex(rows, 4300, dte_days=30)
-    assert result["coverage"]["net_pct"] == 0.8
+    assert result["coverage"]["net_coverage_ratio"] == 0.8
     assert result["net_gex_status"] == "VALID"
     assert result["net_gex"] is not None
     assert result["call_wall"] is not None
