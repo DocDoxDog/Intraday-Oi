@@ -123,7 +123,7 @@ jobs:
             exit 0
           fi
 
-          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/quikstrike_url.enc -out .runtime/quikstrike_url.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
+          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/telegram_recipients.enc -out .runtime/telegram_recipients.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
             chmod 600 .runtime/telegram_recipients.json
             echo "✅ Decrypted last-known Telegram recipient registry"
           else
@@ -147,10 +147,7 @@ jobs:
             echo "🟠 Supabase key unavailable; encrypted QuikStrike URL fallback skipped"
             exit 0
           fi
-          if openssl enc -d -aes-256-cbc -pbkdf2 \\
-              -in .runtime/quikstrike_url.enc \\
-              -out .runtime/quikstrike_url.json \\
-              -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
+          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/quikstrike_url.enc -out .runtime/quikstrike_url.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
             chmod 600 .runtime/quikstrike_url.json
             echo "✅ Decrypted last-known QuikStrike URL fallback"
           else
