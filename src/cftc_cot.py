@@ -211,23 +211,34 @@ def build_cot_state(
             fetched_at = _report_date(loaded.get("fetched_at")) if isinstance(loaded, dict) else None
             if fetched_at is not None and fetched_at <= current:
                 cache_age_hours = (current - fetched_at).total_seconds() / 3600.0
-                stale_cache = loaded if _cached_report_state(
+
+            # A verified report remains eligible for fallback even when the
+            # cache-write timestamp is missing, malformed, or in the future.
+            # In those cases cache age is UNKNOWN; report age still comes from
+            # the independently validated CFTC report date.
+            if _cached_report_state(
+                loaded,
+                current=current,
+                cache_status="STALE_FALLBACK",
+                refresh_status="FAILED",
+                cache_age_hours=cache_age_hours,
+            ) is not None:
+                stale_cache = loaded
+
+            if (
+                fetched_at is not None
+                and fetched_at <= current
+                and 0 <= cache_age_hours < max(0.25, cache_max_age_hours)
+            ):
+                cached_state = _cached_report_state(
                     loaded,
                     current=current,
-                    cache_status="STALE_FALLBACK",
-                    refresh_status="FAILED",
+                    cache_status="HIT",
+                    refresh_status="NOT_ATTEMPTED",
                     cache_age_hours=cache_age_hours,
-                ) is not None else None
-                if 0 <= cache_age_hours < max(0.25, cache_max_age_hours):
-                    cached_state = _cached_report_state(
-                        loaded,
-                        current=current,
-                        cache_status="HIT",
-                        refresh_status="NOT_ATTEMPTED",
-                        cache_age_hours=cache_age_hours,
-                    )
-                    if cached_state is not None:
-                        return cached_state
+                )
+                if cached_state is not None:
+                    return cached_state
         except (OSError, ValueError, TypeError):
             pass
 
@@ -351,9 +362,9 @@ def build_cot_state(
         "cache_status": "REFRESHED" if stale_cache is not None else "MISS",
         "refresh_status": "SUCCESS",
         "refresh_error": None,
-        "cache_age_hours": (
-            round(cache_age_hours, 1) if cache_age_hours is not None else None
-        ),
+        # This record was fetched in the current run; its new cache age
+        # starts at zero even when the stale entry being replaced was old.
+        "cache_age_hours": 0.0,
         "fetched_at": current.isoformat(),
         "limitations": [
             "Position date is Tuesday; report is normally published Friday.",
