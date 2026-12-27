@@ -2867,7 +2867,6 @@ def run():
     # recipient-scoped news outbox is intentionally committed before the
     # corresponding customer send so repeated heartbeats cannot double-alert.
     print("[10/10] Persisting run to Supabase (best effort)...")
-    import json
 
     snapshot_id = None
 
