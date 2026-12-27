@@ -39,20 +39,22 @@ def _crossing_level(rows: list[dict[str, Any]], key: str) -> float | None:
     return None
 
 
+def valid_iv_for_black76(iv_percent: float | None) -> bool:
+    """Shared IV validity rule for both Black-76 pricing and surface coverage."""
+    iv = _num(iv_percent)
+    return iv is not None and 1e-6 < iv <= 500.0
+
+
 def black76_gamma(F: float, strike: float, iv_percent: float | None, dte_days: float) -> float | None:
-    if iv_percent is None:
+    if not valid_iv_for_black76(iv_percent):
         return None
-    if not all(map(math.isfinite, (F, strike, iv_percent, dte_days))):
+    if not all(map(math.isfinite, (F, strike, float(iv_percent), dte_days))):
         return None
     if F <= 0 or strike <= 0 or dte_days <= 0:
         return None
-    # Guard implausible volatility inputs and floating-point underflow before
-    # they can create a zero denominator in the Black-76 d1 calculation.
-    if iv_percent <= 0 or iv_percent > 500:
-        return None
-    sigma = iv_percent / 100.0
+    sigma = float(iv_percent) / 100.0
     T = dte_days / 365.0
-    if not math.isfinite(sigma) or sigma <= 1e-8 or not math.isfinite(T) or T <= 0:
+    if not math.isfinite(sigma) or not math.isfinite(T) or T <= 0:
         return None
     try:
         root_t = math.sqrt(T)
@@ -132,7 +134,7 @@ def _gamma_flip_from_iv_surface(
         if (
             strike is None or strike <= 0
             or strike_counts.get(strike, 0) > 1
-            or iv is None or iv <= 0
+            or not valid_iv_for_black76(iv)
             or call_oi is None or put_oi is None
             or call_oi < 0 or put_oi < 0
         ):
