@@ -131,3 +131,34 @@ The live catalog audit found `public.rls_auto_enable()` is `SECURITY DEFINER` an
 ### Operational visibility after delivery
 
 The merged read-only persistence preflight checks direct table visibility using `SELECT * LIMIT 0` and is non-blocking before the live analysis/delivery path. A final Actions gate records core persistence degradation only after delivery attempts and durable runtime-state preservation. This means an Actions run may conclude with failure after a safe delivery attempt; that is intentional observability, not a rollback of delivery. RPC-only delivery objects are documented separately and are never probed by executing state-changing RPCs.
+
+
+## Static migration audit report (2026-12-27, main `2a176ea3`)
+
+The repository contains **38 SQL migration files**. A new offline audit utility, `scripts/audit_supabase_migrations.py`, inventories each file with a SHA-256 hash and reports duplicate versions, missing or forward table dependencies, unresolved foreign-key references, unmanaged RLS policy targets, policy drops, and destructive DDL. It does not connect to Supabase or execute SQL. Run:
+
+```bash
+python scripts/audit_supabase_migrations.py
+python scripts/audit_supabase_migrations.py --json
+python scripts/audit_supabase_migrations.py --strict
+```
+
+The current audit confirms these concrete blockers:
+
+1. **Duplicate version prefix `011`:** `011_gamma_table_full.sql` and `011_news_announcements.sql`. The migration README already says not to rename or reorder them. A replay plan must preserve the historical files and resolve the version collision using a separately reviewed baseline/history strategy.
+2. **Missing repository creators for altered tables:** `20261204185500_customer_access_lockdown.sql` alters `public.user_entitlements` and `public.delivery_events`; no SQL migration in the repository creates either table. `20261204190000_delivery_event_observability.sql` also alters `public.delivery_events`.
+3. **Missing RLS prerequisites:** `20261205120500_harden_news_bot_rls_initplan.sql` drops/recreates policies on `news_bot.deduped_digests`, `news_bot.raw_events`, and `news_bot.sent_log`, but the repository has no `CREATE SCHEMA news_bot` or table creators for these objects.
+4. **Unresolved custom foreign-key dependencies:** `20261008120000_flow_intelligence_backbone_v1.sql` references `public.news_events` and `public.economic_events`; no repository migration creates these tables.
+5. **Runtime-only missing object:** `public.app_config` is used by runtime configuration persistence but is not created by any repository migration.
+6. **Policy mutation:** the customer lockdown and news-bot hardening migrations use `DROP POLICY IF EXISTS`. These are policy replacements, not harmless table creation, and must be reviewed against the actual target policies before any replay.
+
+The connected Production database currently reports only four `public` tables (`market_news_reactions`, `market_news_revisions`, `quant_forecast_scores`, `quant_trade_reviews`), all with zero rows. The remote migration ledger contains two entries:
+
+| Remote version | Name | Repository filename | Result |
+|---|---|---|---|
+| `20261222040015` | `quality_tracking` | `20261222130000_quality_tracking.sql` | Version mismatch |
+| `20261222040927` | `news_revision_event_time` | `20261222140000_news_revision_event_time.sql` | Version mismatch |
+
+The name correspondence suggests the two newer tracking migrations may have been executed under different remote versions, but this is **not proof** that the complete DDL matches. Compare columns, constraints, indexes, RLS, grants, and function definitions before considering any history repair.
+
+Do not apply the legacy migration directory in bulk. First determine the intended project, build an approved baseline for missing external dependencies, resolve the `011` collision without mutating historical files, and rehearse the exact forward-only sequence on an isolated branch/project. No Production DDL or migration-history repair was performed during this audit.
