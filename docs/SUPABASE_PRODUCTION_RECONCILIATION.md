@@ -185,3 +185,25 @@ The code-side OHLCV hardening in this branch also:
 - requires `market_bars.is_final = true` in both historical-memory and event-outcome readers, so in-progress candles are not used as completed research evidence.
 
 No Production DDL, RLS, grants, storage, or migration-history changes were performed.
+
+
+## Production schema re-inspection (2026-12-28, read-only)
+
+A later read-only inspection observed a materially changed schema compared with the 2026-12-27 snapshot above:
+
+- The public schema now exposes all **21 core-required table names** used by the current preflight contract (with `app_config` treated as optional by the runtime-fallback change under review).
+- The preflight's optional research set is only partially present; absent optional tables should yield `PARTIAL`, not block core persistence.
+- The public schema also exposes `delivery_outbox`. This remains an RPC-only object: direct privileges for `anon`, `authenticated`, and `service_role` are absent by design. Do not test it with direct SELECT or grant direct table access to make a generic preflight pass.
+- The inspected tables reported zero rows at the time of this check. Table existence therefore does **not** prove that the live pipeline has successfully persisted new market data.
+- RLS was enabled on the observed tables. The catalog check found no table policies on the inspected tables; `anon` and `authenticated` had no direct SELECT privilege, while `service_role` had the expected direct SELECT/INSERT path for core tables. The outbox exception remains intentional.
+- Supabase's migration ledger now contains two additional records: `20261227231000 / baseline_oi_core` and `20261227231025 / baseline_news_plans`. No matching migration files or source SQL for these baseline records were present in the inspected repository `main` tree. Their exact DDL provenance is therefore **unverified**; do not create placeholder migration files or mark repository migrations as applied based only on table-name similarity.
+- The original two tracking migration version mismatches remain unresolved.
+- The Supabase Security Advisor still reports `public.rls_auto_enable()` as a SECURITY DEFINER function executable by `anon` and `authenticated`. The forward-only revoke migration in the repository has not been verified as applied. Preserve the `ensure_rls` event trigger and rehearse the revoke before Production change.
+
+### Interpretation of the 2026-12-27 live run #3796
+
+The supplied Actions log shows the market collection path itself recovered the expired QuikStrike session, scraped two expirations (`OGF7`, `G5TZ6`), and parsed a 54-strike gamma matrix. It then encountered PostgREST `PGRST205` responses for `app_config`, `options_flow_snapshots`, and `market_bars`, and the final post-delivery persistence gate correctly failed.
+
+The later schema inspection shows those core relations now exist, but this does not retroactively make run #3796 healthy and does not prove the next run will write rows. A fresh run must verify project identity, table visibility through the service-role PostgREST client, actual insert/upsert behavior, and nonzero persisted row counts. Do not weaken the final core persistence gate to make the old run appear successful.
+
+No Production DDL, migration-history repair, grants, policies, or data writes were performed as part of this 2026-12-28 inspection.
