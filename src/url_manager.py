@@ -19,6 +19,7 @@ Retry ladder (เรียงตามลำดับที่ get_url() ลอ�
 import os
 import re
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import time
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -78,20 +79,42 @@ class UrlManager:
         )
         return Path(configured).expanduser()
 
+    @staticmethod
+    def _is_valid_cached_url(value: str) -> bool:
+        """Accept only a QuikStrike OI view URL from CME's official host."""
+        try:
+            parsed = urlsplit(str(value).strip())
+            query = parse_qs(parsed.query)
+        except ValueError:
+            return False
+        qsid = (query.get("qsid") or [""])[0]
+        insid = (query.get("insid") or [""])[0]
+        return bool(
+            parsed.scheme == "https"
+            and parsed.hostname == "cmegroup-tools.quikstrike.net"
+            and parsed.path == "/User/QuikStrikeView.aspx"
+            and bool(qsid)
+            and insid.isdigit()
+            and (query.get("viewitemid") or [""])[0] == "IntegratedV2VExpectedRange"
+        )
+
     def get_local_saved_url(self) -> str | None:
         path = self._local_cache_path()
         try:
             value = path.read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError):
             return None
-        return value or None
+        return value if value and self._is_valid_cached_url(value) else None
 
     def save_local_url(self, url: str) -> bool:
+        if not self._is_valid_cached_url(url):
+            print("⚠️  QuikStrike local cache rejected a non-CME or malformed URL", flush=True)
+            return False
         path = self._local_cache_path()
         temporary = path.with_name(path.name + ".tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_text(str(url).strip() + "\\n", encoding="utf-8")
+            temporary.write_text(str(url).strip() + "\n", encoding="utf-8")
             try:
                 os.chmod(temporary, 0o600)
             except OSError:
