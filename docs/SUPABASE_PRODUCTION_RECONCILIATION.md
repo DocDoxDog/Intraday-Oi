@@ -202,7 +202,7 @@ A later read-only inspection observed a materially changed schema compared with 
 
 ### Interpretation of the 2026-12-27 live run #3796
 
-The supplied Actions log shows the market collection path itself recovered the expired QuikStrike session, scraped two expirations (`OGF7`, `G5TZ6`), and parsed a 54-strike gamma matrix. It then encountered PostgREST `PGRST205` responses for `app_config`, `options_flow_snapshots`, and `market_bars`, and the final post-delivery persistence gate correctly failed.
+The supplied Actions log shows the market collection path itself recovered the expired QuikStrike session, scraped two expirations (`OGF7`, `G5TZ6`), and parsed a 54-strike gamma matrix. It then encountered PostgREST `PGRST205` responses for `app_config`, `options_flow_snapshots`, and `market_bars`. These failures have different roles under the current runtime contract: `app_config` is an optional QuikStrike URL convenience store with an encrypted Actions-cache fallback, while `options_flow_snapshots` and `market_bars` are core-required persistence tables. The final core persistence gate failed because core persistence could not be verified; the missing `app_config` table alone would now yield a partial optional-table result, not core DEGRADED.
 
 The later schema inspection shows those core relations now exist, but this does not retroactively make run #3796 healthy and does not prove the next run will write rows. A fresh run must verify project identity, table visibility through the service-role PostgREST client, actual insert/upsert behavior, and nonzero persisted row counts. Do not weaken the final core persistence gate to make the old run appear successful.
 
@@ -225,7 +225,9 @@ The current remote migration ledger contains seven records:
 | `20261227231334` | `baseline_research_and_execution` | No matching migration file in inspected repository `main` |
 | `20261227231346` | `revoke_client_execute_rls_auto_enable` | Corresponds by name to the repository forward migration, but the remote version differs from its filename prefix |
 
-A read-only ACL/catalog query confirmed `public.rls_auto_enable()` remains SECURITY DEFINER, but direct EXECUTE is now denied to `anon` and `authenticated`, retained for `service_role`, and the `ensure_rls` event trigger remains enabled. Supabase Security Advisor returned no warning findings in this latest inspection. This is the desired ACL outcome; preserve the event trigger.
+A read-only ACL/catalog query confirmed `public.rls_auto_enable()` remains SECURITY DEFINER, but direct EXECUTE is now denied to `anon` and `authenticated`, retained for `service_role`, and the `ensure_rls` event trigger remains enabled. This is the desired ACL outcome; preserve the event trigger.
+
+The latest Supabase issue checks completed and reported INFO-level lint findings: `rls_enabled_no_policy` affected 37 tables, `unindexed_foreign_keys` affected 9 foreign keys, and `unused_index` affected 43 indexes. No warning/critical findings were returned at that inspection. The unused-index count is expected to be provisional while all tables are empty; reassess after representative production writes. RLS with no policies currently leaves `anon` and `authenticated` without direct table access, while the service-role backend path remains available. Do not add broad client policies simply to clear the lint; define least-privilege customer policies only when a client-facing access contract requires them.
 
 All observed tables had RLS enabled. The inspected tables had no RLS policies; `anon` and `authenticated` had no direct SELECT privilege. `service_role` had direct SELECT/INSERT on the inspected core tables. `delivery_outbox` remained intentionally inaccessible directly to `service_role` and must continue to be accessed only through its claim/complete/fail RPCs.
 
