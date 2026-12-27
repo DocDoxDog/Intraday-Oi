@@ -154,3 +154,25 @@ def test_invalid_contract_multiplier_blocks_gex():
     )
     assert result["status"] == "unavailable"
     assert result["reason"] == "invalid_contract_multiplier"
+
+
+def test_duplicate_strikes_are_excluded_from_gex_aggregates_and_iv_surface():
+    rows = [
+        {"strike": 4200, "gamma": 0.001, "vol": 25, "oiCall": 100, "oiPut": 80},
+        {"strike": 4220, "gamma": 0.001, "vol": 25, "oiCall": 100, "oiPut": 80},
+        {"strike": 4240, "gamma": 0.001, "vol": 25, "oiCall": 100, "oiPut": 80},
+        {"strike": 4260, "gamma": 0.001, "vol": 25, "oiCall": 100, "oiPut": 80},
+        {"strike": 4280, "gamma": 0.001, "vol": 25, "oiCall": 100, "oiPut": 80},
+        {"strike": 4300, "gamma": 0.001, "vol": 25, "oiCall": 100, "oiPut": 80},
+        {"strike": 4300, "gamma": 0.001, "vol": 25, "oiCall": 100000, "oiPut": 0},
+    ]
+    result = calculate_gex(rows, 4300, dte_days=30)
+
+    assert result["coverage"]["duplicate_strikes"] == [4300.0]
+    assert result["coverage"]["input_rows"] == 7
+    assert result["coverage"]["gamma_rows"] == 5
+    assert result["coverage"]["net_coverage_ratio"] == 5 / 7
+    assert result["net_gex"] is None
+    assert result["gamma_flip"] is None
+    assert result["gamma_flip_status"] == "INSUFFICIENT_COVERAGE"
+    assert result["gamma_flip_details"]["duplicate_strikes"] == [4300.0]
