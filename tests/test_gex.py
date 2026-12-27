@@ -176,3 +176,19 @@ def test_duplicate_strikes_are_excluded_from_gex_aggregates_and_iv_surface():
     assert result["gamma_flip"] is None
     assert result["gamma_flip_status"] == "INSUFFICIENT_COVERAGE"
     assert result["gamma_flip_details"]["duplicate_strikes"] == [4300.0]
+
+
+def test_black76_gamma_rejects_tiny_or_non_finite_iv_without_exception():
+    assert black76_gamma(4300, 4300, 1e-320, 30) is None
+    assert black76_gamma(4300, 4300, float("nan"), 30) is None
+    assert black76_gamma(4300, 4300, 501, 30) is None
+
+
+def test_gex_marks_gamma_flip_unavailable_when_iv_surface_is_numerically_invalid():
+    rows = [
+        {"strike": 4200 + i * 20, "vol": 1e-320, "oiCall": 100, "oiPut": 80}
+        for i in range(6)
+    ]
+    result = calculate_gex(rows, 4300, dte_days=30)
+    assert result["gamma_flip"] is None
+    assert result["gamma_flip_status"] == "INSUFFICIENT_COVERAGE"
