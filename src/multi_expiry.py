@@ -21,10 +21,9 @@ def is_gold_options_expiration_code(value: str) -> bool:
     code = str(value or "").strip().upper()
     month = re.escape(_GOLD_MONTH_CODES)
     return bool(
-        re.fullmatch(rf"OG(?:[1-5])?[{month}]\\d", code)
-        or re.fullmatch(rf"G[1-5][MTWR][{month}]\\d", code)
+        re.fullmatch(rf"OG(?:[1-5])?[{month}][0-9]", code)
+        or re.fullmatch(rf"G[1-5][MTWR][{month}][0-9]", code)
     )
-
 
 @dataclass(frozen=True)
 class ExpirationIdentity:
