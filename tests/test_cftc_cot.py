@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 
 import src.cftc_cot as cot
 
@@ -157,7 +158,7 @@ def test_cot_refresh_failure_retains_verified_cache_but_marks_retrieval_degraded
     assert fallback["cache_age_hours"] == 24.0
     assert fallback["managed_money_net"] == 500.0
     assert fallback["as_of"] == "2026-12-08T00:00:00+00:00"
-    assert fallback["refresh_error"] == "CFTCError"
+    assert fallback["refresh_error"] == "CFTC_COT_HTTP_503"
     assert "refresh_status" in " ".join(fallback["limitations"])
 
 
@@ -273,3 +274,47 @@ def test_cot_cache_hit_recomputes_report_age_and_does_not_claim_refresh(tmp_path
     assert result["report_age_days"] == 2.2
     assert result["cache_status"] == "HIT"
     assert result["refresh_status"] == "NOT_ATTEMPTED"
+
+
+def test_cot_cache_rejects_inconsistent_managed_money_net(tmp_path, monkeypatch):
+    cache = tmp_path / "cot_state.json"
+    cache.write_text(
+        json.dumps({
+            "version": "cftc-cot-v1",
+            "source": "CFTC_DISAGGREGATED_COMBINED",
+            "market": "COMEX Gold",
+            "as_of": "2026-12-08T00:00:00+00:00",
+            "fetched_at": "2026-12-11T12:00:00+00:00",
+            "managed_money_long": 2000,
+            "managed_money_short": 1500,
+            "managed_money_net": 9000,
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        cot,
+        "fetch_cot_rows",
+        lambda **kwargs: (_ for _ in ()).throw(cot.CFTCError("CFTC_COT_HTTP_503")),
+    )
+    result = cot.build_cot_state(
+        now=datetime(2026, 12, 12, 12, tzinfo=timezone.utc),
+        cache_path=cache,
+    )
+    assert result["status"] == "UNAVAILABLE"
+    assert result["cache_status"] == "MISS"
+
+
+def test_cot_rows_with_future_report_dates_are_not_accepted(tmp_path, monkeypatch):
+    rows = [{
+        "report_date_as_yyyy_mm_dd": "2026-12-20T00:00:00+00:00",
+        "open_interest_all": "500000",
+        "m_money_positions_long_all": "2000",
+        "m_money_positions_short_all": "1500",
+    }]
+    monkeypatch.setattr(cot, "fetch_cot_rows", lambda **kwargs: rows)
+    result = cot.build_cot_state(
+        now=datetime(2026, 12, 11, tzinfo=timezone.utc),
+        cache_path=tmp_path / "cot.json",
+    )
+    assert result["status"] == "UNAVAILABLE"
+    assert result["reason"] == "NO_VALID_GOLD_ROWS"
