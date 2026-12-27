@@ -140,3 +140,20 @@ def test_sha256_manifest_and_strict_mode_findings_are_deterministic(tmp_path):
     assert report["migrations"][0]["file"] == path.name
     assert report["migrations"][0]["sha256"] == hashlib.sha256(sql.encode()).hexdigest()
     assert report["blocking_finding_count"] == 0
+
+
+def test_guarded_alter_without_creator_is_review_only_not_a_blocker(tmp_path):
+    _write(
+        tmp_path,
+        "001_guarded.sql",
+        "alter table if exists public.external_optional add column x int;",
+    )
+
+    report = audit_migrations(tmp_path)
+
+    assert report["guarded_alter_dependencies"] == [{
+        "migration": "001_guarded.sql",
+        "table": "public.external_optional",
+    }]
+    assert report["missing_alter_dependencies"] == []
+    assert report["blocking_finding_count"] == 0
