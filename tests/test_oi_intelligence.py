@@ -270,7 +270,8 @@ def test_runtime_derives_delta_oi_before_flow_hypotheses_and_ignores_daily_chang
         "symbol": "XAU/USD",
         "contract": "OGU6",
         "captured_at": "2026-12-11T10:00:00+00:00",
-        "future_price": 4300.0,
+        "cfd_price": 4300.0,
+        "future_price": 4400.0,
         "raw_series": {
             "oi_positioning_rows": [
                 {"strike": 4300, "oiCall": 100, "oiPut": 80}
@@ -281,7 +282,8 @@ def test_runtime_derives_delta_oi_before_flow_hypotheses_and_ignores_daily_chang
         "symbol": "XAUUSD",
         "contract": "OGU6",
         "captured_at": "2026-12-11T10:15:00+00:00",
-        "future_price": 4305.0,
+        "cfd_price": 4305.0,
+        "future_price": 4390.0,  # QuikStrike GC reference is deliberately down.
         "future_chg": -25.0,  # Daily/session change must not be used for this 15m OI pair.
         "raw_series": {
             "oi_positioning_rows": [
@@ -305,7 +307,9 @@ def test_runtime_derives_delta_oi_before_flow_hypotheses_and_ignores_daily_chang
     assert reference["price_change"] == 5.0
     assert reference["interval_seconds"] == 900
     assert reference["status"] == "VALID"
-    assert reference["price_basis"] == "GC_FUTURES_OPTIONS_REFERENCE_ONLY_NOT_CANONICAL_XAUUSD_SPOT"
+    assert reference["price_basis"] == "TWELVE_DATA_XAUUSD_SPOT_CANONICAL"
+    assert result["history_delta_since_previous_snapshot"]["future_price_change"] is None
+    assert result["history_delta_since_previous_snapshot"]["canonical_spot_price_change"] == 5.0
 
 
 def test_oi_flow_price_leg_is_unknown_when_snapshot_pair_exceeds_two_hours():
@@ -314,7 +318,8 @@ def test_oi_flow_price_leg_is_unknown_when_snapshot_pair_exceeds_two_hours():
 
     baseline = {
         "captured_at": "2026-12-11T07:00:00+00:00",
-        "future_price": 4300.0,
+        "cfd_price": 4300.0,
+        "future_price": 4400.0,
         "raw_series": {
             "oi_positioning_rows": [
                 {"strike": 4300, "oiCall": 100, "oiPut": 80}
@@ -323,7 +328,8 @@ def test_oi_flow_price_leg_is_unknown_when_snapshot_pair_exceeds_two_hours():
     }
     current = {
         "captured_at": "2026-12-11T10:15:00+00:00",
-        "future_price": 4305.0,
+        "cfd_price": 4305.0,
+        "future_price": 4500.0,
         "future_chg": 20.0,
         "raw_series": {
             "oi_positioning_rows": [
@@ -353,7 +359,8 @@ def test_oi_baseline_must_match_product_and_expiration_identity():
         "symbol": "ES",
         "contract": "OGU6",
         "captured_at": "2026-12-11T10:00:00+00:00",
-        "future_price": 4300.0,
+        "cfd_price": 4300.0,
+        "future_price": 4400.0,
         "raw_series": {
             "oi_positioning_rows": [
                 {"strike": 4300, "oiCall": 100, "oiPut": 80}
@@ -364,7 +371,8 @@ def test_oi_baseline_must_match_product_and_expiration_identity():
         "symbol": "XAU/USD",
         "contract": "OGU6",
         "captured_at": "2026-12-11T10:15:00+00:00",
-        "future_price": 4305.0,
+        "cfd_price": 4305.0,
+        "future_price": 4410.0,
         "raw_series": {
             "oi_positioning_rows": [
                 {"strike": 4300, "oiCall": 160, "oiPut": 100}
@@ -460,3 +468,38 @@ def test_main_orchestrator_derives_positioning_before_flow_intelligence():
     assert len(positioning_calls) == 1
     assert len(intelligence_calls) == 1
     assert sorted(positioning_calls)[0] < sorted(intelligence_calls)[0]
+
+
+def test_oi_flow_does_not_fallback_to_quikstrike_future_when_twelvedata_spot_missing():
+    from src.oi_positioning import enrich as enrich_positioning
+    from src.oi_intelligence import enrich as enrich_intelligence
+
+    baseline = {
+        "captured_at": "2026-12-11T10:00:00+00:00",
+        "future_price": 4300.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 100, "oiPut": 80}
+            ]
+        },
+    }
+    current = {
+        "captured_at": "2026-12-11T10:15:00+00:00",
+        "future_price": 4310.0,
+        "future_chg": 10.0,
+        "raw_series": {
+            "oi_positioning_rows": [
+                {"strike": 4300, "oiCall": 160, "oiPut": 80}
+            ]
+        },
+    }
+
+    current = enrich_positioning(current, baseline)
+    raw = enrich_intelligence(current, baseline)["raw_series"]
+    reference = raw["flow_hypotheses"]["price_change_reference"]
+
+    assert reference["status"] == "TWELVEDATA_SPOT_UNAVAILABLE"
+    assert reference["price_change"] is None
+    assert raw["flow_hypotheses"]["events"][0]["price_state"] == "UNKNOWN"
+    assert raw["history_delta_since_previous_snapshot"]["canonical_spot_price_change"] is None
+    assert raw["history_delta_since_previous_snapshot"]["future_price_change"] is None
