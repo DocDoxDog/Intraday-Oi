@@ -38,10 +38,16 @@ def test_zone_summary_is_deterministic():
         snapshot("OGU6", 1.0, [
             {"strike": 4600, "net_gex": 100},
             {"strike": 4610, "net_gex": -20},
+            {"strike": 4620, "net_gex": 5},
+            {"strike": 4630, "net_gex": -3},
+            {"strike": 4640, "net_gex": 1},
         ]),
         snapshot("G4RQ6", 2.0, [
             {"strike": 4600, "net_gex": 10},
             {"strike": 4610, "net_gex": -50},
+            {"strike": 4620, "net_gex": 2},
+            {"strike": 4630, "net_gex": -1},
+            {"strike": 4640, "net_gex": 0},
         ]),
     ], current_price=4605)
     zones = summarize_gamma_zones(result)
@@ -188,3 +194,14 @@ def test_multi_expiry_rejects_negative_dte():
     ])
     with pytest.raises(ValueError, match="GOLD_EXPIRATION_DTE_INVALID"):
         build_gamma_matrix([invalid])
+
+
+def test_gold_weekly_calendar_window_produces_only_valid_gold_roots():
+    from src.multi_expiry import build_gold_weekly_series_window, is_gold_options_expiration_code
+
+    expected = build_gold_weekly_series_window(
+        as_of="2026-12-25T00:00:00+07:00",
+        count=10,
+    )
+    assert len(expected) == 10
+    assert all(is_gold_options_expiration_code(item["code"]) for item in expected)
