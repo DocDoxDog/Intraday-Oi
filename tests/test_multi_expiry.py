@@ -214,3 +214,59 @@ def test_gold_expiration_root_validator_accepts_month_code_tuple():
     assert is_gold_options_expiration_code("OGU6")
     assert is_gold_options_expiration_code("OG1V6")
     assert is_gold_options_expiration_code("G4RQ6")
+
+
+def test_summarize_gamma_zones_excludes_columns_without_explicit_coverage_status():
+    matrix = {
+        "current_price": 4300,
+        "columns": [
+            {"code": "OGU6"},  # Legacy column: it never passed the current coverage gate.
+            {"code": "OGV6", "gex_status": "VALID"},
+        ],
+        "matrix": [
+            {"strike": 4300, "OGU6": 100000, "OGV6": -100},
+            {"strike": 4310, "OGU6": 100000, "OGV6": 50},
+        ],
+    }
+    result = summarize_gamma_zones(matrix)
+
+    assert result["status"] == "PARTIAL"
+    assert result["excluded_expirations"] == ["OGU6"]
+    assert result["positive_concentrations"] == []
+    assert result["negative_concentrations"] == [
+        {"strike": 4300.0, "aggregate_gex": -100.0}
+    ]
+
+
+def test_merge_expected_expirations_does_not_promote_missing_coverage_to_valid():
+    matrix = {
+        "columns": [{"code": "OGU6", "dte": 10}],
+        "matrix": [
+            {"strike": 4300, "OGU6": 100000},
+            {"strike": 4310, "OGU6": -50000},
+        ],
+        "totals": {"OGU6": 50000},
+        "status": "VALID",
+    }
+    result = merge_expected_expirations(
+        matrix,
+        as_of="2026-12-27T00:00:00+00:00",
+        count=3,
+    )
+    assert result["columns"][0]["gex_status"] is None
+    assert result["totals"]["OGU6"] is None
+    assert result["status"] == "UNKNOWN"
+    assert summarize_gamma_zones(result)["status"] == "UNKNOWN"
+
+
+def test_gold_weekly_series_symbols_include_weekday_code_monday_to_thursday():
+    from src.multi_expiry import build_gold_weekly_series_window, is_gold_options_expiration_code
+
+    result = build_gold_weekly_series_window(
+        as_of="2026-12-28T00:00:00+07:00",  # Monday
+        count=5,
+    )
+    assert [item["code"] for item in result] == [
+        "G1MZ6", "G1TZ6", "G1WZ6", "G1RZ6", "OG1Z6"
+    ]
+    assert all(is_gold_options_expiration_code(item["code"]) for item in result)
