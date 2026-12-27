@@ -193,7 +193,7 @@ def build_gamma_matrix(
 
         if input_rows <= 0 or not non_null:
             column_status = "UNKNOWN"
-        elif input_rows < min_strike_rows or coverage < min_coverage:
+        elif len(non_null) < min_strike_rows or coverage < min_coverage:
             column_status = "PARTIAL"
         else:
             column_status = "VALID"
