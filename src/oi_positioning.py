@@ -74,6 +74,9 @@ def _snapshot_rows(snapshot: dict | None) -> tuple[dict[float, dict], dict[str, 
         if strike is None or strike <= 0:
             invalid_rows += 1
             continue
+        if _oi_value(row, "oiCall") is None and _oi_value(row, "oiPut") is None:
+            invalid_rows += 1
+            continue
         if strike in candidates:
             duplicate_strikes.add(strike)
             continue
@@ -180,16 +183,22 @@ def enrich(current: dict, baseline: dict | None) -> dict:
                 else "medium" if churn >= 25
                 else "low"
             ) if churn is not None else "unknown",
-            "oi_delta_status": "VALID" if total_delta is not None else "UNKNOWN",
+            "oi_delta_status": (
+                "VALID" if total_delta is not None
+                else "PARTIAL" if call_delta is not None or put_delta is not None
+                else "UNKNOWN"
+            ),
         })
         out.append(item)
 
     raw["oi_positioning_rows"] = out
-    baseline_available = bool(matched_strikes) and not identity_mismatches
+    baseline_available = bool(call_deltas or put_deltas) and not identity_mismatches
     baseline_info = {
         "captured_at": (baseline or {}).get("captured_at") if isinstance(baseline, dict) else None,
         "available": baseline_available,
         "matched_strikes": len(matched_strikes),
+        "valid_call_delta_rows": len(call_deltas),
+        "valid_put_delta_rows": len(put_deltas),
         "identity_mismatches": identity_mismatches,
         "current_quality": current_quality,
         "baseline_quality": baseline_quality,
