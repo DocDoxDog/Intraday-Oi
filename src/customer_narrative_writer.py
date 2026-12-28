@@ -652,11 +652,11 @@ def _human_article(
     news_text = _news_tail(parsed)
 
     sections = [
-        ("ภาพตลาด", state_line + (f" ระดับที่ต้องจับตา: {' · '.join(levels_lines)}." if levels_lines else "")),
-        ("Options และ OI", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")
-         + " OI ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย และไม่ใช่ข้อมูล inventory ของ dealer."),
-        ("Gamma, IV และสภาพคล่อง", " · ".join(context_lines)),
-        ("แผนรับมือ", " · ".join(action_lines) + " · " + decision_line),
+        ("โครงสร้างราคาและโมเมนตัม", state_line + (f" ระดับที่ต้องจับตา: {' · '.join(levels_lines)}." if levels_lines else "")),
+        ("มุมมองออปชันและสถานะคงค้าง (OI)", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")
+         + " OI ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย; ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคาและ strike และเราไม่เห็น inventory ของ dealer จริง."),
+        ("Gamma / IV / Liquidity", " · ".join(context_lines)),
+        ("กลยุทธ์", " · ".join(action_lines) + " · " + decision_line),
         ("", news_text),
     ]
     rendered_sections = []
