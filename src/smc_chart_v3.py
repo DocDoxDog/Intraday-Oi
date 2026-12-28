@@ -13,6 +13,8 @@ shows every technique). OI_SMC_V2=1 restores the previous minimal renderer.
 from __future__ import annotations
 
 import os
+import statistics
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import Any
 
@@ -47,11 +49,11 @@ BOARD_SUB = {
 }
 
 
-def _draw_gamma_blocks(ax: Any, parsed: dict[str, Any], low: float, high: float) -> None:
-    """Draw validated per-strike GEX concentrations on the technique map."""
+def _gamma_block_rows(parsed: dict[str, Any], low: float, high: float) -> list[tuple[float, float]]:
+    """Return only CFD-aligned strike/GEX rows; use validated concentration summaries as fallback."""
     state = ((parsed.get("raw_series") or {}).get("market_state") or {})
     gamma = state.get("gamma") or {}
-    rows = []
+    rows: list[tuple[float, float]] = []
     for row in gamma.get("rows") or []:
         if not isinstance(row, dict):
             continue
@@ -59,9 +61,30 @@ def _draw_gamma_blocks(ax: Any, parsed: dict[str, Any], low: float, high: float)
         gex = _n(row.get("net_gex"))
         if strike is not None and gex is not None and low <= strike <= high and gex != 0:
             rows.append((strike, gex))
+    # Some snapshots retain the validated concentration aggregates but omit
+    # per-strike rows. These are already converted to CFD by market_state.
+    if not rows:
+        for key, sign in (("positive_concentrations", 1), ("negative_concentrations", -1)):
+            for row in gamma.get(key) or []:
+                if not isinstance(row, dict):
+                    continue
+                strike = _n(row.get("strike_cfd"))
+                value = _n(row.get("aggregate_gex"))
+                if strike is not None and value is not None and low <= strike <= high and value != 0:
+                    rows.append((strike, abs(value) * sign))
+    # Merge near-identical strike rows without losing their net sign.
+    merged: dict[float, float] = {}
+    for strike, value in rows:
+        key = round(strike, 2)
+        merged[key] = merged.get(key, 0.0) + value
+    return [(strike, value) for strike, value in sorted(merged.items()) if value != 0]
+
+
+def _draw_gamma_blocks(ax: Any, parsed: dict[str, Any], low: float, high: float) -> None:
+    """Draw validated positive/negative GEX bands on the CFD price axis."""
+    rows = _gamma_block_rows(parsed, low, high)
     if not rows:
         return
-
     for positive, label, fill, edge in (
         (True, "+GAMMA", "#22c55e", "#86efac"),
         (False, "-GAMMA", "#ef4444", "#fca5a5"),
@@ -69,20 +92,105 @@ def _draw_gamma_blocks(ax: Any, parsed: dict[str, Any], low: float, high: float)
         selected = sorted(
             ((strike, value) for strike, value in rows if (value > 0) is positive),
             key=lambda item: abs(item[1]), reverse=True,
-        )[:3]
+        )[:4]
         for strike, value in selected:
-            band_low, band_high = max(low, strike - 3.0), min(high, strike + 3.0)
+            band_half = 3.0
+            band_low, band_high = max(low, strike - band_half), min(high, strike + band_half)
             if band_high <= band_low:
                 continue
-            ax.axhspan(band_low, band_high, color=fill, alpha=0.10, zorder=1)
-            ax.axhline(band_low, color=edge, linewidth=0.65, alpha=0.50, zorder=2)
-            ax.axhline(band_high, color=edge, linewidth=0.65, alpha=0.50, zorder=2)
+            ax.axhspan(band_low, band_high, color=fill, alpha=0.13, zorder=1)
+            ax.axhline(strike, color=edge, linewidth=0.85, alpha=0.78, zorder=2,
+                       linestyle=(0, (3, 2)))
+            ax.axhline(band_low, color=edge, linewidth=0.55, alpha=0.42, zorder=2)
+            ax.axhline(band_high, color=edge, linewidth=0.55, alpha=0.42, zorder=2)
             ax.text(
                 -LEFT_MARGIN + 0.35, strike, f"{label} {_fmt(strike)}",
                 color=edge, fontsize=7.8, fontweight="bold", va="center", ha="left",
-                bbox=dict(boxstyle="round,pad=0.13", facecolor=BG, edgecolor=edge, alpha=0.92),
+                bbox=dict(boxstyle="round,pad=0.13", facecolor=BG, edgecolor=edge, alpha=0.94),
                 zorder=8,
             )
+
+
+def _ema_series(values: list[float], period: int) -> list[float | None]:
+    if len(values) < period:
+        return [None] * len(values)
+    alpha = 2.0 / (period + 1.0)
+    out: list[float | None] = [None] * (period - 1)
+    value = sum(values[:period]) / period
+    out.append(value)
+    for price in values[period:]:
+        value = price * alpha + value * (1.0 - alpha)
+        out.append(value)
+    return out
+
+
+def _draw_technical_overlays(ax: Any, history: list[dict[str, Any]], offset: int) -> None:
+    """Add restrained trend/volatility context, calculated from closed OHLCV bars."""
+    closes = [_n(row.get("close")) for row in history]
+    if not closes or any(value is None for value in closes):
+        return
+    prices = [float(value) for value in closes]
+    x = list(range(offset, len(history)))
+    drawn = []
+    for period, label, color, width in (
+        (50, "EMA 50", "#60a5fa", 1.05),
+        (200, "EMA 200", "#c084fc", 1.15),
+    ):
+        series = _ema_series(prices, period)[offset:]
+        if any(value is not None for value in series):
+            ax.plot(x, series, color=color, linewidth=width, alpha=0.78, zorder=4, label=label)
+            drawn.append(label)
+
+    # Bollinger 20/2 is a volatility envelope, not a directional signal.
+    if len(prices) >= 20:
+        mid, upper, lower = [], [], []
+        for i in range(len(prices)):
+            if i < 19:
+                mid.append(float("nan")); upper.append(float("nan")); lower.append(float("nan"))
+                continue
+            window = prices[i - 19:i + 1]
+            mean = sum(window) / 20.0
+            sd = statistics.pstdev(window)
+            mid.append(mean); upper.append(mean + 2.0 * sd); lower.append(mean - 2.0 * sd)
+        bx = list(range(offset, len(history)))
+        ax.plot(bx, mid[offset:], color="#94a3b8", linewidth=0.65, alpha=0.36, zorder=3)
+        ax.plot(bx, upper[offset:], color="#94a3b8", linewidth=0.55, alpha=0.26,
+                linestyle=(0, (2, 3)), zorder=2)
+        ax.plot(bx, lower[offset:], color="#94a3b8", linewidth=0.55, alpha=0.26,
+                linestyle=(0, (2, 3)), zorder=2)
+        drawn.append("BB 20/2")
+
+    # Session VWAP is shown only when the source supplies positive volume for
+    # every bar in the current ICT session. No tick-volume proxy is fabricated.
+    try:
+        ict = timezone(timedelta(hours=7))
+        last_stamp = datetime.fromisoformat(str(history[-1].get("datetime") or history[-1].get("time")).replace("Z", "+00:00"))
+        session_date = last_stamp.astimezone(ict).date()
+        selected = []
+        for i, row in enumerate(history):
+            stamp = datetime.fromisoformat(str(row.get("datetime") or row.get("time")).replace("Z", "+00:00"))
+            if stamp.astimezone(ict).date() == session_date:
+                volume = _n(row.get("volume"))
+                high = _n(row.get("high")); low = _n(row.get("low")); close = _n(row.get("close"))
+                if volume is None or volume <= 0 or None in (high, low, close):
+                    selected = []
+                    break
+                selected.append((i, (high + low + close) / 3.0, volume))
+        if selected:
+            total = sum(item[2] for item in selected)
+            vwap = sum(price * volume for _, price, volume in selected) / total
+            if offset <= selected[-1][0]:
+                ax.axhline(vwap, color="#fbbf24", linewidth=0.95, alpha=0.78,
+                           linestyle=(0, (5, 2)), zorder=4)
+                drawn.append("SESSION VWAP")
+    except (TypeError, ValueError, OverflowError):
+        pass
+
+    if drawn:
+        ax.text(0.985, 0.985, "  ·  ".join(drawn), transform=ax.transAxes,
+                color="#cbd5e1", fontsize=7.2, ha="right", va="top",
+                bbox=dict(boxstyle="round,pad=0.28", facecolor=BG,
+                          edgecolor="#475569", alpha=0.88), zorder=15)
 
 
 def _layers() -> set[str]:
@@ -510,6 +618,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
 
     _draw_gamma_blocks(ax, parsed, low, high)
     _draw_candles(ax, candles)
+    _draw_technical_overlays(ax, history, off)
 
     if techniques:
         if "smc" in layers:
