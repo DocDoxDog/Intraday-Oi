@@ -775,6 +775,35 @@ def get_active_line_user_ids() -> list[str]:
         raise RuntimeError("CUSTOMER_REGISTRY_UNAVAILABLE") from e
 
 
+_ALLOWED_OI_FLOW_EVENT_LABELS = {
+    "NEW_LONG", "NEW_SHORT", "SHORT_COVER", "LONG_LIQUIDATION", "UNKNOWN",
+}
+
+
+def _oi_flow_event_row(event: dict, snapshot_id: int | None, contract: str | None) -> dict:
+    """Fit the persisted label contract without inventing signed OI flow."""
+    source_label = str(event.get("label") or "UNKNOWN").strip().upper()
+    label = source_label if source_label in _ALLOWED_OI_FLOW_EVENT_LABELS else "UNKNOWN"
+    evidence = list(event.get("evidence") or [])
+    limitations = list(event.get("limitations") or [])
+    if label != source_label:
+        evidence.append({"source_classification": source_label})
+        limitations.append(
+            f"Non-directional OI classification preserved as UNKNOWN for storage: {source_label}"
+        )
+    return {
+        "snapshot_id": snapshot_id,
+        "contract": contract,
+        "strike": event.get("strike"),
+        "label": label,
+        "confidence": event.get("confidence", 0),
+        "delta_oi_call": event.get("delta_oi_call"),
+        "delta_oi_put": event.get("delta_oi_put"),
+        "evidence": evidence,
+        "limitations": limitations,
+    }
+
+
 def insert_oi_intelligence(parsed: dict, snapshot_id: int | None = None) -> None:
     """Persist structured OI intelligence; service-role only."""
     raw = parsed.get("raw_series") or {}
@@ -799,12 +828,10 @@ def insert_oi_intelligence(parsed: dict, snapshot_id: int | None = None) -> None
     client.table("oi_exposure_snapshots").insert(base).execute()
     events = raw.get("flow_hypotheses", {}).get("events") or []
     if events:
-        client.table("oi_flow_events").insert([{
-            "snapshot_id": snapshot_id, "contract": parsed.get("contract"), "strike": e.get("strike"),
-            "label": e.get("label"), "confidence": e.get("confidence", 0),
-            "delta_oi_call": e.get("delta_oi_call"), "delta_oi_put": e.get("delta_oi_put"),
-            "evidence": e.get("evidence", []), "limitations": e.get("limitations", []),
-        } for e in events]).execute()
+        client.table("oi_flow_events").insert([
+            _oi_flow_event_row(e, snapshot_id, parsed.get("contract"))
+            for e in events if isinstance(e, dict)
+        ]).execute()
     shifts = raw.get("oi_migration", {}).get("shifts") or []
     if shifts:
         client.table("oi_migration_events").insert([{

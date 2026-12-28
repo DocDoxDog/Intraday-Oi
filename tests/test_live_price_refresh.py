@@ -130,3 +130,23 @@ def test_failed_price_refresh_blocks_execution_and_keeps_reference_levels():
     assert execution["primary_setup"]["stop"] == 3795.0
     assert execution["trade_permission"] == "WAIT_PRICE_REVALIDATION"
     assert ai["trade_plan"]["direction"] == "WAIT"
+
+
+def test_timestamped_price_can_support_report_but_not_new_entries_when_121_to_180s_old():
+    parsed, ai = _parsed(), _ai()
+    quote = _quote()
+    quote["age_seconds"] = 150
+    received_kwargs = {}
+
+    def fetcher(**kwargs):
+        received_kwargs.update(kwargs)
+        return quote
+
+    result = refresh_delivery_price(parsed, ai, fetcher=fetcher)
+
+    assert received_kwargs["max_age_seconds"] == 180
+    assert result["status"] == "ENTRY_PRICE_STALE"
+    assert result["new_entries_allowed"] is False
+    assert result["age_seconds"] == 150
+    assert parsed["delivery_price_snapshot"]["quality_status"] == "FRESH"
+    assert ai["trade_plan"]["execution_plan"]["trade_permission"] == "WAIT_PRICE_REVALIDATION"

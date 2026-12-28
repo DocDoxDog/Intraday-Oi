@@ -32,8 +32,15 @@ def _ts(value: Any) -> datetime | None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
 
-def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None, max_age_minutes: float = 45.0, max_price_age_seconds: float = 180.0) -> dict[str, Any]:
-    """Gate customer delivery and new entries on the single Twelve Data price feed."""
+def audit_runtime_payload(
+    parsed: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    max_age_minutes: float = 45.0,
+    max_price_age_seconds: float = 180.0,
+    max_entry_price_age_seconds: float = 120.0,
+) -> dict[str, Any]:
+    """Gate report freshness separately from the stricter new-entry price age."""
     reference_now = now or datetime.now(timezone.utc)
     if reference_now.tzinfo is None:
         reference_now = reference_now.replace(tzinfo=timezone.utc)
@@ -58,6 +65,7 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         if price_timestamp is not None else None
     )
     issues: list[str] = []
+    entry_issues: list[str] = []
     warnings: list[str] = []
     try:
         session_status = market_status(reference_now, "EXNESS_XAUUSD")
@@ -83,13 +91,17 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
         issues.append("TWELVEDATA_PRICE_UNAVAILABLE")
     if price_timestamp is None:
         issues.append("TWELVEDATA_PRICE_TIMESTAMP_MISSING")
-    elif price_age_seconds is not None and price_age_seconds > max_price_age_seconds:
-        if market_open:
-            issues.append("TWELVEDATA_PRICE_STALE")
-        elif market_closed:
-            warnings.append("TWELVEDATA_PRICE_LAST_KNOWN")
-        else:
-            issues.append("MARKET_STATUS_UNKNOWN_PRICE_FRESHNESS")
+        entry_issues.append("TWELVEDATA_ENTRY_PRICE_TIMESTAMP_MISSING")
+    elif price_age_seconds is not None:
+        if price_age_seconds > max_price_age_seconds:
+            if market_open:
+                issues.append("TWELVEDATA_PRICE_STALE")
+            elif market_closed:
+                warnings.append("TWELVEDATA_PRICE_LAST_KNOWN")
+            else:
+                issues.append("MARKET_STATUS_UNKNOWN_PRICE_FRESHNESS")
+        elif market_open and price_age_seconds > max_entry_price_age_seconds:
+            entry_issues.append("TWELVEDATA_PRICE_TOO_OLD_FOR_NEW_ENTRY")
     if snapshot_quality == "STALE":
         if market_open:
             if "TWELVEDATA_PRICE_STALE" not in issues:
@@ -200,10 +212,12 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
             else "FEED_UNAVAILABLE"
         ),
         "delivery_allowed": not issues,
-        "new_entries_allowed": not issues and market_open,
+        "new_entries_allowed": not issues and not entry_issues and market_open,
         "price_source": source or "UNKNOWN",
         "price_age_seconds": round(price_age_seconds, 1) if price_age_seconds is not None else None,
         "max_price_age_seconds": max_price_age_seconds,
+        "max_entry_price_age_seconds": max_entry_price_age_seconds,
+        "entry_issues": entry_issues,
         "age_minutes": round(age_minutes, 2) if age_minutes is not None else None,
         "max_age_minutes": max_age_minutes,
         "options_age_seconds": round(options_age, 1) if options_age is not None else None,
@@ -221,5 +235,5 @@ def audit_runtime_payload(parsed: dict[str, Any], *, now: datetime | None = None
             "OPTIONS_GEX": "AVAILABLE" if gex_available else "MISSING",
         },
         "issues": issues,
-        "warnings": warnings,
+        "warnings": warnings + entry_issues,
     }

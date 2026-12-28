@@ -252,3 +252,28 @@ def test_open_market_stale_price_does_not_get_mislabelled_as_unknown_market():
     assert out["freshness_state"] == "STALE_MARKET_OPEN"
     assert "TWELVEDATA_PRICE_STALE" in out["issues"]
     assert "MARKET_STATUS_UNKNOWN_PRICE_FRESHNESS" not in out["issues"]
+
+
+def test_price_121_to_180_seconds_old_allows_report_but_blocks_new_entries():
+    now = datetime(2026, 12, 4, 10, 30, tzinfo=timezone.utc)
+    payload = _payload(
+        price_timestamp="2026-12-04T10:27:30+00:00",
+        price_source_status={"status": "LIVE", "source": "twelve_data"},
+        delivery_price_snapshot={
+            "snapshot_id": "snapshot-report-fresh-entry-stale",
+            "source": "twelve_data",
+            "price": 3788.50,
+            "market_timestamp": "2026-12-04T10:27:30+00:00",
+            "quality_status": "FRESH",
+        },
+        observed_at=now.isoformat(),
+    )
+
+    out = audit_runtime_payload(payload, now=now)
+
+    assert out["status"] == "PASS"
+    assert out["delivery_allowed"] is True
+    assert out["new_entries_allowed"] is False
+    assert out["issues"] == []
+    assert out["entry_issues"] == ["TWELVEDATA_PRICE_TOO_OLD_FOR_NEW_ENTRY"]
+    assert out["price_age_seconds"] == 150.0

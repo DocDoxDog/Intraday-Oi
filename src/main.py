@@ -2095,7 +2095,7 @@ def run():
     # Last-mile Twelve Data refresh: freeze one canonical XAU/USD price snapshot for every delivery renderer.
     # Revalidate the conditional plan against this exact market price before customer delivery.
     try:
-        price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=120)
+        price_refresh = refresh_delivery_price(parsed, ai_result, max_age_seconds=180, max_entry_age_seconds=120)
         from src.data_clock import apply_data_clock
         apply_data_clock(parsed)
         print(
@@ -2139,9 +2139,16 @@ def run():
         market_state["data_health"] = build_data_health(parsed)
         if not final_runtime_quality.get("new_entries_allowed", False):
             issues = final_runtime_quality.get("issues") or []
-            reason = "PRICE_REFRESH_UNAVAILABLE" if any("PRICE" in item for item in issues) else "TWELVEDATA_OHLC_UNAVAILABLE"
+            entry_issues = final_runtime_quality.get("entry_issues") or []
+            reasons = [*issues, *entry_issues]
+            if "TWELVEDATA_PRICE_TOO_OLD_FOR_NEW_ENTRY" in entry_issues:
+                reason = "PRICE_TOO_OLD_FOR_NEW_ENTRY"
+            elif any("PRICE" in item for item in issues):
+                reason = "PRICE_REFRESH_UNAVAILABLE"
+            else:
+                reason = "TWELVEDATA_OHLC_UNAVAILABLE"
             _block_new_entries(ai_result, reason)
-            print("    🛑 Final Twelve Data gate blocked new entries: " + ", ".join(issues), file=sys.stderr)
+            print("    🛑 New entries blocked by final data gate: " + ", ".join(reasons), file=sys.stderr)
     except Exception as final_gate_error:
         from src.live_price_refresh import _block_new_entries
         _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
