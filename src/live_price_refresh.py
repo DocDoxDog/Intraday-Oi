@@ -165,7 +165,8 @@ def refresh_delivery_price(
     ai_result: dict[str, Any],
     *,
     fetcher: Callable[..., dict[str, Any]] | None = None,
-    max_age_seconds: int = 120,
+    max_age_seconds: int = 180,
+    max_entry_age_seconds: int = 120,
     drift_atr_multiple: float = 0.35,
     minimum_drift_points: float = 1.0,
 ) -> dict[str, Any]:
@@ -229,6 +230,8 @@ def refresh_delivery_price(
             "source_timestamp": timestamp,
             "age_seconds": age,
             "max_age_seconds": max_age_seconds,
+            "max_entry_age_seconds": max_entry_age_seconds,
+            "entry_age_seconds": age,
             "source": snapshot["source"],
             "source_endpoint": quote.get("source_endpoint"),
             "snapshot_id": snapshot["snapshot_id"],
@@ -249,6 +252,7 @@ def refresh_delivery_price(
 
         status = "REFRESHED"
         reason = None
+        entry_block_reason = None
         moved = move is not None and abs(move) > tolerance
         if moved and _plan_survives_move(ai_result, new_price, move, atr):
             status = "PRICE_MOVED_PLAN_VALID"
@@ -256,7 +260,20 @@ def refresh_delivery_price(
             status = "PRICE_MOVED"
             reason = "PRICE_MOVED_AFTER_ANALYSIS"
             snapshot["quality_status"] = "MOVED_AFTER_ANALYSIS"
+
+        # Reporting and execution use different freshness budgets. A timestamped
+        # Twelve Data observation up to 180s old can still support a clearly
+        # timestamped market brief, but it must not authorize a fresh entry after
+        # the stricter 120s execution threshold has elapsed.
+        if age > max_entry_age_seconds:
+            entry_block_reason = "PRICE_TOO_OLD_FOR_NEW_ENTRY"
+            if reason is None:
+                status = "ENTRY_PRICE_STALE"
+
+        if reason is not None:
             _block_new_entries(ai_result, reason)
+        elif entry_block_reason is not None:
+            _block_new_entries(ai_result, entry_block_reason)
 
         result = {
             "version": "delivery-price-v2",
@@ -277,8 +294,8 @@ def refresh_delivery_price(
             "symbol": snapshot["symbol"],
             "instrument": snapshot["instrument"],
             "price_role": snapshot["price_role"],
-            "reason": reason,
-            "new_entries_allowed": reason is None,
+            "reason": reason or entry_block_reason,
+            "new_entries_allowed": reason is None and entry_block_reason is None,
         }
     except Exception as exc:
         _block_new_entries(ai_result, "PRICE_REFRESH_UNAVAILABLE")
