@@ -84,8 +84,9 @@ def measure_outcome(
     signed_return = forward_return if direction != "DOWN" else -forward_return
     outcome_state = "FAVORABLE" if signed_return > 0 else "ADVERSE" if signed_return < 0 else "FLAT"
 
-    next_node_hit = None
+    next_node_hit = False
     next_node_id = None
+    next_node_level = None
     time_to_next = None
     ordered_nodes = sorted(
         [n for n in (nodes or []) if isinstance(n, dict) and _n(n.get("level")) is not None],
@@ -104,8 +105,9 @@ def measure_outcome(
         else:
             hit_bar = next((b for b in window if b[3] is not None and b[3] <= node_level), None)
         if hit_bar:
-            next_node_hit = node_level
+            next_node_hit = True
             next_node_id = node.get("id")
+            next_node_level = node_level
             time_to_next = int((hit_bar[0] - event_time).total_seconds())
             break
 
@@ -134,6 +136,7 @@ def measure_outcome(
             "event_price": event_price,
             "direction": direction,
             "bars_observed": len(window),
+            "next_node_level": next_node_level,
             "horizon_seconds": int(horizon_seconds),
         },
     }
