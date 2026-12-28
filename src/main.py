@@ -85,7 +85,7 @@ from src.macro_causality import build_macro_event_causality
 from src.market_psychology import build_market_psychology
 from src.volatility_profile_chart import render_volatility_profile
 from src.tv_chart import render_tv_chart
-from src.smc_chart import render_smc_chart
+from src.smc_chart_v3 import render_smc_technique_chart
 from src.squeeze_engine import build_squeeze_playbook
 from src.oi_sd_memory import build_oi_sd_lock
 from src.utility_layer import build_utility_layer
@@ -2324,7 +2324,7 @@ def run():
     )
     smc_chart_bytes: bytes | None = None
     try:
-        smc_chart_bytes = render_smc_chart(parsed, timeframe="m15")
+        smc_chart_bytes = render_smc_technique_chart(parsed, timeframe="m15")
         print("    ✅ Image #6 rendered: SMC / Price Action Structure")
     except Exception as e:
         print(f"    ⚠️ Image #6 unavailable: {type(e).__name__}: {e}", file=sys.stderr)
