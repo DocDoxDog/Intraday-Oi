@@ -654,7 +654,7 @@ def _human_article(
     sections = [
         ("โครงสร้างราคาและโมเมนตัม", state_line + (f" ระดับที่ต้องจับตา: {' · '.join(levels_lines)}." if levels_lines else "")),
         ("มุมมองออปชันและสถานะคงค้าง (OI)", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")
-         + " OI บอกการเปลี่ยนสถานะได้ แต่ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย; ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคาและ strike. เราไม่เห็น inventory ของ dealer จริง และการ hedge เป็นเพียงสมมติฐาน ไม่ใช่หลักฐานตำแหน่งของ dealer."),
+         + " OI บอกการเปลี่ยนสถานะได้ แต่ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย; ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคาและ strike. เราไม่เห็น inventory ของ dealer จริง; ในมุม dealer การ hedge เป็นเพียงสมมติฐาน ไม่ใช่หลักฐานตำแหน่งที่ถืออยู่."),
         ("Gamma / IV / Liquidity", " · ".join(context_lines)),
         ("กลยุทธ์", " · ".join(action_lines) + " · " + decision_line),
         ("", news_text),
