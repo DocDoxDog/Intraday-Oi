@@ -180,8 +180,9 @@ def _draw_technical_overlays(ax: Any, history: list[dict[str, Any]], offset: int
             total = sum(item[2] for item in selected)
             vwap = sum(price * volume for _, price, volume in selected) / total
             if offset <= selected[-1][0]:
-                ax.axhline(vwap, color="#fbbf24", linewidth=0.95, alpha=0.78,
-                           linestyle=(0, (5, 2)), zorder=4)
+                ax.plot([selected[0][0], selected[-1][0]], [vwap, vwap],
+                        color="#fbbf24", linewidth=0.95, alpha=0.78,
+                        linestyle=(0, (5, 2)), zorder=4)
                 drawn.append("SESSION VWAP")
     except (TypeError, ValueError, OverflowError):
         pass
@@ -582,6 +583,10 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
         # This is the active/pending plan chart: include the complete target ladder.
         for lv in [plan["entry"], plan["stop"], *[t["price"] for t in plan["targets"]]]:
             lo, hi = min(lo, lv), max(hi, lv)
+    # Keep nearby, CFD-aligned Gamma blocks in frame without allowing distant
+    # strikes to distort the technical price scale.
+    for gamma_level, _gex in _gamma_block_rows(parsed, float(current) - 30.0, float(current) + 30.0):
+        lo, hi = min(lo, gamma_level), max(hi, gamma_level)
     pad = max((hi - lo) * 0.10, 4.0)
     low, high = lo - pad, hi + pad
 
