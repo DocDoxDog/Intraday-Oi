@@ -99,8 +99,6 @@ def _draw_gamma_blocks(ax: Any, parsed: dict[str, Any], low: float, high: float)
             if band_high <= band_low:
                 continue
             ax.axhspan(band_low, band_high, color=fill, alpha=0.13, zorder=1)
-            ax.axhline(strike, color=edge, linewidth=0.85, alpha=0.78, zorder=2,
-                       linestyle=(0, (3, 2)))
             ax.axhline(band_low, color=edge, linewidth=0.55, alpha=0.42, zorder=2)
             ax.axhline(band_high, color=edge, linewidth=0.55, alpha=0.42, zorder=2)
             ax.text(
