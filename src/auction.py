@@ -60,6 +60,25 @@ def build_auction_profile(candles: list[dict[str, Any]] | None,
     ranked = sorted(profile.items(), key=lambda kv: kv[1], reverse=True)
     hvn = [p for p,v in ranked[:3]]
     lvn = [p for p,v in sorted(profile.items(), key=lambda kv: kv[1])[:3]]
+
+    # TPO counts price-range presence per bar; it is not traded volume.
+    tpo_ordered = sorted(tpo.items())
+    tpo_poc = max(tpo_ordered, key=lambda kv: kv[1])[0]
+    tpo_target = sum(tpo.values()) * value_area_pct
+    tpo_idx = next(i for i, item in enumerate(tpo_ordered) if item[0] == tpo_poc)
+    tpo_included = {tpo_poc}
+    tpo_left, tpo_right, tpo_acc = tpo_idx - 1, tpo_idx + 1, tpo[tpo_poc]
+    while tpo_acc < tpo_target and (tpo_left >= 0 or tpo_right < len(tpo_ordered)):
+        lv = tpo_ordered[tpo_left][1] if tpo_left >= 0 else -1
+        rv = tpo_ordered[tpo_right][1] if tpo_right < len(tpo_ordered) else -1
+        if tpo_right < len(tpo_ordered) and rv >= lv:
+            tpo_included.add(tpo_ordered[tpo_right][0]); tpo_acc += rv; tpo_right += 1
+        elif tpo_left >= 0:
+            tpo_included.add(tpo_ordered[tpo_left][0]); tpo_acc += lv; tpo_left -= 1
+        else:
+            break
+    tpo_hvn = [p for p, _ in sorted(tpo_ordered, key=lambda kv: kv[1], reverse=True)[:3]]
+    tpo_lvn = [p for p, _ in sorted(tpo_ordered, key=lambda kv: kv[1])[:3]]
     session_high = max(x["high"] for x in valid)
     session_low = min(x["low"] for x in valid)
     return {
@@ -71,6 +90,9 @@ def build_auction_profile(candles: list[dict[str, Any]] | None,
         "session_high":session_high,"session_low":session_low,
         "initial_balance": {"status":"APPROX_FIRST_60M","high":None,"low":None,"minutes":initial_balance_minutes},
         "tpo": [{"price":p,"count":tpo[p]} for p in sorted(tpo)],
+        "tpo_poc": tpo_poc, "tpo_vah": max(tpo_included), "tpo_val": min(tpo_included),
+        "tpo_hvn": tpo_hvn, "tpo_lvn": tpo_lvn,
+        "volume_profile_status": "BAR_VOLUME_PROXY" if total > 0 else "UNAVAILABLE",
         "limitations":["Profile is derived from OHLCV bars, not true tick-by-tick executed volume.",
                        "Initial Balance is metadata-only until session timestamps are mapped explicitly."],
     }
