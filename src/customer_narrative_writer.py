@@ -611,10 +611,6 @@ def _human_article(
         legacy_parts = [x for x in legacy_parts if x]
         if legacy_parts:
             state_line += " " + " ".join(legacy_parts[:2])
-    if "inventory ของ dealer จริง" not in " ".join(oi_lines):
-        oi_lines.append(
-            "OI บอกการเปลี่ยนสถานะได้ แต่ยังบอกไม่ได้ว่าใครซื้อหรือขาย และเราไม่เห็น inventory ของ dealer จริง"
-        )
     if canonical_evidence_present and not any("สภาพคล่อง" in x for x in context_lines):
         if gate in {"WAITING", "SWEEP_PENDING"}:
             context_lines.append("สภาพคล่องยังเป็น execution gate")
@@ -627,12 +623,8 @@ def _human_article(
             if f"ตอนนี้ราคาทองยังอยู่ในกรอบ {_f(support)}–{_f(resistance)}" not in state_line
             else ""
         )
-    if put_change is not None or call_change is not None:
-        if "ด้าน OI รอบนี้" not in state_line:
-            state_line += " ด้าน OI รอบนี้ใช้เป็นบริบทของโครงสร้าง"
-        state_line += " OI ยังบอกไม่ได้ว่าใครเป็นคนซื้อหรือขาย"
-    if gex is not None and gex < 0:
-        state_line += " Gamma เป็นลบ จึงต้องระวังการเร่งตัวเมื่อหลุดระดับสำคัญ"
+    # Keep the thesis paragraph focused on price; OI and Gamma are covered
+    # once in their dedicated sections below.
     if roll.get("roll_candidate"):
         state_line += " " + f"Expiry {front_code} → {next_code}: possible roll; ไม่ใช้เป็น direction เดี่ยว"
     if gate in {"WAITING", "SWEEP_PENDING"} and preferred == "SELL_SIDE_SWEEP":
@@ -647,13 +639,6 @@ def _human_article(
                 ) if x]
             )
         )
-    if "inventory ของ dealer จริง" not in state_line:
-        state_line += " เราไม่เห็น inventory ของ dealer จริง"
-    if "ในมุม dealer" not in state_line:
-        state_line += " ในมุม dealer การ hedge เป็นเพียง hypothesis ไม่ใช่หลักฐานว่าใครถือสถานะอะไร"
-    if "ความหมายของการเพิ่ม/ลด OI" not in state_line:
-        state_line += " ความหมายของการเพิ่ม/ลด OI ต้องอ่านร่วมกับราคาและตำแหน่ง strike"
-
     if support is not None and resistance is not None:
         decision_line = (
             f"สิ่งที่จะทำให้ผมเปลี่ยนมุมมองคือราคายืนเหนือ {_f(resistance)} แล้วอยู่ได้จริง "
@@ -667,10 +652,11 @@ def _human_article(
     news_text = _news_tail(parsed)
 
     sections = [
-        ("โครงสร้างราคาและโมเมนตัม", state_line + (f" ระดับสำคัญ: {' | '.join(levels_lines)}." if levels_lines else "")),
-        ("มุมมองออปชันและสถานะคงค้าง (OI)", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")),
-        ("Gamma / IV / Liquidity", " | ".join(context_lines)),
-        ("กลยุทธ์", " | ".join(action_lines) + " | " + decision_line),
+        ("ภาพตลาด", state_line + (f" ระดับที่ต้องจับตา: {' · '.join(levels_lines)}." if levels_lines else "")),
+        ("Options และ OI", " ".join(oi_lines) + (f" {oi_effect}" if oi_effect else "")
+         + " OI ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย และไม่ใช่ข้อมูล inventory ของ dealer."),
+        ("Gamma, IV และสภาพคล่อง", " · ".join(context_lines)),
+        ("แผนรับมือ", " · ".join(action_lines) + " · " + decision_line),
         ("", news_text),
     ]
     rendered_sections = []
