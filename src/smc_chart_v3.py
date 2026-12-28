@@ -130,7 +130,7 @@ def _draw_technical_overlays(ax: Any, history: list[dict[str, Any]], offset: int
     if not closes or any(value is None for value in closes):
         return
     prices = [float(value) for value in closes]
-    x = list(range(offset, len(history)))
+    x = list(range(0, len(history) - offset))
     drawn = []
     for period, label, color, width in (
         (50, "EMA 50", "#60a5fa", 1.05),
@@ -152,7 +152,7 @@ def _draw_technical_overlays(ax: Any, history: list[dict[str, Any]], offset: int
             mean = sum(window) / 20.0
             sd = statistics.pstdev(window)
             mid.append(mean); upper.append(mean + 2.0 * sd); lower.append(mean - 2.0 * sd)
-        bx = list(range(offset, len(history)))
+        bx = list(range(0, len(history) - offset))
         ax.plot(bx, mid[offset:], color="#94a3b8", linewidth=0.65, alpha=0.36, zorder=3)
         ax.plot(bx, upper[offset:], color="#94a3b8", linewidth=0.55, alpha=0.26,
                 linestyle=(0, (2, 3)), zorder=2)
@@ -180,7 +180,7 @@ def _draw_technical_overlays(ax: Any, history: list[dict[str, Any]], offset: int
             total = sum(item[2] for item in selected)
             vwap = sum(price * volume for _, price, volume in selected) / total
             if offset <= selected[-1][0]:
-                ax.plot([selected[0][0], selected[-1][0]], [vwap, vwap],
+                ax.plot([selected[0][0] - offset, selected[-1][0] - offset], [vwap, vwap],
                         color="#fbbf24", linewidth=0.95, alpha=0.78,
                         linestyle=(0, (5, 2)), zorder=4)
                 drawn.append("SESSION VWAP")
