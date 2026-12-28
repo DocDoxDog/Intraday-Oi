@@ -78,6 +78,10 @@ def load_plan_view(parsed: dict[str, Any]) -> dict[str, Any] | None:
         view = _from_state(state, "lifecycle")
         if view:
             return view
+        # An explicit lifecycle record is authoritative, including terminal
+        # states (TP/SL/CANCELLED). Do not resurrect a stale Git-ledger or
+        # pending setup after the lifecycle has closed.
+        return None
     try:
         data = json.loads(_ledger_path().read_text(encoding="utf-8"))
         if isinstance(data, dict):

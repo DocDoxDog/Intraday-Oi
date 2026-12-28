@@ -47,6 +47,44 @@ BOARD_SUB = {
 }
 
 
+def _draw_gamma_blocks(ax: Any, parsed: dict[str, Any], low: float, high: float) -> None:
+    """Draw validated per-strike GEX concentrations on the technique map."""
+    state = ((parsed.get("raw_series") or {}).get("market_state") or {})
+    gamma = state.get("gamma") or {}
+    rows = []
+    for row in gamma.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        strike = _n(row.get("strike_cfd"))
+        gex = _n(row.get("net_gex"))
+        if strike is not None and gex is not None and low <= strike <= high and gex != 0:
+            rows.append((strike, gex))
+    if not rows:
+        return
+
+    for positive, label, fill, edge in (
+        (True, "+GAMMA", "#22c55e", "#86efac"),
+        (False, "-GAMMA", "#ef4444", "#fca5a5"),
+    ):
+        selected = sorted(
+            ((strike, value) for strike, value in rows if (value > 0) is positive),
+            key=lambda item: abs(item[1]), reverse=True,
+        )[:3]
+        for strike, value in selected:
+            band_low, band_high = max(low, strike - 3.0), min(high, strike + 3.0)
+            if band_high <= band_low:
+                continue
+            ax.axhspan(band_low, band_high, color=fill, alpha=0.10, zorder=1)
+            ax.axhline(band_low, color=edge, linewidth=0.65, alpha=0.50, zorder=2)
+            ax.axhline(band_high, color=edge, linewidth=0.65, alpha=0.50, zorder=2)
+            ax.text(
+                -LEFT_MARGIN + 0.35, strike, f"{label} {_fmt(strike)}",
+                color=edge, fontsize=7.8, fontweight="bold", va="center", ha="left",
+                bbox=dict(boxstyle="round,pad=0.13", facecolor=BG, edgecolor=edge, alpha=0.92),
+                zorder=8,
+            )
+
+
 def _layers() -> set[str]:
     raw = os.getenv("OI_SMC_LAYERS", "").strip().lower()
     if not raw:
@@ -470,6 +508,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
     if profile:
         _draw_oi_overlay(ax, profile, low, high, current=current, frac=0.20, labels=False, alpha_scale=0.55)
 
+    _draw_gamma_blocks(ax, parsed, low, high)
     _draw_candles(ax, candles)
 
     if techniques:

@@ -505,9 +505,21 @@ def _gamma_state(parsed: dict[str, Any], history: dict[str, Any]) -> dict[str, A
             for item in (zones.get("negative_concentrations") or [])
             if isinstance(item, dict) and to_cfd(item.get("strike")) is not None
         ],
+        # Keep a validated per-strike series for chart renderers.  Never
+        # leak raw futures strikes into a CFD chart when the basis is unaligned.
+        "rows": [
+            {
+                "strike_futures": _num(row.get("strike")),
+                "strike_cfd": to_cfd(row.get("strike")),
+                "net_gex": _num(row.get("net_gex")),
+            }
+            for row in rows
+            if to_cfd(row.get("strike")) is not None
+        ],
         "acceleration_zones": [
             {"strike_futures": strike, "strike_cfd": to_cfd(strike), "gex_change": change}
             for strike, change in changes[:3]
+            if to_cfd(strike) is not None
         ],
     }
 

@@ -41,6 +41,19 @@ def _snapshot(captured_at, future, put, call, gex=-100.0, vol=20.0):
     }
 
 
+def test_gamma_state_exposes_only_basis_aligned_cfd_rows():
+    parsed = _snapshot("2026-10-02T13:00:00+00:00", 4300, 100, 200)
+    parsed.update({"cfd_price": 4297, "basis_diff": 3, "observed_at": "2026-10-02T13:00:00+00:00"})
+    enrich_market_state(parsed, {})
+    rows = parsed["raw_series"]["market_state"]["gamma"]["rows"]
+    assert rows
+    assert rows[0] == {"strike_futures": 4150.0, "strike_cfd": 4147.0, "net_gex": -50.0}
+
+    parsed["price_conversion"]["basis_aligned"] = False
+    enrich_market_state(parsed, {})
+    assert parsed["raw_series"]["market_state"]["gamma"]["rows"] == []
+
+
 def test_cfd_levels_are_normalized_from_futures():
     parsed = _snapshot("2026-10-02T13:00:00+00:00", 4300, 100, 200)
     parsed.update({"cfd_price": 4297, "basis_diff": 3, "observed_at": "2026-10-02T13:00:00+00:00"})
