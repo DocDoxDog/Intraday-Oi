@@ -296,3 +296,37 @@ def test_runtime_oi_pipeline_derives_delta_before_flow_hypotheses():
         == "OBSERVED_PATTERN_NOT_SIGNED_FLOW"
     )
     assert raw["oi_positioning"]["baseline"]["available"] is True
+
+
+def test_non_directional_oi_flow_labels_are_persisted_as_unknown_without_losing_evidence():
+    from src.supabase_client import _oi_flow_event_row
+
+    row = _oi_flow_event_row(
+        {
+            "strike": 3590,
+            "label": "OI_UNCHANGED",
+            "confidence": 0.0,
+            "evidence": ["call_oi_unchanged", "put_oi_unchanged"],
+            "limitations": ["OI does not identify the aggressor"],
+        },
+        snapshot_id=30,
+        contract="OGF7",
+    )
+
+    assert row["label"] == "UNKNOWN"
+    assert row["strike"] == 3590
+    assert row["evidence"] == [
+        "call_oi_unchanged", "put_oi_unchanged", {"source_classification": "OI_UNCHANGED"}
+    ]
+    assert any("OI_UNCHANGED" in item for item in row["limitations"])
+
+
+def test_supported_directional_oi_flow_label_is_preserved():
+    from src.supabase_client import _oi_flow_event_row
+
+    row = _oi_flow_event_row(
+        {"label": "SHORT_COVER", "evidence": [], "limitations": []},
+        snapshot_id=30,
+        contract="OGF7",
+    )
+    assert row["label"] == "SHORT_COVER"
