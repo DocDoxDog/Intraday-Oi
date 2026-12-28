@@ -1125,14 +1125,22 @@ def _draw_gamma_blocks(ax: Any, state: dict[str, Any], low: float, high: float) 
     positive = list(gamma.get("positive_concentrations") or [])
     negative = list(gamma.get("negative_concentrations") or [])
 
-    if not positive and not negative:
+    # Fall back independently per sign: one valid concentration side must
+    # not suppress the other side when the multi-expiry payload is partial.
+    need_positive = not positive
+    need_negative = not negative
+    if need_positive or need_negative:
         for row in gamma.get("rows") or []:
-            strike = _n(row.get("strike_cfd") or row.get("strike"))
+            if not isinstance(row, dict):
+                continue
+            strike = _n(row.get("strike_cfd"))
             gex = _n(row.get("net_gex"))
             if strike is None or gex is None or not low <= strike <= high:
                 continue
-            target = positive if gex > 0 else negative
-            target.append({"strike_cfd": strike, "aggregate_gex": gex})
+            if gex > 0 and need_positive:
+                positive.append({"strike_cfd": strike, "aggregate_gex": gex})
+            elif gex < 0 and need_negative:
+                negative.append({"strike_cfd": strike, "aggregate_gex": gex})
 
     for label, rows, fill, text_color in (
         ("+GAMMA", positive, GAMMA_POS_FILL, GAMMA_POS_SOFT),
