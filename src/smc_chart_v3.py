@@ -26,6 +26,7 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 from matplotlib.ticker import FuncFormatter, MultipleLocator
 
 from src import technique_engine as te
+from src.auction import build_auction_profile
 from src.plan_overlay import load_plan_view
 from src.tv_chart import (
     BG, DOWN, GRID, LEFT_MARGIN, FUTURE_SLOTS, MONO, MUTED, TEXT, UP,
@@ -190,6 +191,62 @@ def _draw_technical_overlays(ax: Any, history: list[dict[str, Any]], offset: int
                 color="#cbd5e1", fontsize=7.2, ha="right", va="top",
                 bbox=dict(boxstyle="round,pad=0.28", facecolor=BG,
                           edgecolor="#475569", alpha=0.88), zorder=15)
+
+
+
+def _draw_auction_profile(ax: Any, history: list[dict[str, Any]], low: float, high: float) -> None:
+    """Draw a latest-ICT-session TPO profile; never mislabel bar proxies as traded volume."""
+    if not history:
+        return
+    session_key = _ict_date(history[-1].get("datetime") or history[-1].get("time"))
+    session = [
+        row for row in history
+        if _ict_date(row.get("datetime") or row.get("time")) == session_key
+    ]
+    if len(session) < 2:
+        return
+    result = build_auction_profile(session, bin_size=0.5, value_area_pct=0.70)
+    if result.get("status") != "OK":
+        return
+    tpo = [
+        row for row in result.get("tpo", [])
+        if isinstance(row, dict) and low <= float(row.get("price", 0)) <= high
+    ]
+    if not tpo:
+        return
+    peak = max(float(row.get("count", 0)) for row in tpo) or 1.0
+    x0 = -LEFT_MARGIN + 0.35
+    max_width = min(4.8, LEFT_MARGIN * 0.48)
+    for row in tpo:
+        price, count = float(row["price"]), float(row["count"])
+        width = max_width * count / peak
+        ax.add_patch(Rectangle(
+            (x0, price - 0.20), width, 0.40,
+            facecolor="#64748b", edgecolor="none", alpha=0.25, zorder=1.1,
+        ))
+    levels = (
+        ("TPO POC", result.get("tpo_poc"), "#f8fafc", 1.25, "-"),
+        ("TPO VAH", result.get("tpo_vah"), "#38bdf8", 0.85, "--"),
+        ("TPO VAL", result.get("tpo_val"), "#38bdf8", 0.85, "--"),
+    )
+    for label, value, color, width, style in levels:
+        level = _n(value)
+        if level is None or not low <= level <= high:
+            continue
+        ax.axhline(level, color=color, linewidth=width, linestyle=style, alpha=0.78, zorder=2.2)
+        ax.text(
+            -LEFT_MARGIN + 0.45, level, f"{label} {_fmt(level)}",
+            color=color, fontsize=7.0, fontweight="bold", va="center", ha="left",
+            bbox=dict(boxstyle="round,pad=0.12", facecolor=BG, edgecolor=color, alpha=0.88),
+            zorder=9,
+        )
+    # TPO counts are time-at-price proxies, not exchange volume.
+    ax.text(
+        0.012, 0.985, f"AUCTION · TPO · {len(session)} BARS",
+        transform=ax.transAxes, color="#94a3b8", fontsize=7.0, va="top", ha="left",
+        bbox=dict(boxstyle="round,pad=0.20", facecolor=BG, edgecolor="#475569", alpha=0.88),
+        zorder=16,
+    )
 
 
 def _layers() -> set[str]:
@@ -619,6 +676,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
     if profile:
         _draw_oi_overlay(ax, profile, low, high, current=current, frac=0.20, labels=False, alpha_scale=0.55)
 
+    _draw_auction_profile(ax, history, low, high)
     _draw_gamma_blocks(ax, parsed, low, high)
     _draw_candles(ax, candles)
     _draw_technical_overlays(ax, history, off)
