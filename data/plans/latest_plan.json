@@ -1,37 +1,37 @@
 {
   "record_type": "trade_plan_snapshot",
   "schema_version": 2,
-  "recorded_at_utc": "2026-12-28T01:02:49.636198+00:00",
-  "source_observed_at": "2026-12-28T01:02:49.636198+00:00",
-  "source_retrieved_at": "2026-12-28T01:02:49.636198+00:00",
-  "price_source_timestamp": "2026-12-28T01:01:00+00:00",
+  "recorded_at_utc": "2026-12-28T01:17:50.226262+00:00",
+  "source_observed_at": "2026-12-28T01:17:50.226262+00:00",
+  "source_retrieved_at": "2026-12-28T01:17:50.226262+00:00",
+  "price_source_timestamp": "2026-12-28T01:16:00+00:00",
   "cfd_equivalent_source": "futures_minus_stabilized_basis",
-  "cfd_equivalent_at_delivery": 3637.63406,
+  "cfd_equivalent_at_delivery": 3630.08009,
   "cfd_basis_at_analysis": null,
-  "price_refresh_status": "PRICE_MOVED",
+  "price_refresh_status": "PRICE_MOVED_PLAN_VALID",
   "delivery_price_snapshot": {
-    "snapshot_id": "4d7b1cf992ffd60df1a6",
+    "snapshot_id": "eebf1582b7ed8edbac87",
     "instrument": "XAUUSD_CANONICAL_MARKET_PRICE",
     "symbol": "XAU/USD",
     "source": "twelve_data",
     "source_endpoint": "time_series",
-    "price": 3637.63406,
-    "analysis_cfd_price": 3632.20609,
-    "market_timestamp": "2026-12-28T01:03:00+00:00",
-    "received_at": "2026-12-28T01:04:25.565710+00:00",
-    "quality_status": "MOVED_AFTER_ANALYSIS",
+    "price": 3630.08009,
+    "analysis_cfd_price": 3634.1681,
+    "market_timestamp": "2026-12-28T01:18:00+00:00",
+    "received_at": "2026-12-28T01:19:32.053667+00:00",
+    "quality_status": "FRESH",
     "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE"
   },
-  "spot_reference_price_at_delivery": 3637.63406,
-  "spot_reference_timestamp": "2026-12-28T01:03:00+00:00",
+  "spot_reference_price_at_delivery": 3630.08009,
+  "spot_reference_timestamp": "2026-12-28T01:18:00+00:00",
   "spot_reference_source": "twelve_data",
-  "spot_reference_quality": "MOVED_AFTER_ANALYSIS",
-  "market_price_snapshot_id": "4d7b1cf992ffd60df1a6",
-  "live_cfd_at_delivery": 3637.63406,
-  "future_price_at_snapshot": 3633.3,
-  "contract": "Gold (OG|GC) OGF7 (0.73 DTE) vs 3633.3 (-13.4) - Open Interest",
+  "spot_reference_quality": "FRESH",
+  "market_price_snapshot_id": "eebf1582b7ed8edbac87",
+  "live_cfd_at_delivery": 3630.08009,
+  "future_price_at_snapshot": 3656.1,
+  "contract": "Gold (OG|GC) OGF7 (0.72 DTE) vs 3656.1 (+9.4) - Open Interest",
   "plan_id": null,
-  "status": "WAIT",
+  "status": "PENDING",
   "order_type": null,
   "route": "BEARISH",
   "side": null,
@@ -42,29 +42,28 @@
   "tp3": null,
   "tp4": null,
   "rr": null,
-  "skip_reason": "PRICE_MOVED_AFTER_ANALYSIS",
+  "skip_reason": null,
   "market_bias": "BEARISH",
-  "trade_permission": "WAIT_PRICE_REVALIDATION",
-  "publication_reason": "PRIMARY_ROUTE",
+  "trade_permission": "ACTIVE_TRADE_MANAGEMENT",
+  "publication_reason": "ACTIVE_TRADE_LOCKED",
   "primary_setup": {
-    "route": "SELL_REJECTION",
+    "route": "SELL_RESISTANCE_LIMIT",
     "side": "SHORT",
-    "state": "WAIT",
-    "strategy": "REVERSAL / FAILED_RETEST",
+    "state": "PENDING",
     "order_type": "SELL_LIMIT",
-    "trigger": null,
-    "entry_reference": null,
-    "stop": null,
-    "targets": [],
-    "rr": [],
-    "risk_plan_status": "WARNING",
-    "pending_order_ready": false,
-    "execution_ready": false
+    "entry": 3641.90898,
+    "stop": 3649.90898,
+    "targets": [
+      3628.05814
+    ],
+    "rr": [
+      1.73
+    ]
   },
   "alternative_setup": {
     "route": "BUY_BREAKOUT",
     "side": "LONG",
-    "state": "WAIT",
+    "state": "WAIT_LIQUIDITY_SWEEP",
     "strategy": "BREAKOUT_RETEST",
     "order_type": "BUY_STOP",
     "trigger": null,
@@ -80,7 +79,7 @@
     {
       "route": "BUY_BREAKOUT",
       "side": "LONG",
-      "state": "WAIT",
+      "state": "WAIT_LIQUIDITY_SWEEP",
       "strategy": "BREAKOUT_RETEST",
       "order_type": "BUY_STOP",
       "trigger": null,
@@ -95,34 +94,34 @@
     {
       "route": "BUY_SUPPORT",
       "side": "LONG_SUPPORT",
-      "state": "WAIT",
+      "state": "WAIT_LIQUIDITY_SWEEP",
       "strategy": "REVERSAL",
       "order_type": "BUY_LIMIT",
-      "trigger": 3623.90609,
-      "entry_reference": 3623.90609,
-      "stop": 3618.90609,
+      "trigger": 3628.0681,
+      "entry_reference": 3628.0681,
+      "stop": 3623.0681,
       "targets": [
-        3624.36832,
-        3625.34627,
-        3625.82975,
-        3628.05814,
-        3631.87332
+        3642.90898,
+        3648.00158,
+        3653.0681,
+        3668.0681,
+        3703.0681
       ],
       "rr": [
-        0.09,
-        0.29,
-        0.38,
-        0.83,
-        1.59
+        2.97,
+        3.99,
+        5.0,
+        8.0,
+        15.0
       ],
-      "risk_plan_status": "WARNING",
+      "risk_plan_status": "PASS",
       "pending_order_ready": true,
       "execution_ready": false
     },
     {
       "route": "SELL_REJECTION",
       "side": "SHORT",
-      "state": "WAIT",
+      "state": "WAIT_LIQUIDITY_SWEEP",
       "strategy": "REVERSAL / FAILED_RETEST",
       "order_type": "SELL_LIMIT",
       "trigger": null,
@@ -137,22 +136,24 @@
     {
       "route": "SELL_BREAKDOWN",
       "side": "SHORT",
-      "state": "WAIT",
+      "state": "WAIT_LIQUIDITY_SWEEP",
       "strategy": "BREAKOUT_RETEST",
       "order_type": "SELL_STOP",
-      "trigger": 3623.90609,
-      "entry_reference": 3623.90609,
-      "stop": 3628.90609,
+      "trigger": 3628.0681,
+      "entry_reference": 3628.0681,
+      "stop": 3633.0681,
       "targets": [
-        3598.90609
+        3622.77387,
+        3622.58978
       ],
       "rr": [
-        5.0
+        1.06,
+        1.1
       ],
       "risk_plan_status": "PASS",
       "pending_order_ready": true,
       "execution_ready": false
     }
   ],
-  "active_trade_status": null
+  "active_trade_status": "PENDING"
 }
