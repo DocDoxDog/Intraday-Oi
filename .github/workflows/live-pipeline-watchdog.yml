@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+  # Immediately validate the recovery watchdog when its own logic changes.
+  # Path filters prevent the live scrape's archive commits from causing loops.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/live-pipeline-watchdog.yml"
+      - "scripts/check_live_pipeline_heartbeat.py"
 
 permissions:
   actions: read
