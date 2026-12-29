@@ -654,7 +654,11 @@ def send(
                     sent_messages,
                     " | ".join(photo_failures) if photo_failures else None,
                 )
-            if recipient_success_callback and (not photo_requested or not photo_failures):
+            # The notification cooldown tracks successful delivery of the
+            # text analysis/plan, not completion of every optional chart. A
+            # missing screenshot must remain PARTIAL in the audit, but must not
+            # cause the same text report to be resent on every heartbeat.
+            if recipient_success_callback and sent_messages > 0:
                 try:
                     recipient_success_callback(cid)
                 except Exception as callback_error:
