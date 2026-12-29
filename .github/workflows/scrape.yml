@@ -334,8 +334,8 @@ jobs:
               git fetch origin main
               if ! git rebase origin/main; then
                 git rebase --abort || true
-                echo "::error::Archive commit conflicts with newer main changes; refusing to overwrite them."
-                exit 1
+                echo "::warning::GitHub archive commit conflicts with a newer main update; leaving main untouched. Live analysis and Supabase persistence remain authoritative. The archive will be retried from the next heartbeat."
+                exit 0
               fi
               if git push origin HEAD:main; then
                 pushed=true
@@ -344,8 +344,7 @@ jobs:
               echo "Archive push raced with another main update (attempt $attempt/3); retrying after fetch/rebase"
             done
             if [ "$pushed" != "true" ]; then
-              echo "::error::Could not push archive commit after 3 fetch/rebase attempts."
-              exit 1
+              echo "::warning::Could not publish the optional GitHub archive after 3 fetch/rebase attempts. No force-push was attempted; live analysis and Supabase persistence remain authoritative."
             fi
           fi
 
