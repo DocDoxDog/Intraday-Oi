@@ -832,6 +832,21 @@ def enrich_market_state(parsed: dict[str, Any], history: dict[str, Any] | None =
 
     state["liquidity"] = build_liquidity_context(state)
 
+    # Completed-M15 Auction context shares the canonical Twelve Data price
+    # coordinate. It is descriptive only and does not alter decision authority.
+    from src.auction import build_auction_context
+    m15_rows = (technical.get("ohlcv") or {}).get("m15") or []
+    state["auction"]["intraday_tpo"] = build_auction_context(
+        m15_rows if isinstance(m15_rows, list) else [],
+        current_price=_num((state.get("price") or {}).get("cfd")),
+        observed_at=state.get("observed_at"),
+    )
+
+    # Gamma/auction/liquidity proximity is a confluence map, never a directional
+    # vote. Options strikes are excluded unless price-basis alignment is proven.
+    from src.gamma_liquidity_engine import build_gamma_liquidity_context
+    state["gamma_liquidity"] = build_gamma_liquidity_context(state)
+
     # Evidence/data-quality metadata is attached only after the canonical state
     # exists and the deterministic regime/decision/liquidity layers are present.
     from src.data_health import build_data_health
