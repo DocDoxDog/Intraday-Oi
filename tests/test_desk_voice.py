@@ -267,7 +267,7 @@ def test_desk_note_uses_institutional_sections_and_removes_repeated_llm_boilerpl
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "raw_series": {
             "strike_rows": [
-                {"strike": 3560, "oiPutChange": 63},
+                {"strike": 3570, "oiPutChange": 63},
                 {"strike": 3610, "oiPutChange": 42},
             ],
             "market_state": {
