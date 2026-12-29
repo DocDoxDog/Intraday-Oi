@@ -166,3 +166,55 @@ def test_thesis_prefers_observed_wall_rejection_over_generic_range_text():
     assert "3,771.13" in out["primary_thesis"]
     assert "ไม่ผ่าน" in out["primary_thesis"]
     assert out["key_level"]["side"] == "RESISTANCE"
+
+
+def test_auction_acceptance_above_value_is_a_contradiction_to_bearish_thesis():
+    state = _state(
+        bias="BEARISH",
+        tactical="BEARISH_ALIGNED",
+        h4="bearish",
+        h1="bearish",
+        m15="bearish",
+        m5="bearish",
+    )
+    state["auction"] = {"intraday_tpo": {
+        "status": "VALID",
+        "condition": "ACCEPTANCE_ABOVE_VALUE",
+        "val": 3855.0, "vah": 3865.0, "poc": 3860.0,
+        "read": "ปิดเหนือ Value Area ต่อเนื่อง 2 แท่ง",
+    }}
+    state["gamma_liquidity"] = {
+        "status": "VALID",
+        "strongest_cluster": {
+            "mid": 3865.5, "domain_count": 3,
+            "domains": ["AUCTION", "LIQUIDITY", "OPTIONS"],
+            "levels": [{"name": "TPO VAH"}, {"name": "CALL WALL"}],
+        },
+    }
+
+    out = build_market_thesis(state)
+
+    assert any("สวนกับ thesis ขาลง" in item for item in out["contradictions"])
+    assert any("TPO Value Area" in item for item in out["evidence"])
+    assert any("หลายชุดมาซ้อนกัน" in item for item in out["evidence"])
+    assert out["execution_state"] == "WAIT_TRIGGER"
+
+
+def test_unavailable_or_unaligned_options_context_never_becomes_gamma_liquidity_evidence():
+    state = _state()
+    state["auction"] = {"intraday_tpo": {"status": "VALID", "condition": "BALANCE_IN_VALUE",
+                                          "val": 3850.0, "vah": 3900.0, "poc": 3875.0}}
+    state["gamma_liquidity"] = {
+        "status": "VALID",
+        "options_comparable": False,
+        "strongest_cluster": {
+            "mid": 3875.0, "domain_count": 2,
+            "domains": ["AUCTION", "LIQUIDITY"],
+            "levels": [{"name": "TPO POC"}, {"name": "INTERNAL HIGH"}],
+        },
+    }
+
+    out = build_market_thesis(state)
+    phrase = " ".join(out["evidence"])
+    assert "Options" not in phrase
+    assert "AUCTION + Liquidity" in phrase or "Auction + Liquidity" in phrase
