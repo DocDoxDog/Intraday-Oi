@@ -21,7 +21,7 @@ from src.decision_object import (
 )
 from src.market_state import desk_note_schedule
 from src.telegram_delivery import post_json_with_retry, post_multipart_with_retry
-from src.recipient_memory import forget_cached_chat_id
+from src.recipient_memory import forget_cached_chat_id, quarantine_chat_id
 
 
 TELEGRAM_API = "https://api.telegram.org/bot{token}/sendMessage"
@@ -284,10 +284,14 @@ def _quarantine_recipient(chat_id: str, exc: Exception) -> bool:
     if not _is_permanent_recipient_error(exc):
         return False
     try:
+        # Write the persistent quarantine record explicitly before pruning the
+        # degraded recipient cache. The same absolute path is used by Actions
+        # to encrypt/cache the record between ephemeral runners.
+        persisted = quarantine_chat_id(chat_id)
         changed = forget_cached_chat_id(chat_id)
         print(
             "🧹 Telegram recipient quarantined after permanent API rejection "
-            f"(cache_removed={changed}) reason={type(exc).__name__}",
+            f"(persisted={persisted}, cache_removed={changed}) reason={type(exc).__name__}",
             flush=True,
         )
     except Exception as cleanup_error:

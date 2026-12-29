@@ -676,3 +676,28 @@ def test_empty_trade_plan_does_not_block_telegram_chart_delivery(monkeypatch):
     ]
     assert len(sent_photos) == 4
     assert audits == [("SENT", "123", 1, None)]
+
+
+
+def test_permanent_telegram_rejection_persists_cross_runner_quarantine(monkeypatch, tmp_path):
+    from src import telegram
+    from src.recipient_memory import load_quarantined_chat_ids
+
+    cache_path = tmp_path / "recipients.json"
+    quarantine_path = tmp_path / "telegram_recipient_quarantine.json"
+    monkeypatch.setenv("OI_TELEGRAM_RECIPIENT_CACHE_PATH", str(cache_path))
+    monkeypatch.setenv("OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH", str(quarantine_path))
+
+    from src.recipient_memory import save_authorized_chat_ids
+    save_authorized_chat_ids(["123456789", "987654321"], path=cache_path)
+
+    assert telegram._quarantine_recipient(
+        "123456789", RuntimeError("Telegram API HTTP 400: Bad Request: chat not found")
+    )
+
+    assert quarantine_path.exists()
+    assert "123456789" in load_quarantined_chat_ids(path=quarantine_path)
+    assert "987654321" not in load_quarantined_chat_ids(path=quarantine_path)
+
+    from src.recipient_memory import load_cached_chat_ids
+    assert load_cached_chat_ids(path=cache_path, max_age_hours=168) == ["987654321"]
