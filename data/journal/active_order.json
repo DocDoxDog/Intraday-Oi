@@ -1,6 +1,6 @@
 {
   "plan_id": "3af5e6e5-adfd-4850-a743-979f49720536",
-  "status": "TP4",
+  "status": "BREAKEVEN",
   "execution_mode": "OHLC_TRIGGER_PROXY",
   "broker_confirmed": false,
   "order_type": "SELL_LIMIT",
@@ -39,17 +39,17 @@
       "hit_at": "2026-12-28T02:30:00+00:00"
     }
   ],
-  "current_price": 3609.5389,
+  "current_price": 3614.69826,
   "unrealized_r": null,
-  "mfe_points": 19.2127,
+  "mfe_points": 1.3453,
   "mae_points": 0.0,
-  "mfe_r": 3.842532,
+  "mfe_r": 0.26905,
   "mae_r": 0.0,
   "regime_snapshot": {
-    "gamma": -19865327.465253156,
+    "gamma": -20024501.353719782,
     "vanna": "NEUTRAL",
     "charm": "CHARM_PINNING",
     "basis_z": null
   },
-  "updated_at_utc": "2026-12-29T01:23:05.408686+00:00"
+  "updated_at_utc": "2026-12-29T01:33:01.310704+00:00"
 }

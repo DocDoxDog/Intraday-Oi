@@ -1,33 +1,33 @@
 {
   "record_type": "trade_plan_snapshot",
   "schema_version": 2,
-  "recorded_at_utc": "2026-12-29T01:23:05.408686+00:00",
-  "source_observed_at": "2026-12-29T01:23:05.408686+00:00",
-  "source_retrieved_at": "2026-12-29T01:23:05.408686+00:00",
-  "price_source_timestamp": "2026-12-29T01:22:00+00:00",
+  "recorded_at_utc": "2026-12-29T01:33:01.310704+00:00",
+  "source_observed_at": "2026-12-29T01:33:01.310704+00:00",
+  "source_retrieved_at": "2026-12-29T01:33:01.310704+00:00",
+  "price_source_timestamp": "2026-12-29T01:31:00+00:00",
   "cfd_equivalent_source": "futures_minus_stabilized_basis",
-  "cfd_equivalent_at_delivery": 3609.5389,
+  "cfd_equivalent_at_delivery": 3614.69826,
   "cfd_basis_at_analysis": null,
-  "price_refresh_status": "REFRESHED",
+  "price_refresh_status": "PRICE_MOVED_PLAN_VALID",
   "delivery_price_snapshot": {
-    "snapshot_id": "e2dddaf771a49679792d",
+    "snapshot_id": "978bd7198eca3a9bec21",
     "instrument": "XAUUSD_CANONICAL_MARKET_PRICE",
     "symbol": "XAU/USD",
     "source": "twelve_data",
     "source_endpoint": "time_series",
-    "price": 3609.5389,
-    "analysis_cfd_price": 3608.64791,
-    "market_timestamp": "2026-12-29T01:23:00+00:00",
-    "received_at": "2026-12-29T01:24:32.092569+00:00",
+    "price": 3614.69826,
+    "analysis_cfd_price": 3611.80734,
+    "market_timestamp": "2026-12-29T01:33:00+00:00",
+    "received_at": "2026-12-29T01:34:24.870729+00:00",
     "quality_status": "FRESH",
     "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE"
   },
-  "spot_reference_price_at_delivery": 3609.5389,
-  "spot_reference_timestamp": "2026-12-29T01:23:00+00:00",
+  "spot_reference_price_at_delivery": 3614.69826,
+  "spot_reference_timestamp": "2026-12-29T01:33:00+00:00",
   "spot_reference_source": "twelve_data",
   "spot_reference_quality": "FRESH",
-  "market_price_snapshot_id": "e2dddaf771a49679792d",
-  "live_cfd_at_delivery": 3609.5389,
+  "market_price_snapshot_id": "978bd7198eca3a9bec21",
+  "live_cfd_at_delivery": 3614.69826,
   "future_price_at_snapshot": 3607,
   "contract": "Gold (OG|GC) G5TZ6 (0.71 DTE) vs 3607 (+3.9) - Open Interest",
   "plan_id": null,
@@ -52,22 +52,22 @@
     "state": "WAIT_LIQUIDITY_SWEEP",
     "strategy": "REVERSAL / FAILED_RETEST",
     "order_type": "SELL_LIMIT",
-    "trigger": 3621.64791,
-    "entry_reference": 3621.64791,
-    "stop": 3626.64791,
+    "trigger": 3624.80734,
+    "entry_reference": 3624.80734,
+    "stop": 3629.80734,
     "targets": [
       3614.41428,
       3613.30193,
-      3605.4131,
-      3604.37739,
-      3601.64791
+      3611.72593,
+      3610.23864,
+      3606.74492
     ],
     "rr": [
-      1.45,
-      1.67,
-      3.25,
-      3.45,
-      4.0
+      2.08,
+      2.3,
+      2.62,
+      2.91,
+      3.61
     ],
     "risk_plan_status": "PASS",
     "pending_order_ready": true,
@@ -79,14 +79,14 @@
     "state": "WAIT_LIQUIDITY_SWEEP",
     "strategy": "BREAKOUT_RETEST",
     "order_type": "BUY_STOP",
-    "trigger": 3621.64791,
-    "entry_reference": 3621.64791,
-    "stop": 3616.64791,
+    "trigger": 3624.80734,
+    "entry_reference": 3624.80734,
+    "stop": 3619.80734,
     "targets": [
-      3651.64791,
-      3676.64791,
-      3701.64791,
-      3726.64791
+      3654.80734,
+      3679.80734,
+      3704.80734,
+      3729.80734
     ],
     "rr": [
       6.0,
@@ -105,14 +105,14 @@
       "state": "WAIT_LIQUIDITY_SWEEP",
       "strategy": "BREAKOUT_RETEST",
       "order_type": "BUY_STOP",
-      "trigger": 3621.64791,
-      "entry_reference": 3621.64791,
-      "stop": 3616.64791,
+      "trigger": 3624.80734,
+      "entry_reference": 3624.80734,
+      "stop": 3619.80734,
       "targets": [
-        3651.64791,
-        3676.64791,
-        3701.64791,
-        3726.64791
+        3654.80734,
+        3679.80734,
+        3704.80734,
+        3729.80734
       ],
       "rr": [
         6.0,
@@ -130,22 +130,22 @@
       "state": "WAIT_LIQUIDITY_SWEEP",
       "strategy": "REVERSAL",
       "order_type": "BUY_LIMIT",
-      "trigger": 3601.64791,
-      "entry_reference": 3601.64791,
-      "stop": 3596.64791,
+      "trigger": 3604.80734,
+      "entry_reference": 3604.80734,
+      "stop": 3599.80734,
       "targets": [
-        3604.37739,
         3605.4131,
-        3613.30193,
-        3614.41428,
-        3621.64791
+        3606.74492,
+        3610.23864,
+        3611.72593,
+        3613.30193
       ],
       "rr": [
-        0.55,
-        0.75,
-        2.33,
-        2.55,
-        4.0
+        0.12,
+        0.39,
+        1.09,
+        1.38,
+        1.7
       ],
       "risk_plan_status": "WARNING",
       "pending_order_ready": true,
@@ -157,22 +157,22 @@
       "state": "WAIT_LIQUIDITY_SWEEP",
       "strategy": "REVERSAL / FAILED_RETEST",
       "order_type": "SELL_LIMIT",
-      "trigger": 3621.64791,
-      "entry_reference": 3621.64791,
-      "stop": 3626.64791,
+      "trigger": 3624.80734,
+      "entry_reference": 3624.80734,
+      "stop": 3629.80734,
       "targets": [
         3614.41428,
         3613.30193,
-        3605.4131,
-        3604.37739,
-        3601.64791
+        3611.72593,
+        3610.23864,
+        3606.74492
       ],
       "rr": [
-        1.45,
-        1.67,
-        3.25,
-        3.45,
-        4.0
+        2.08,
+        2.3,
+        2.62,
+        2.91,
+        3.61
       ],
       "risk_plan_status": "PASS",
       "pending_order_ready": true,
@@ -184,21 +184,21 @@
       "state": "WAIT_LIQUIDITY_SWEEP",
       "strategy": "BREAKOUT_RETEST",
       "order_type": "SELL_STOP",
-      "trigger": 3601.64791,
-      "entry_reference": 3601.64791,
-      "stop": 3606.64791,
+      "trigger": 3604.80734,
+      "entry_reference": 3604.80734,
+      "stop": 3609.80734,
       "targets": [
         3596.56876,
         3595.13197
       ],
       "rr": [
-        1.02,
-        1.3
+        1.65,
+        1.94
       ],
       "risk_plan_status": "PASS",
       "pending_order_ready": true,
       "execution_ready": false
     }
   ],
-  "active_trade_status": "TP4"
+  "active_trade_status": "BREAKEVEN"
 }
