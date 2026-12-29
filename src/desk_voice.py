@@ -391,6 +391,11 @@ def _wall_reaction_paragraph(inputs: dict[str, Any]) -> str:
 
 
 def render_desk_note(decision: Any) -> str:
+    """Render a compact, evidence-led institutional desk note.
+
+    The renderer is presentation-only: it consumes the canonical decision
+    object and never recalculates or authorizes an execution plan.
+    """
     spot = _n(decision.telemetry.get("cfd"))
     low = _n(decision.price_structure.get("range_low"))
     high = _n(decision.price_structure.get("range_high"))
@@ -400,101 +405,133 @@ def render_desk_note(decision: Any) -> str:
     call_wall = _n(options.get("call_wall"))
     put_wall = _n(options.get("put_wall"))
     net_gex = _n(options.get("net_gex"))
-    gamma_regime = str(options.get("gamma_regime") or "ยังไม่ยืนยัน")
-    head = f"📈 <b>XAUUSD MARKET BRIEF — {decision.as_of_ict} ICT</b>"
+    gamma_regime = str(options.get("gamma_regime") or "UNCONFIRMED")
+    head = f"<b>XAUUSD | INSTITUTIONAL DESK NOTE</b> · {decision.as_of_ict} ICT"
 
     if decision.data_truth != "FRESH":
         return "\n\n".join([head, *render_stale_snapshot_context(decision)])
     if spot is None:
-        return f"{head}\n\nรอบนี้ไม่มีราคาที่ผ่านการตรวจสอบ จึงยังไม่ประเมินทิศทางหรือระดับราคา"
+        return f"{head}\n\n<b>DATA STATUS</b> · ไม่มีราคาอ้างอิงที่ผ่านการตรวจสอบ รอบนี้งดสรุป Bias และระดับราคา"
 
     bias = read_bias(decision)
     side_text = {
-        "UP": "โครงสร้างระยะสั้นเอนขึ้น",
-        "DOWN": "โครงสร้างระยะสั้นเอนลง",
-        "BOTH": "โครงสร้างระยะสั้นยังไม่ให้ฝั่งนำชัดเจน",
-    }.get(bias["side"], "ทิศทางยังสรุปไม่ได้")
-    location = f"ราคา CFD ล่าสุดอยู่ที่ {_p(spot)}"
+        "UP": "BULLISH",
+        "DOWN": "BEARISH",
+        "BOTH": "NEUTRAL / TWO-WAY",
+    }.get(bias["side"], "UNRESOLVED")
+    trend = inputs.get("trends") or {}
+    h4 = str(trend.get("h4") or "n/a").upper()
+    h1 = str(trend.get("h1") or "n/a").upper()
+    m15 = str(trend.get("m15") or "n/a").upper()
+    m5 = str(trend.get("m5") or "n/a").upper()
+
+    market = f"<b>MARKET</b> · CFD {_p(spot)}"
     if low is not None and high is not None and low < high:
-        location += f" ภายในกรอบ {_p(low)}–{_p(high)}"
+        market += f" · Range {_p(low)}–{_p(high)}"
+    market += f" · Desk bias <b>{side_text}</b> · H4 {h4} / H1 {h1} / M15 {m15} / M5 {m5}"
 
-    paragraphs = [
-        head,
-        f"{location}. {side_text} โดยน้ำหนักหลักมาจาก H4/H1 และการยืนยันใน M15/M5 ไม่ใช้การแกว่งเพียงแท่งเดียวเปลี่ยน Bias.",
-        _price_path_paragraph(inputs),
-        _wall_reaction_paragraph(inputs),
-    ]
+    sections = [head, market]
+    journey = _price_path_paragraph(inputs)
+    if journey and not journey.startswith("ข้อมูล M1"):
+        sections.append(f"<b>PRICE ACTION</b> · {journey}")
+    elif journey:
+        sections.append(f"<b>PRICE ACTION</b> · {journey}")
 
-    wall_levels = []
-    if put_wall is not None:
-        wall_levels.append(f"Put Wall {_p(put_wall)}")
-    if call_wall is not None:
-        wall_levels.append(f"Call Wall {_p(call_wall)}")
-    if wall_levels:
-        paragraphs.append("ระดับ Options ที่กำลังประกบราคา: " + " · ".join(wall_levels) + ".")
-
-    gamma_parts = []
-    if flip is not None:
-        relation = "เหนือ" if spot >= flip else "ใต้"
-        gamma_parts.append(f"ราคา CFD อยู่{relation} Gamma Flip {_p(flip)}")
+    gamma_parts = [f"Regime {gamma_regime}"]
     if net_gex is not None:
         gamma_parts.append(f"Net GEX {net_gex / 1_000_000:+.2f}M USD")
-    if gamma_parts:
-        mechanism = (
-            "ภายใต้สมมติฐาน Dealer-Gamma ของโมเดล Positive Gamma มักสัมพันธ์กับแรง Hedge ที่หน่วงการเคลื่อนไหว "
-            "ส่วน Negative Gamma อาจเพิ่มการเร่งตัวเมื่อราคาเคลื่อนออกจากโซนสำคัญ"
-        )
-        paragraphs.append(
-            " / ".join(gamma_parts) + f" และ Gamma Regime ถูกจัดเป็น {gamma_regime}. "
-            + mechanism + "; ค่านี้เป็นแบบจำลอง ไม่ใช่การเห็น Inventory ของ Dealer โดยตรง."
-        )
+    if flip is not None:
+        relation = "above" if spot >= flip else "below"
+        gamma_parts.append(f"Flip {_p(flip)} ({relation})")
+    if put_wall is not None:
+        gamma_parts.append(f"Put Wall {_p(put_wall)}")
+    if call_wall is not None:
+        gamma_parts.append(f"Call Wall {_p(call_wall)}")
+    if len(gamma_parts) > 1:
+        sections.append("<b>OPTIONS / GAMMA</b> · " + " · ".join(gamma_parts))
     else:
-        paragraphs.append("ข้อมูล Gamma/Flip ยังไม่ครบพอจะอธิบายกลไก Hedge รอบราคาปัจจุบัน จึงไม่นำมาใช้ยืนยัน Bias.")
+        sections.append("<b>OPTIONS / GAMMA</b> · ระดับ Gamma ยังไม่ครบ ไม่ใช้เป็นตัวชี้นำ Bias")
+
+    reaction = _wall_reaction_paragraph(inputs)
+    if reaction and not reaction.startswith("ยังไม่มีปฏิกิริยา"):
+        sections.append(f"<b>WALL RESPONSE</b> · {reaction}")
 
     auction = inputs.get("auction") or {}
-    if auction.get("status") == "VALID":
-        auction_line = (
-            f"TPO Value Area {_p(_n(auction.get('val')))}–{_p(_n(auction.get('vah')))} "
-            f"· POC {_p(_n(auction.get('poc')))}"
-        )
-        auction_line += f" · {auction.get('read') or 'ยังไม่มีข้อสรุป'}"
-        paragraphs.append(auction_line + ".")
+    if str(auction.get("status") or "").upper() == "VALID":
+        val, vah, poc = (_n(auction.get(k)) for k in ("val", "vah", "poc"))
+        levels = []
+        if val is not None and vah is not None:
+            levels.append(f"Value {_p(val)}–{_p(vah)}")
+        if poc is not None:
+            levels.append(f"POC {_p(poc)}")
+        condition = str(auction.get("condition") or "UNCLASSIFIED").replace("_", " ")
+        auction_line = " · ".join([*levels, condition])
+        read = str(auction.get("read") or "").strip()
+        if read:
+            auction_line += f" · {read}"
+        sections.append("<b>AUCTION</b> · " + auction_line)
         matches = auction.get("confluence") or []
         if matches:
             match = matches[0]
-            domains = " + ".join(str(item).replace("_", " ").title() for item in (match.get("domains") or []))
+            domains = " + ".join(
+                str(item).replace("_", " ").title()
+                for item in (match.get("domains") or [])
+            )
             labels = ", ".join(
-                str(item.get("name")) for item in (match.get("levels") or [])[:4]
+                str(item.get("name")) for item in (match.get("levels") or [])[:3]
                 if isinstance(item, dict) and item.get("name")
             )
-            paragraphs.append(
-                f"มีระดับ {domains} ซ้อนกันบริเวณ {_p(_n(match.get('mid')))}"
-                + (f" ({labels})" if labels else "")
-                + f" · ครอบคลุม {match.get('domain_count')} domains; เป็นบริเวณเฝ้าระวัง ไม่ใช่สัญญาณเข้า"
-            )
+            cluster = f"{domains} cluster {_p(_n(match.get('mid')))}"
+            if labels:
+                cluster += f" ({labels})"
+            sections.append(f"<b>CONFLUENCE</b> · {cluster} · ใช้เป็นบริเวณเฝ้าระวัง ไม่ใช่ Entry signal")
     elif auction:
-        paragraphs.append("Auction Profile: ยังไม่มี M15 ที่ปิดครบพอสำหรับคำนวณ Value Area; ไม่นำระดับ TPO มาใช้ในมุมมองรอบนี้.")
+        sections.append("<b>AUCTION</b> · TPO ยังไม่ผ่านเงื่อนไข M15 completed-bar จึงไม่แสดง Value Area")
 
-    if bias["evidence"]:
-        paragraphs.append("หลักฐานที่ให้น้ำหนักกับมุมมองนี้: " + " · ".join(bias["evidence"]) + ".")
     if bias["reads"]:
-        paragraphs.append(
-            "ด้าน Positioning, " + " ".join(bias["reads"][:2])
-            + " OI ชุดนี้เป็น Snapshot และไม่ระบุ aggressor จึงใช้เป็นบริบท ไม่ใช่สัญญาณทิศทางระยะสั้น."
+        # Keep the observation, remove repeated explanatory boilerplate, and
+        # state the OI limitation once for the whole positioning block.
+        oi_reads = [str(item).split(";")[0].strip() for item in bias["reads"][:3]]
+        sections.append(
+            "<b>POSITIONING</b> · " + " | ".join(oi_reads)
+            + " · OI เป็นยอดคงค้าง ไม่ระบุ aggressor หรือทิศทางผู้เปิดสถานะ"
         )
+
+    evidence = [str(item) for item in (bias.get("evidence") or [])[:3] if str(item).strip()]
+    if evidence:
+        sections.append("<b>THESIS</b> · " + " | ".join(evidence))
 
     if bias["side"] == "UP":
-        invalid = f"มุมมองขาขึ้นจะเสียรูปหากราคากลับหลุดแนวรับ {_p(low)}" if low is not None and low < spot else "มุมมองขาขึ้นยังต้องการให้ M15 รักษา Higher Low และยืนเหนือระดับที่เพิ่งผ่าน"
+        invalid = (
+            f"เสียรูปเมื่อ M15 ปิดกลับต่ำกว่า {_p(low)}"
+            if low is not None and low < spot
+            else "ต้องรักษา Higher Low และยืนเหนือโครงสร้างที่เพิ่ง reclaim"
+        )
     elif bias["side"] == "DOWN":
-        invalid = f"แรงกดดันขาลงจะอ่อนลงหากราคากลับยืนเหนือแนวต้าน {_p(high)}" if high is not None and high > spot else "มุมมองขาลงยังต้องการให้ M15 ปิดต่ำกว่าฐานล่าสุดต่อเนื่อง"
+        invalid = (
+            f"เสียรูปเมื่อ M15 กลับไปยืนเหนือ {_p(high)}"
+            if high is not None and high > spot
+            else "ต้องเห็น M15 ปิดต่ำกว่าฐานล่าสุดต่อเนื่อง"
+        )
     else:
         invalid = (
-            f"กรอบที่ใช้ตัดสินยังอยู่ระหว่าง {_p(low)}–{_p(high)}; การปิด M15 นอกกรอบและยืนได้จึงจะเปลี่ยนภาพ"
+            f"รอ M15 ปิดนอกกรอบ {_p(low)}–{_p(high)} และยืนยัน acceptance"
             if low is not None and high is not None and low < high
-            else "รอให้ราคาแสดง acceptance หรือ rejection ที่ Wall สำคัญก่อนยกระดับ Bias"
+            else "รอ acceptance หรือ rejection ที่ระดับโครงสร้างสำคัญ"
         )
-    paragraphs.append(invalid + f" สถานะระบบปัจจุบัน: {decision.action}.")
+    sections.append(f"<b>INVALIDATION</b> · {invalid}")
+
+    action = str(decision.action or "WAIT").upper()
     if inputs.get("block"):
-        paragraphs.append("ระบบระงับการพิจารณาแผนใหม่ในรอบนี้ เนื่องจากข้อจำกัดด้านความเสี่ยงหรือคุณภาพข้อมูล.")
-    paragraphs.append("<i>วิเคราะห์จากแท่งราคาที่ปิดแล้วและ Snapshot ของ Options; ไม่ใช่ข้อมูลคำสั่งซื้อขายรายบุคคล</i>")
-    return "\n\n".join(paragraphs)
+        action_detail = "งดพิจารณาแผนใหม่: มีข้อจำกัดด้านความเสี่ยงหรือคุณภาพข้อมูล"
+    elif action in {"WAIT", "NO TRADE", "NO_TRADE"}:
+        action_detail = "WAIT · ยังไม่มี setup ที่ผ่าน validation ครบทุกเงื่อนไข"
+    else:
+        action_detail = f"{action} · สถานะจาก deterministic decision engine"
+    sections.append(f"<b>DESK ACTION</b> · {action_detail}")
+
+    sections.append(
+        "<i>Data basis: Twelve Data XAU/USD + completed OHLC bars; "
+        "Options เป็น positioning snapshot/model context ไม่ใช่ broker flow หรือ dealer inventory</i>"
+    )
+    return "\n\n".join(sections)
