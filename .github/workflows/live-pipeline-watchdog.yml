@@ -12,6 +12,7 @@ on:
       - ".github/workflows/live-pipeline-watchdog.yml"
       - ".github/workflows/scrape.yml"
       - "scripts/check_live_pipeline_heartbeat.py"
+      - "supabase/migrations/20261229014500_customer_channel_preferences.sql"
 
 permissions:
   actions: read
@@ -57,7 +58,8 @@ jobs:
               "src/auction.py",
               "src/gamma_liquidity_engine.py",
               "src/live_price_refresh.py",
-              "src/runtime_guard.py"
+              "src/runtime_guard.py",
+              "supabase/migrations/20261229014500_customer_channel_preferences.sql"
             ]);
             const runs = [];
             try {
