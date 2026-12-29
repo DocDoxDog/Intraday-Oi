@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Any
 
+from src.auction import build_auction_context
+
 from src.bias_journal import review_lines
 from src.customer_news import format_customer_news_lines, select_customer_news
 
@@ -125,6 +127,37 @@ def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
                 flows.append((side, level, delta))
     flows.sort(key=lambda f: abs(f[2]), reverse=True)
 
+    technical_context = parsed.get("technical_context") or {}
+    ohlcv = technical_context.get("ohlcv") or {}
+    m15 = ohlcv.get("m15") or ohlcv.get("M15") or []
+    auction = build_auction_context(
+        m15,
+        current_price=cfd,
+        observed_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
+    ) if isinstance(m15, list) else {"status": "INSUFFICIENT", "reason": "M15_OHLC_UNAVAILABLE"}
+
+    # Options levels are only compared with spot/TPO when the upstream basis
+    # alignment gate explicitly confirms a common price coordinate.
+    confluence = []
+    if auction.get("status") == "VALID" and (parsed.get("price_conversion") or {}).get("basis_aligned") is True:
+        gamma = state.get("gamma") or {}
+        candidates = [
+            ("Gamma Flip", _n(gamma.get("gamma_flip"))),
+            ("Call Wall", _n(gamma.get("call_wall"))),
+            ("Put Wall", _n(gamma.get("put_wall"))),
+        ]
+        for label, level in candidates:
+            if level is None:
+                continue
+            for profile_label in ("poc", "vah", "val"):
+                profile_level = _n(auction.get(profile_label))
+                if profile_level is not None and abs(level - profile_level) <= 2.0:
+                    confluence.append({
+                        "options_level": label, "options_price": level,
+                        "auction_level": profile_label.upper(), "auction_price": profile_level,
+                        "distance": round(abs(level - profile_level), 2),
+                    })
+
     news = select_customer_news(parsed)
     psychology = raw.get("market_psychology") or state.get("psychology") or {}
     fresh_wall_events = [
@@ -133,6 +166,7 @@ def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
     ]
     return {
         "trends": {tf: str((technical.get(tf) or {}).get("trend") or "").lower() for tf in TF_WEIGHT},
+        "auction": {**auction, "confluence": confluence},
         "iv_change": _n((state.get("volatility") or {}).get("iv_change_1h")),
         "flows": flows[:4],
         "oi_is_daily_snapshot": not bool(raw.get("oi_intraday_tape_verified")),
