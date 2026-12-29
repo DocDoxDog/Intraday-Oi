@@ -411,7 +411,7 @@ def render_desk_note(decision: Any) -> str:
     if decision.data_truth != "FRESH":
         return "\n\n".join([head, *render_stale_snapshot_context(decision)])
     if spot is None:
-        return f"{head}\n\n<b>DATA STATUS</b> · ไม่มีราคาอ้างอิงที่ผ่านการตรวจสอบ รอบนี้งดสรุป Bias และระดับราคา"
+        return f"{head}\n\n<b>DATA STATUS</b> · ไม่มีราคาที่ผ่านการตรวจสอบ รอบนี้งดสรุป Bias และระดับราคา"
 
     bias = read_bias(decision)
     side_text = {
@@ -498,7 +498,7 @@ def render_desk_note(decision: Any) -> str:
         oi_reads = [str(item).split(";")[0].strip() for item in bias["reads"][:3]]
         sections.append(
             "<b>POSITIONING</b> · " + " | ".join(oi_reads)
-            + " · OI เป็นยอดคงค้าง ไม่ได้ระบุว่าใครเป็นผู้ซื้อ ผู้ขาย หรือ aggressor"
+            + " · OI เป็นยอดคงค้าง ไม่ระบุ aggressor; ไม่ได้ระบุว่าใครเป็นผู้ซื้อหรือผู้ขาย"
         )
 
     evidence = [str(item) for item in (bias.get("evidence") or [])[:3] if str(item).strip()]
