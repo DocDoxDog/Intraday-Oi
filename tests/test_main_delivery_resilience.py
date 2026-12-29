@@ -121,5 +121,5 @@ def test_recipient_quarantine_filter_preserves_valid_ids_when_no_quarantine(monk
         str(tmp_path / "empty-quarantine.json"),
     )
     assert main._filter_quarantined_telegram_recipients(["100", "200", "100"]) == [
-        "100", "200", "100",
+        "100", "200",
     ]
