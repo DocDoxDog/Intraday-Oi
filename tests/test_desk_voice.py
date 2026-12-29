@@ -257,3 +257,46 @@ def test_desk_note_uses_canonical_tpo_and_gamma_liquidity_cluster(monkeypatch):
     assert "TPO Value Area" in card
     assert "3,850" in card and "3,870" in card
     assert "ซ้อนกันบริเวณ" in card and "Auction" in card and "Options" in card
+
+
+def test_desk_note_uses_institutional_sections_and_removes_repeated_llm_boilerplate(monkeypatch):
+    monkeypatch.setenv("OI_CARD_STYLE", "desk")
+    parsed = {
+        "cfd_price": 3606.66,
+        "future_price": 3621.60,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "raw_series": {
+            "strike_rows": [
+                {"strike": 3560, "oiPutChange": 63},
+                {"strike": 3610, "oiPutChange": 42},
+            ],
+            "market_state": {
+                "gamma": {
+                    "net_gex": -399_200_000,
+                    "gamma_flip": 3610.1,
+                    "put_wall": 3588.7,
+                    "call_wall": 3624.6,
+                    "gamma_regime": "NEGATIVE_GAMMA",
+                },
+                "technical": {
+                    "h4": {"trend": "bearish"},
+                    "h1": {"trend": "bearish"},
+                    "m15": {"trend": "bearish"},
+                    "m5": {"trend": "bearish"},
+                },
+            },
+        },
+    }
+    card = render_market_analysis_card(build_decision_object(parsed, {}))
+
+    assert "INSTITUTIONAL DESK NOTE" in card
+    assert "<b>MARKET</b>" in card
+    assert "<b>OPTIONS / GAMMA</b>" in card
+    assert "<b>POSITIONING</b>" in card
+    assert "<b>THESIS</b>" in card
+    assert "<b>INVALIDATION</b>" in card
+    assert "<b>DESK ACTION</b>" in card
+    assert "OI เป็นยอดคงค้าง ไม่ระบุ aggressor" in card
+    assert card.count("OI เป็นยอดคงค้าง ไม่ระบุ aggressor") == 1
+    assert "หลักฐานที่ให้น้ำหนักกับมุมมองนี้" not in card
+    assert "ด้าน Positioning," not in card
