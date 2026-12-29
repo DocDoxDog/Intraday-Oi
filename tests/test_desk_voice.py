@@ -256,4 +256,4 @@ def test_desk_note_uses_canonical_tpo_and_gamma_liquidity_cluster(monkeypatch):
     card = render_market_analysis_card(build_decision_object(parsed, {}))
     assert "TPO Value Area" in card
     assert "3,850" in card and "3,870" in card
-    assert "หลายชุดมาซ้อนกัน" in card
+    assert "ซ้อนกันบริเวณ" in card and "Auction" in card and "Options" in card
