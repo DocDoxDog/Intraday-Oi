@@ -31,30 +31,35 @@ jobs:
             const path = require("path");
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            const { data } = await github.rest.actions.listWorkflowRuns({
-              owner, repo, workflow_id: "scrape.yml", per_page: 30
-            });
             const runs = [];
-            for (const run of data.workflow_runs || []) {
-              if (runs.length >= 20) break;
-              const { data: jobs } = await github.rest.actions.listJobsForWorkflowRun({
-                owner, repo, run_id: run.id, per_page: 100
+            try {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: "scrape.yml", per_page: 30
               });
-              const scrape = (jobs.jobs || []).find(job => job.name === "scrape");
-              if (!scrape || scrape.conclusion === "skipped") continue;
-              const persistence = (scrape.steps || []).find(step =>
-                step.name === "Enforce persistence health after customer delivery"
-              );
-              runs.push({
-                run_id: run.id,
-                event: run.event,
-                created_at: run.created_at,
-                run_status: run.status,
-                scrape_status: scrape.status,
-                scrape_conclusion: scrape.conclusion,
-                persistence_conclusion: persistence ? persistence.conclusion : "missing",
-                run_url: run.html_url
-              });
+              for (const run of data.workflow_runs || []) {
+                if (runs.length >= 20) break;
+                const { data: jobs } = await github.rest.actions.listJobsForWorkflowRun({
+                  owner, repo, run_id: run.id, per_page: 100
+                });
+                const scrape = (jobs.jobs || []).find(job => job.name === "scrape");
+                if (!scrape || scrape.conclusion === "skipped") continue;
+                const persistence = (scrape.steps || []).find(step =>
+                  step.name === "Enforce persistence health after customer delivery"
+                );
+                runs.push({
+                  run_id: run.id,
+                  event: run.event,
+                  created_at: run.created_at,
+                  run_status: run.status,
+                  scrape_status: scrape.status,
+                  scrape_conclusion: scrape.conclusion,
+                  persistence_conclusion: persistence ? persistence.conclusion : "missing",
+                  run_url: run.html_url
+                });
+              }
+            } catch (error) {
+              core.warning("Could not read live scrape history: " + String(error));
+              // Empty history deliberately fails closed and requests recovery.
             }
             const target = path.join(process.env.RUNNER_TEMP, "live-scrape-runs.json");
             fs.writeFileSync(target, JSON.stringify(runs), { mode: 0o600 });
