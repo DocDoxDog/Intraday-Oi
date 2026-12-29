@@ -175,3 +175,37 @@ def test_invalid_price_keeps_snapshot_analysis_but_blocks_trade_levels(monkeypat
     assert "ไม่ใช่ราคาสด" in brief and "เอนขึ้น" in brief
     assert "NO TRADE — DATA INVALID" in ticket
     assert all(label not in ticket for label in ("Entry:", "SL:", "TP1:"))
+
+
+
+def test_desk_note_adds_tpo_auction_context_without_turning_it_into_entry_signal(monkeypatch):
+    monkeypatch.setenv("OI_CARD_STYLE", "desk")
+    parsed = {
+        "cfd_price": 3604.5,
+        "future_price": 3604.5,
+        "observed_at": "2026-12-29T01:00:00+00:00",
+        "price_conversion": {"basis_aligned": True},
+        "technical_context": {
+            "ohlcv": {
+                "m15": [
+                    {"datetime": "2026-12-29T00:00:00+00:00", "open": 3600, "high": 3602, "low": 3599, "close": 3601, "volume": 0},
+                    {"datetime": "2026-12-29T00:15:00+00:00", "open": 3601, "high": 3603, "low": 3600, "close": 3602, "volume": 0},
+                    {"datetime": "2026-12-29T00:30:00+00:00", "open": 3602, "high": 3604, "low": 3601, "close": 3603, "volume": 0},
+                    {"datetime": "2026-12-29T00:45:00+00:00", "open": 3603, "high": 3605, "low": 3602, "close": 3604, "volume": 0},
+                    {"datetime": "2026-12-29T01:00:00+00:00", "open": 3604, "high": 3610, "low": 3603, "close": 3609, "volume": 0},
+                ]
+            }
+        },
+        "raw_series": {
+            "market_state": {
+                "gamma": {"gamma_flip": 3604.0},
+                "technical": {"h4": {"trend": "bearish"}, "h1": {"trend": "bearish"},
+                              "m15": {"trend": "mixed"}, "m5": {"trend": "mixed"}},
+            }
+        },
+    }
+    card = render_market_analysis_card(build_decision_object(parsed, {}))
+    assert "TPO Value Area" in card
+    assert "POC" in card
+    assert "TPO" in card
+    assert "ไม่ใช่สัญญาณเข้า" not in card or "เป็น confluence ของระดับราคา ไม่ใช่สัญญาณเข้า" in card
