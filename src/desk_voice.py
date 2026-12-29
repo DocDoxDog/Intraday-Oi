@@ -406,7 +406,7 @@ def render_desk_note(decision: Any) -> str:
     put_wall = _n(options.get("put_wall"))
     net_gex = _n(options.get("net_gex"))
     gamma_regime = str(options.get("gamma_regime") or "UNCONFIRMED")
-    head = f"<b>XAUUSD | INSTITUTIONAL DESK NOTE</b> · {decision.as_of_ict} ICT"
+    head = f"<b>XAUUSD MARKET BRIEF | INSTITUTIONAL DESK NOTE</b> · {decision.as_of_ict} ICT"
 
     if decision.data_truth != "FRESH":
         return "\n\n".join([head, *render_stale_snapshot_context(decision)])
