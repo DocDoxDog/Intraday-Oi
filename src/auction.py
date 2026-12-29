@@ -96,3 +96,122 @@ def build_auction_profile(candles: list[dict[str, Any]] | None,
         "limitations":["Profile is derived from OHLCV bars, not true tick-by-tick executed volume.",
                        "Initial Balance is metadata-only until session timestamps are mapped explicitly."],
     }
+
+
+
+def build_auction_context(
+    candles: list[dict[str, Any]] | None,
+    current_price: float | None = None,
+    observed_at: str | None = None,
+    *,
+    bin_size: float = 0.5,
+) -> dict[str, Any]:
+    """Build a conservative latest-ICT-day TPO read from completed M15 bars.
+
+    TPO measures bar presence at price, not traded volume. The current
+    incomplete M15 candle is excluded using the supplied observation time.
+    Acceptance requires two completed closes outside value; a single close
+    is only a test. This is descriptive context and never an entry signal.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    def stamp(value: Any) -> datetime | None:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                return None
+            return parsed.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            return None
+
+    rows = []
+    cutoff = stamp(observed_at) if observed_at else None
+    for row in candles or []:
+        if not isinstance(row, dict):
+            continue
+        when = stamp(row.get("datetime") or row.get("time"))
+        if when is None:
+            continue
+        # Bar timestamp denotes its open. Include only bars whose 15-minute
+        # interval has fully elapsed at the observation timestamp.
+        if cutoff is not None and when + timedelta(minutes=15) > cutoff:
+            continue
+        high, low, close = (_num(row.get(k)) for k in ("high", "low", "close"))
+        volume = _num(row.get("volume"))
+        if high is None or low is None or close is None or high < low:
+            continue
+        rows.append({
+            "datetime": row.get("datetime") or row.get("time"),
+            "open": _num(row.get("open")),
+            "high": high, "low": low, "close": close,
+            "volume": volume if volume is not None else 0.0,
+        })
+    if len(rows) < 4:
+        return {"status": "INSUFFICIENT", "reason": "FEWER_THAN_FOUR_CLOSED_M15_BARS"}
+
+    ict = timezone(timedelta(hours=7))
+    session_date = stamp(rows[-1]["datetime"]).astimezone(ict).date()
+    session = [
+        row for row in rows
+        if stamp(row["datetime"]).astimezone(ict).date() == session_date
+    ]
+    if len(session) < 4:
+        return {"status": "INSUFFICIENT", "reason": "FEWER_THAN_FOUR_SESSION_BARS"}
+
+    profile = build_auction_profile(session, bin_size=bin_size, value_area_pct=0.70)
+    if profile.get("status") != "OK":
+        return {"status": "INSUFFICIENT", "reason": "TPO_PROFILE_UNAVAILABLE"}
+    vah, val, poc = (_num(profile.get(k)) for k in ("tpo_vah", "tpo_val", "tpo_poc"))
+    if None in (vah, val, poc) or vah < val:
+        return {"status": "INSUFFICIENT", "reason": "INVALID_VALUE_AREA"}
+
+    closes = [_num(row.get("close")) for row in session]
+    closes = [value for value in closes if value is not None]
+    if len(closes) < 2:
+        return {"status": "INSUFFICIENT", "reason": "TWO_CLOSED_CLOSES_REQUIRED"}
+    last_two = closes[-2:]
+    last_close = last_two[-1]
+    previous_close = last_two[-2]
+    last_bar = session[-1]
+
+    if last_two[0] > vah and last_two[1] > vah:
+        condition = "ACCEPTANCE_ABOVE_VALUE"
+        read = "ปิดเหนือ Value Area ต่อเนื่อง 2 แท่ง; ตลาดเริ่มยอมรับราคาด้านบน"
+    elif last_two[0] < val and last_two[1] < val:
+        condition = "ACCEPTANCE_BELOW_VALUE"
+        read = "ปิดใต้ Value Area ต่อเนื่อง 2 แท่ง; ตลาดเริ่มยอมรับราคาด้านล่าง"
+    elif last_close > vah:
+        condition = "TESTING_ABOVE_VALUE"
+        read = "แท่งล่าสุดปิดเหนือ Value Area แต่ยังไม่มีแท่งยืนยันต่อเนื่อง"
+    elif last_close < val:
+        condition = "TESTING_BELOW_VALUE"
+        read = "แท่งล่าสุดปิดใต้ Value Area แต่ยังไม่มีแท่งยืนยันต่อเนื่อง"
+    elif last_bar["high"] > vah and last_close <= vah:
+        condition = "REJECTION_FROM_ABOVE"
+        read = "ราคาขึ้นทดสอบเหนือ Value Area แต่ปิดกลับลงมา; เป็นการปฏิเสธเบื้องต้น"
+    elif last_bar["low"] < val and last_close >= val:
+        condition = "REJECTION_FROM_BELOW"
+        read = "ราคาหลุดใต้ Value Area ระหว่างแท่ง แต่ปิดกลับเข้ามา; เป็นการปฏิเสธเบื้องต้น"
+    else:
+        condition = "BALANCE_IN_VALUE"
+        read = "ราคายังซื้อขายอยู่ภายใน Value Area; ตลาดยังอยู่ในภาวะสมดุล"
+
+    spot = _num(current_price)
+    location = (
+        "ABOVE_VALUE" if spot is not None and spot > vah
+        else "BELOW_VALUE" if spot is not None and spot < val
+        else "INSIDE_VALUE" if spot is not None else "UNKNOWN"
+    )
+    return {
+        "status": "VALID",
+        "source": "TWELVE_DATA_M15_OHLC_TPO",
+        "session_date_ict": session_date.isoformat(),
+        "bars_used": len(session),
+        "last_closed_bar_at": session[-1]["datetime"],
+        "poc": poc, "vah": vah, "val": val,
+        "last_close": last_close, "previous_close": previous_close,
+        "spot": spot, "spot_location": location,
+        "condition": condition, "read": read,
+        "volume_interpretation": "TPO_TIME_AT_PRICE_NOT_TRADED_VOLUME",
+        "profile": profile,
+    }
