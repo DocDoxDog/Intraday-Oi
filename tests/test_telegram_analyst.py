@@ -505,7 +505,7 @@ def test_analysis_formatter_uses_canonical_pending_plan_instead_of_wall_fallback
     assert "รอขอบกรอบ" not in message
 
 
-def test_telegram_does_not_mark_recipient_notified_on_partial_image_bundle(monkeypatch):
+def test_telegram_marks_text_recipient_notified_on_partial_image_bundle(monkeypatch):
     from src import telegram
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
@@ -524,7 +524,7 @@ def test_telegram_does_not_mark_recipient_notified_on_partial_image_bundle(monke
         audit_callback=lambda status, cid, count, error: audits.append((status, cid, error)),
         recipient_success_callback=notified.append,
     )
-    assert notified == []
+    assert notified == ["123"]
     assert audits and audits[0][0] == "PARTIAL"
 
 

@@ -63,3 +63,38 @@ def test_send_quarantines_stale_cached_recipient_and_continues(monkeypatch, tmp_
 
     assert sent == ["456", "456"]
     assert load_cached_chat_ids(path=cache) == ["456"]
+
+
+def test_partial_chart_delivery_still_marks_text_recipient_as_notified(monkeypatch):
+    delivered = []
+    audits = []
+    sent_text = []
+    sent_photos = []
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setattr(telegram, "_render_unified_customer_messages",
+                        lambda *args, **kwargs: ("analysis", "plan", ""))
+    monkeypatch.setattr(telegram, "_post_with_retry",
+                        lambda url, payload: sent_text.append(payload["text"]))
+    monkeypatch.setattr(telegram, "_send_photo_with_fallback",
+                        lambda token, cid, url, caption, image_bytes=None: sent_photos.append(caption))
+
+    telegram.send(
+        {}, {},
+        chat_ids=["good"],
+        screenshot_bytes=None,
+        market_story_bytes=b"story",
+        market_story_h1_bytes=b"h1",
+        smc_chart_bytes=b"map",
+        audit_callback=lambda status, cid, count, error: audits.append((status, cid, count, error)),
+        recipient_success_callback=delivered.append,
+        include_news=False,
+    )
+
+    assert sent_text == ["analysis", "plan"]
+    assert len(sent_photos) == 3
+    assert delivered == ["good"]
+    assert len(audits) == 1
+    assert audits[0][0] == "PARTIAL"
+    assert audits[0][2] == 2
+    assert "MISSING_SOURCE" in audits[0][3]
