@@ -137,6 +137,7 @@ jobs:
         if: always()
         env:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH: ${{ github.workspace }}/.runtime/telegram_recipient_quarantine.json
         run: |
           mkdir -p .runtime
           if [ ! -s .runtime/telegram_recipient_quarantine.enc ]; then
@@ -147,11 +148,11 @@ jobs:
             echo "🟠 Service-role key unavailable; no quarantine state can be decrypted"
             exit 0
           fi
-          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/telegram_recipient_quarantine.enc -out .runtime/telegram_recipient_quarantine.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
+          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/telegram_recipient_quarantine.enc -out "$OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH" -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
             chmod 600 .runtime/telegram_recipient_quarantine.json
             echo "✅ Decrypted Telegram recipient quarantine"
           else
-            rm -f .runtime/telegram_recipient_quarantine.json
+            rm -f "$OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH"
             echo "🟠 Telegram quarantine cache could not be decrypted"
           fi
 
@@ -274,7 +275,7 @@ jobs:
           OI_NOTIFY: ${{ github.event.client_payload.notify != null && format('{0}', github.event.client_payload.notify) || inputs.notify || 'true' }}
           OI_BASIS_STATE_PATH: .runtime/basis_state.json
           OI_TELEGRAM_RECIPIENT_CACHE_PATH: .runtime/telegram_recipients.json
-          OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH: .runtime/telegram_recipient_quarantine.json
+          OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH: ${{ github.workspace }}/.runtime/telegram_recipient_quarantine.json
           OI_TELEGRAM_RECIPIENT_CACHE_MAX_AGE_HOURS: "168"
           OI_ACTIVE_TELEGRAM_CHAT_IDS: ${{ secrets.OI_ACTIVE_TELEGRAM_CHAT_IDS }}
           # Discord is event-driven but runs inside this same 15-minute heartbeat.
@@ -368,8 +369,9 @@ jobs:
         if: always()
         env:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH: ${{ github.workspace }}/.runtime/telegram_recipient_quarantine.json
         run: |
-          if [ ! -f .runtime/telegram_recipient_quarantine.json ]; then
+          if [ ! -f "$OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH" ]; then
             echo "ℹ️ No plaintext Telegram quarantine to encrypt"
             exit 0
           fi
@@ -378,10 +380,10 @@ jobs:
             exit 0
           fi
           openssl enc -aes-256-cbc -salt -pbkdf2 \
-            -in .runtime/telegram_recipient_quarantine.json \
+            -in "$OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH" \
             -out .runtime/telegram_recipient_quarantine.enc \
             -pass env:SUPABASE_SERVICE_ROLE_KEY
-          rm -f .runtime/telegram_recipient_quarantine.json
+          rm -f "$OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH"
 
       - name: Save durable OI runtime state
         if: always()
