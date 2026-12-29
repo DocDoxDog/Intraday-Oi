@@ -39,6 +39,26 @@ jobs:
             const path = require("path");
             const owner = context.repo.owner;
             const repo = context.repo.repo;
+            const currentSha = context.sha;
+            const pipelinePaths = new Set([
+              ".github/workflows/scrape.yml",
+              ".github/workflows/live-pipeline-watchdog.yml",
+              "scripts/check_live_pipeline_heartbeat.py",
+              "scripts/run_live_with_emergency.py",
+              "scripts/enforce_supabase_persistence_gate.py",
+              "src/main.py",
+              "src/telegram.py",
+              "src/telegram_delivery.py",
+              "src/recipient_memory.py",
+              "src/supabase_client.py",
+              "src/market_state.py",
+              "src/thesis_engine.py",
+              "src/desk_voice.py",
+              "src/auction.py",
+              "src/gamma_liquidity_engine.py",
+              "src/live_price_refresh.py",
+              "src/runtime_guard.py"
+            ]);
             const runs = [];
             try {
               const { data } = await github.rest.actions.listWorkflowRuns({
@@ -54,6 +74,23 @@ jobs:
                 const persistence = (scrape.steps || []).find(step =>
                   step.name === "Enforce persistence health after customer delivery"
                 );
+                let codeOutdated = false;
+                if (run.head_sha && currentSha && run.head_sha !== currentSha) {
+                  try {
+                    const comparison = await github.rest.repos.compareCommits({
+                      owner, repo, base: run.head_sha, head: currentSha
+                    });
+                    codeOutdated = (comparison.data.files || []).some(file =>
+                      pipelinePaths.has(file.filename)
+                    );
+                  } catch (compareError) {
+                    core.warning(
+                      "Could not compare pipeline code for scrape run " + run.id +
+                      "; treating code version as outdated: " + String(compareError)
+                    );
+                    codeOutdated = true;
+                  }
+                }
                 runs.push({
                   run_id: run.id,
                   event: run.event,
@@ -62,6 +99,7 @@ jobs:
                   scrape_status: scrape.status,
                   scrape_conclusion: scrape.conclusion,
                   persistence_conclusion: persistence ? persistence.conclusion : "missing",
+                  code_outdated: codeOutdated,
                   run_url: run.html_url
                 });
               }
