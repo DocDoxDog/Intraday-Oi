@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/live-pipeline-watchdog.yml"
+      - ".github/workflows/scrape.yml"
       - "scripts/check_live_pipeline_heartbeat.py"
 
 permissions:
