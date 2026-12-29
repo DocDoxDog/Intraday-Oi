@@ -428,14 +428,16 @@ def render_desk_note(decision: Any) -> str:
     market = f"<b>MARKET</b> · CFD {_p(spot)}"
     if low is not None and high is not None and low < high:
         market += f" · Range {_p(low)}–{_p(high)}"
-    market += f" · Desk bias <b>{side_text}</b> · H4 {h4} / H1 {h1} / M15 {m15} / M5 {m5}"
+    thai_bias = {
+        "UP": "โครงสร้างระยะสั้นเอนขึ้น",
+        "DOWN": "โครงสร้างระยะสั้นเอนลง",
+        "BOTH": "โครงสร้างระยะสั้นยังไม่ให้ฝั่งนำชัดเจน",
+    }.get(bias["side"], "ทิศทางยังสรุปไม่ได้")
+    market += f" · Desk bias <b>{side_text}</b> ({thai_bias}) · H4 {h4} / H1 {h1} / M15 {m15} / M5 {m5}"
 
     sections = [head, market]
     journey = _price_path_paragraph(inputs)
-    if journey and not journey.startswith("ข้อมูล M1"):
-        sections.append(f"<b>PRICE ACTION</b> · {journey}")
-    elif journey:
-        sections.append(f"<b>PRICE ACTION</b> · {journey}")
+    sections.append(f"<b>PRICE ACTION</b> · {journey}")
 
     gamma_parts = [f"Regime {gamma_regime}"]
     if net_gex is not None:
@@ -461,7 +463,7 @@ def render_desk_note(decision: Any) -> str:
         val, vah, poc = (_n(auction.get(k)) for k in ("val", "vah", "poc"))
         levels = []
         if val is not None and vah is not None:
-            levels.append(f"Value {_p(val)}–{_p(vah)}")
+            levels.append(f"TPO Value Area {_p(val)}–{_p(vah)}")
         if poc is not None:
             levels.append(f"POC {_p(poc)}")
         condition = str(auction.get("condition") or "UNCLASSIFIED").replace("_", " ")
@@ -481,10 +483,12 @@ def render_desk_note(decision: Any) -> str:
                 str(item.get("name")) for item in (match.get("levels") or [])[:3]
                 if isinstance(item, dict) and item.get("name")
             )
-            cluster = f"{domains} cluster {_p(_n(match.get('mid')))}"
+            cluster = f"{domains} ซ้อนกันบริเวณ {_p(_n(match.get('mid')))}"
             if labels:
                 cluster += f" ({labels})"
-            sections.append(f"<b>CONFLUENCE</b> · {cluster} · ใช้เป็นบริเวณเฝ้าระวัง ไม่ใช่ Entry signal")
+            sections.append(
+                f"<b>CONFLUENCE</b> · {cluster} · เป็น confluence ของระดับราคา ไม่ใช่สัญญาณเข้า"
+            )
     elif auction:
         sections.append("<b>AUCTION</b> · TPO ยังไม่ผ่านเงื่อนไข M15 completed-bar จึงไม่แสดง Value Area")
 
@@ -494,7 +498,7 @@ def render_desk_note(decision: Any) -> str:
         oi_reads = [str(item).split(";")[0].strip() for item in bias["reads"][:3]]
         sections.append(
             "<b>POSITIONING</b> · " + " | ".join(oi_reads)
-            + " · OI เป็นยอดคงค้าง ไม่ระบุ aggressor หรือทิศทางผู้เปิดสถานะ"
+            + " · OI เป็นยอดคงค้าง ไม่ได้ระบุว่าใครเป็นผู้ซื้อ ผู้ขาย หรือ aggressor"
         )
 
     evidence = [str(item) for item in (bias.get("evidence") or [])[:3] if str(item).strip()]
@@ -532,6 +536,6 @@ def render_desk_note(decision: Any) -> str:
 
     sections.append(
         "<i>Data basis: Twelve Data XAU/USD + completed OHLC bars; "
-        "Options เป็น positioning snapshot/model context ไม่ใช่ broker flow หรือ dealer inventory</i>"
+        "Options เป็น positioning snapshot/model context ไม่ใช่ broker flow หรือ Inventory ของ Dealer โดยตรง</i>"
     )
     return "\n\n".join(sections)
