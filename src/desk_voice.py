@@ -457,6 +457,25 @@ def render_desk_note(decision: Any) -> str:
     else:
         paragraphs.append("ข้อมูล Gamma/Flip ยังไม่ครบพอจะอธิบายกลไก Hedge รอบราคาปัจจุบัน จึงไม่นำมาใช้ยืนยัน Bias.")
 
+    auction = inputs.get("auction") or {}
+    if auction.get("status") == "VALID":
+        auction_line = (
+            f"TPO Value Area {_p(_n(auction.get('val')))}–{_p(_n(auction.get('vah')))} "
+            f"· POC {_p(_n(auction.get('poc')))}"
+        )
+        auction_line += f" · {auction.get('read') or 'ยังไม่มีข้อสรุป'}"
+        paragraphs.append(auction_line + ".")
+        matches = auction.get("confluence") or []
+        if matches:
+            match = matches[0]
+            paragraphs.append(
+                f"ระดับ {match['options_level']} {_p(match['options_price'])} "
+                f"ซ้อนกับ TPO {match['auction_level']} {_p(match['auction_price'])} "
+                f"(ห่าง {_p(match['distance'])}); เป็น confluence ของระดับราคา ไม่ใช่สัญญาณเข้า"
+            )
+    elif auction:
+        paragraphs.append("Auction Profile: ยังไม่มี M15 ที่ปิดครบพอสำหรับคำนวณ Value Area; ไม่นำระดับ TPO มาใช้ในมุมมองรอบนี้.")
+
     if bias["evidence"]:
         paragraphs.append("หลักฐานที่ให้น้ำหนักกับมุมมองนี้: " + " · ".join(bias["evidence"]) + ".")
     if bias["reads"]:
