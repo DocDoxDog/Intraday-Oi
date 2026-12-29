@@ -1,34 +1,55 @@
 {
   "plan_id": "3af5e6e5-adfd-4850-a743-979f49720536",
-  "status": "PENDING",
+  "status": "TP4",
   "execution_mode": "OHLC_TRIGGER_PROXY",
   "broker_confirmed": false,
   "order_type": "SELL_LIMIT",
   "created_at_ict": "2026-12-28T01:17:50.226262+00:00",
-  "triggered_at_ict": null,
-  "entry": 3641.90898,
-  "original_sl": 3649.90898,
-  "active_sl": 3649.90898,
+  "triggered_at_ict": "2026-12-28T01:30:00+00:00",
+  "entry": 3621.64791,
+  "original_sl": 3626.64791,
+  "active_sl": 3621.64791,
   "targets": [
     {
       "level": "TP1",
-      "price": 3628.05814,
-      "r": 1.73,
-      "hit": false,
-      "hit_at": null
+      "price": 3614.41428,
+      "r": 1.45,
+      "hit": true,
+      "hit_at": "2026-12-28T01:45:00+00:00"
+    },
+    {
+      "level": "TP2",
+      "price": 3613.30193,
+      "r": 1.67,
+      "hit": true,
+      "hit_at": "2026-12-28T01:45:00+00:00"
+    },
+    {
+      "level": "TP3",
+      "price": 3605.4131,
+      "r": 3.25,
+      "hit": true,
+      "hit_at": "2026-12-28T02:30:00+00:00"
+    },
+    {
+      "level": "TP4",
+      "price": 3604.37739,
+      "r": 3.45,
+      "hit": true,
+      "hit_at": "2026-12-28T02:30:00+00:00"
     }
   ],
-  "current_price": 3586.7832,
+  "current_price": 3609.5389,
   "unrealized_r": null,
-  "mfe_points": null,
-  "mae_points": null,
-  "mfe_r": null,
-  "mae_r": null,
+  "mfe_points": 19.2127,
+  "mae_points": 0.0,
+  "mfe_r": 3.842532,
+  "mae_r": 0.0,
   "regime_snapshot": {
-    "gamma": -37226395.569208935,
+    "gamma": -19865327.465253156,
     "vanna": "NEUTRAL",
-    "charm": "NEUTRAL",
+    "charm": "CHARM_PINNING",
     "basis_z": null
   },
-  "updated_at_utc": "2026-12-28T18:43:38.869331+00:00"
+  "updated_at_utc": "2026-12-29T01:23:05.408686+00:00"
 }
