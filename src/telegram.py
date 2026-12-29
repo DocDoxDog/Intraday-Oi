@@ -286,7 +286,7 @@ def _quarantine_recipient(chat_id: str, exc: Exception) -> bool:
     try:
         changed = forget_cached_chat_id(chat_id)
         print(
-            f"🧹 Telegram recipient quarantined: {chat_id} "
+            "🧹 Telegram recipient quarantined after permanent API rejection "
             f"(cache_removed={changed}) reason={type(exc).__name__}",
             flush=True,
         )

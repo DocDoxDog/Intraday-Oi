@@ -95,3 +95,31 @@ def test_persistence_failure_summary_is_empty_when_all_writes_succeed():
     from src import main
 
     assert main._format_persistence_failures(set()) == ""
+
+
+def test_quarantined_chat_id_is_filtered_after_all_authorization_sources(monkeypatch, tmp_path):
+    from src import main
+    from src.recipient_memory import quarantine_chat_id, load_quarantined_chat_ids
+
+    quarantine_path = tmp_path / "telegram_recipient_quarantine.json"
+    monkeypatch.setenv("OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH", str(quarantine_path))
+    assert quarantine_chat_id("123456789")
+    assert "123456789" in load_quarantined_chat_ids()
+
+    result = main._filter_quarantined_telegram_recipients([
+        "123456789", "8629494695", "123456789",
+    ])
+
+    assert result == ["8629494695"]
+
+
+def test_recipient_quarantine_filter_preserves_valid_ids_when_no_quarantine(monkeypatch, tmp_path):
+    from src import main
+
+    monkeypatch.setenv(
+        "OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH",
+        str(tmp_path / "empty-quarantine.json"),
+    )
+    assert main._filter_quarantined_telegram_recipients(["100", "200", "100"]) == [
+        "100", "200",
+    ]

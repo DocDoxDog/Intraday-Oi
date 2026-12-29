@@ -237,6 +237,52 @@ def _liquidity_phrase(state: dict[str, Any]) -> str | None:
     return None
 
 
+
+def _auction_context(state: dict[str, Any]) -> dict[str, Any]:
+    auction = state.get("auction") or {}
+    value = auction.get("intraday_tpo") or {}
+    return value if isinstance(value, dict) else {}
+
+
+def _auction_phrase(state: dict[str, Any]) -> str | None:
+    auction = _auction_context(state)
+    if str(auction.get("status") or "").upper() != "VALID":
+        return None
+    val, vah, poc = (_n(auction.get(key)) for key in ("val", "vah", "poc"))
+    if val is None or vah is None or poc is None:
+        return None
+    read = str(auction.get("read") or "").strip()
+    if not read:
+        return None
+    return f"TPO Value Area {_fmt(val)}–{_fmt(vah)} / POC {_fmt(poc)}: {read}"
+
+
+def _gamma_liquidity_phrase(state: dict[str, Any]) -> str | None:
+    context = state.get("gamma_liquidity") or {}
+    if str(context.get("status") or "").upper() != "VALID":
+        return None
+    cluster = context.get("strongest_cluster") or {}
+    domains = cluster.get("domains") or []
+    if _n(cluster.get("domain_count")) is None or int(cluster.get("domain_count") or 0) < 2:
+        return None
+    mid = _n(cluster.get("mid"))
+    if mid is None:
+        return None
+    labels = []
+    for item in cluster.get("levels") or []:
+        if isinstance(item, dict):
+            label = str(item.get("name") or "").strip()
+            if label and label not in labels:
+                labels.append(label)
+    domain_text = " + ".join(str(value).replace("_", " ").title() for value in domains)
+    level_text = ", ".join(labels[:4])
+    return (
+        f"มีระดับหลักฐานหลายชุดมาซ้อนกันแถว {_fmt(mid)} "
+        f"({domain_text}{': ' + level_text if level_text else ''}); "
+        "เป็นบริเวณที่ควรจับตา ไม่ใช่สัญญาณบอกทิศทางหรือจุดเข้าโดยอัตโนมัติ"
+    )
+
+
 def _regime(
     decision: dict[str, Any],
     state: dict[str, Any],
@@ -420,6 +466,14 @@ def _evidence(state: dict[str, Any], decision: dict[str, Any]) -> list[str]:
     if news.get("status") in {"UPCOMING", "RELEASED"}:
         evidence.append(str(news.get("note") or "มีข่าวสำคัญในช่วงเวลาเดียวกันกับตลาด"))
 
+    auction_phrase = _auction_phrase(state)
+    if auction_phrase:
+        evidence.append(auction_phrase)
+
+    confluence_phrase = _gamma_liquidity_phrase(state)
+    if confluence_phrase:
+        evidence.append(confluence_phrase)
+
     gamma = _gamma_phrase(state)
     if gamma:
         evidence.append(gamma)
@@ -454,6 +508,14 @@ def _contradictions(state: dict[str, Any], decision: dict[str, Any], regime: str
     tactical = str(decision.get("tactical_direction") or "").upper()
     if tactical.endswith("_AGAINST_STRUCTURE"):
         contradictions.append("ระยะสั้นกำลังสวนโครงสร้างหลัก")
+
+    auction = _auction_context(state)
+    auction_status = str(auction.get("status") or "").upper()
+    auction_condition = str(auction.get("condition") or "").upper()
+    if structural == "BEARISH" and auction_status == "VALID" and auction_condition == "ACCEPTANCE_ABOVE_VALUE":
+        contradictions.append("M15 ปิดเหนือ TPO Value Area ต่อเนื่อง 2 แท่ง เป็นหลักฐานสวนกับ thesis ขาลง")
+    elif structural == "BULLISH" and auction_status == "VALID" and auction_condition == "ACCEPTANCE_BELOW_VALUE":
+        contradictions.append("M15 ปิดใต้ TPO Value Area ต่อเนื่อง 2 แท่ง เป็นหลักฐานสวนกับ thesis ขาขึ้น")
     iv_change = _n((state.get("volatility") or {}).get("iv_change_1h"))
     if structural in {"BULLISH", "BEARISH"} and iv_change is not None and iv_change < 0:
         contradictions.append("IV ยังไม่ยืนยันการเร่งตัว")
@@ -485,6 +547,14 @@ def _confirmations(
         bull = ["ราคายืนเหนือแนวต้านสำคัญและรีเทสต์รับได้", "M5 ทำ bullish BOS"]
     if not bear:
         bear = ["ราคาหลุดแนวรับสำคัญและรีเทสต์ไม่ผ่าน", "M5 ทำ bearish BOS"]
+
+    auction = _auction_context(state)
+    if str(auction.get("status") or "").upper() == "VALID":
+        vah, val = _n(auction.get("vah")), _n(auction.get("val"))
+        if vah is not None:
+            bull.append(f"M15 ปิดเหนือ TPO VAH {_fmt(vah)} ต่อเนื่อง 2 แท่ง และรีเทสต์ยืนได้")
+        if val is not None:
+            bear.append(f"M15 ปิดต่ำกว่า TPO VAL {_fmt(val)} ต่อเนื่อง 2 แท่ง และรีเทสต์ไม่ผ่าน")
 
     if structural == "BULLISH":
         bull = bull[:3]
@@ -651,6 +721,11 @@ def build_market_thesis(state: dict[str, Any], history: dict[str, Any] | None = 
         "invalidation": invalidation,
         "preferred_action": _preferred_action(decision, regime, execution, support, resistance),
         "news": news_context,
+        "auction_context": _auction_context(state),
+        "gamma_liquidity": state.get("gamma_liquidity") or {
+            "status": "UNAVAILABLE",
+            "reason": "GAMMA_LIQUIDITY_CONTEXT_NOT_AVAILABLE",
+        },
         "rules": [
             "One thesis before indicator detail.",
             "Market view is separate from execution.",

@@ -479,6 +479,26 @@ def _filter_telegram_recipients(
     return eligible, skipped
 
 
+def _filter_quarantined_telegram_recipients(chat_ids: list[str]) -> list[str]:
+    """Apply permanent Telegram recipient quarantine to every authorization source.
+
+    This is deliberately applied after registry/cache/allowlist resolution so
+    a permanently invalid ID cannot be reintroduced by the env allowlist when
+    Supabase Customer Registry is temporarily unavailable.
+    """
+    from src.recipient_memory import filter_quarantined_chat_ids
+
+    resolved = [str(value).strip() for value in (chat_ids or []) if str(value).strip()]
+    filtered = filter_quarantined_chat_ids(resolved)
+    removed = len(resolved) - len(filtered)
+    if removed:
+        print(
+            f"    🧹 Excluded {removed} permanently quarantined Telegram recipient(s)",
+            flush=True,
+        )
+    return filtered
+
+
 def _sync_live_candles(parsed: dict) -> None:
     """Overlay only a fresh timestamp-aligned quote on its currently open bar."""
     from datetime import timedelta
@@ -2468,6 +2488,7 @@ def run():
                 f"    🟠 Telegram authorization registry unavailable; using last-known authorized recipients: {e}",
                 file=sys.stderr,
             )
+        chat_ids = _filter_quarantined_telegram_recipients(chat_ids)
     else:
         print("[7/9] Customer delivery disabled by run policy/runtime quality gate")
         if (

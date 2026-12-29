@@ -1,0 +1,103 @@
+name: Live Pipeline Watchdog
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: oi-live-pipeline-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    name: Verify live scrape and persistence heartbeat
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout watchdog code
+        uses: actions/checkout@v4
+
+      - name: Collect recent live scrape outcomes
+        id: history
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const path = require("path");
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const runs = [];
+            try {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: "scrape.yml", per_page: 30
+              });
+              for (const run of data.workflow_runs || []) {
+                if (runs.length >= 20) break;
+                const { data: jobs } = await github.rest.actions.listJobsForWorkflowRun({
+                  owner, repo, run_id: run.id, per_page: 100
+                });
+                const scrape = (jobs.jobs || []).find(job => job.name === "scrape");
+                if (!scrape || scrape.conclusion === "skipped") continue;
+                const persistence = (scrape.steps || []).find(step =>
+                  step.name === "Enforce persistence health after customer delivery"
+                );
+                runs.push({
+                  run_id: run.id,
+                  event: run.event,
+                  created_at: run.created_at,
+                  run_status: run.status,
+                  scrape_status: scrape.status,
+                  scrape_conclusion: scrape.conclusion,
+                  persistence_conclusion: persistence ? persistence.conclusion : "missing",
+                  run_url: run.html_url
+                });
+              }
+            } catch (error) {
+              core.warning("Could not read live scrape history: " + String(error));
+              // Empty history deliberately fails closed and requests recovery.
+            }
+            const target = path.join(process.env.RUNNER_TEMP, "live-scrape-runs.json");
+            fs.writeFileSync(target, JSON.stringify(runs), { mode: 0o600 });
+            core.setOutput("history_path", target);
+            core.info("Collected " + runs.length + " actual scrape-job outcomes.");
+
+      - name: Evaluate pipeline health
+        id: evaluate
+        run: python -m scripts.check_live_pipeline_heartbeat "$RUNS_FILE"
+        env:
+          RUNS_FILE: ${{ steps.history.outputs.history_path }}
+
+      - name: Dispatch recovery analysis when scrape is stale or unhealthy
+        if: steps.evaluate.outputs.dispatch_required == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API_URL: ${{ github.api_url }}
+          REPOSITORY: ${{ github.repository }}
+          PIPELINE_STATE: ${{ steps.evaluate.outputs.pipeline_state }}
+          PIPELINE_REASON: ${{ steps.evaluate.outputs.pipeline_reason }}
+        run: |
+          payload=$(python -c 'import json,os; print(json.dumps({"event_type":"run-analysis","client_payload":{"run_mode":"desk","notify":True,"archive_images":False,"watchdog":True,"watchdog_state":os.environ["PIPELINE_STATE"]}}))')
+          curl --fail --silent --show-error -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "$API_URL/repos/$REPOSITORY/dispatches" \
+            -d "$payload"
+          echo "Recovery repository_dispatch submitted: $PIPELINE_STATE — $PIPELINE_REASON"
+
+      - name: Publish watchdog summary
+        if: always()
+        run: |
+          {
+            echo "## Live pipeline watchdog"
+            echo
+            echo "- State: **${{ steps.evaluate.outputs.pipeline_state || 'UNKNOWN' }}**"
+            echo "- Dispatch required: **${{ steps.evaluate.outputs.dispatch_required || 'unknown' }}**"
+            echo "- Run ID: ${{ steps.evaluate.outputs.pipeline_run_id || 'none' }}"
+            echo "- Reason: ${{ steps.evaluate.outputs.pipeline_reason || 'evaluation unavailable' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
