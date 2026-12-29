@@ -127,36 +127,30 @@ def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
                 flows.append((side, level, delta))
     flows.sort(key=lambda f: abs(f[2]), reverse=True)
 
-    technical_context = parsed.get("technical_context") or {}
-    ohlcv = technical_context.get("ohlcv") or {}
-    m15 = ohlcv.get("m15") or ohlcv.get("M15") or []
-    auction = build_auction_context(
-        m15,
-        current_price=cfd,
-        observed_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
-    ) if isinstance(m15, list) else {"status": "INSUFFICIENT", "reason": "M15_OHLC_UNAVAILABLE"}
+    # Reuse the canonical M15 auction state built by market_state. The
+    # fallback is for isolated render/unit-test contexts only; it follows the
+    # same completed-bar and Twelve Data time coordinate rules.
+    auction_state = (state.get("auction") or {}).get("intraday_tpo") or {}
+    auction = dict(auction_state) if isinstance(auction_state, dict) else {}
+    if str(auction.get("status") or "").upper() != "VALID":
+        technical_context = parsed.get("technical_context") or {}
+        ohlcv = technical_context.get("ohlcv") or {}
+        m15 = ohlcv.get("m15") or ohlcv.get("M15") or []
+        fallback = build_auction_context(
+            m15,
+            current_price=cfd,
+            observed_at=parsed.get("observed_at") or parsed.get("retrieved_at"),
+        ) if isinstance(m15, list) else {"status": "INSUFFICIENT", "reason": "M15_OHLC_UNAVAILABLE"}
+        if fallback.get("status") == "VALID":
+            auction = fallback
 
-    # Options levels are only compared with spot/TPO when the upstream basis
-    # alignment gate explicitly confirms a common price coordinate.
+    gamma_liquidity = state.get("gamma_liquidity") or {}
     confluence = []
-    if auction.get("status") == "VALID" and (parsed.get("price_conversion") or {}).get("basis_aligned") is True:
-        gamma = state.get("gamma") or {}
-        candidates = [
-            ("Gamma Flip", _n(gamma.get("gamma_flip"))),
-            ("Call Wall", _n(gamma.get("call_wall"))),
-            ("Put Wall", _n(gamma.get("put_wall"))),
+    if str(gamma_liquidity.get("status") or "").upper() == "VALID":
+        confluence = [
+            cluster for cluster in (gamma_liquidity.get("clusters") or [])
+            if isinstance(cluster, dict) and int(cluster.get("domain_count") or 0) >= 2
         ]
-        for label, level in candidates:
-            if level is None:
-                continue
-            for profile_label in ("poc", "vah", "val"):
-                profile_level = _n(auction.get(profile_label))
-                if profile_level is not None and abs(level - profile_level) <= 2.0:
-                    confluence.append({
-                        "options_level": label, "options_price": level,
-                        "auction_level": profile_label.upper(), "auction_price": profile_level,
-                        "distance": round(abs(level - profile_level), 2),
-                    })
 
     news = select_customer_news(parsed)
     psychology = raw.get("market_psychology") or state.get("psychology") or {}
@@ -166,7 +160,7 @@ def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
     ]
     return {
         "trends": {tf: str((technical.get(tf) or {}).get("trend") or "").lower() for tf in TF_WEIGHT},
-        "auction": {**auction, "confluence": confluence},
+        "auction": {**auction, "confluence": confluence, "confluence_status": gamma_liquidity.get("status", "UNAVAILABLE")},
         "iv_change": _n((state.get("volatility") or {}).get("iv_change_1h")),
         "flows": flows[:4],
         "oi_is_daily_snapshot": not bool(raw.get("oi_intraday_tape_verified")),
@@ -468,10 +462,15 @@ def render_desk_note(decision: Any) -> str:
         matches = auction.get("confluence") or []
         if matches:
             match = matches[0]
+            domains = " + ".join(str(item).replace("_", " ").title() for item in (match.get("domains") or []))
+            labels = ", ".join(
+                str(item.get("name")) for item in (match.get("levels") or [])[:4]
+                if isinstance(item, dict) and item.get("name")
+            )
             paragraphs.append(
-                f"ระดับ {match['options_level']} {_p(match['options_price'])} "
-                f"ซ้อนกับ TPO {match['auction_level']} {_p(match['auction_price'])} "
-                f"(ห่าง {_p(match['distance'])}); เป็น confluence ของระดับราคา ไม่ใช่สัญญาณเข้า"
+                f"มีระดับ {domains} ซ้อนกันบริเวณ {_p(_n(match.get('mid')))}"
+                + (f" ({labels})" if labels else "")
+                + f" · ครอบคลุม {match.get('domain_count')} domains; เป็นบริเวณเฝ้าระวัง ไม่ใช่สัญญาณเข้า"
             )
     elif auction:
         paragraphs.append("Auction Profile: ยังไม่มี M15 ที่ปิดครบพอสำหรับคำนวณ Value Area; ไม่นำระดับ TPO มาใช้ในมุมมองรอบนี้.")
