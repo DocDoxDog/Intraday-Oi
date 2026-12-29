@@ -209,3 +209,51 @@ def test_desk_note_adds_tpo_auction_context_without_turning_it_into_entry_signal
     assert "POC" in card
     assert "TPO" in card
     assert "ไม่ใช่สัญญาณเข้า" not in card or "เป็น confluence ของระดับราคา ไม่ใช่สัญญาณเข้า" in card
+
+
+def test_desk_note_uses_canonical_tpo_and_gamma_liquidity_cluster(monkeypatch):
+    from src.decision_object import build_decision_object, render_market_analysis_card
+
+    monkeypatch.setenv("OI_CARD_STYLE", "desk")
+    parsed = {
+        "cfd_price": 3860.0,
+        "future_price": 3860.0,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "raw_series": {
+            "market_state": {
+                "price": {"cfd": 3860.0, "source": "twelve_data",
+                          "timestamp": datetime.now(timezone.utc).isoformat()},
+                "auction": {"intraday_tpo": {
+                    "status": "VALID", "val": 3850.0, "vah": 3870.0, "poc": 3860.0,
+                    "read": "ราคายังซื้อขายอยู่ภายใน Value Area; ตลาดยังอยู่ในภาวะสมดุล",
+                    "condition": "BALANCE_IN_VALUE",
+                }},
+                "gamma_liquidity": {
+                    "status": "VALID",
+                    "strongest_cluster": {
+                        "mid": 3861.0, "domain_count": 3,
+                        "domains": ["AUCTION", "LIQUIDITY", "OPTIONS"],
+                        "levels": [
+                            {"name": "TPO POC"}, {"name": "INTERNAL HIGH"}, {"name": "GAMMA FLIP"}
+                        ],
+                    },
+                    "clusters": [{
+                        "mid": 3861.0, "domain_count": 3,
+                        "domains": ["AUCTION", "LIQUIDITY", "OPTIONS"],
+                        "levels": [
+                            {"name": "TPO POC"}, {"name": "INTERNAL HIGH"}, {"name": "GAMMA FLIP"}
+                        ],
+                    }],
+                },
+                "technical": {"h4": {"trend": "bearish"}, "h1": {"trend": "bearish"},
+                              "m15": {"trend": "mixed"}, "m5": {"trend": "mixed"}},
+                "levels": {"support_current": 3850.0, "resistance_current": 3870.0},
+                "decision": {"structural_bias": "BEARISH", "tactical_direction": "BEARISH_ALIGNED",
+                             "confirmation_state": "NOT_CONFIRMED", "conflicts": []},
+            }
+        },
+    }
+    card = render_market_analysis_card(build_decision_object(parsed, {}))
+    assert "TPO Value Area" in card
+    assert "3,850" in card and "3,870" in card
+    assert "หลายชุดมาซ้อนกัน" in card
