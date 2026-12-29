@@ -7,13 +7,14 @@ def _now():
     return datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
 
 
-def _run(age=5, *, status="completed", conclusion="success", persistence="success", run_id=10):
+def _run(age=5, *, status="completed", conclusion="success", persistence="success", run_id=10, code_outdated=False):
     return {
         "run_id": run_id,
         "created_at": (_now() - timedelta(minutes=age)).isoformat(),
         "scrape_status": status,
         "scrape_conclusion": conclusion,
         "persistence_conclusion": persistence,
+        "code_outdated": code_outdated,
     }
 
 
@@ -75,3 +76,32 @@ def test_missing_or_invalid_run_history_fails_closed():
     result = assess_live_pipeline_runs([{"created_at": "not-a-time"}], now=_now())
     assert result.state == "NO_HISTORY"
     assert result.dispatch_required is True
+
+
+
+def test_recent_success_with_outdated_critical_code_requests_one_recovery():
+    result = assess_live_pipeline_runs(
+        [_run(age=4, code_outdated=True)],
+        now=_now(),
+    )
+    assert result.state == "CODE_OUTDATED"
+    assert result.dispatch_required is True
+    assert result.run_id == 10
+
+
+def test_current_pipeline_code_with_successful_persistence_is_healthy():
+    result = assess_live_pipeline_runs(
+        [_run(age=4, code_outdated=False)],
+        now=_now(),
+    )
+    assert result.state == "HEALTHY"
+    assert result.dispatch_required is False
+
+
+def test_outdated_code_does_not_duplicate_an_active_scrape():
+    result = assess_live_pipeline_runs(
+        [_run(age=4, status="in_progress", conclusion="", persistence="", code_outdated=True)],
+        now=_now(),
+    )
+    assert result.state == "IN_PROGRESS"
+    assert result.dispatch_required is False
