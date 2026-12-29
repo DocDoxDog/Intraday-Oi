@@ -97,6 +97,7 @@ jobs:
           path: |
             .runtime/basis_state.json
             .runtime/telegram_recipients.enc
+            .runtime/telegram_recipient_quarantine.enc
             .runtime/news_event_delivery.json
             .runtime/discord_event_delivery.json
             .runtime/news_daily_delivery.json
@@ -130,6 +131,28 @@ jobs:
             rm -f .runtime/telegram_recipients.json
             echo "🟠 Cached Telegram recipient registry could not be decrypted; active allowlist/owner fallback remains available"
             cat /tmp/recipient-cache-error || true
+          fi
+
+      - name: Decrypt cached Telegram recipient quarantine
+        if: always()
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          mkdir -p .runtime
+          if [ ! -s .runtime/telegram_recipient_quarantine.enc ]; then
+            echo "ℹ️ No encrypted Telegram quarantine was restored"
+            exit 0
+          fi
+          if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "🟠 Service-role key unavailable; no quarantine state can be decrypted"
+            exit 0
+          fi
+          if openssl enc -d -aes-256-cbc -pbkdf2 -in .runtime/telegram_recipient_quarantine.enc -out .runtime/telegram_recipient_quarantine.json -pass env:SUPABASE_SERVICE_ROLE_KEY 2>/dev/null; then
+            chmod 600 .runtime/telegram_recipient_quarantine.json
+            echo "✅ Decrypted Telegram recipient quarantine"
+          else
+            rm -f .runtime/telegram_recipient_quarantine.json
+            echo "🟠 Telegram quarantine cache could not be decrypted"
           fi
 
       - name: Decrypt cached QuikStrike URL fallback
@@ -251,6 +274,7 @@ jobs:
           OI_NOTIFY: ${{ github.event.client_payload.notify != null && format('{0}', github.event.client_payload.notify) || inputs.notify || 'true' }}
           OI_BASIS_STATE_PATH: .runtime/basis_state.json
           OI_TELEGRAM_RECIPIENT_CACHE_PATH: .runtime/telegram_recipients.json
+          OI_TELEGRAM_RECIPIENT_QUARANTINE_PATH: .runtime/telegram_recipient_quarantine.json
           OI_TELEGRAM_RECIPIENT_CACHE_MAX_AGE_HOURS: "168"
           OI_ACTIVE_TELEGRAM_CHAT_IDS: ${{ secrets.OI_ACTIVE_TELEGRAM_CHAT_IDS }}
           # Discord is event-driven but runs inside this same 15-minute heartbeat.
@@ -339,6 +363,25 @@ jobs:
             -out .runtime/telegram_recipients.enc \
             -pass env:SUPABASE_SERVICE_ROLE_KEY
           rm -f .runtime/telegram_recipients.json
+
+      - name: Encrypt Telegram recipient quarantine
+        if: always()
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ ! -f .runtime/telegram_recipient_quarantine.json ]; then
+            echo "ℹ️ No plaintext Telegram quarantine to encrypt"
+            exit 0
+          fi
+          if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::warning::Supabase service-role key missing; preserving quarantine only for this runner"
+            exit 0
+          fi
+          openssl enc -aes-256-cbc -salt -pbkdf2 \
+            -in .runtime/telegram_recipient_quarantine.json \
+            -out .runtime/telegram_recipient_quarantine.enc \
+            -pass env:SUPABASE_SERVICE_ROLE_KEY
+          rm -f .runtime/telegram_recipient_quarantine.json
 
       - name: Save durable OI runtime state
         if: always()
