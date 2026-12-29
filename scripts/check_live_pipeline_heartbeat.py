@@ -87,9 +87,14 @@ def assess_live_pipeline_runs(
     persistence = str(latest.get("persistence_conclusion") or "").lower()
 
     if status == "completed" and conclusion == "success" and persistence == "success" and age <= success_grace_minutes:
+        if bool(latest.get("code_outdated")):
+            return PipelineHeartbeat(
+                "CODE_OUTDATED", True, round(age, 2), run_id,
+                "Latest scrape and persistence succeeded, but a critical pipeline file changed after that run.",
+            )
         return PipelineHeartbeat(
             "HEALTHY", False, round(age, 2), run_id,
-            "Latest scrape and Supabase persistence gate both succeeded.",
+            "Latest scrape, code version and Supabase persistence gate all succeeded.",
         )
 
     if status == "completed" and conclusion == "success" and persistence != "success":
