@@ -48,3 +48,24 @@ Each candidate is evaluated on chronological OOS folds using multiple seeds. Met
 - No OI-change statement is interpreted as aggressor direction without independent flow evidence.
 - Vol2Vol is skipped when source volume is unavailable.
 - Supabase restriction can block the real-data replay without invalidating the code smoke tests.
+
+## Daily Return × Range × OI research hypothesis
+
+See [Daily Return vs Daily Range × OI × 3σ](research/daily_return_daily_range_oi_3sd.md).
+
+Test as a separate feature family, not as a directional rule:
+- signed daily close-to-close return, open-to-close return and session gap;
+- normalized High-Low Range and True Range, CLV and range efficiency;
+- CME GC delivery-month daily volume/OI and matched options OI changes by root/expiry/strike/right;
+- lagged OI levels/changes, robust OI-change z-scores and expiry/roll controls;
+- Parkinson, Garman–Klass, Rogers–Satchell and Yang–Zhang range-based realized-volatility estimators;
+- distinct DAILY_RETURN_3SD, DAILY_RANGE_3SD, OI_CHANGE_3SD, OI_WEIGHTED_STRIKE_3SD and IV_EXPECTED_MOVE outputs.
+
+Research controls:
+- price-only baseline;
+- price + volume;
+- price + futures OI;
+- price + options OI;
+- combined model.
+
+All predictors must be point-in-time available before the forecast timestamp. Use chronological walk-forward/out-of-sample testing, ablations, robust statistics and transaction-cost-aware outcome evaluation. OI increase/decrease does not imply long/short initiation; no OI feature receives directional authority by itself. The live data audit on 2026-12-30 found D1 OHLC unavailable and options OI EOD-delayed without an explicit as-of trade date, so daily OI 3σ remains INSUFFICIENT_HISTORY / AS_OF_UNKNOWN.
