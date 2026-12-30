@@ -153,3 +153,8 @@ A failure at G0–G3 blocks the affected action. It must not be converted into a
 ## Completion reporting
 
 Report progress by phase and by release gate, not by number of features merged. A phase is complete only when its exit gate is evidenced in CI and, where applicable, a live read-only/controlled production check. Mark operational dependencies as **BLOCKED — OWNER INPUT REQUIRED**, not complete.
+
+
+## Engineering workflow standard
+
+Repository engineering tasks follow [Agentic Engineering Workflow](agentic_engineering_workflow.md). Durable engineering facts, decisions, incidents and prioritized tasks are maintained under [docs/engineering](engineering/NOTES.md). The default is one Orchestrator, one scoped Worker and one read-only Advisor; headless factory tasks remain non-production and require human PR review.
