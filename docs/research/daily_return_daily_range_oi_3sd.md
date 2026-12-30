@@ -46,7 +46,13 @@ Not necessarily. Every open futures contract has both a long and a short side. O
 
 ### Q3 — Does OI explain or predict daily volatility?
 
-Potentially, but the relationship is empirical and market-dependent. Research on futures markets finds that volume, unexpected trading activity and market depth/OI can have different relationships with volatility. The sign and size of these relationships vary by market, sample and model. OI should be tested as an explanatory feature alongside price-only and volume controls, not assumed to reduce or increase volatility in every regime.
+Potentially, but the relationship is empirical and market-dependent. The literature does not support a universal rule:
+
+- Bessembinder & Seguin (1993) examine eight physical and financial futures markets. Their abstract reports that unexpected volume shocks have a larger impact on volatility than forecastable activity, and that larger open interest was associated with lower volatility in their sample. This supports testing OI as a market-depth proxy, not assuming the same coefficient for Gold or every regime.
+- Liu & Wang (2015), using minute data from Chinese commodity futures, report weak influence of OI on absolute-return volatility and volume, while absolute return and volume are strongly related in their sample. This is a useful counterexample to a universal “OI predicts volatility” assumption.
+- Bessembinder & Seguin (1992) study futures-trading activity and stock-price volatility; their result distinguishes expected from unexpected futures volume. It should not be interpreted as direct evidence that GC options OI predicts Gold futures returns.
+
+The implication is to test **lagged and unexpected OI changes** separately from OI level and trading volume, then measure incremental out-of-sample value for Gold. OI should be tested as an explanatory feature alongside price-only and volume controls, not assumed to reduce or increase volatility in every regime.
 
 ### Q4 — Is a ±3σ event truly a 0.27% event?
 
@@ -539,7 +545,8 @@ These are initial engineering gates, not universal statistical laws. The sample 
 - Shu, J. & Zhang, J. E. (2006), “Testing range estimators of historical volatility”, Journal of Futures Markets, 26, 297–313. [DOI: 10.1002/fut.20197](https://doi.org/10.1002/fut.20197).
 - Cont, R. (2001), “Empirical properties of asset returns: stylized facts and statistical issues”, Quantitative Finance, 1, 223. [DOI: 10.1088/1469-7688/1/2/304](https://doi.org/10.1088/1469-7688/1/2/304).
 - Bessembinder, H. & Seguin, P. J. (1992), “Futures-Trading Activity and Stock Price Volatility”, The Journal of Finance, 47(5), 2015–2034. [RePEc record](https://econpapers.repec.org/RePEc:bla:jfinan:v:47:y:1992:i:5:p:2015-34).
-- Bessembinder, H. & Seguin, P. J. (1993), “Price Volatility, Trading Volume, and Market Depth: Evidence from Futures Markets”, Journal of Futures Markets. [Research record](https://asu.elsevierpure.com/en/publications/price-volatility-trading-volume-and-market-depth-evidence-from-fu).
+- Bessembinder, H. & Seguin, P. J. (1993), “Price Volatility, Trading Volume, and Market Depth: Evidence from Futures Markets”, Journal of Financial and Quantitative Analysis, 28(1), 21–39. [DOI: 10.2307/2331149](https://doi.org/10.2307/2331149) · [ASU research record and abstract](https://asu.elsevierpure.com/en/publications/price-volatility-trading-volume-and-market-depth-evidence-from-fu).
+- Liu, X. & Wang, S. (2015), “Study on the intraday pattern and the dynamic correlation among return, volume and open interest — evidence from Chinese commodity futures markets”, Journal of Systems Science and Complexity, 28, 156–174. [DOI: 10.1007/s11424-015-2059-y](https://doi.org/10.1007/s11424-015-2059-y). The authors report weak influence of OI on absolute-return volatility and volume in their sample; this result is not assumed to transfer directly to COMEX Gold.
 - CME Group, [Open Interest](https://cmegroup.com/education/lessons/open-interest).
 - CME Group, [Volume and Open Interest columns explained](https://cmegroup.com/market-data/volume-open-interest/about.html).
 - CME Group, [About Settlements — trade date, settlement, volume and OI timing](https://cmegroup.com/trading/about-settlements.html).
