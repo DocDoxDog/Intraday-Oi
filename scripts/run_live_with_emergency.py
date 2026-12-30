@@ -54,6 +54,7 @@ HARDCODED_ACTIVE_TELEGRAM_CHAT_IDS = (
     "8622081180",
     "7287512142",
     "8629494695",
+    "8166755737",  # Bam paweena: owner-approved Telegram recipient
 )
 
 

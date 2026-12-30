@@ -48,7 +48,7 @@ def test_hardcoded_recipient_is_added_only_when_explicitly_enabled():
     )
     line = resolve_telegram_access(customers, [])
 
-    assert telegram["authorized_chat_ids"] == ["123", "495081173"]
-    assert telegram["hardcoded_recipients"] == {"495081173": "Bam paweena"}
+    assert telegram["authorized_chat_ids"] == ["123", "8166755737"]
+    assert telegram["hardcoded_recipients"] == {"8166755737": "Bam paweena"}
     assert line["authorized_chat_ids"] == ["123"]
     assert line["hardcoded_recipients"] == {}

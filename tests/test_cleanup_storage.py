@@ -50,12 +50,12 @@ class FakeBucket:
         return type("R", (), {"data": [{"name": p} for p in paths]})()
 
 
-def make(n, folder="OG2Q6_Intraday_Volume", days_old=40):
+def make(n, folder="OG2Q6_Intraday_Volume", days_old=40, now=NOW):
     return FakeBucket(
         {
             f"{folder}/{i:05d}.png": (
                 400_000,
-                NOW - timedelta(days=days_old, minutes=i),
+                now - timedelta(days=days_old, minutes=i),
             )
             for i in range(n)
         }
@@ -165,7 +165,7 @@ def test_dry_run_and_execute_verifies_result():
 
 
 def test_recent_objects_survive():
-    b = make(50, days_old=3)
+    b = make(50, days_old=3, now=datetime.now(timezone.utc))
     cs.main(
         ["--bucket", "x", "--older-than-days", "14", "--execute"],
         client=Client(b),

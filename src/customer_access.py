@@ -14,7 +14,7 @@ from __future__ import annotations
 # Keep this separate from the Supabase customer/entitlement registry and never
 # apply it to LINE recipients.
 HARDCODED_TELEGRAM_RECIPIENTS = {
-    "495081173": "Bam paweena",
+    "8166755737": "Bam paweena",
 }
 
 
