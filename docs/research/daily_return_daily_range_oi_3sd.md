@@ -306,6 +306,8 @@ Call OI and Put OI must remain separate. Expired contracts, changed roots, adjus
 
 The source must identify the **OI effective trade date**. captured_at is the time the system downloaded a snapshot; it is not evidence of when the OI became effective.
 
+**CME reporting-lag rule:** CME's settlements documentation states that the regular settlements page and Preliminary / Final Pre-Clearing files show the previous trade day's OI, even when the displayed trade date and volume refer to the current day. The Final Post-Clearing file for NYMEX/COMEX is the report type that contains the most recent trade date's OI. Store this report type and effective OI date; never infer the OI date from the price date or download timestamp. The exact source/product report contract must be checked before mapping this CME rule to a QuikStrike-delivered options snapshot.
+
 ### 3.8 OI change z-score
 
 For the same stable futures or options series j, compare daily OI change with that series' own prior history:
