@@ -37,3 +37,13 @@ Produce a conditional expectation for XAUUSD/GC, not a trade signal or a guessed
 - World Gold Council data and research: https://www.gold.org/goldhub/data
 - Disclosed COMEX gold GEX methodology (working paper; treat as a methodology reference, not a validated trading edge): https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7098358
 - Federal Reserve research on order-flow imbalance and liquidity amplification: https://www.federalreserve.gov/econres/notes/feds-notes/order-flow-imbalances-and-amplification-of-price-movements-20251103.html
+
+
+## Daily Return × Daily Range × OI × 3σ research
+
+- Methodology and implementation specification: [Daily Return vs Daily Range × OI × 3σ](research/daily_return_daily_range_oi_3sd.md).
+- Keep signed session return, unsigned range/true range, futures OI, options OI and OI-weighted strike dispersion as distinct measurements.
+- Daily 3σ return, daily 3σ range, OI-change 3σ, OI-weighted Strike 3SD and IV-implied expected move must have separate names and data contracts.
+- CME GC and XAU/USD CFD use separate DST-aware session/trade-date calendars; never assign daily bars by UTC midnight.
+- OI features require the effective OI trade date and stable contract keys. Snapshot retrieval time is not the OI as-of date.
+- OI/return quadrants are participation context only; they do not identify participant direction or aggressor flow.
