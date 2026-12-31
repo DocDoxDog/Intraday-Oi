@@ -39,17 +39,17 @@
       "hit_at": "2026-12-28T02:30:00+00:00"
     }
   ],
-  "current_price": 3570.00267,
+  "current_price": 3565.55916,
   "unrealized_r": null,
   "mfe_points": 38.446,
   "mae_points": -1.6718,
   "mfe_r": 7.689192,
   "mae_r": -0.334356,
   "regime_snapshot": {
-    "gamma": -46283470.601469845,
+    "gamma": -40643670.405972846,
     "vanna": "NEUTRAL",
     "charm": "CHARM_PINNING",
     "basis_z": null
   },
-  "updated_at_utc": "2026-12-31T09:33:04.710893+00:00"
+  "updated_at_utc": "2026-12-31T09:47:51.362140+00:00"
 }
