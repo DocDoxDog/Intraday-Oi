@@ -39,7 +39,7 @@
       "hit_at": "2026-12-28T02:30:00+00:00"
     }
   ],
-  "current_price": 3577.57413,
+  "current_price": 3571.8978,
   "unrealized_r": null,
   "mfe_points": 39.2162,
   "mae_points": -1.6718,
@@ -51,5 +51,5 @@
     "charm": "CHARM_PINNING",
     "basis_z": null
   },
-  "updated_at_utc": "2026-12-31T04:57:48.823001+00:00"
+  "updated_at_utc": "2026-12-31T05:17:49.241714+00:00"
 }
