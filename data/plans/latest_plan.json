@@ -1,35 +1,35 @@
 {
   "record_type": "trade_plan_snapshot",
   "schema_version": 2,
-  "recorded_at_utc": "2027-01-01T03:17:24.721000+00:00",
-  "source_observed_at": "2027-01-01T03:17:24.721000+00:00",
-  "source_retrieved_at": "2027-01-01T03:17:24.721000+00:00",
+  "recorded_at_utc": "2027-01-01T03:32:49.945546+00:00",
+  "source_observed_at": "2027-01-01T03:32:49.945546+00:00",
+  "source_retrieved_at": "2027-01-01T03:32:49.945546+00:00",
   "price_source_timestamp": "2026-12-31T20:00:00+00:00",
   "cfd_equivalent_source": "futures_minus_stabilized_basis",
-  "cfd_equivalent_at_delivery": 3575.99643,
+  "cfd_equivalent_at_delivery": 3575.87246,
   "cfd_basis_at_analysis": null,
   "price_refresh_status": "ENTRY_PRICE_STALE",
   "delivery_price_snapshot": {
-    "snapshot_id": "6bb4f5a02ede940debaa",
+    "snapshot_id": "209319be9e1b74bdf3c2",
     "instrument": "XAUUSD_CANONICAL_MARKET_PRICE",
     "symbol": "XAU/USD",
     "source": "twelve_data",
     "source_endpoint": "time_series",
-    "price": 3575.99643,
-    "analysis_cfd_price": 3575.99643,
-    "market_timestamp": "2027-01-01T03:16:00+00:00",
-    "received_at": "2027-01-01T03:18:29.729185+00:00",
+    "price": 3575.87246,
+    "analysis_cfd_price": 3575.96735,
+    "market_timestamp": "2027-01-01T03:32:00+00:00",
+    "received_at": "2027-01-01T03:34:02.013491+00:00",
     "quality_status": "FRESH",
     "price_role": "SOLE_DECISION_PRICE_NOT_BROKER_EXECUTION_QUOTE"
   },
-  "spot_reference_price_at_delivery": 3575.99643,
-  "spot_reference_timestamp": "2027-01-01T03:16:00+00:00",
+  "spot_reference_price_at_delivery": 3575.87246,
+  "spot_reference_timestamp": "2027-01-01T03:32:00+00:00",
   "spot_reference_source": "twelve_data",
   "spot_reference_quality": "FRESH",
-  "market_price_snapshot_id": "6bb4f5a02ede940debaa",
-  "live_cfd_at_delivery": 3575.99643,
+  "market_price_snapshot_id": "209319be9e1b74bdf3c2",
+  "live_cfd_at_delivery": 3575.87246,
   "future_price_at_snapshot": 3588.9,
-  "contract": "Gold (OG|GC) G1MF7 (3.63 DTE) vs 3588.9 (-7.8) - Open Interest",
+  "contract": "Gold (OG|GC) G1MF7 (3.62 DTE) vs 3588.9 (-7.8) - Open Interest",
   "plan_id": null,
   "status": "WAIT",
   "order_type": null,
@@ -52,22 +52,22 @@
     "state": "WAIT",
     "strategy": "REVERSAL / FAILED_RETEST",
     "order_type": "SELL_LIMIT",
-    "trigger": 3587.09643,
-    "entry_reference": 3587.09643,
-    "stop": 3592.09643,
+    "trigger": 3587.06735,
+    "entry_reference": 3587.06735,
+    "stop": 3592.06735,
     "targets": [
       3577.30557,
-      3576.3964,
-      3576.38444,
-      3576.14711,
-      3576.13187
+      3576.31864,
+      3576.04803,
+      3575.71375,
+      3574.43163
     ],
     "rr": [
-      1.96,
-      2.14,
-      2.14,
-      2.19,
-      2.19
+      1.95,
+      2.15,
+      2.2,
+      2.27,
+      2.53
     ],
     "risk_plan_status": "WARNING",
     "pending_order_ready": true,
@@ -79,22 +79,20 @@
     "state": "WAIT",
     "strategy": "BREAKOUT_RETEST",
     "order_type": "BUY_STOP",
-    "trigger": 3587.09643,
-    "entry_reference": 3587.09643,
-    "stop": 3582.09643,
+    "trigger": 3587.06735,
+    "entry_reference": 3587.06735,
+    "stop": 3582.06735,
     "targets": [
       3593.63208,
-      3612.09643,
-      3637.09643,
-      3687.09643,
-      3737.09643
+      3612.06735,
+      3637.06735,
+      3687.06735
     ],
     "rr": [
       1.31,
       5.0,
       10.0,
-      20.0,
-      30.0
+      20.0
     ],
     "risk_plan_status": "WARNING",
     "pending_order_ready": true,
@@ -107,22 +105,20 @@
       "state": "WAIT",
       "strategy": "BREAKOUT_RETEST",
       "order_type": "BUY_STOP",
-      "trigger": 3587.09643,
-      "entry_reference": 3587.09643,
-      "stop": 3582.09643,
+      "trigger": 3587.06735,
+      "entry_reference": 3587.06735,
+      "stop": 3582.06735,
       "targets": [
         3593.63208,
-        3612.09643,
-        3637.09643,
-        3687.09643,
-        3737.09643
+        3612.06735,
+        3637.06735,
+        3687.06735
       ],
       "rr": [
         1.31,
         5.0,
         10.0,
-        20.0,
-        30.0
+        20.0
       ],
       "risk_plan_status": "WARNING",
       "pending_order_ready": true,
@@ -134,22 +130,22 @@
       "state": "WAIT",
       "strategy": "REVERSAL",
       "order_type": "BUY_LIMIT",
-      "trigger": 3562.09643,
-      "entry_reference": 3562.09643,
-      "stop": 3557.09643,
+      "trigger": 3562.06735,
+      "entry_reference": 3562.06735,
+      "stop": 3557.06735,
       "targets": [
         3565.82513,
         3567.76786,
-        3571.66459,
-        3575.81988,
-        3575.83916
+        3570.58135,
+        3574.43163,
+        3575.71375
       ],
       "rr": [
         0.75,
-        1.13,
-        1.91,
-        2.74,
-        2.75
+        1.14,
+        1.7,
+        2.47,
+        2.73
       ],
       "risk_plan_status": "WARNING",
       "pending_order_ready": true,
@@ -161,22 +157,22 @@
       "state": "WAIT",
       "strategy": "REVERSAL / FAILED_RETEST",
       "order_type": "SELL_LIMIT",
-      "trigger": 3587.09643,
-      "entry_reference": 3587.09643,
-      "stop": 3592.09643,
+      "trigger": 3587.06735,
+      "entry_reference": 3587.06735,
+      "stop": 3592.06735,
       "targets": [
         3577.30557,
-        3576.3964,
-        3576.38444,
-        3576.14711,
-        3576.13187
+        3576.31864,
+        3576.04803,
+        3575.71375,
+        3574.43163
       ],
       "rr": [
-        1.96,
-        2.14,
-        2.14,
-        2.19,
-        2.19
+        1.95,
+        2.15,
+        2.2,
+        2.27,
+        2.53
       ],
       "risk_plan_status": "WARNING",
       "pending_order_ready": true,
@@ -188,27 +184,27 @@
       "state": "WAIT",
       "strategy": "BREAKOUT_RETEST",
       "order_type": "SELL_STOP",
-      "trigger": 3562.09643,
-      "entry_reference": 3562.09643,
-      "stop": 3567.09643,
+      "trigger": 3562.06735,
+      "entry_reference": 3562.06735,
+      "stop": 3567.06735,
       "targets": [
         3541.59529,
-        3537.09643,
-        3512.09643,
-        3487.09643,
-        3462.09643
+        3541.32416,
+        3537.06735,
+        3512.06735,
+        3487.06735
       ],
       "rr": [
-        4.1,
+        4.09,
+        4.15,
         5.0,
         10.0,
-        15.0,
-        20.0
+        15.0
       ],
       "risk_plan_status": "WARNING",
       "pending_order_ready": true,
       "execution_ready": false
     }
   ],
-  "active_trade_status": "BREAKEVEN"
+  "active_trade_status": "TP4"
 }
