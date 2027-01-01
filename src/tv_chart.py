@@ -6,6 +6,8 @@ helpers or recompute trade logic.
 """
 from __future__ import annotations
 
+import sys
+
 import os
 
 import hashlib
@@ -15,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import Any
 
-from src.market_calendar import is_bar_open, is_market_open
+from src.market_calendar import is_bar_open, is_market_open, parse_market_timestamp
 
 import matplotlib
 
@@ -53,6 +55,9 @@ MIN_BARS = 30
 FUTURE_SLOTS = 18
 LEFT_MARGIN = 17
 CHART_DPI = 260
+# Telegram shrinks photos to about 2560 px on the long side, so extra pixels only
+# cost render time and upload size. Text is sized in points and scales with DPI.
+OUTPUT_DPI = 145
 
 
 def _n(value: Any) -> float | None:
@@ -1367,15 +1372,16 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, title: str = 
         else last_bar_time or ""
     )
     try:
-        dt = datetime.fromisoformat(observed.replace("Z", "+00:00")).astimezone(ICT)
+        # Provider bar stamps are naive UTC; never read them as the host's local time.
+        dt = parse_market_timestamp(observed).astimezone(ICT)
         time_label = dt.strftime("%H:%M")
         date_label = dt.strftime("%d %b %Y")
-    except (TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError):
         time_label, date_label = "--:--", "--"
 
     fig.text(
         0.015,
-        0.965,
+        0.982,
         f"{title} — {time_label} ICT",
         color=TEXT,
         fontsize=16.5,
@@ -1415,14 +1421,14 @@ def _draw_header(fig: Any, parsed: dict[str, Any], timeframe: str, title: str = 
         meta_color = GOLD
 
     fig.text(
-        0.015, 0.947, price_line,
+        0.015, 0.948, price_line,
         color="#eef2f7", fontsize=11.2, fontweight="bold", va="top",
     )
     fig.text(
         0.015, 0.918, reference_meta,
         color=meta_color, fontsize=7.8, fontweight="bold", va="top",
     )
-    fig.text(0.985, 0.965, f"{date_label}  ·  {TF_LABEL[timeframe]}", color=MUTED, fontsize=8.0, fontweight="bold", ha="right", va="top")
+    fig.text(0.985, 0.982, f"{date_label}  ·  {TF_LABEL[timeframe]}", color=MUTED, fontsize=8.0, fontweight="bold", ha="right", va="top")
 
 
 
@@ -1553,7 +1559,31 @@ def _draw_level_card(ax: Any, state: dict[str, Any], current: float | None, basi
             bbox=dict(boxstyle="round,pad=0.7", facecolor="#0b1017", edgecolor="#394352", linewidth=1.0, alpha=0.93))
 
 
-def render_tv_chart(
+def _draw_watch_levels(ax, parsed: dict[str, Any], ai_result: dict[str, Any] | None, low: float, high: float) -> None:
+    """Draw the same watch levels the Telegram note names, in the left gutter."""
+    try:
+        from src.decision_object import build_decision_object
+
+        decision = build_decision_object(parsed, ai_result or {})
+        read = (decision.voice or {}).get("read") or {}
+        if str(decision.data_truth).upper() in {"STALE", "INVALID"}:
+            return
+    except Exception as exc:  # the chart must still ship without the overlay
+        print(f"watch levels unavailable on chart: {type(exc).__name__}", file=sys.stderr)
+        return
+    for key, prefix, color in (("resistance", "R", "#fb923c"), ("support", "S", "#38bdf8")):
+        for rank, level in enumerate(read.get(key) or [], 1):
+            price = level["price"]
+            if not low < price < high:
+                continue
+            ax.axhline(price, color=color, linewidth=0.9, linestyle=(0, (1, 3)), alpha=0.75, zorder=2)
+            ax.text(
+                -LEFT_MARGIN + 0.4, price, f"WATCH {prefix}{rank}  {price:,.2f}",
+                color=color, fontsize=8.6, fontweight="bold", va="bottom", ha="left", zorder=6,
+            )
+
+
+def _render_tv_chart(
     parsed: dict[str, Any],
     timeframe: str = "m15",
     ai_result: dict[str, Any] | None = None,
@@ -1654,6 +1684,7 @@ def render_tv_chart(
     )
 
     _draw_regime_zones(ax, display_state, low, high, current)
+    _draw_watch_levels(ax, parsed, ai_result, low, high)
     _draw_flow_guides(ax, candles, timeframe)
     _draw_candles(ax, candles)
     _draw_gamma_blocks(ax, display_state, low, high)
@@ -1771,7 +1802,12 @@ def render_tv_chart(
     ax.set_xticks(ticks)
     ax.set_xticklabels(labels)
 
-    _draw_kpi_strip(fig, parsed, display_state, current, basis)
+    gamma = display_state.get("gamma") or {}
+    if any(_n(gamma.get(k)) is not None for k in ("net_gex", "call_wall", "put_wall")) or _max_pain_cfd(display_state, basis) is not None:
+        _draw_kpi_strip(fig, parsed, display_state, current, basis)
+    else:
+        # Five "n/a" tiles say nothing; give the space to price.
+        ax.set_position([0.012, 0.085, 0.947, 0.81])
     _draw_level_card(ax, display_state, current, basis, low, high, candles, timeframe=timeframe)
     # GEX-style OI profile overlaid on the chart (right-anchored, grows left).
     _draw_oi_overlay(ax, profile, low, high, current=current)
@@ -1811,14 +1847,24 @@ def render_tv_chart(
     fig.savefig(
         out,
         format="png",
-        dpi=220,
+        dpi=OUTPUT_DPI,
         facecolor=BG,
         bbox_inches="tight",
         pad_inches=0.035,
-        pil_kwargs={"compress_level": 9},
+        pil_kwargs={"compress_level": 6},
     )
     plt.close(fig)
     return out.getvalue()
+
+
+def render_tv_chart(
+    parsed: dict[str, Any],
+    timeframe: str = "m15",
+    ai_result: dict[str, Any] | None = None,
+) -> bytes:
+    """Render with isolated font settings so output is stable across callers."""
+    with matplotlib.rc_context({"font.family": ["DejaVu Sans"]}):
+        return _render_tv_chart(parsed, timeframe=timeframe, ai_result=ai_result)
 
 
 __all__ = ["render_tv_chart", "extract_setups", "_normalise_setup"]

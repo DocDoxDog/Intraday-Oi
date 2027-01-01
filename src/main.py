@@ -1198,6 +1198,7 @@ def run():
     print("[5.8/9] Fetching governed macro/news announcements...")
     new_news_rows = []
     news_event_actions = []
+    market_news_items: list = []
     news_source_health: dict = {
         "status": "NOT_RUN",
         "sources_attempted": 0,
@@ -2163,6 +2164,8 @@ def run():
             reasons = [*issues, *entry_issues]
             if "TWELVEDATA_PRICE_TOO_OLD_FOR_NEW_ENTRY" in entry_issues:
                 reason = "PRICE_TOO_OLD_FOR_NEW_ENTRY"
+            elif final_runtime_quality.get("market_status") in {"CLOSED", "CLOSE_ONLY"}:
+                reason = "MARKET_CLOSED"
             elif any("PRICE" in item for item in issues):
                 reason = "PRICE_REFRESH_UNAVAILABLE"
             else:
@@ -2348,6 +2351,17 @@ def run():
         print("    ✅ Image #6 rendered: SMC / Price Action Structure")
     except Exception as e:
         print(f"    ⚠️ Image #6 unavailable: {type(e).__name__}: {e}", file=sys.stderr)
+    extra_cards: list[tuple[str, bytes, str]] = []
+    try:
+        from src.insight_cards import build_extra_cards
+        from intelligence.news.news_store import build_market_news_rows
+
+        extra_cards = build_extra_cards(
+            parsed, live_news=build_market_news_rows(market_news_items)
+        )
+        print(f"    ✅ Insight cards rendered: {', '.join(c[0] for c in extra_cards) or 'none'}")
+    except Exception as e:
+        print(f"    ⚠️ Insight cards unavailable: {type(e).__name__}: {e}", file=sys.stderr)
     if market_story_bytes:
         print(
             f"    ✅ Image #4 rendered: M15 Price Journey + OI Positioning [{m15_renderer}]"
@@ -2658,6 +2672,7 @@ def run():
                     market_story_bytes=market_story_bytes,
                     market_story_h1_bytes=market_story_h1_bytes,
                     smc_chart_bytes=smc_chart_bytes,
+                    extra_cards=extra_cards,
                     chat_ids=eligible_chat_ids,
                     audit_callback=_make_delivery_audit(
                         parsed.get("observed_at") or parsed.get("retrieved_at") or "unknown",
@@ -2888,6 +2903,7 @@ def run():
                     ("04_market_story_m15.png", market_story_bytes),
                     ("05_chart_h1.png", market_story_h1_bytes),
                     ("06_smc_structure.png", smc_chart_bytes),
+                    *((name, png) for name, png, _ in extra_cards),
                 ],
                 lifecycle_state=active_trade_state,
             )

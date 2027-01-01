@@ -112,8 +112,8 @@ def test_tv_chart_renders_high_resolution_two_axis_png():
     data = render_tv_chart(_parsed(), "m15", ai_result=_ai())
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     image = Image.open(BytesIO(data)).convert("RGB")
-    assert image.width >= 4000
-    assert image.height >= 2400
+    assert 2500 <= image.width <= 2800  # sized for Telegram, which shrinks larger photos
+    assert 1500 <= image.height <= 1800
 
 
 def test_tv_chart_h1_uses_h1_bars_and_rejects_missing_timeframe():

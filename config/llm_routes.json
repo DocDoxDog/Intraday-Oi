@@ -34,6 +34,13 @@
     }
   },
   "tasks": {
+    "market.desk_note": {
+      "route": "standard",
+      "fallback": "fast",
+      "temperature": 0.3,
+      "max_output_tokens": 700,
+      "enabled": true
+    },
     "news.extract": {
       "route": "fast",
       "fallback": "standard",

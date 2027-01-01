@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from src.market_calendar import is_market_open
+
 from .market_snapshot import num, ts
 
 
@@ -61,6 +63,7 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
     oi_ok = bool((raw.get("totals") or {}) or (raw.get("oi") or {}))
     gex_ok = bool((raw.get("gex") or {}).get("rows"))
 
+    market_open = is_market_open(now)
     checks = [
         {"name": "PRICE", "status": "LIVE" if price_ok else "STALE" if price_value is not None else "MISSING", "source": "Twelve Data", "age_seconds": round(price_age, 1) if price_age is not None else None, "detail": "sole decision-price authority"},
         {"name": "OHLC", "status": "LIVE" if ohlc_ok else "STALE" if ohlcv else "MISSING", "source": "Twelve Data", "age_seconds": round(ohlc_age, 1) if ohlc_age is not None else None, "detail": "M1/M5/M15/M30/H1/H4/D1 technical candles"},
@@ -78,5 +81,6 @@ def build_data_health(parsed: dict[str, Any], history: dict[str, Any] | None = N
         "missing": [item["name"] for item in checks if item["status"] == "MISSING"],
         "stale": [item["name"] for item in checks if item["status"] == "STALE"],
         "fail_closed": not (price_ok and ohlc_ok),
-        "new_entries_allowed": price_ok and ohlc_ok,
+        "market_open": market_open,
+        "new_entries_allowed": price_ok and ohlc_ok and market_open,
     }

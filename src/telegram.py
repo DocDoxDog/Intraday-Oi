@@ -544,6 +544,7 @@ def send(
     market_story_bytes: bytes | None = None,
     market_story_h1_bytes: bytes | None = None,
     smc_chart_bytes: bytes | None = None,
+    extra_cards: list[tuple[str, bytes, str]] | None = None,
     audit_callback: Callable[[str, str, int, str | None], None] | None = None,
     recipient_success_callback: Callable[[str], None] | None = None,
     include_news: bool = True,
@@ -571,6 +572,10 @@ def send(
     analysis_message, trade_plan_message, news_message = _render_unified_customer_messages(
         parsed, ai_result, decision, include_news=include_news
     )
+    if decision is not None and decision.data_truth == "FRESH":
+        from src.llm_note import desk_commentary
+
+        analysis_message += desk_commentary(analysis_message, parsed)
     print(
         "📦 Customer report versions: analyst=market-analyst-v5 "
         "renderer=telegram-unified-market-story-v5",
@@ -638,6 +643,8 @@ def send(
             if brief:
                 photo_jobs = [(brief_map, None, "XAUUSD DECISION MAP")] if brief_map else []
                 photo_requested = bool(photo_jobs)
+            else:
+                photo_jobs += [(png, None, caption) for _, png, caption in (extra_cards or [])]
             for image_bytes, image_url, caption in photo_jobs:
                 if not (image_bytes or image_url):
                     photo_failures.append(f"{caption}: MISSING_SOURCE")

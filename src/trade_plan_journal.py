@@ -853,7 +853,13 @@ def _build_path_summary(
         if closed_status:
             break
 
+    r_multiple = None
+    if closed_status and exit_price is not None:
+        sign = 1.0 if side == "LONG" else -1.0
+        r_multiple = round((exit_price - entry) * sign / risk, 4)
+
     return {
+        "r_multiple": r_multiple,
         "entry_touched": entry_touched,
         "entry_hit_at": entry_hit_at,
         "hit_tps": hit_tps,

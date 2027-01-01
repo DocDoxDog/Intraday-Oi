@@ -13,7 +13,7 @@ import os
 import re
 
 from src.market_state import desk_note_schedule, _validated_option_walls
-from src.desk_voice import playbook_routes, render_desk_note, render_news, render_playbook, voice_inputs
+from src.desk_voice import playbook_routes, render_desk_note, render_news, render_playbook, voice_inputs, read_with_options
 from src.customer_news import select_customer_news
 
 
@@ -1223,6 +1223,11 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
             else None
         )
 
+    voice = voice_inputs(parsed, state)
+    voice["read"] = read_with_options(
+        parsed, voice, call_wall=call_wall, put_wall=put_wall, gamma_flip=gamma_flip,
+    )
+
     schedule = desk_note_schedule(parsed.get("observed_at") or parsed.get("retrieved_at"))
     expires = str(schedule.get("valid_until_label") or "-")
     levels = _levels(cfd, low, high, call_wall, put_wall, walls_combined)
@@ -1308,7 +1313,7 @@ def build_decision_object(parsed: dict[str, Any], ai_result: dict[str, Any] | No
         price_reference=price_reference,
         alternative_scenario=alternative_scenario,
         contingency_plan=contingency_plan,
-        voice={**voice_inputs(parsed, state), "routes": playbook_routes(execution), "block": execution.get("red_team_block")},
+        voice={**voice, "routes": playbook_routes(execution), "block": execution.get("red_team_block")},
     )
 
 

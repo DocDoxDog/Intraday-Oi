@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Any
 
+from src.analyst_read import build_analyst_read, story_lines, watch_lines
 from src.auction import build_auction_context
 
 from src.bias_journal import review_lines
@@ -98,13 +99,30 @@ def render_playbook(decision: Any) -> str:
     lines = ["🗺 <b>ฉากที่รออยู่</b> (ยังไม่ใช่คำสั่ง ต้องเกิดเงื่อนไขก่อน)"]
     for r in routes:
         side = "ซื้อ" if r["side"] == "BUY" else "ขาย"
-        line = f"• ถ้า{r['verb']} {_p(r['entry'])} → มอง{side} ผิดที่ {_p(r['stop'])}"
+        risk = abs(r["entry"] - r["stop"])
+        line = f"• ถ้า{r['verb']} {_p(r['entry'])} → มอง{side} ผิดที่ {_p(r['stop'])} (เสี่ยง {risk:,.1f} จุด)"
         if r["targets"]:
-            line += " เป้า " + " / ".join(_p(t) for t in r["targets"])
+            line += " เป้า " + " / ".join(f"{_p(t)} = {abs(t - r['entry']) / risk:.1f}R" for t in r["targets"])
+            if abs(r["targets"][0] - r["entry"]) < risk:
+                line += " ⚠️ เป้าแรกใกล้กว่าระยะเสี่ยง"
         else:
             line += " ยังไม่มีเป้าจากโครงสร้าง"
         lines.append(line)
     return "\n".join(lines)
+
+
+def read_with_options(
+    parsed: dict[str, Any], voice: dict[str, Any], *,
+    call_wall: float | None, put_wall: float | None, gamma_flip: float | None,
+) -> dict[str, Any]:
+    """One level map: options walls and auction POC merged with price levels."""
+    auction = voice.get("auction") or {}
+    poc = auction.get("poc") if str(auction.get("status") or "").upper() == "VALID" else None
+    if (parsed.get("price_conversion") or {}).get("basis_aligned") is not True:
+        gamma_flip = None
+    return build_analyst_read(parsed, extra_levels=[
+        ("Call Wall", call_wall), ("Put Wall", put_wall), ("Gamma Flip", gamma_flip), ("POC", poc),
+    ])
 
 
 def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
@@ -159,6 +177,7 @@ def voice_inputs(parsed: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
         if isinstance(row, dict) and row.get("fresh_for_intraday", True)
     ]
     return {
+        "read": build_analyst_read(parsed),
         "trends": {tf: str((technical.get(tf) or {}).get("trend") or "").lower() for tf in TF_WEIGHT},
         "auction": {**auction, "confluence": confluence, "confluence_status": gamma_liquidity.get("status", "UNAVAILABLE")},
         "iv_change": _n((state.get("volatility") or {}).get("iv_change_1h")),
@@ -418,12 +437,22 @@ def render_desk_note(decision: Any) -> str:
     if low is not None and high is not None and low < high:
         location += f" ภายในกรอบ {_p(low)}–{_p(high)}"
 
+    read = inputs.get("read") or {}
+    story = story_lines(read, inputs.get("trends") or {})
+    watch = watch_lines(read)
     paragraphs = [
         head,
         f"{location}. {side_text} โดยน้ำหนักหลักมาจาก H4/H1 และการยืนยันใน M15/M5 ไม่ใช้การแกว่งเพียงแท่งเดียวเปลี่ยน Bias.",
-        _price_path_paragraph(inputs),
-        _wall_reaction_paragraph(inputs),
     ]
+    if story:
+        paragraphs.append("\n".join(story))
+    if watch:
+        paragraphs.append("🎯 <b>ระดับที่ต้องเฝ้า</b>\n" + "\n".join(watch))
+    # With a real read available, "data missing" filler only buries it.
+    if not read or inputs.get("price_journey"):
+        paragraphs.append(_price_path_paragraph(inputs))
+    if not read or inputs.get("fresh_wall_events"):
+        paragraphs.append(_wall_reaction_paragraph(inputs))
 
     wall_levels = []
     if put_wall is not None:
@@ -448,7 +477,7 @@ def render_desk_note(decision: Any) -> str:
             " / ".join(gamma_parts) + f" และ Gamma Regime ถูกจัดเป็น {gamma_regime}. "
             + mechanism + "; ค่านี้เป็นแบบจำลอง ไม่ใช่การเห็น Inventory ของ Dealer โดยตรง."
         )
-    else:
+    elif not read:
         paragraphs.append("ข้อมูล Gamma/Flip ยังไม่ครบพอจะอธิบายกลไก Hedge รอบราคาปัจจุบัน จึงไม่นำมาใช้ยืนยัน Bias.")
 
     auction = inputs.get("auction") or {}
@@ -472,7 +501,7 @@ def render_desk_note(decision: Any) -> str:
                 + (f" ({labels})" if labels else "")
                 + f" · ครอบคลุม {match.get('domain_count')} domains; เป็นบริเวณเฝ้าระวัง ไม่ใช่สัญญาณเข้า"
             )
-    elif auction:
+    elif auction and not read:
         paragraphs.append("Auction Profile: ยังไม่มี M15 ที่ปิดครบพอสำหรับคำนวณ Value Area; ไม่นำระดับ TPO มาใช้ในมุมมองรอบนี้.")
 
     if bias["evidence"]:
@@ -487,12 +516,18 @@ def render_desk_note(decision: Any) -> str:
         invalid = f"มุมมองขาขึ้นจะเสียรูปหากราคากลับหลุดแนวรับ {_p(low)}" if low is not None and low < spot else "มุมมองขาขึ้นยังต้องการให้ M15 รักษา Higher Low และยืนเหนือระดับที่เพิ่งผ่าน"
     elif bias["side"] == "DOWN":
         invalid = f"แรงกดดันขาลงจะอ่อนลงหากราคากลับยืนเหนือแนวต้าน {_p(high)}" if high is not None and high > spot else "มุมมองขาลงยังต้องการให้ M15 ปิดต่ำกว่าฐานล่าสุดต่อเนื่อง"
+    elif read.get("support") and read.get("resistance"):
+        invalid = (
+            f"ภาพจะเปลี่ยนเมื่อ M15 ปิดนอกกรอบ {_p(read['support'][0]['price'])}–{_p(read['resistance'][0]['price'])} และยืนได้"
+        )
     else:
         invalid = (
             f"กรอบที่ใช้ตัดสินยังอยู่ระหว่าง {_p(low)}–{_p(high)}; การปิด M15 นอกกรอบและยืนได้จึงจะเปลี่ยนภาพ"
             if low is not None and high is not None and low < high
             else "รอให้ราคาแสดง acceptance หรือ rejection ที่ Wall สำคัญก่อนยกระดับ Bias"
         )
+    if read and not gamma_parts:
+        paragraphs.append("ข้อจำกัดรอบนี้: ไม่มี Gamma/Flip ที่ใช้ได้ ระดับข้างต้นมาจากราคาล้วน")
     paragraphs.append(invalid + f" สถานะระบบปัจจุบัน: {decision.action}.")
     if inputs.get("block"):
         paragraphs.append("ระบบระงับการพิจารณาแผนใหม่ในรอบนี้ เนื่องจากข้อจำกัดด้านความเสี่ยงหรือคุณภาพข้อมูล.")

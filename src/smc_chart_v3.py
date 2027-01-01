@@ -29,6 +29,7 @@ from src import technique_engine as te
 from src.auction import build_auction_profile
 from src.plan_overlay import load_plan_view
 from src.tv_chart import (
+    OUTPUT_DPI,
     BG, DOWN, GRID, LEFT_MARGIN, FUTURE_SLOTS, MONO, MUTED, TEXT, UP,
     _draw_candles, _draw_header, _draw_oi_overlay, _extract_candles, _has_live_chart_quote,
     _extract_oi_profile, _fmt, _gutter_pill, _ict_date, _ict_label, _n,
@@ -737,7 +738,7 @@ def render_smc_technique_chart(parsed: dict[str, Any], timeframe: str = "m15") -
              color=MUTED, fontsize=7.8, ha="right", va="bottom")
 
     out = BytesIO()
-    fig.savefig(out, format="png", dpi=220, facecolor=BG, bbox_inches="tight", pad_inches=0.035,
-                pil_kwargs={"compress_level": 9})
+    fig.savefig(out, format="png", dpi=OUTPUT_DPI, facecolor=BG, bbox_inches="tight", pad_inches=0.035,
+                pil_kwargs={"compress_level": 6})
     plt.close(fig)
     return out.getvalue()

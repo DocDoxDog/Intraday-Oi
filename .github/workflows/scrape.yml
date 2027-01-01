@@ -241,6 +241,9 @@ jobs:
           OI_EXPECTED_SUPABASE_PROJECT_REF: rkrzwvplorbwvzgpcokw
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # Repository variables: extra chart cards and optional AI commentary.
+          OI_EXTRA_CARDS: ${{ vars.OI_EXTRA_CARDS }}
+          OI_LLM_NOTE: ${{ vars.OI_LLM_NOTE }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           OI_EMERGENCY_DELIVERY: "1"

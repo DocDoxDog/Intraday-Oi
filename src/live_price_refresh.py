@@ -45,6 +45,8 @@ def _block_new_entries(ai_result: dict[str, Any], reason: str) -> None:
         "ราคาเปลี่ยนหลังวิเคราะห์ — คงแผนเดิมไว้เป็นแนวทาง "
         "แต่ต้องรอประเมิน Entry ใหม่ก่อนเปิดสถานะ"
         if reason == "PRICE_MOVED_AFTER_ANALYSIS"
+        else "ตลาดปิดอยู่ — รอรอบวิเคราะห์หลังตลาดเปิดก่อนพิจารณาเปิดสถานะ"
+        if reason == "MARKET_CLOSED"
         else "ราคาอ้างอิงรอบส่งไม่ผ่านการตรวจสอบ — แผนนี้ยังไม่อนุญาตให้เปิดสถานะใหม่"
     )
     execution["status"] = "WAIT"
