@@ -39,8 +39,8 @@
       "hit_at": "2026-12-28T02:30:00+00:00"
     }
   ],
-  "current_price": 3575.87006,
-  "unrealized_r": 9.1556,
+  "current_price": 3575.86679,
+  "unrealized_r": 9.1562,
   "mfe_points": 112.3835,
   "mae_points": 0.0,
   "mfe_r": 22.47669,
@@ -51,5 +51,5 @@
     "charm": "NEUTRAL",
     "basis_z": null
   },
-  "updated_at_utc": "2027-01-01T09:47:11.119958+00:00"
+  "updated_at_utc": "2027-01-01T09:57:26.309218+00:00"
 }
